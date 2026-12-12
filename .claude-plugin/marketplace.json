@@ -1,0 +1,13 @@
+{
+  "name": "moodle-mcp",
+  "description": "moodlemcp: an MCP server for your own Moodle (work in progress)",
+  "owner": { "name": "Alexander Butenschön" },
+  "plugins": [
+    {
+      "name": "moodlemcp",
+      "source": "./",
+      "description": "Live access to your own Moodle through the Moodle web service; read-only unless you allow writes, and every write asks for confirmation.",
+      "category": "education"
+    }
+  ]
+}

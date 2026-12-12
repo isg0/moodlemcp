@@ -1,0 +1,36 @@
+{
+  "name": "moodlemcp",
+  "displayName": "Moodle (moodlemcp)",
+  "description": "Live, read-only by default access to your own Moodle through the Moodle web service: courses, contents, assignments, grades, calendar, forums and more. Work in progress.",
+  "author": { "name": "Alexander Butenschön" },
+  "repository": "https://gitlab.com/isg0/moodle-mcp",
+  "keywords": ["moodle", "mcp", "lms", "university"],
+  "mcpServers": "./plugin/mcp.json",
+  "userConfig": {
+    "site_url": {
+      "type": "string",
+      "title": "Moodle site URL",
+      "description": "The base address of your Moodle, such as https://moodle.example.org",
+      "required": true
+    },
+    "token_file": {
+      "type": "file",
+      "title": "Moodle token file",
+      "description": "A file that holds your Moodle web service token and is readable only by you (chmod 600). Leave empty when you enter the token below.",
+      "default": ""
+    },
+    "moodle_token": {
+      "type": "string",
+      "title": "Moodle token",
+      "description": "Your Moodle web service token (Moodle: profile, Preferences, Security keys, the Moodle mobile web service key). Stored in Claude Code's credential store. Leave empty when you use a token file.",
+      "sensitive": true,
+      "default": ""
+    },
+    "allow_write": {
+      "type": "boolean",
+      "title": "Allow writes",
+      "description": "Offer the write tools (mark done, save or hand in an assignment, post to a forum). Off by default; every write still asks you to confirm.",
+      "default": false
+    }
+  }
+}

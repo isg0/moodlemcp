@@ -9,7 +9,7 @@
 //	moodlemcp version           print the version
 //
 // Settings come from flags, then the environment (MOODLE_URL,
-// MOODLE_TOKEN, MOODLE_TOKEN_FILE, MOODLEMCP_HTTP_TOKEN), then the config
+// MOODLE_TOKEN, MOODLE_TOKEN_FILE, MOODLEMCP_ALLOW_WRITE, MOODLEMCP_HTTP_TOKEN), then the config
 // file (os.UserConfigDir()/moodlemcp/config.json), which may name a token
 // file but never holds a token. The token is never logged or printed.
 package main
@@ -278,7 +278,7 @@ func loadConfig(args []string, getenv env, stderr io.Writer) (*config, error) {
 	var (
 		site       = fs.String("site", "", "Moodle site URL, such as https://moodle.example.org (env MOODLE_URL)")
 		tokenFile  = fs.String("token-file", "", "file holding the Moodle token, readable by you only (env MOODLE_TOKEN_FILE; or MOODLE_TOKEN)")
-		allowWrite = fs.Bool("allow-write", false, "offer the write tools (each write still needs a confirmation)")
+		allowWrite = fs.Bool("allow-write", false, "offer the write tools; each write still needs a confirmation (env MOODLEMCP_ALLOW_WRITE)")
 		httpAddr   = fs.String("http", "", "serve Streamable HTTP on this address, such as 127.0.0.1:8765, instead of stdio (needs MOODLEMCP_HTTP_TOKEN)")
 		rate       = fs.Int("rate", 0, "most tool calls per minute (default 60; config ratePerMinute)")
 		private    = fs.Bool("allow-private-site", false, "allow a Moodle on plain http or a private address (a local test site only)")
@@ -314,6 +314,12 @@ func loadConfig(args []string, getenv env, stderr io.Writer) (*config, error) {
 	}
 	if v := getenv("MOODLE_TOKEN_FILE"); v != "" {
 		c.TokenFile = v
+	}
+	switch strings.ToLower(strings.TrimSpace(getenv("MOODLEMCP_ALLOW_WRITE"))) {
+	case "1", "true", "yes", "on":
+		c.AllowWrite = true
+	case "0", "false", "no", "off":
+		c.AllowWrite = false
 	}
 	c.tokenValue = strings.TrimSpace(getenv("MOODLE_TOKEN"))
 	c.HTTPToken = strings.TrimSpace(getenv("MOODLEMCP_HTTP_TOKEN"))
