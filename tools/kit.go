@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -129,7 +130,7 @@ func decodeArgs(raw json.RawMessage, v any) error {
 // argProblem names what is wrong without quoting the input.
 func argProblem(err error) string {
 	var te *json.UnmarshalTypeError
-	if e, ok := err.(*json.UnmarshalTypeError); ok {
+	if e, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
 		te = e
 		return te.Field + " has the wrong type"
 	}

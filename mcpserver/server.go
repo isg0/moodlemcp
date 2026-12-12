@@ -169,7 +169,7 @@ func handler(reg *tools.Registry, s tools.Session, p tools.Policy, t *tools.Tool
 		}
 		return &mcp.CallToolResult{
 			Content:           []mcp.Content{&mcp.TextContent{Text: string(ans.Value)}},
-			StructuredContent: json.RawMessage(ans.Value),
+			StructuredContent: ans.Value,
 		}, nil
 	}
 }

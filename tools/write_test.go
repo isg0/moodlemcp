@@ -5,6 +5,7 @@ package tools_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -55,7 +56,7 @@ func withConfirm(args, token string) string {
 func TestWriteToolsOffWithoutWrite(t *testing.T) {
 	e := newEnv(t)
 	for _, name := range []string{tools.ToolMarkDone, tools.ToolSaveSubmission, tools.ToolSubmit, tools.ToolForumPost} {
-		if _, err := e.reg.Call(context.Background(), e.sess, e.pol, name, json.RawMessage(`{}`), tools.Confirm{}); err != tools.ErrUnknownTool {
+		if _, err := e.reg.Call(context.Background(), e.sess, e.pol, name, json.RawMessage(`{}`), tools.Confirm{}); !errors.Is(err, tools.ErrUnknownTool) {
 			t.Errorf("%s callable without Write: %v", name, err)
 		}
 	}

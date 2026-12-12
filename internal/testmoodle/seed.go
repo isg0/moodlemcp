@@ -32,7 +32,7 @@ func (f *Fake) seed() {
 				{"id": 501, "name": "Announcements", "instance": 31, "modname": "forum", "url": "/mod/forum/view.php?id=501"},
 				{"id": 502, "name": "Slides week 1", "instance": 41, "modname": "resource", "description": "<p>Read before class</p>",
 					"contents": []map[string]any{{"type": "file", "filename": "week1.pdf", "filepath": "/", "filesize": 1234,
-						"fileurl": "https://moodle.invalid/webservice/pluginfile.php/9/mod_resource/content/1/week1.pdf?forcedownload=1&token=" + Token,
+						"fileurl":  "https://moodle.invalid/webservice/pluginfile.php/9/mod_resource/content/1/week1.pdf?forcedownload=1&token=" + Token,
 						"mimetype": "application/pdf", "timemodified": LastWeek}},
 					"completiondata": map[string]any{"state": 0, "timecompleted": 0, "isautomatic": false, "hascompletion": true}},
 				// A field that does not fit (completiondata as a PHP empty array) must cost only that field.

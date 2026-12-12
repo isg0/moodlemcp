@@ -54,7 +54,7 @@ func cleanEnv(extra ...string) []string {
 
 func launch(t *testing.T, root string, env []string, args ...string) (string, string, error) {
 	t.Helper()
-	cmd := exec.Command("sh", append([]string{filepath.Join(root, "scripts", "launch.sh")}, args...)...)
+	cmd := exec.CommandContext(t.Context(), "sh", append([]string{filepath.Join(root, "scripts", "launch.sh")}, args...)...) //nolint:gosec // test: runs the launcher under test
 	cmd.Env = env
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
@@ -85,7 +85,7 @@ func copySource(t *testing.T, from, to string) {
 			return err
 		}
 		dst := filepath.Join(to, rel)
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
 			return err
 		}
 		return os.WriteFile(dst, b, 0o755) //nolint:gosec // the launcher must stay executable
@@ -136,7 +136,7 @@ func fakeRoot(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = os.MkdirAll(filepath.Join(root, "scripts"), 0o755)
+	_ = os.MkdirAll(filepath.Join(root, "scripts"), 0o750)
 	if err := os.WriteFile(filepath.Join(root, "scripts", "launch.sh"), script, 0o755); err != nil { //nolint:gosec // executable script
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestLauncherPrebuiltIsChecked(t *testing.T) {
 	plat := launcherOS(t)
 	root := fakeRoot(t)
 	name := "moodlemcp-" + plat
-	_ = os.MkdirAll(filepath.Join(root, "dist"), 0o755)
+	_ = os.MkdirAll(filepath.Join(root, "dist"), 0o750)
 	if err := os.WriteFile(filepath.Join(root, "dist", name), []byte(fakeBinary), 0o755); err != nil { //nolint:gosec // executable
 		t.Fatal(err)
 	}

@@ -52,7 +52,7 @@ var ReadOnlyFunctions = map[string]bool{
 	"core_course_get_updates_since":                               true,
 	"core_course_get_course_module":                               true,
 	"core_course_get_course_module_by_instance":                   true,
-	"core_course_get_enrolled_courses_by_timeline_classification": true, //nolint:misspell // British on purpose: Moodle function name
+	"core_course_get_enrolled_courses_by_timeline_classification": true,
 	"core_course_get_recent_courses":                              true,
 	"core_enrol_get_users_courses":                                true, //nolint:misspell // British on purpose: Moodle function name
 	"core_completion_get_activities_completion_status":            true,
@@ -111,7 +111,7 @@ var ReadOnlyFunctions = map[string]bool{
 var DeniedFunctions = map[string]string{
 	"core_enrol_get_enrolled_users":                 "lists every participant; moodle_course_participants asks for full names and roles only", //nolint:misspell // British on purpose: Moodle function name
 	"core_enrol_get_enrolled_users_with_capability": "lists other people",                                                                     //nolint:misspell // British on purpose: Moodle function name
-	"core_course_get_enrolled_users_by_cmid":        "lists other people",                                                                     //nolint:misspell // British on purpose: Moodle function name
+	"core_course_get_enrolled_users_by_cmid":        "lists other people",
 	"core_user_get_users_by_field":                  "other people's profiles",
 	"core_message_get_messages":                     "private messages; can mark them read",
 	"core_files_get_unused_draft_itemid":            "creates a draft area",

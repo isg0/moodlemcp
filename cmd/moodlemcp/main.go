@@ -172,7 +172,7 @@ func (a *app) serveHTTP(ctx context.Context, stderr io.Writer) int {
 	mux.Handle("/mcp", mcpserver.HTTPHandler(a.reg, mcpserver.BearerResolver(bearer, a.sess, a.pol), a.options()))
 	srv := &http.Server{Addr: a.cfg.HTTP, Handler: mux, ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 2 * time.Minute}
-	ln, err := net.Listen("tcp", a.cfg.HTTP)
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", a.cfg.HTTP)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "moodlemcp: cannot listen on", a.cfg.HTTP)
 		return 1

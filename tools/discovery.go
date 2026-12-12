@@ -4,7 +4,6 @@ package tools
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -237,7 +236,7 @@ func (k *kit) callReadOnlyTool() *Tool {
 				out["truncated"] = true
 				out["text"] = moodle.Clip(string(clean), maxCallBytes/2)
 			} else {
-				out["result"] = json.RawMessage(clean)
+				out["result"] = clean
 			}
 			return c.result(out), nil
 		},

@@ -52,7 +52,7 @@ func writeTool[In any](k *kit, name, title, desc string, schema map[string]any, 
 			if err != nil {
 				return &Result{Requests: c.ws.Requests}, err
 			}
-			out := map[string]any{"sent": true, "function": req.Function, "summary": pv.Summary, "answer": json.RawMessage(raw)}
+			out := map[string]any{"sent": true, "function": req.Function, "summary": pv.Summary, "answer": raw}
 			if w := warnings(raw); len(w) > 0 {
 				out["moodleWarnings"] = w
 			}

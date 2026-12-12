@@ -244,7 +244,7 @@ func TestServeStdioInProcess(t *testing.T) {
 
 func freePort(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +291,7 @@ func TestServeHTTP(t *testing.T) {
 	}
 	b, _ := io.ReadAll(res.Body)
 	_ = res.Body.Close()
-	if res.StatusCode != 200 || !strings.Contains(string(b), "moodle_site_info") {
+	if res.StatusCode != http.StatusOK || !strings.Contains(string(b), "moodle_site_info") {
 		t.Errorf("tools/list over HTTP: %d %s", res.StatusCode, b)
 	}
 	cancel()
@@ -315,7 +315,7 @@ func TestBuiltBinaryOverStdio(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		bin += ".exe"
 	}
-	build := exec.Command("go", "build", "-o", bin, ".")
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", bin, ".") //nolint:gosec // test: builds the command under test
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
@@ -341,7 +341,7 @@ func TestBuiltBinaryOverStdio(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
-			cmd := exec.CommandContext(ctx, bin, "--site", f.URL(), "--token-file", tf, "--allow-private-site")
+			cmd := exec.CommandContext(ctx, bin, "--site", f.URL(), "--token-file", tf, "--allow-private-site") //nolint:gosec // test: runs the binary it built
 			cmd.Env = []string{"HOME=" + dir, "XDG_CONFIG_HOME=" + dir}
 			stdin, _ := cmd.StdinPipe()
 			stdout, _ := cmd.StdoutPipe()
