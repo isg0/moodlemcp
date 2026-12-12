@@ -1,0 +1,219 @@
+// Copyright 2026 Alexander Butenschön. All rights reserved.
+
+// Package mcpserver serves a tools.Registry over MCP with the official Go
+// SDK (github.com/modelcontextprotocol/go-sdk): stdio and Streamable HTTP,
+// protocol revision 2026-07-28 (stateless, per-request _meta, MRTR,
+// server/discover) and the earlier revisions 2025-11-25, 2025-06-18 and
+// 2025-03-26 with the initialize handshake. A client that offers
+// 2026-07-28 gets it.
+//
+// One mcp.Server is built per caller with only the tools the caller's
+// Policy allows. Write confirmations use MRTR (an input_required result
+// with a form elicitation) when the request is on 2026-07-28 and the
+// client can answer an elicitation, and the one-time confirm token of the
+// tools package otherwise.
+package mcpserver
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/isg0/moodlemcp/tools"
+)
+
+// Protocol revisions served, newest first.
+const (
+	Version20260728 = "2026-07-28"
+	Version20251125 = "2025-11-25"
+	Version20250618 = "2025-06-18"
+	Version20250326 = "2025-03-26"
+)
+
+// Versions are the protocol revisions served, newest first.
+var Versions = []string{Version20260728, Version20251125, Version20250618, Version20250326}
+
+// Options configure the servers.
+type Options struct {
+	// Name and Version identify the server (serverInfo).
+	Name    string
+	Version string
+	// Instructions replace the default server instructions.
+	Instructions string
+	// ListTTL is the ttlMs hint of tools/list and server/discover
+	// (default one minute). The scope is always private: the list depends
+	// on the caller's policy.
+	ListTTL time.Duration
+	// Log receives operational messages (never tokens or content).
+	Log *slog.Logger
+	// Schemas caches tool schemas across the per-request servers.
+	Schemas *mcp.SchemaCache
+}
+
+func (o *Options) defaults() {
+	if o.Name == "" {
+		o.Name = "moodlemcp"
+	}
+	if o.Version == "" {
+		o.Version = "dev"
+	}
+	if o.ListTTL <= 0 {
+		o.ListTTL = time.Minute
+	}
+	if o.Log == nil {
+		o.Log = slog.New(slog.DiscardHandler)
+	}
+	if o.Schemas == nil {
+		o.Schemas = mcp.NewSchemaCache()
+	}
+	if o.Instructions == "" {
+		o.Instructions = DefaultInstructions
+	}
+}
+
+// DefaultInstructions tell the AI how to use the tools.
+const DefaultInstructions = "Live access to the user's own Moodle through the Moodle web service, with the user's token. " +
+	"Start with moodle_my_courses for course ids. Everything is read live and nothing is stored. " +
+	"Prefer the curated tools; moodle_list_functions and moodle_describe_function show what else the site offers, " +
+	"and moodle_call_readonly runs allowlisted read-only functions. Write tools (when enabled) change Moodle under " +
+	"the user's name: never call one unless the user asked for exactly that, and show the user the preview; when " +
+	"a preview returns a confirm token, call again with it only after the user agreed to that preview."
+
+// NewServer builds the MCP server of one caller: the tools p allows, each
+// calling reg with s and p.
+func NewServer(reg *tools.Registry, s tools.Session, p tools.Policy, o Options) *mcp.Server {
+	o.defaults()
+	ttl := int(o.ListTTL / time.Millisecond)
+	srv := mcp.NewServer(&mcp.Implementation{Name: o.Name, Title: "Moodle", Version: o.Version}, &mcp.ServerOptions{
+		Instructions: o.Instructions,
+		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
+		SchemaCache:  o.Schemas,
+		Logger:       o.Log,
+		SetCacheable: func(_ context.Context, _ mcp.Request, c *mcp.Cacheable) {
+			c.TTLMs, c.CacheScope = ttl, "private"
+		},
+	})
+	for _, t := range reg.Allowed(p) {
+		srv.AddTool(sdkTool(t), handler(reg, s, p, t))
+	}
+	return srv
+}
+
+func sdkTool(t *tools.Tool) *mcp.Tool {
+	destructive, open := t.Annotations.Destructive, t.Annotations.OpenWorld
+	return &mcp.Tool{
+		Name: t.Name, Title: t.Title, Description: t.Description, InputSchema: t.InputSchema,
+		Annotations: &mcp.ToolAnnotations{
+			Title: t.Title, ReadOnlyHint: t.Annotations.ReadOnly, DestructiveHint: &destructive,
+			IdempotentHint: t.Annotations.Idempotent, OpenWorldHint: &open,
+		},
+	}
+}
+
+// confirmID is the id of the confirmation input request.
+const confirmID = "confirm"
+
+// mrtrMode tells whether a call can confirm through MRTR: protocol
+// 2026-07-28 or later and a client that answers form elicitations.
+func mrtrMode(req *mcp.CallToolRequest) bool {
+	if req.ProtocolVersion() < Version20260728 {
+		return false
+	}
+	caps := req.ClientCapabilities()
+	if caps == nil || caps.Elicitation == nil {
+		return false
+	}
+	e := caps.Elicitation
+	return e.Form != nil || e.URL == nil // an empty object means form
+}
+
+func handler(reg *tools.Registry, s tools.Session, p tools.Policy, t *tools.Tool) mcp.ToolHandler {
+	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		c := tools.Confirm{Mode: tools.ModeToken}
+		if t.Group == tools.GroupWrite && mrtrMode(req) {
+			c.Mode, c.State = tools.ModeMRTR, req.Params.RequestState
+			if resp, ok := req.Params.InputResponses[confirmID]; ok {
+				c.Answered = true
+				if er, ok := resp.(*mcp.ElicitResult); ok && er.Action == "accept" {
+					v, _ := er.Content["confirm"].(bool)
+					c.Accepted = v
+				}
+			}
+		}
+		ans, err := reg.Call(ctx, s, p, t.Name, req.Params.Arguments, c)
+		if errors.Is(err, tools.ErrUnknownTool) {
+			return nil, fmt.Errorf("unknown tool %q", t.Name)
+		}
+		if err != nil {
+			return errorResult(tools.PublicError(err)), nil
+		}
+		switch {
+		case ans.Pending != nil && c.Mode == tools.ModeMRTR:
+			return &mcp.CallToolResult{
+				InputRequests: mcp.InputRequestMap{confirmID: &mcp.ElicitParams{
+					Mode: "form", Message: confirmMessage(ans.Pending.Preview), RequestedSchema: confirmSchema,
+				}},
+				RequestState: ans.Pending.State,
+			}, nil
+		case ans.Pending != nil:
+			return tokenPreview(ans.Pending), nil
+		case ans.Err != "":
+			return errorResult(ans.Err), nil
+		}
+		return &mcp.CallToolResult{
+			Content:           []mcp.Content{&mcp.TextContent{Text: string(ans.Value)}},
+			StructuredContent: json.RawMessage(ans.Value),
+		}, nil
+	}
+}
+
+func errorResult(msg string) *mcp.CallToolResult {
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: msg}}, IsError: true}
+}
+
+var confirmSchema = map[string]any{
+	"type": "object",
+	"properties": map[string]any{
+		"confirm": map[string]any{"type": "boolean", "title": "Send this to Moodle",
+			"description": "Yes sends exactly what is shown, once, under your name."},
+	},
+	"required": []string{"confirm"},
+}
+
+// confirmMessage is the text the client shows the user.
+func confirmMessage(p tools.Preview) string {
+	var b strings.Builder
+	b.WriteString(p.Summary)
+	if p.Warning != "" {
+		b.WriteString("\n\n" + p.Warning)
+	}
+	if len(p.Details) > 0 {
+		raw, err := json.MarshalIndent(p.Details, "", "  ")
+		if err == nil {
+			b.WriteString("\n\nExactly this will be sent:\n" + string(raw))
+		}
+	}
+	return b.String()
+}
+
+// tokenPreview is the first answer of the token flow.
+func tokenPreview(p *tools.Pending) *mcp.CallToolResult {
+	v := map[string]any{
+		"status": "confirmation_required", "sent": false, "preview": p.Preview,
+		"confirm": p.Token, "expires": p.Expires.UTC(),
+		"next": "Nothing was sent. Show the user this preview and ask. Only if the user agrees, call the same tool " +
+			"again with exactly the same arguments plus confirm set to this token. The token works once and only " +
+			"for these arguments.",
+	}
+	raw, _ := json.Marshal(v)
+	return &mcp.CallToolResult{
+		Content:           []mcp.Content{&mcp.TextContent{Text: confirmMessage(p.Preview) + "\n\n" + string(raw)}},
+		StructuredContent: json.RawMessage(raw),
+	}
+}
