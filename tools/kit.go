@@ -174,7 +174,9 @@ func strProp(desc string, minLen, maxLen int) map[string]any {
 	return map[string]any{"type": "string", "description": desc, "minLength": minLen, "maxLength": maxLen}
 }
 
-func boolProp(desc string) map[string]any { return map[string]any{"type": "boolean", "description": desc} }
+func boolProp(desc string) map[string]any {
+	return map[string]any{"type": "boolean", "description": desc}
+}
 
 var courseIDProp = intProp("Moodle course id (id of moodle_my_courses)", 1, 0)
 

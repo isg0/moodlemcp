@@ -94,7 +94,7 @@ func (k *kit) siteInfoTool() *Tool {
 			i := c.ws.Info
 			return map[string]any{
 				"site": i.SiteName, "siteUrl": i.SiteURL, "release": i.Release, "version": i.Version, "lang": i.Lang,
-				"user": map[string]any{"id": i.UserID, "username": i.Username, "fullName": i.FullName},
+				"user":      map[string]any{"id": i.UserID, "username": i.Username, "fullName": i.FullName},
 				"functions": len(i.Functions), "batching": c.ws.Batching(), "stored": false,
 			}, nil
 		})
