@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/netip"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -141,14 +142,18 @@ func TestRegistryShape(t *testing.T) {
 		t.Error("Lookup")
 	}
 	if err := e.reg.Add(&tools.Tool{Name: tools.ToolSiteInfo, InputSchema: map[string]any{"type": "object"},
-		Handler: func(context.Context, tools.Session, tools.Policy, tools.Request) (*tools.Result, error) { return nil, nil }}); err == nil {
+		Handler: func(context.Context, tools.Session, tools.Policy, tools.Request) (*tools.Result, error) {
+			return nil, nil
+		}}); err == nil {
 		t.Error("duplicate accepted")
 	}
 	if err := e.reg.Add(&tools.Tool{Name: "x"}); err == nil {
 		t.Error("tool without handler accepted")
 	}
 	if err := e.reg.Add(&tools.Tool{Name: "w", Group: tools.GroupWrite, InputSchema: map[string]any{"type": "object"}, Annotations: tools.Annotations{ReadOnly: true},
-		Handler: func(context.Context, tools.Session, tools.Policy, tools.Request) (*tools.Result, error) { return nil, nil }}); err == nil {
+		Handler: func(context.Context, tools.Session, tools.Policy, tools.Request) (*tools.Result, error) {
+			return nil, nil
+		}}); err == nil {
 		t.Error("read-only write tool accepted")
 	}
 	if _, err := tools.New(nil, tools.Options{ConfirmKey: []byte("short")}); err == nil {
@@ -484,10 +489,10 @@ func TestPolicyHooksAndErrors(t *testing.T) {
 
 func TestPublicError(t *testing.T) {
 	cases := map[error]string{
-		netguard.ErrBlocked:      "not allowed",
-		netguard.ErrTooLarge:     "too much data",
-		context.DeadlineExceeded: "in time",
-		context.Canceled:         "canceled",
+		netguard.ErrBlocked:                          "not allowed",
+		netguard.ErrTooLarge:                         "too much data",
+		context.DeadlineExceeded:                     "in time",
+		context.Canceled:                             "canceled",
 		errors.New("dial tcp 10.0.0.1: secret path"): "could not be reached",
 		&moodle.Error{Msg: "Moodle refused x (y)"}:   "Moodle refused x (y)",
 	}
@@ -525,4 +530,17 @@ func TestStaticSessionNeverPrintsToken(t *testing.T) {
 	if strings.Contains(s.String()+s.GoString()+s.ID(), testmoodle.Token) {
 		t.Error("session prints its token")
 	}
+}
+
+func clientFor() *moodle.Client {
+	return moodle.New(netguard.New(netguard.Options{AllowHTTP: true, AllowAddr: func(netip.Addr) bool { return true }}))
+}
+
+func mustURL(t *testing.T, raw string) *url.URL {
+	t.Helper()
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
 }
