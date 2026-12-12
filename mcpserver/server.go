@@ -91,10 +91,11 @@ func NewServer(reg *tools.Registry, s tools.Session, p tools.Policy, o Options) 
 	o.defaults()
 	ttl := int(o.ListTTL / time.Millisecond)
 	srv := mcp.NewServer(&mcp.Implementation{Name: o.Name, Title: "Moodle", Version: o.Version}, &mcp.ServerOptions{
-		Instructions: o.Instructions,
-		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
-		SchemaCache:  o.Schemas,
-		Logger:       o.Log,
+		Instructions:              o.Instructions,
+		SupportedProtocolVersions: Versions,
+		Capabilities:              &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
+		SchemaCache:               o.Schemas,
+		Logger:                    o.Log,
 		SetCacheable: func(_ context.Context, _ mcp.Request, c *mcp.Cacheable) {
 			c.TTLMs, c.CacheScope = ttl, "private"
 		},

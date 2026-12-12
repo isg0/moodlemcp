@@ -1,0 +1,492 @@
+// Copyright 2026 Alexander Butenschön. All rights reserved.
+// Ported from the host app (the host app, the host app's code),
+// reduced to the web service functions of moodlemcp.
+
+// Package testmoodle is a fake Moodle site on httptest for tests: the
+// mobile web service functions the tools call, in Moodle 4.5's answer
+// shapes, batching through tool_mobile_call_external_functions (answered
+// in body order, as PHP does) and the write functions, which it records.
+// All data is synthetic; no test contacts a real Moodle.
+package testmoodle
+
+import (
+	"encoding/json"
+	"io"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// Token is the fake's valid token. Tests look for it in every output.
+const Token = "faketoken-5c1e7a9b3d2f4e6a8b0c"
+
+// UserID is the fake user's id.
+const UserID = 42
+
+// Courses of the seeded data.
+const (
+	CourseAlgo = 12
+	CourseDB   = 13
+)
+
+// Write is one call of a write function the fake received.
+type Write struct {
+	Function string
+	Params   url.Values
+}
+
+// Fake is a Moodle site with one user.
+type Fake struct {
+	Server *httptest.Server
+	mu     sync.Mutex
+	// Functions are listed by the site info (AllFunctions by default);
+	// Missing answer as unknown to the site even when listed.
+	Functions []string
+	Missing   map[string]bool
+	// Calls counts every function (inside batches too); Requests counts
+	// HTTP requests to the web service (a batch is one); Writes records
+	// the write calls; BatchOrders keeps the function order of each batch
+	// as the body sent it.
+	Calls       map[string]int
+	Requests    int
+	Writes      []Write
+	BatchOrders [][]string
+	// Data per function family (seeded by New; tests may change it under
+	// Lock).
+	Courses      []map[string]any
+	Contents     map[int64][]map[string]any
+	Modules      map[int64]map[string]any // by cmid: core_course_get_course_module
+	Assignments  map[int64][]map[string]any
+	Status       map[int64]map[string]any // by assignment id
+	GradeItems   map[int64][]map[string]any
+	NoGrades     map[int64]bool
+	CourseGrades []map[string]any
+	Events       []map[string]any
+	ActionEvents []map[string]any
+	ByCourses    map[string][]map[string]any // *_by_courses: activities with "course"
+	BestGrades   map[int64]float64
+	Groups       map[int64][]map[string]any
+	Recordings   map[int64][]map[string]any
+	Forums       []map[string]any
+	Discussions  map[int64][]map[string]any
+	Posts        map[int64]map[string]any // by discussion id: the whole answer
+	Participants map[int64][]map[string]any
+	// Extra answers further functions by name (the generic call).
+	Extra map[string]any
+}
+
+// AllFunctions lists every function the fake knows, batching included.
+func AllFunctions() []string {
+	return []string{
+		"core_webservice_get_site_info", "tool_mobile_call_external_functions",
+		"core_enrol_get_users_courses", "core_course_get_contents", "core_course_get_course_module", //nolint:misspell // British on purpose: Moodle function name
+		"core_course_get_course_module_by_instance", "mod_assign_get_assignments", "mod_assign_get_submission_status",
+		"gradereport_user_get_grade_items", "gradereport_overview_get_course_grades", "core_calendar_get_calendar_events",
+		"core_calendar_get_action_events_by_timesort", "mod_forum_get_forums_by_courses", "mod_forum_get_forum_discussions",
+		"mod_forum_get_discussion_posts", "core_enrol_get_enrolled_users", "mod_quiz_get_quizzes_by_courses", //nolint:misspell // British on purpose: Moodle function name
+		"mod_quiz_get_user_best_grade", "mod_page_get_pages_by_courses", "mod_resource_get_resources_by_courses",
+		"mod_url_get_urls_by_courses", "mod_folder_get_folders_by_courses", "core_group_get_course_user_groups",
+		"mod_bigbluebuttonbn_get_bigbluebuttonbns_by_courses", "mod_bigbluebuttonbn_get_recordings",
+		"core_completion_get_activities_completion_status", "core_message_get_messages", "core_user_get_users_by_field",
+		"core_completion_update_activity_completion_status_manually", "mod_assign_save_submission",
+		"mod_assign_submit_for_grading", "mod_forum_add_discussion_post", "mod_forum_add_discussion",
+	}
+}
+
+// New starts a fake site with the seeded data; it stops with the test.
+func New(t testing.TB) *Fake {
+	f := &Fake{Functions: AllFunctions(), Missing: map[string]bool{}, Calls: map[string]int{}, Extra: map[string]any{}}
+	f.seed()
+	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(f.Server.Close)
+	return f
+}
+
+// URL is the site's base URL.
+func (f *Fake) URL() string { return f.Server.URL }
+
+// Lock runs fn with the fake's data locked.
+func (f *Fake) Lock(fn func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	fn()
+}
+
+// Count returns the calls of a function.
+func (f *Fake) Count(fn string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Calls[fn]
+}
+
+// Offer removes or adds functions of the site info.
+func (f *Fake) Offer(fn string, on bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Functions = slices.DeleteFunc(f.Functions, func(s string) bool { return s == fn })
+	if on {
+		f.Functions = append(f.Functions, fn)
+	}
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/webservice/rest/server.php" {
+		http.NotFound(w, r)
+		return
+	}
+	if r.Method != http.MethodPost || r.URL.RawQuery != "" {
+		http.Error(w, "post only, nothing in the URL", http.StatusBadRequest)
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+	if err != nil {
+		http.Error(w, "bad body", http.StatusBadRequest)
+		return
+	}
+	form, err := url.ParseQuery(string(body))
+	if err != nil || form.Get("moodlewsrestformat") != "json" {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Requests++
+	fn := form.Get("wsfunction")
+	if form.Get("wstoken") != Token {
+		f.Calls[fn]++
+		writeJSON(w, map[string]any{"exception": "moodle_exception", "errorcode": "invalidtoken", "message": "Invalid token - token not found"})
+		return
+	}
+	if fn == "tool_mobile_call_external_functions" && f.offered(fn) {
+		f.Calls[fn]++
+		writeJSON(w, f.batch(string(body)))
+		return
+	}
+	params := url.Values{}
+	for k, v := range form {
+		if k != "wstoken" && k != "wsfunction" && k != "moodlewsrestformat" {
+			params[k] = v
+		}
+	}
+	writeJSON(w, f.answer(fn, params))
+}
+
+func (f *Fake) offered(fn string) bool { return slices.Contains(f.Functions, fn) && !f.Missing[fn] }
+
+// batch answers tool_mobile_call_external_functions. PHP keeps the body
+// order of array keys, so the requests are answered in the order their
+// keys first appear in the body, not by index; it stops at the first
+// failing request, as Moodle does.
+func (f *Fake) batch(body string) any {
+	type item struct{ fn, args string }
+	byKey := map[string]*item{}
+	var order []string
+	for pair := range strings.SplitSeq(body, "&") {
+		k, v, _ := strings.Cut(pair, "=")
+		key, err1 := url.QueryUnescape(k)
+		val, err2 := url.QueryUnescape(v)
+		if err1 != nil || err2 != nil || !strings.HasPrefix(key, "requests[") {
+			continue
+		}
+		idx, field, ok := strings.Cut(strings.TrimPrefix(key, "requests["), "][")
+		if !ok {
+			continue
+		}
+		it, seen := byKey[idx]
+		if !seen {
+			it = &item{}
+			byKey[idx] = it
+			order = append(order, idx)
+		}
+		switch strings.TrimSuffix(field, "]") {
+		case "function":
+			it.fn = val
+		case "arguments":
+			it.args = val
+		}
+	}
+	var fns []string
+	responses := []map[string]any{}
+	for _, idx := range order {
+		it := byKey[idx]
+		fns = append(fns, it.fn)
+		var args map[string]any
+		if json.Unmarshal([]byte(it.args), &args) != nil {
+			return map[string]any{"exception": "invalid_parameter_exception", "errorcode": "invalidparameter"}
+		}
+		inner := url.Values{}
+		flatten("", args, inner)
+		ans := f.answer(it.fn, inner)
+		if m, ok := ans.(map[string]any); ok && m["exception"] != nil {
+			exc, _ := json.Marshal(m)
+			responses = append(responses, map[string]any{"error": true, "exception": string(exc)})
+			break
+		}
+		data, _ := json.Marshal(ans)
+		responses = append(responses, map[string]any{"error": false, "data": string(data)})
+	}
+	f.BatchOrders = append(f.BatchOrders, fns)
+	return map[string]any{"responses": responses}
+}
+
+// flatten turns a JSON object back into REST form parameters.
+func flatten(prefix string, v any, out url.Values) {
+	key := func(k string) string {
+		if prefix == "" {
+			return k
+		}
+		return prefix + "[" + k + "]"
+	}
+	switch x := v.(type) {
+	case map[string]any:
+		for k, val := range x {
+			flatten(key(k), val, out)
+		}
+	case []any:
+		for i, val := range x {
+			flatten(key(strconv.Itoa(i)), val, out)
+		}
+	case string:
+		out.Set(prefix, x)
+	case float64:
+		out.Set(prefix, strconv.FormatFloat(x, 'f', -1, 64))
+	case bool:
+		if x {
+			out.Set(prefix, "1")
+		} else {
+			out.Set(prefix, "0")
+		}
+	}
+}
+
+// Moodle's error answers.
+func refuse() map[string]any {
+	return map[string]any{"exception": "webservice_access_exception", "errorcode": "accessexception", "message": "Access control exception"}
+}
+
+func missing() map[string]any {
+	return map[string]any{"exception": "dml_missing_record_exception", "errorcode": "invalidrecord", "message": "Can't find data record in database table external_functions."}
+}
+
+func noRecord() map[string]any {
+	return map[string]any{"exception": "dml_missing_record_exception", "errorcode": "invalidrecord", "message": "Can't find data record in database table course_modules."}
+}
+
+func toInt(v any) int64 {
+	switch n := v.(type) {
+	case int:
+		return int64(n)
+	case int64:
+		return n
+	case float64:
+		return int64(n)
+	}
+	return 0
+}
+
+func nonNil(v []map[string]any) []map[string]any {
+	if v == nil {
+		return []map[string]any{}
+	}
+	return v
+}
+
+// answer runs one function (the lock held).
+func (f *Fake) answer(fn string, form url.Values) any {
+	f.Calls[fn]++
+	if f.Missing[fn] {
+		return missing()
+	}
+	if !slices.Contains(f.Functions, fn) {
+		return refuse()
+	}
+	id := func(name string) int64 { n, _ := strconv.ParseInt(form.Get(name), 10, 64); return n }
+	list := func(prefix string) []int64 {
+		var out []int64
+		for i := 0; ; i++ {
+			v := form.Get(prefix + "[" + strconv.Itoa(i) + "]")
+			if v == "" {
+				return out
+			}
+			n, _ := strconv.ParseInt(v, 10, 64)
+			out = append(out, n)
+		}
+	}
+	if w := f.write(fn, form); w != nil {
+		return w
+	}
+	switch fn {
+	case "core_webservice_get_site_info":
+		functions := []map[string]any{}
+		for _, name := range f.Functions {
+			functions = append(functions, map[string]any{"name": name, "version": "2024100700"})
+		}
+		return map[string]any{"sitename": "Fake Moodle", "siteurl": f.URL(), "username": "student", "fullname": "Sam Student",
+			"lang": "en", "userid": UserID, "functions": functions, "release": "4.5.2+ (Build: 20250221)", "version": "2024100702.05",
+			"userprivateaccesskey": "privkey-should-not-leak"}
+	case "core_enrol_get_users_courses": //nolint:misspell // British on purpose: Moodle function name
+		if id("userid") != UserID {
+			return map[string]any{"exception": "required_capability_exception", "errorcode": "nopermissions"}
+		}
+		return nonNil(f.Courses)
+	case "core_course_get_contents":
+		secs := nonNil(f.Contents[id("courseid")])
+		if form.Get("options[0][name]") == "cmid" {
+			return oneModule(secs, id("options[0][value]"))
+		}
+		return secs
+	case "core_course_get_course_module":
+		cm, ok := f.Modules[id("cmid")]
+		if !ok {
+			return noRecord()
+		}
+		return map[string]any{"cm": cm, "warnings": []any{}}
+	case "core_course_get_course_module_by_instance":
+		for _, cm := range f.Modules {
+			if cm["modname"] == form.Get("module") && toInt(cm["instance"]) == id("instance") {
+				return map[string]any{"cm": cm, "warnings": []any{}}
+			}
+		}
+		return noRecord()
+	case "mod_assign_get_assignments":
+		courses := []map[string]any{}
+		for _, cid := range list("courseids") {
+			courses = append(courses, map[string]any{"id": cid, "fullname": "", "assignments": nonNil(f.Assignments[cid])})
+		}
+		return map[string]any{"courses": courses, "warnings": []any{}}
+	case "mod_assign_get_submission_status":
+		st, ok := f.Status[id("assignid")]
+		if !ok {
+			return map[string]any{"lastattempt": map[string]any{"submission": map[string]any{"status": "new"}, "gradingstatus": "notgraded"}, "warnings": []any{}}
+		}
+		return st
+	case "gradereport_user_get_grade_items":
+		cid := id("courseid")
+		if f.NoGrades[cid] {
+			return map[string]any{"exception": "moodle_exception", "errorcode": "nopermissiontoviewgrades"}
+		}
+		return map[string]any{"usergrades": []map[string]any{{"courseid": cid, "userid": UserID, "gradeitems": nonNil(f.GradeItems[cid])}}, "warnings": []any{}}
+	case "gradereport_overview_get_course_grades":
+		return map[string]any{"grades": nonNil(f.CourseGrades), "warnings": []any{}}
+	case "core_calendar_get_calendar_events":
+		want := map[int64]bool{}
+		for _, c := range list("events[courseids]") {
+			want[c] = true
+		}
+		out := []map[string]any{}
+		for _, e := range f.Events {
+			if want[toInt(e["courseid"])] {
+				out = append(out, e)
+			}
+		}
+		return map[string]any{"events": out, "warnings": []any{}}
+	case "core_calendar_get_action_events_by_timesort":
+		return map[string]any{"events": nonNil(f.ActionEvents), "firstid": 1, "lastid": 2}
+	case "mod_forum_get_forums_by_courses":
+		want := map[int64]bool{}
+		for _, c := range list("courseids") {
+			want[c] = true
+		}
+		out := []map[string]any{}
+		for _, fo := range f.Forums {
+			if want[toInt(fo["course"])] {
+				out = append(out, fo)
+			}
+		}
+		return out
+	case "mod_forum_get_forum_discussions":
+		return map[string]any{"discussions": nonNil(f.Discussions[id("forumid")]), "warnings": []any{}}
+	case "mod_forum_get_discussion_posts":
+		p, ok := f.Posts[id("discussionid")]
+		if !ok {
+			return noRecord()
+		}
+		return p
+	case "core_enrol_get_enrolled_users": //nolint:misspell // British on purpose: Moodle function name
+		return nonNil(f.Participants[id("courseid")])
+	case "mod_quiz_get_user_best_grade":
+		g, ok := f.BestGrades[id("quizid")]
+		if !ok {
+			return map[string]any{"hasgrade": false, "warnings": []any{}}
+		}
+		return map[string]any{"hasgrade": true, "grade": g, "warnings": []any{}}
+	case "core_group_get_course_user_groups":
+		return map[string]any{"groups": nonNil(f.Groups[id("courseid")]), "warnings": []any{}}
+	case "mod_bigbluebuttonbn_get_recordings":
+		rows := nonNil(f.Recordings[id("bigbluebuttonbnid")])
+		data, _ := json.Marshal(rows)
+		return map[string]any{"status": true, "tabledata": map[string]any{"activity": "", "data": string(data)}, "warnings": []any{}}
+	}
+	if listName, ok := byCoursesList[fn]; ok {
+		want := map[int64]bool{}
+		for _, c := range list("courseids") {
+			want[c] = true
+		}
+		out := []map[string]any{}
+		for _, a := range f.ByCourses[fn] {
+			if want[toInt(a["course"])] {
+				out = append(out, a)
+			}
+		}
+		return map[string]any{listName: out, "warnings": []any{}}
+	}
+	if v, ok := f.Extra[fn]; ok {
+		return v
+	}
+	return refuse()
+}
+
+var byCoursesList = map[string]string{
+	"mod_page_get_pages_by_courses": "pages", "mod_quiz_get_quizzes_by_courses": "quizzes",
+	"mod_resource_get_resources_by_courses": "resources", "mod_url_get_urls_by_courses": "urls",
+	"mod_folder_get_folders_by_courses": "folders", "mod_bigbluebuttonbn_get_bigbluebuttonbns_by_courses": "bigbluebuttonbns",
+}
+
+// write answers and records the write functions.
+func (f *Fake) write(fn string, form url.Values) any {
+	switch fn {
+	case "core_completion_update_activity_completion_status_manually", "mod_assign_save_submission",
+		"mod_assign_submit_for_grading", "mod_forum_add_discussion_post", "mod_forum_add_discussion":
+	default:
+		return nil
+	}
+	f.Writes = append(f.Writes, Write{Function: fn, Params: maps.Clone(form)})
+	switch fn {
+	case "core_completion_update_activity_completion_status_manually":
+		return map[string]any{"status": true, "warnings": []any{}}
+	case "mod_assign_save_submission":
+		return []any{}
+	case "mod_assign_submit_for_grading":
+		return []any{}
+	case "mod_forum_add_discussion_post":
+		return map[string]any{"postid": 9001, "warnings": []any{}, "post": map[string]any{"id": 9001}}
+	default:
+		return map[string]any{"discussionid": 7001, "warnings": []any{}}
+	}
+}
+
+// oneModule is get_contents with the cmid option.
+func oneModule(sections []map[string]any, cmid int64) []map[string]any {
+	for _, s := range sections {
+		mods, _ := s["modules"].([]map[string]any)
+		for _, m := range mods {
+			if toInt(m["id"]) == cmid {
+				one := maps.Clone(s)
+				one["modules"] = []map[string]any{m}
+				return []map[string]any{one}
+			}
+		}
+	}
+	return []map[string]any{}
+}
