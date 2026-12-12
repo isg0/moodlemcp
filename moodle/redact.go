@@ -1,0 +1,233 @@
+// Copyright 2026 Alexander Butenschön. All rights reserved.
+// Ported from the host app (the host app, the host app's code).
+
+package moodle
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html"
+	"net/url"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"unicode"
+)
+
+// FormParams turns JSON arguments into Moodle's REST form: nested objects
+// and lists become name[key] and name[0]; booleans 1 and 0.
+func FormParams(args map[string]any) (url.Values, error) {
+	out := url.Values{}
+	keys := make([]string, 0, len(args))
+	for k := range args {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if err := flatten(out, k, args[k], 0); err != nil {
+			return nil, err
+		}
+	}
+	if len(out) > 200 {
+		return nil, errors.New("too many arguments")
+	}
+	return out, nil
+}
+
+var reArgName = regexp.MustCompile(`^[a-zA-Z0-9_]{1,60}$`)
+
+func flatten(out url.Values, name string, v any, depth int) error {
+	if depth > 4 {
+		return errors.New("arguments nest too deep")
+	}
+	if depth == 0 && !reArgName.MatchString(name) {
+		return fmt.Errorf("invalid argument name %q", clipName(name))
+	}
+	switch x := v.(type) {
+	case nil:
+		return nil
+	case map[string]any:
+		for k, e := range x {
+			if !reArgName.MatchString(k) {
+				return fmt.Errorf("invalid argument name %q", clipName(k))
+			}
+			if err := flatten(out, name+"["+k+"]", e, depth+1); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for i, e := range x {
+			if err := flatten(out, name+"["+strconv.Itoa(i)+"]", e, depth+1); err != nil {
+				return err
+			}
+		}
+	case bool:
+		if x {
+			out.Set(name, "1")
+		} else {
+			out.Set(name, "0")
+		}
+	case string:
+		if len(x) > 2000 {
+			return errors.New("an argument is too long")
+		}
+		out.Set(name, x)
+	case float64:
+		out.Set(name, strconv.FormatFloat(x, 'f', -1, 64))
+	case json.Number:
+		out.Set(name, x.String())
+	default:
+		return fmt.Errorf("unsupported argument type %T", v)
+	}
+	return nil
+}
+
+func clipName(s string) string {
+	if len(s) > 60 {
+		return s[:60]
+	}
+	return s
+}
+
+// TokenParam tells whether a form parameter would carry a credential or
+// steer the web service call itself; arguments must never name one.
+func TokenParam(k string) bool {
+	base, _, _ := strings.Cut(strings.ToLower(k), "[")
+	switch base {
+	case "wstoken", "token", "wsfunction", "moodlewsrestformat", "privatetoken":
+		return true
+	}
+	return tokenKeys[base]
+}
+
+// tokenKeys are JSON keys and URL parameters that carry a credential.
+var tokenKeys = map[string]bool{
+	"token": true, "wstoken": true, "privatetoken": true, "filestoken": true, "access_token": true, "accesstoken": true,
+	"key": true, "sesskey": true, "autologinkey": true, "password": true, "secret": true,
+}
+
+var reTokenFile = regexp.MustCompile(`/tokenpluginfile\.php/[^/?#]+/`)
+
+// RedactURL removes credentials from a URL: token query parameters go,
+// user information goes, and a tokenpluginfile.php path loses its token
+// segment (the file keeps its path under pluginfile.php).
+func RedactURL(raw string) string {
+	s := reTokenFile.ReplaceAllString(raw, "/pluginfile.php/")
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme == "" {
+		return s
+	}
+	u.User = nil
+	if u.RawQuery != "" {
+		q := u.Query()
+		for k := range q {
+			if tokenKeys[strings.ToLower(k)] {
+				q.Del(k)
+			}
+		}
+		u.RawQuery = q.Encode()
+	}
+	return u.String()
+}
+
+// Redact walks a JSON answer: keys that name a credential are dropped,
+// URLs lose their tokens and every other occurrence of the secrets is
+// replaced. Numbers keep their exact text.
+func Redact(raw json.RawMessage, secrets ...string) (json.RawMessage, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, err
+	}
+	return json.Marshal(RedactValue(v, secrets...))
+}
+
+// RedactValue is Redact on a decoded value.
+func RedactValue(v any, secrets ...string) any {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, e := range x {
+			if tokenKeys[strings.ToLower(k)] {
+				delete(x, k)
+				continue
+			}
+			x[k] = RedactValue(e, secrets...)
+		}
+		return x
+	case []any:
+		for i, e := range x {
+			x[i] = RedactValue(e, secrets...)
+		}
+		return x
+	case string:
+		return RedactString(x, secrets...)
+	}
+	return v
+}
+
+// RedactString removes tokens from URLs in s and replaces the secrets.
+func RedactString(s string, secrets ...string) string {
+	if strings.Contains(s, "://") || strings.Contains(s, "tokenpluginfile.php") {
+		if !strings.ContainsAny(s, " \n\t\"<>") {
+			s = RedactURL(s)
+		} else {
+			s = reURLInText.ReplaceAllStringFunc(s, RedactURL)
+			s = reTokenFile.ReplaceAllString(s, "/pluginfile.php/")
+		}
+	}
+	for _, sec := range secrets {
+		if len(sec) >= 8 {
+			s = strings.ReplaceAll(s, sec, "[redacted]")
+		}
+	}
+	return s
+}
+
+var reURLInText = regexp.MustCompile(`https?://[^\s"'<>]+`)
+
+var (
+	reBlockTag = regexp.MustCompile(`(?i)<\s*(br|/p|/div|/li|/h[1-6]|/tr|p|li)\b[^>]*>`)
+	reTag      = regexp.MustCompile(`<[^>]*>`)
+	reSpaces   = regexp.MustCompile(`[ \t\f\v\x{00a0}]+`)
+	reBlank    = regexp.MustCompile(`\n\s*\n+`)
+)
+
+// HTMLText reduces Moodle HTML to plain text: block tags become line
+// breaks, other tags go, entities are decoded, spaces collapse.
+func HTMLText(s string) string {
+	s = reBlockTag.ReplaceAllString(s, "\n")
+	s = reTag.ReplaceAllString(s, "")
+	s = html.UnescapeString(s)
+	s = strings.Map(func(r rune) rune {
+		if r == '\n' || !unicode.IsControl(r) {
+			return r
+		}
+		return ' '
+	}, s)
+	s = reSpaces.ReplaceAllString(s, " ")
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		lines[i] = strings.TrimSpace(l)
+	}
+	s = strings.Join(lines, "\n")
+	return strings.TrimSpace(reBlank.ReplaceAllString(s, "\n"))
+}
+
+// Clip cuts s to at most n runes.
+func Clip(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n])
+}
+
+// httpURL tells whether raw is a plain web link.
+func httpURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" && u.User == nil && len(raw) <= 2000
+}
