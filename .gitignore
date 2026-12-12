@@ -1,0 +1,17 @@
+# Build output
+/moodlemcp
+/dist
+
+# Local env and tokens (never commit secrets)
+.env
+.env.*
+*.token
+
+# Coverage and caches
+/.cache/
+cover.out
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
