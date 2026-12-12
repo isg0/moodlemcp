@@ -1,0 +1,188 @@
+// Copyright 2026 Alexander Butenschön. All rights reserved.
+
+package tools
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/isg0/moodlemcp/moodle"
+)
+
+// kit is what the built-in handlers share: the Moodle client and the
+// clock. It holds no user state.
+type kit struct {
+	client *moodle.Client
+	now    func() time.Time
+	reg    *Registry
+}
+
+// call is one handler run: the opened Moodle session and the policy.
+type call struct {
+	ctx context.Context
+	ws  *moodle.WS
+	p   Policy
+}
+
+// open checks the token with the site info and starts one call's session.
+func (k *kit) open(ctx context.Context, s Session, p Policy) (*call, error) {
+	tok, err := s.Token(ctx)
+	if err != nil {
+		return nil, errNoToken
+	}
+	ws, err := k.client.Open(ctx, s.Site(), tok)
+	if err != nil {
+		return nil, err
+	}
+	return &call{ctx: ctx, ws: ws, p: p}, nil
+}
+
+// result wraps a value with the request count.
+func (c *call) result(v any) *Result { return &Result{Value: v, Requests: c.ws.Requests} }
+
+// one runs one request the site must offer and decodes it with dec.
+func (c *call) one(r moodle.Req) (moodle.Res, error) {
+	if err := c.ws.Need(r.Function); err != nil {
+		return moodle.Res{}, err
+	}
+	res, err := c.ws.Run(c.ctx, []moodle.Req{r})
+	if err != nil {
+		return moodle.Res{}, err
+	}
+	return res[0], res[0].Err
+}
+
+// run runs requests (batched when the site allows) and returns the answers.
+func (c *call) run(reqs []moodle.Req) ([]moodle.Res, error) {
+	if len(reqs) == 0 {
+		return nil, nil
+	}
+	return c.ws.Run(c.ctx, reqs)
+}
+
+// allowed checks a course against the policy.
+func (c *call) allowed(courseID int64) error {
+	if courseID <= 0 || !c.p.CourseAllowed(c.ctx, courseID) {
+		return errNotInScope
+	}
+	return nil
+}
+
+// courses returns the given course (checked) or, for 0, every course of
+// the user the policy allows, with their names.
+func (c *call) courses(courseID int64) ([]moodle.Course, error) {
+	if courseID < 0 {
+		return nil, inputError("courseId must be a positive number")
+	}
+	if courseID > 0 {
+		if err := c.allowed(courseID); err != nil {
+			return nil, err
+		}
+	}
+	res, err := c.one(moodle.UsersCoursesReq(c.ws.Info.UserID))
+	if err != nil {
+		return nil, err
+	}
+	var all []moodle.Course
+	if err := moodle.Decode(res, &all); err != nil {
+		return nil, err
+	}
+	var out []moodle.Course
+	for _, co := range all {
+		if (courseID == 0 || co.ID == courseID) && c.p.CourseAllowed(c.ctx, co.ID) {
+			out = append(out, co)
+		}
+	}
+	if courseID > 0 && len(out) == 0 {
+		return nil, inputError("the user is not enrolled in this Moodle course")
+	}
+	return out, nil
+}
+
+func courseIDs(cs []moodle.Course) []int64 {
+	ids := make([]int64, 0, len(cs))
+	for _, c := range cs {
+		ids = append(ids, c.ID)
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// decodeArgs reads tool arguments strictly; absent arguments are {}.
+func decodeArgs(raw json.RawMessage, v any) error {
+	t := bytes.TrimSpace(raw)
+	if len(t) == 0 || string(t) == "null" {
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(t))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return inputError(fmt.Sprintf("invalid arguments: %s", argProblem(err)))
+	}
+	return nil
+}
+
+// argProblem names what is wrong without quoting the input.
+func argProblem(err error) string {
+	var te *json.UnmarshalTypeError
+	if e, ok := err.(*json.UnmarshalTypeError); ok {
+		te = e
+		return te.Field + " has the wrong type"
+	}
+	msg := err.Error()
+	if len(msg) > 120 {
+		msg = msg[:120]
+	}
+	return msg
+}
+
+// unixAt is a Unix time as a UTC time, nil for none.
+func unixAt(sec int64) *time.Time {
+	if sec <= 0 {
+		return nil
+	}
+	t := time.Unix(sec, 0).UTC()
+	return &t
+}
+
+// text turns Moodle HTML into capped plain text.
+func text(html string, n int) string { return moodle.Clip(moodle.HTMLText(html), n) }
+
+// Schema helpers.
+
+func obj(props map[string]any, required ...string) map[string]any {
+	s := map[string]any{"type": "object", "properties": props, "additionalProperties": false}
+	if len(required) > 0 {
+		s["required"] = required
+	}
+	return s
+}
+
+func intProp(desc string, minimum, maximum int) map[string]any {
+	p := map[string]any{"type": "integer", "description": desc, "minimum": minimum}
+	if maximum > 0 {
+		p["maximum"] = maximum
+	}
+	return p
+}
+
+func strProp(desc string, minLen, maxLen int) map[string]any {
+	return map[string]any{"type": "string", "description": desc, "minLength": minLen, "maxLength": maxLen}
+}
+
+func boolProp(desc string) map[string]any { return map[string]any{"type": "boolean", "description": desc} }
+
+var courseIDProp = intProp("Moodle course id (id of moodle_my_courses)", 1, 0)
+
+var optionalCourseProp = intProp("Moodle course id; leave out for every course", 1, 0)
+
+// readAnn are the annotations of a read tool: nothing changes, the world
+// (a Moodle site) is open.
+var readAnn = Annotations{ReadOnly: true, Idempotent: true, OpenWorld: true}
+
+// writeAnn are the annotations of a write tool.
+var writeAnn = Annotations{Destructive: true, OpenWorld: true}

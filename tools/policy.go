@@ -1,0 +1,100 @@
+// Copyright 2026 Alexander Butenschön. All rights reserved.
+
+package tools
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net/url"
+	"time"
+)
+
+// StaticPolicy is a fixed policy for a single user (the standalone
+// binary): read and discovery tools on, write tools only with Write, every
+// course or only Courses, an optional rate limit and an audit log line per
+// call (tool, outcome, duration; never arguments or answers).
+type StaticPolicy struct {
+	// Write turns the write tools on.
+	Write bool
+	// Courses limits the courses (Moodle ids); nil allows every course.
+	// With a course limit the generic read-only call is off, since its
+	// arguments cannot be scoped reliably.
+	Courses []int64
+	// Limit counts calls (nil: no limit).
+	Limit *Limiter
+	// Log receives the audit lines (nil: none).
+	Log *slog.Logger
+}
+
+// ToolAllowed implements Policy.
+func (p *StaticPolicy) ToolAllowed(t *Tool) bool {
+	switch {
+	case t.Group == GroupWrite:
+		return p.Write
+	case t.Name == ToolCallReadOnly:
+		return p.Courses == nil
+	}
+	return true
+}
+
+// BeforeCall implements Policy.
+func (p *StaticPolicy) BeforeCall(_ context.Context, _ *Tool) error {
+	if p.Limit == nil {
+		return nil
+	}
+	if ok, wait := p.Limit.Allow("all"); !ok {
+		return fmt.Errorf("too many Moodle calls; try again in %d seconds", int(wait/time.Second)+1)
+	}
+	return nil
+}
+
+// CourseAllowed implements Policy.
+func (p *StaticPolicy) CourseAllowed(_ context.Context, id int64) bool {
+	if p.Courses == nil {
+		return true
+	}
+	for _, c := range p.Courses {
+		if c == id {
+			return true
+		}
+	}
+	return false
+}
+
+// AfterCall implements Policy.
+func (p *StaticPolicy) AfterCall(ctx context.Context, e Event) {
+	if p.Log == nil {
+		return
+	}
+	p.Log.LogAttrs(ctx, slog.LevelInfo, "moodle tool call", slog.String("tool", e.Tool), slog.String("group", string(e.Group)),
+		slog.String("outcome", string(e.Outcome)), slog.String("error", e.Error), slog.Int("requests", e.Requests),
+		slog.Duration("duration", e.Duration))
+}
+
+// StaticSession is a session with a fixed site and token (the standalone
+// binary). String and GoString never print the token.
+type StaticSession struct {
+	SiteURL *url.URL
+	// TokenValue is the user's token; never logged.
+	TokenValue string
+}
+
+// ID implements Session.
+func (s *StaticSession) ID() string {
+	if s == nil || s.SiteURL == nil {
+		return "moodle"
+	}
+	return s.SiteURL.Host
+}
+
+// Site implements Session.
+func (s *StaticSession) Site() *url.URL { return s.SiteURL }
+
+// Token implements Session.
+func (s *StaticSession) Token(context.Context) (string, error) { return s.TokenValue, nil }
+
+func (s *StaticSession) String() string { return "tools.StaticSession{" + s.ID() + "}" }
+
+// GoString keeps the token out of %#v.
+func (s *StaticSession) GoString() string { return s.String() }

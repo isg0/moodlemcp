@@ -1,0 +1,250 @@
+// Copyright 2026 Alexander Butenschön. All rights reserved.
+
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/isg0/moodlemcp/moodle"
+)
+
+// catalog describes the functions the curated tools use and a few others
+// the generic call is often asked for: what they return and their main
+// arguments (Moodle 4.5, moodle_mobile_app).
+var catalog = map[string]struct{ summary, args string }{
+	moodle.SiteInfoFunction:      {"the site, the user and the functions the token may call", "none"},
+	moodle.FnUsersCourses:        {"the courses a user is enrolled in", "userid"},
+	moodle.FnContents:            {"sections and activities of a course with files", "courseid; options[]: excludecontents, cmid, modname, modid"},
+	moodle.FnCourseModule:        {"one activity: course, name, type, completion mode", "cmid"},
+	moodle.FnModuleByInstance:    {"one activity by type and instance id", "module (assign, quiz, ...), instance"},
+	moodle.FnAssignments:         {"assignments of courses with dates and instructions", "courseids[]"},
+	moodle.FnSubmissionStatus:    {"the user's submission, grading status and feedback of an assignment", "assignid"},
+	moodle.FnGradeItems:          {"the user's grade items of a course with average and rank", "courseid, userid"},
+	moodle.FnCourseGrades:        {"the user's final grade per course", "userid"},
+	moodle.FnCalendarEvents:      {"calendar events of courses in a window", "events[courseids][], options[timestart], options[timeend], options[userevents], options[siteevents]"},
+	moodle.FnActionEvents:        {"the user's timeline of things to do", "timesortfrom, timesortto, limitnum"},
+	moodle.FnForums:              {"forums of courses", "courseids[]"},
+	moodle.FnDiscussions:         {"a page of a forum's discussions", "forumid, page, perpage, sortorder"},
+	moodle.FnPosts:               {"the posts of a discussion", "discussionid, sortby, sortdirection"},
+	moodle.FnParticipants:        {"course participants (only through moodle_course_participants)", "courseid, options[]"},
+	moodle.FnQuizzes:             {"quizzes of courses", "courseids[]"},
+	moodle.FnQuizBestGrade:       {"the user's best grade of a quiz", "quizid"},
+	moodle.FnPages:               {"page activities with their content", "courseids[]"},
+	moodle.FnResources:           {"file activities", "courseids[]"},
+	moodle.FnURLs:                {"link activities", "courseids[]"},
+	moodle.FnFolders:             {"folder activities", "courseids[]"},
+	moodle.FnUserGroups:          {"the user's own groups in a course", "courseid, userid"},
+	moodle.FnBBB:                 {"BigBlueButton rooms of courses", "courseids[]"},
+	moodle.FnBBBRecordings:       {"recordings of a BigBlueButton room", "bigbluebuttonbnid"},
+	moodle.FnCompletionStatuses:  {"completion state of every activity of a course", "courseid, userid"},
+	moodle.FnCompletionManually:  {"marks an activity done or not done (write)", "cmid, completed"},
+	moodle.FnSaveSubmission:      {"saves the user's assignment submission (write)", "assignmentid, plugindata[onlinetext_editor][text|format|itemid]"},
+	moodle.FnSubmitForGrading:    {"hands the submission in for grading (write)", "assignmentid, acceptsubmissionstatement"},
+	moodle.FnAddPost:             {"replies to a forum post (write)", "postid, subject, message"},
+	moodle.FnAddDiscussion:       {"starts a forum discussion (write)", "forumid, subject, message"},
+	"core_course_get_updates_since": {"what changed in a course since a time", "courseid, since"},
+	"core_course_get_categories":    {"course categories", "criteria[][key|value]"},
+	"core_block_get_course_blocks":  {"a course's blocks", "courseid, returncontents"},
+}
+
+// usedBy maps each function to the tools that call it.
+func (r *Registry) usedBy(function string) []string {
+	var out []string
+	for _, t := range r.tools {
+		if slices.Contains(t.Functions, function) {
+			out = append(out, t.Name)
+		}
+	}
+	return out
+}
+
+// moodle_list_functions
+
+type listFunctionsIn struct {
+	Filter string `json:"filter,omitempty"`
+	Access string `json:"access,omitempty"`
+}
+
+func (k *kit) listFunctionsTool() *Tool {
+	return &Tool{
+		Name: ToolListFunctions, Title: "Functions the site offers", Group: GroupDiscovery,
+		Description: "The web service functions this Moodle site offers to the token, each marked read (the generic " +
+			"moodle_call_readonly may run it), write (a confirmed write tool may run it) or denied, with the reason. " +
+			"filter matches part of the name. " + liveNote,
+		InputSchema: obj(map[string]any{
+			"filter": strProp("part of the function name, such as forum or grade", 0, 100),
+			"access": map[string]any{"type": "string", "enum": []string{"all", "read", "write", "denied"}, "description": "only this access (default all)"},
+		}),
+		Annotations: readAnn, Functions: []string{moodle.SiteInfoFunction},
+		Handler: func(ctx context.Context, s Session, p Policy, r Request) (*Result, error) {
+			var in listFunctionsIn
+			if err := decodeArgs(r.Args, &in); err != nil {
+				return nil, err
+			}
+			if in.Access != "" && !slices.Contains([]string{"all", "read", "write", "denied"}, in.Access) {
+				return nil, inputError("access: all, read, write or denied")
+			}
+			c, err := k.open(ctx, s, p)
+			if err != nil {
+				return nil, err
+			}
+			filter := strings.ToLower(strings.TrimSpace(in.Filter))
+			counts := map[string]int{}
+			list := []map[string]any{}
+			for _, f := range c.ws.Info.Functions {
+				a := moodle.Classify(f.Name)
+				counts[string(a)]++
+				if filter != "" && !strings.Contains(f.Name, filter) {
+					continue
+				}
+				if in.Access != "" && in.Access != "all" && in.Access != string(a) {
+					continue
+				}
+				item := map[string]any{"name": f.Name, "access": a}
+				if why := moodle.DeniedReason(f.Name); why != "" {
+					item["reason"] = why
+				}
+				list = append(list, item)
+			}
+			slices.SortFunc(list, func(a, b map[string]any) int { return strings.Compare(a["name"].(string), b["name"].(string)) })
+			return c.result(map[string]any{"functions": list, "count": len(list), "totals": counts, "stored": false}), nil
+		},
+	}
+}
+
+// moodle_describe_function
+
+type describeIn struct {
+	Function string `json:"function"`
+}
+
+func (k *kit) describeTool() *Tool {
+	t := &Tool{
+		Name: ToolDescribe, Title: "Describe a Moodle function", Group: GroupDiscovery,
+		Description: "What is known about one web service function: whether the site offers it to the token, its " +
+			"version, how this server treats it (read, write or denied, and why), what it returns, its main arguments " +
+			"and which tools use it. " + liveNote,
+		InputSchema: obj(map[string]any{"function": map[string]any{"type": "string", "pattern": "^[a-z0-9_]{3,100}$",
+			"description": "web service function name"}}, "function"),
+		Annotations: readAnn, Functions: []string{moodle.SiteInfoFunction},
+	}
+	t.Handler = func(ctx context.Context, s Session, p Policy, r Request) (*Result, error) {
+		var in describeIn
+		if err := decodeArgs(r.Args, &in); err != nil {
+			return nil, err
+		}
+		fn := strings.TrimSpace(in.Function)
+		if !reFunction(fn) {
+			return nil, inputError("function must be a Moodle function name (letters, digits, underscores)")
+		}
+		c, err := k.open(ctx, s, p)
+		if err != nil {
+			return nil, err
+		}
+		out := map[string]any{"function": fn, "offered": false, "access": moodle.Classify(fn), "stored": false}
+		for _, f := range c.ws.Info.Functions {
+			if f.Name == fn {
+				out["offered"], out["version"] = true, f.Version
+			}
+		}
+		if why := moodle.DeniedReason(fn); why != "" {
+			out["reason"] = why
+		}
+		if d, ok := moodle.WriteFunctions[fn]; ok {
+			out["writes"] = d
+		}
+		if e, ok := catalog[fn]; ok {
+			out["returns"], out["arguments"] = e.summary, e.args
+		}
+		if used := k.reg.usedBy(fn); len(used) > 0 {
+			out["usedBy"] = used
+		}
+		return c.result(out), nil
+	}
+	return t
+}
+
+func reFunction(s string) bool {
+	if len(s) < 3 || len(s) > 100 {
+		return false
+	}
+	for _, r := range s {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+// moodle_call_readonly
+
+type callIn struct {
+	Function  string         `json:"function"`
+	Arguments map[string]any `json:"arguments,omitempty"`
+}
+
+func (k *kit) callReadOnlyTool() *Tool {
+	return &Tool{
+		Name: ToolCallReadOnly, Title: "Call a read-only Moodle function", Group: GroupDiscovery,
+		Description: "Call one allowlisted read-only Moodle web service function (core_*_get_*, mod_*_get_*, " +
+			"gradereport_*, core_calendar_get_*) with JSON arguments, for example gradereport_user_get_grades_table " +
+			"{courseid: 12} or core_completion_get_activities_completion_status {courseid: 12, userid: <your id>}. " +
+			"moodle_list_functions shows what is allowed. Write, administration, messaging and other people's data " +
+			"are refused before Moodle is asked. Answers above the output cap are cut, tokens removed. " + liveNote,
+		InputSchema: obj(map[string]any{
+			"function":  map[string]any{"type": "string", "description": "web service function name", "pattern": "^[a-z0-9_]{3,100}$"},
+			"arguments": map[string]any{"type": "object", "description": "the function's parameters as JSON (lists and objects allowed)"},
+		}, "function"),
+		Annotations: readAnn,
+		Handler: func(ctx context.Context, s Session, p Policy, r Request) (*Result, error) {
+			var in callIn
+			if err := decodeArgs(r.Args, &in); err != nil {
+				return nil, err
+			}
+			fn := strings.TrimSpace(in.Function)
+			// The allowlist check runs first: a refused function never
+			// reaches Moodle.
+			if err := moodle.CheckReadOnly(fn); err != nil {
+				return nil, inputError(fmt.Sprintf("%s: %s (read-only get functions only; see moodle_list_functions)", err, clipName(fn)))
+			}
+			params, err := moodle.FormParams(in.Arguments)
+			if err != nil {
+				return nil, inputError(err.Error())
+			}
+			for name := range params {
+				if moodle.TokenParam(name) {
+					return nil, inputError("arguments must not carry a token or steer the web service call")
+				}
+			}
+			c, err := k.open(ctx, s, p)
+			if err != nil {
+				return nil, err
+			}
+			res, err := c.one(moodle.Req{Function: fn, Params: params})
+			if err != nil {
+				return &Result{Requests: c.ws.Requests}, err
+			}
+			clean, err := moodle.Redact(res.Raw, c.ws.Token())
+			if err != nil {
+				return &Result{Requests: c.ws.Requests}, &moodle.Error{Msg: "Moodle sent an unreadable answer to " + fn}
+			}
+			out := map[string]any{"function": fn, "bytes": len(clean), "stored": false}
+			if len(clean) > maxCallBytes {
+				out["truncated"] = true
+				out["text"] = moodle.Clip(string(clean), maxCallBytes/2)
+			} else {
+				out["result"] = json.RawMessage(clean)
+			}
+			return c.result(out), nil
+		},
+	}
+}
+
+// maxCallBytes caps the generic call's answer before the registry's cap.
+const maxCallBytes = 150_000
+
+func clipName(s string) string { return moodle.Clip(s, 100) }
