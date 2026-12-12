@@ -12,6 +12,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"syscall"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -42,6 +43,11 @@ func readConfigFile(path string, c *config) error {
 		return fmt.Errorf("config file %s: %s", path, strings.TrimPrefix(err.Error(), "json: "))
 	}
 	return nil
+}
+
+// absent tells a missing config file (or a missing directory on its path).
+func absent(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
 // token returns the Moodle token: MOODLE_TOKEN, else the token file.

@@ -304,7 +304,7 @@ func loadConfig(args []string, getenv env, stderr io.Writer) (*config, error) {
 		}
 	}
 	if path != "" {
-		if err := readConfigFile(path, c); err != nil && (explicit || !errors.Is(err, os.ErrNotExist)) {
+		if err := readConfigFile(path, c); err != nil && (explicit || !absent(err)) {
 			return nil, err
 		}
 	}
