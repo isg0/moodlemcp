@@ -320,7 +320,8 @@ var ruleSchema = map[string]any{"type": "object", "additionalProperties": false,
 		"combined":       withDesc(minSchema, "minimum over all counted sheets, in percent of their maximum or in points"),
 		"perSheet":       withDesc(minSchema, "minimum on every sheet"),
 		"allowedFails":   intProp("sheets that may miss the per-sheet minimum (without one: may stay at 0 points)", 0, admission.MaxSheets),
-		"expectedSheets": intProp("how many sheets the term has, so sheets not yet published count as open", 1, admission.MaxSheets),
+		"expectedSheets": intProp("how many sheets the term has, so sheets not yet published count as open; without it more sheets "+
+			"can come, so a shortfall shows unknown (not missed) and a share reached shows reachable", 1, admission.MaxSheets),
 		"groups": map[string]any{"type": "array", "maxItems": 6, "description": "minimums per exercise type; a sheet belongs to the first group with a keyword in its title",
 			"items": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"name", "match", "min"},
 				"properties": map[string]any{

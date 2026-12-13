@@ -118,15 +118,22 @@ type Status struct {
 
 var (
 	reTracker = regexp.MustCompile(`(?i)(zulassung|übungsschein|uebungsschein|praktikumsschein|schein erreicht|vorrechnen|anmeldung|admission|registration)`)
-	reBonus   = regexp.MustCompile(`(?i)(^|[^\p{L}])bonus`)
+	// A numbered sheet ("Übungsblatt 4 (zulassungsrelevant)", "Sheet 7:
+	// Image Registration") is a sheet with points, whatever its title says.
+	reNumberedSheet = regexp.MustCompile(`(?i)(?:blatt|zettel|serie|sheet|assignment|homework|hausaufgabe|übung|uebung|exercise|set)\s*(?:nr\.?\s*)?\d`)
+	reBonus         = regexp.MustCompile(`(?i)(^|[^\p{L}])bonus`)
+	// "Blatt 3 mit Bonusaufgabe": a sheet with a bonus task, not a bonus sheet.
+	reWithBonus = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:mit|with|inkl\.?|incl\.?|including|inklusive|plus|und|and)\s+(?:(?:eine[rm]?|a|der|the)\s+)?bonus`)
 )
 
 // IsTracker tells a sheet that only records the admission (or a duty
 // without points) from a sheet with points.
-func IsTracker(title string) bool { return reTracker.MatchString(title) }
+func IsTracker(title string) bool {
+	return reTracker.MatchString(title) && !reNumberedSheet.MatchString(title)
+}
 
 // IsBonus tells a bonus sheet: its points count, its maximum does not.
-func IsBonus(title string) bool { return reBonus.MatchString(title) }
+func IsBonus(title string) bool { return reBonus.MatchString(title) && !reWithBonus.MatchString(title) }
 
 func round2(v float64) float64 { return math.Round(v*100) / 100 }
 
@@ -170,8 +177,10 @@ func Compute(rule *Rule, sheets []Sheet) Status {
 		}
 		st.Sheets = append(st.Sheets, ss)
 	}
+	placeholders := 0
 	if rule != nil && rule.ExpectedSheets != nil {
 		for i := counted; i < *rule.ExpectedSheets; i++ {
+			placeholders++
 			ss := SheetStatus{Expected: true, Max: estimate, Estimated: estimate != nil}
 			ss.Open, ss.Lost = openLost(ss)
 			st.Sheets = append(st.Sheets, ss)
@@ -207,10 +216,14 @@ func Compute(rule *Rule, sheets []Sheet) Status {
 		return st
 	}
 
+	// Without the number of sheets in the term more sheets can come, and
+	// a group can still get some while sheets are not published yet.
+	more := rule.ExpectedSheets == nil
 	var states []State
 	st.Combined = totals(st.Sheets, func(*SheetStatus) bool { return true }, rule.Combined)
 	if rule.Combined != nil {
-		states = append(states, guard(st.Combined.State, st.Incomplete))
+		st.Combined.State = settle(guard(st.Combined.State, st.Incomplete), more, rule.Combined.Unit)
+		states = append(states, st.Combined.State)
 	}
 	if rule.PerSheet != nil || rule.AllowedFails != nil {
 		ps := &PerSheetStatus{}
@@ -230,7 +243,7 @@ func Compute(rule *Rule, sheets []Sheet) Status {
 		switch {
 		case ps.Failed > ps.AllowedFails:
 			ps.State = Missed
-		case ps.Failed+ps.Open <= ps.AllowedFails:
+		case ps.Failed+ps.Open <= ps.AllowedFails && !more:
 			ps.State = Reached
 		default:
 			ps.State = Reachable
@@ -248,7 +261,7 @@ func Compute(rule *Rule, sheets []Sheet) Status {
 				incomplete = true
 			}
 		}
-		t.State = guard(t.State, incomplete)
+		t.State = settle(guard(t.State, incomplete), more || placeholders > 0, gmin.Unit)
 		st.Groups = append(st.Groups, GroupStatus{Name: name, Totals: t})
 		states = append(states, t.State)
 	}
@@ -279,6 +292,21 @@ func openLost(s SheetStatus) (float64, float64) {
 func guard(s State, incomplete bool) State {
 	if incomplete && s == Missed {
 		return Unknown
+	}
+	return s
+}
+
+// settle keeps a state that more sheets could change from being claimed:
+// while more can come, falling short is not yet missed, and a share
+// reached can still slip as the total grows (points reached stay reached).
+func settle(s State, more bool, unit Unit) State {
+	switch {
+	case !more:
+		return s
+	case s == Missed:
+		return Unknown
+	case s == Reached && unit == Percent:
+		return Reachable
 	}
 	return s
 }
@@ -387,7 +415,10 @@ func totals(sheets []SheetStatus, in func(*SheetStatus) bool, floor *Min) Totals
 		}
 		req = t.Total * floor.Value / 100
 	}
-	t.Required = ptr(round2(req))
+	// The state compares against the required points as shown, so "needed
+	// 0" and "reached" never disagree.
+	req = round2(req)
+	t.Required = ptr(req)
 	t.Needed = ptr(round2(math.Max(0, req-t.Achieved)))
 	switch {
 	case t.Achieved+eps >= req:
