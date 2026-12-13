@@ -37,7 +37,7 @@ if ($env:MOODLEMCP_VERSION) {
 	if (Test-Path $bin) { & $bin @args; exit $LASTEXITCODE }
 	if ($token) {
 		$gitlab = if ($env:MOODLEMCP_GITLAB_URL) { $env:MOODLEMCP_GITLAB_URL } else { 'https://gitlab.com' }
-		$project = if ($env:MOODLEMCP_GITLAB_PROJECT) { $env:MOODLEMCP_GITLAB_PROJECT } else { 'isg0%2Fmoodle-mcp' }
+		$project = if ($env:MOODLEMCP_GITLAB_PROJECT) { $env:MOODLEMCP_GITLAB_PROJECT } else { 'isg0%2Fmoodlemcp' }
 		$base = "$gitlab/api/v4/projects/$project/packages/generic/moodlemcp/$($env:MOODLEMCP_VERSION)"
 		$tmp = Join-Path $cache "download-$($env:MOODLEMCP_VERSION).partial"
 		New-Item -ItemType Directory -Force -Path $tmp | Out-Null

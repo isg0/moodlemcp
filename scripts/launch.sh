@@ -20,7 +20,7 @@ set -eu
 
 root=${CLAUDE_PLUGIN_ROOT:-$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)}
 gitlab=${MOODLEMCP_GITLAB_URL:-https://gitlab.com}
-project=${MOODLEMCP_GITLAB_PROJECT:-isg0%2Fmoodle-mcp}
+project=${MOODLEMCP_GITLAB_PROJECT:-isg0%2Fmoodlemcp}
 
 say() { printf 'moodlemcp launcher: %s\n' "$*" >&2; }
 die() { say "$*"; exit 1; }

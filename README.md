@@ -20,11 +20,11 @@ It runs in two places:
 
 The repository is a Claude Code plugin marketplace with one plugin. Claude
 Code fetches it with your own git access, so the private repository works
-as long as `git clone git@gitlab.com:isg0/moodle-mcp.git` works for you.
+as long as `git clone git@gitlab.com:isg0/moodlemcp.git` works for you.
 
 ```text
-/plugin marketplace add git@gitlab.com:isg0/moodle-mcp.git
-/plugin install moodlemcp@moodle-mcp
+/plugin marketplace add git@gitlab.com:isg0/moodlemcp.git
+/plugin install moodlemcp@moodlemcp
 ```
 
 When you enable the plugin, Claude Code asks for:

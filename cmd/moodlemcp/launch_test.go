@@ -186,7 +186,7 @@ func TestLauncherDownload(t *testing.T) {
 			http.Error(w, "401", http.StatusUnauthorized)
 			return
 		}
-		base := "/api/v4/projects/isg0%2Fmoodle-mcp/packages/generic/moodlemcp/1.2.3/"
+		base := "/api/v4/projects/isg0%2Fmoodlemcp/packages/generic/moodlemcp/1.2.3/"
 		switch r.URL.EscapedPath() {
 		case base + "SHA256SUMS":
 			_, _ = w.Write([]byte(sums))

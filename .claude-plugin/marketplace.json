@@ -1,5 +1,5 @@
 {
-  "name": "moodle-mcp",
+  "name": "moodlemcp",
   "description": "moodlemcp: an MCP server for your own Moodle (work in progress)",
   "owner": { "name": "Alexander Butenschön" },
   "plugins": [
