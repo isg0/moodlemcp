@@ -4,7 +4,8 @@
 # Windows counterpart of launch.sh for MCP clients that start PowerShell
 # (the plugin itself runs launch.sh through sh, which Git for Windows
 # provides). Same order: MOODLEMCP_BIN, a checked prebuilt in dist\, a
-# checked release download (MOODLEMCP_VERSION plus MOODLEMCP_GITLAB_TOKEN),
+# checked release download (MOODLEMCP_VERSION; MOODLEMCP_GITLAB_TOKEN only
+# for a private fork),
 # else a build from source with Go. Writes nothing to stdout, never prints
 # a token.
 $ErrorActionPreference = 'Stop'
@@ -36,20 +37,20 @@ if ($env:MOODLEMCP_VERSION) {
 	$dir = Join-Path $cache "release-$($env:MOODLEMCP_VERSION)"
 	$bin = Join-Path $dir $name
 	if (Test-Path $bin) { & $bin @args; exit $LASTEXITCODE }
-	if ($token) {
-		$gitlab = if ($env:MOODLEMCP_GITLAB_URL) { $env:MOODLEMCP_GITLAB_URL } else { 'https://gitlab.com' }
-		$project = if ($env:MOODLEMCP_GITLAB_PROJECT) { $env:MOODLEMCP_GITLAB_PROJECT } else { 'isg0%2Fmoodlemcp' }
-		$base = "$gitlab/api/v4/projects/$project/packages/generic/moodlemcp/$($env:MOODLEMCP_VERSION)"
-		$tmp = Join-Path $cache "download-$($env:MOODLEMCP_VERSION).partial"
-		New-Item -ItemType Directory -Force -Path $tmp | Out-Null
-		try {
-			$h = @{ 'PRIVATE-TOKEN' = $token }
-			Invoke-WebRequest -UseBasicParsing -Headers $h -Uri "$base/SHA256SUMS" -OutFile "$tmp\SHA256SUMS"
-			Invoke-WebRequest -UseBasicParsing -Headers $h -Uri "$base/$name" -OutFile "$tmp\$name"
-			if (Test-Sum "$tmp\$name" "$tmp\SHA256SUMS") { Move-Item $tmp $dir; & $bin @args; exit $LASTEXITCODE }
-			Say "the download of $name does not match its SHA256SUMS; not using it"
-		} catch { Say "could not download $name from GitLab; building from source instead" }
-	} else { Say 'MOODLEMCP_VERSION is set but no GitLab token; building from source instead' }
+	$gitlab = if ($env:MOODLEMCP_GITLAB_URL) { $env:MOODLEMCP_GITLAB_URL } else { 'https://gitlab.com' }
+	$project = if ($env:MOODLEMCP_GITLAB_PROJECT) { $env:MOODLEMCP_GITLAB_PROJECT } else { 'isg0%2Fmoodlemcp' }
+	$base = "$gitlab/api/v4/projects/$project/packages/generic/moodlemcp/$($env:MOODLEMCP_VERSION)"
+	$tmp = Join-Path $cache "download-$($env:MOODLEMCP_VERSION).partial"
+	New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+	try {
+		$h = @{}
+		if ($token) { $h['PRIVATE-TOKEN'] = $token }
+		Invoke-WebRequest -UseBasicParsing -Headers $h -Uri "$base/SHA256SUMS" -OutFile "$tmp\SHA256SUMS"
+		Invoke-WebRequest -UseBasicParsing -Headers $h -Uri "$base/$name" -OutFile "$tmp\$name"
+		if (Test-Sum "$tmp\$name" "$tmp\SHA256SUMS") { Move-Item $tmp $dir; & $bin @args; exit $LASTEXITCODE }
+		Say "the download of $name does not match its SHA256SUMS; not using it"
+	} catch { Say "could not download $name from GitLab; building from source instead" }
+
 }
 
 if (-not (Test-Path "$root\go.mod")) { Say "no prebuilt binary and no source in $root"; exit 1 }

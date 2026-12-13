@@ -142,8 +142,9 @@ The server command is `scripts/launch.sh`. In order, it uses:
 
 1. `MOODLEMCP_BIN`;
 2. a prebuilt binary in `dist/`, checked against `SHA256SUMS`;
-3. a checked download from the GitLab Package Registry (only with
-   `MOODLEMCP_VERSION` and a GitLab token, while the project is private);
+3. a checked download from the GitLab Package Registry (with
+   `MOODLEMCP_VERSION`; the project is public, so a GitLab token is sent
+   only when one is set, for a private fork);
 4. a build from the plugin's own source, cached under a digest of the
    source.
 
@@ -206,3 +207,128 @@ Not built yet. The design:
   - a Windows test of the launchers;
   - pushing to the remote, whose existing history this repository was not
     able to fetch.
+
+## Addendum 2026-12-13: task-shaped tools
+
+The user asked for tools that answer one question in one call. Examples:
+"how many courses am I in this semester", "what do I have to hand in this
+week", "how many points do I still need for the exam admission". Teachers
+and tutors were to be covered too. The research behind this decision:
+
+- the MCP 2026-07-28 tools page:
+  - a tool with an `outputSchema` must return conforming
+    `structuredContent`, and should also return the JSON as text;
+  - annotations are hints;
+- Anthropic's "Writing effective tools for agents":
+  - a few consolidated tools shaped around workflows;
+  - a `concise`/`detailed` response switch;
+  - names instead of ids;
+  - actionable errors;
+- Moodle's `db/services.php` and external functions (which function needs
+  which capability). The catalog is [docs/use-cases.md](../use-cases.md).
+
+### Tools
+
+| Tool | Requests per call | Moodle calls after the site info |
+| --- | --- | --- |
+| `moodle_overview` | 4 | users_courses; batch [assignments, quizzes, action events, course grades]; batch [submission status, quiz attempts] |
+| `moodle_due` | 4 | as above without course grades |
+| `moodle_grade_summary` | 3 | users_courses; batch [grade items per course] |
+| `moodle_admission_progress` | 3 | users_courses; batch [assignments, grade items per course] |
+| `moodle_whats_new` | 4, or 5 with forum detail | users_courses; batch [updates_since per course]; batch [contents without files per changed course]; batch [discussions per changed forum] |
+| `moodle_grading_queue` | 4 | users_courses; batch [assignments filtered by `mod/assign:grade`]; batch [submission status per assignment] |
+| `moodle_assignment_submissions` | 4 | users_courses; batch [assignments]; batch [list_participants] |
+
+The counts include the site info. They hold when the site batches; the
+tests assert each one against the fake Moodle.
+
+### Shared rules
+
+- **Concise by default.** `detail: "full"` adds dates, links, feedback,
+  names and every list entry.
+- **Structured output.** `Tool.OutputSchema` (JSON Schema 2020-12) is
+  published as `outputSchema`. The tests validate every answer against it
+  with `github.com/google/jsonschema-go`, which the SDK already depends
+  on, so it is no new module.
+- **Term.** "This semester" means started, not ended, and started at most
+  210 days ago. The age check exists because Moodle's default end date is
+  a year after the start. Hidden courses are left out. `term` can be
+  `past`, `future` or `all`; `termFrom`/`termTo` set exact dates; a
+  `courseId` bypasses the term.
+- **States, not raw codes.**
+  - Assignments: `not_submitted`, `draft`, `submitted`, `graded`,
+    `reopened`, `closed` (cut-off passed), `teaching`.
+  - Quizzes: `not_attempted`, `in_progress`, `attempted`, read with
+    `mod_quiz_get_user_quiz_attempts`, falling back to the deprecated
+    `mod_quiz_get_user_attempts`.
+  - `needsAction` and `overdue` take extensions and cut-offs into account.
+
+### Exam admission: the rule is never invented
+
+The `admission` package ports the host app's `internal/admission` rule and
+status computation (ADR 0030 there), without per-task points: Moodle
+grades a sheet as a whole. The rule's JSON is identical to the host app's:
+
+- `combined`, `perSheet`, `allowedFails`, `expectedSheets`, `groups`;
+- the states `reached`, `reachable`, `missed`, `unknown`, `no_rule`;
+- trackers left out, bonus sheets counted as in the host app.
+
+The rule comes from the call's `rule` argument (what the user said) or
+from the host. Without either, the tool reports the points with
+`no_rule` and tells the assistant to ask the user.
+
+The host hook is an optional interface on the Policy or the Session:
+
+```go
+type AdmissionRules interface {
+	AdmissionRule(ctx context.Context, courseID int64) (*admission.Rule, error)
+}
+```
+
+A host error shows as a fixed note, never as the error's text.
+
+### Teacher tools: group `teach`, Moodle decides
+
+`GroupTeach` is a new group, read-only and on in `StaticPolicy`. A host
+can hide it with `ToolAllowed`. The tools never widen access:
+
+- the assignment list uses `mod_assign_get_assignments` with
+  `capabilities[0]=mod/assign:grade`;
+- the counts come from the `gradingsummary` that Moodle adds to
+  `mod_assign_get_submission_status` only for users who may view grades;
+- names come from `mod_assign_list_participants`, which Moodle refuses
+  without `mod/assign:viewgrades`.
+
+A refusal becomes "a teacher or tutor role in this course is needed".
+Other people are handed out by full name only, read live and never
+stored. Ids and e-mail addresses are not decoded.
+`mod_assign_list_participants` joins the denied list of the generic call.
+`mod_quiz_get_user_quiz_attempts` joins its allowlist.
+
+### Compatibility
+
+- **`moodle_upcoming_deadlines` is removed.** `moodle_due` covers it: every
+  module's timeline events, plus the submission state that the timeline
+  hides (Moodle drops submitted assignments from it). Its `days` and
+  `limit` map to `days`; the event list becomes `items`.
+- **`moodle_course_grades` is removed.** `moodle_grade_summary` with
+  `term: "all"` returns each course's total and rank, plus the points.
+- **Tool count.** The registry now has 27 tools: 18 read, 2 teach, 3
+  discovery, 4 write. A read-only policy lists 23.
+- **Launchers.** The project is public, so the release download no longer
+  needs a GitLab token. A token is sent only when one is set.
+
+### What the host app has to do to supply its rule
+
+1. Implement `tools.AdmissionRules` on the Policy (or Session) it passes
+   for `/mcp/moodle`. Map the Moodle course id to the user's module,
+   load the module's admission row with state `rule`, and return its
+   rule. It can call `admission.Parse` on the stored JSON or convert its
+   own `admission.Rule`; the field names are the same. Return nil for
+   state `none`, a missing row or an unconfirmed proposal: only a
+   confirmed rule counts.
+2. Decide whether its grants include the `teach` group, which is new.
+   `ToolAllowed` sees `Tool.Group`.
+3. Optionally import `github.com/isg0/moodlemcp/admission` and replace its own
+   copy of the computation. Its per-task points (partly graded sheets)
+   would have to move there first.
