@@ -170,15 +170,26 @@ func TestV2StatelessOverHTTP(t *testing.T) {
 		t.Errorf("list cache hints: %s", r.Raw[:200])
 	}
 	list, _ := r.Result["tools"].([]any)
-	if len(list) != 18 {
+	if len(list) != 23 {
 		t.Errorf("read-only server lists %d tools", len(list))
 	}
+	withOutput := 0
 	for _, x := range list {
 		tl := x.(map[string]any)
 		ann := tl["annotations"].(map[string]any)
 		if ann["readOnlyHint"] != true {
 			t.Errorf("%v is not read-only", tl["name"])
 		}
+		if os, ok := tl["outputSchema"].(map[string]any); ok && os["type"] == "object" {
+			withOutput++
+		}
+	}
+	if withOutput != 7 {
+		t.Errorf("%d tools declare an output schema", withOutput)
+	}
+	r = fx.callV2(tools.ToolDue, map[string]any{"days": 30}, nil)
+	if sc, _ := r.Result["structuredContent"].(map[string]any); sc == nil || sc["counts"] == nil || r.Result["isError"] == true {
+		t.Fatalf("due: %s", r.Raw)
 	}
 	r = fx.callV2(tools.ToolMyCourses, map[string]any{}, nil)
 	if r.Result["resultType"] != "complete" || r.Result["isError"] == true || !strings.Contains(toolText(t, r), "Algorithms") {
@@ -272,7 +283,7 @@ func TestV1HandshakeOverHTTP(t *testing.T) {
 			h := map[string]string{"MCP-Protocol-Version": ver}
 			fx.post(h, "notifications/initialized", 0, map[string]any{})
 			r = fx.post(h, "tools/list", 2, map[string]any{})
-			if l, _ := r.Result["tools"].([]any); len(l) != 22 {
+			if l, _ := r.Result["tools"].([]any); len(l) != 27 {
 				t.Errorf("tools on %s: %d %s", ver, len(l), r.Raw)
 			}
 			// Writes on an older revision: preview plus confirm token.

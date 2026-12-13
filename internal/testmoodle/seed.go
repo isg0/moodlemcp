@@ -156,4 +156,60 @@ func (f *Fake) seed() {
 			{"id": UserID, "fullname": "Sam Student", "roles": []map[string]any{{"roleid": 5, "name": "Student", "shortname": "student"}}},
 		},
 	}
+	f.Updates = map[int64][]map[string]any{
+		CourseAlgo: {
+			{"contextlevel": "module", "id": 502, "updates": []map[string]any{{"name": "contentfiles", "timeupdated": Now - 3600, "itemids": []int64{1}}}},
+			{"contextlevel": "module", "id": 501, "updates": []map[string]any{{"name": "discussions", "timeupdated": Now - 7200, "itemids": []int64{111, 112}}}},
+			{"contextlevel": "module", "id": 504, "updates": []map[string]any{{"name": "configuration", "timeupdated": Now - 600},
+				{"name": "gradeitems", "timeupdated": Now - 600, "itemids": []int64{1}}}},
+			{"contextlevel": "module", "id": 999, "updates": []map[string]any{{"name": "configuration", "timeupdated": Now - 60}}},
+		},
+	}
+	f.Discussions[31] = []map[string]any{
+		{"id": 1111, "discussion": 111, "name": "Room change", "subject": "Room change", "message": "<p>We move.</p>",
+			"userfullname": "Dr. Tutor", "created": Now - 7200, "timemodified": Now - 7200, "numreplies": 0},
+		{"id": 1112, "discussion": 112, "name": "Old news", "subject": "Old news", "userfullname": "Dr. Tutor",
+			"created": LastWeek, "timemodified": LastWeek, "numreplies": 3},
+	}
+	f.QuizAttempts = map[int64][]map[string]any{71: {{"state": "finished", "timestart": LastWeek, "timefinish": LastWeek + 600, "sumgrades": 7.5}}}
+	f.Gradable = map[int64]bool{}
+	f.AssignParticipants = map[int64][]map[string]any{}
+}
+
+// CourseTeach is the course SeedTeacher adds, which the user teaches.
+const CourseTeach = 14
+
+// SeedTeacher adds a course the user teaches (a tutor's view): two
+// assignments with grading summaries, a gradable course for the
+// capability filter and synthetic participants of the first assignment.
+func (f *Fake) SeedTeacher() {
+	f.Lock(func() {
+		f.Courses = append(f.Courses, map[string]any{"id": CourseTeach, "shortname": "PROG", "fullname": "Programming 1 (tutorial)",
+			"startdate": Now - 30*day, "enddate": Now + 90*day, "category": 5, "hidden": false})
+		f.Gradable[CourseTeach] = true
+		f.Assignments[CourseTeach] = []map[string]any{
+			{"id": 81, "cmid": 801, "course": CourseTeach, "name": "Exercise 5", "duedate": Now - 2*day, "gradingduedate": Now + 5*day, "grade": 20},
+			{"id": 82, "cmid": 802, "course": CourseTeach, "name": "Exercise 6", "duedate": Now + 4*day, "grade": 20},
+			{"id": 83, "cmid": 803, "course": CourseTeach, "name": "Exercise 15", "duedate": Now + 40*day, "grade": 20},
+		}
+		summary := func(participants, drafts, submitted, need int) map[string]any {
+			return map[string]any{"lastattempt": map[string]any{"gradingstatus": "notgraded"}, "warnings": []any{},
+				"gradingsummary": map[string]any{"participantcount": participants, "submissiondraftscount": drafts,
+					"submissionssubmittedcount": submitted, "submissionsneedgradingcount": need, "submissionsenabled": true,
+					"warnofungroupedusers": false}}
+		}
+		f.Status[81] = summary(4, 1, 2, 1)
+		f.Status[82] = summary(4, 0, 0, 0)
+		f.Status[83] = summary(4, 0, 0, 0)
+		f.AssignParticipants[81] = []map[string]any{
+			{"id": 201, "fullname": "Alex Able", "email": "alex@example.org", "submitted": true, "requiregrading": true,
+				"grantedextension": false, "submissionstatus": "submitted", "groupid": 1, "groupname": "Tutorial A"},
+			{"id": 202, "fullname": "Bo Baker", "email": "bo@example.org", "submitted": true, "requiregrading": false,
+				"grantedextension": false, "submissionstatus": "submitted", "groupid": 1, "groupname": "Tutorial A"},
+			{"id": 203, "fullname": "Cy Carter", "submitted": false, "requiregrading": false, "grantedextension": true,
+				"submissionstatus": "draft", "groupid": 2, "groupname": "Tutorial B"},
+			{"id": 204, "fullname": "Di Dunn", "submitted": false, "requiregrading": false, "grantedextension": false,
+				"submissionstatus": "new", "groupid": 2, "groupname": "Tutorial B"},
+		}
+	})
 }

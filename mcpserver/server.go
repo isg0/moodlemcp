@@ -80,7 +80,9 @@ func (o *Options) defaults() {
 
 // DefaultInstructions tell the AI how to use the tools.
 const DefaultInstructions = "Live access to the user's own Moodle through the Moodle web service, with the user's token. " +
-	"Start with moodle_my_courses for course ids. Everything is read live and nothing is stored. " +
+	"Start with moodle_overview (this semester's courses and deadlines); moodle_due, moodle_grade_summary, " +
+	"moodle_admission_progress and moodle_whats_new answer the common questions in one call each, and teachers use " +
+	"moodle_grading_queue and moodle_assignment_submissions. Everything is read live and nothing is stored. " +
 	"Prefer the curated tools; moodle_list_functions and moodle_describe_function show what else the site offers, " +
 	"and moodle_call_readonly runs allowlisted read-only functions. Write tools (when enabled) change Moodle under " +
 	"the user's name: never call one unless the user asked for exactly that, and show the user the preview; when " +
@@ -109,13 +111,17 @@ func NewServer(reg *tools.Registry, s tools.Session, p tools.Policy, o Options) 
 
 func sdkTool(t *tools.Tool) *mcp.Tool {
 	destructive, open := t.Annotations.Destructive, t.Annotations.OpenWorld
-	return &mcp.Tool{
+	out := &mcp.Tool{
 		Name: t.Name, Title: t.Title, Description: t.Description, InputSchema: t.InputSchema,
 		Annotations: &mcp.ToolAnnotations{
 			Title: t.Title, ReadOnlyHint: t.Annotations.ReadOnly, DestructiveHint: &destructive,
 			IdempotentHint: t.Annotations.Idempotent, OpenWorldHint: &open,
 		},
 	}
+	if t.OutputSchema != nil {
+		out.OutputSchema = t.OutputSchema
+	}
+	return out
 }
 
 // confirmID is the id of the confirmation input request.

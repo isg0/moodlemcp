@@ -18,9 +18,7 @@ const (
 	ToolCourseContents  = "moodle_course_contents"
 	ToolAssignments     = "moodle_assignments"
 	ToolGradeItems      = "moodle_grade_items"
-	ToolCourseGrades    = "moodle_course_grades"
 	ToolCalendar        = "moodle_calendar_events"
-	ToolUpcoming        = "moodle_upcoming_deadlines"
 	ToolForums          = "moodle_forum_discussions"
 	ToolForumPosts      = "moodle_forum_posts"
 	ToolParticipants    = "moodle_course_participants"
@@ -51,9 +49,11 @@ const (
 
 func builtins(k *kit) []*Tool {
 	return []*Tool{
+		k.overviewTool(), k.dueTool(), k.gradeSummaryTool(), k.admissionTool(), k.whatsNewTool(),
 		k.siteInfoTool(), k.myCoursesTool(), k.contentsTool(), k.assignmentsTool(), k.gradeItemsTool(),
-		k.courseGradesTool(), k.calendarTool(), k.upcomingTool(), k.forumsTool(), k.postsTool(),
+		k.calendarTool(), k.forumsTool(), k.postsTool(),
 		k.participantsTool(), k.quizzesTool(), k.resourcesTool(), k.groupsTool(), k.recordingsTool(),
+		k.gradingQueueTool(), k.submissionsTool(),
 		k.listFunctionsTool(), k.describeTool(), k.callReadOnlyTool(),
 		k.markDoneTool(), k.saveSubmissionTool(), k.submitTool(), k.forumPostTool(),
 	}
@@ -358,32 +358,6 @@ func (k *kit) gradeItemsTool() *Tool {
 		})
 }
 
-// moodle_course_grades
-
-func (k *kit) courseGradesTool() *Tool {
-	return readTool(k, ToolCourseGrades, "Course grades overview",
-		"The user's final grade per course (the overview report) with the rank where shown.",
-		obj(map[string]any{}), []string{moodle.FnCourseGrades},
-		func(c *call, _ struct{}) (any, error) {
-			res, err := c.one(moodle.CourseGradesReq(c.ws.Info.UserID))
-			if err != nil {
-				return nil, err
-			}
-			gs, err := moodle.CourseGrades(res)
-			if err != nil {
-				return nil, err
-			}
-			out := []map[string]any{}
-			for _, g := range gs {
-				if !c.p.CourseAllowed(c.ctx, g.CourseID) {
-					continue
-				}
-				out = append(out, map[string]any{"courseId": g.CourseID, "grade": string(g.Grade), "raw": string(g.RawGrade), "rank": g.Rank})
-			}
-			return map[string]any{"grades": out, "stored": false}, nil
-		})
-}
-
 // moodle_calendar_events
 
 type calendarIn struct {
@@ -443,61 +417,6 @@ func (k *kit) calendarTool() *Tool {
 			}
 			v["events"] = out
 			return v, nil
-		})
-}
-
-// moodle_upcoming_deadlines
-
-type upcomingIn struct {
-	Days  int `json:"days,omitempty"`
-	Limit int `json:"limit,omitempty"`
-}
-
-func (k *kit) upcomingTool() *Tool {
-	return readTool(k, ToolUpcoming, "Upcoming deadlines",
-		"The user's action events from today on (what to hand in or attempt, Moodle's timeline): name, course, module, time, overdue, the action and its link.",
-		obj(map[string]any{
-			"days":  intProp("days ahead (default 30)", 1, maxWindowDays),
-			"limit": intProp("most events (default 50)", 1, 50),
-		}),
-		[]string{moodle.FnActionEvents},
-		func(c *call, in upcomingIn) (any, error) {
-			days, limit := in.Days, in.Limit
-			if days <= 0 {
-				days = 30
-			}
-			if limit <= 0 {
-				limit = 50
-			}
-			days, limit = min(days, maxWindowDays), min(limit, 50)
-			now := k.now()
-			res, err := c.one(moodle.ActionEventsReq(now.AddDate(0, 0, -1), now.AddDate(0, 0, days), limit))
-			if err != nil {
-				return nil, err
-			}
-			evs, err := moodle.ActionEvents(res)
-			if err != nil {
-				return nil, err
-			}
-			out := []map[string]any{}
-			for _, e := range evs {
-				var courseID int64
-				course := ""
-				if e.Course != nil {
-					courseID, course = e.Course.ID, e.Course.FullName
-				}
-				if courseID > 0 && !c.p.CourseAllowed(c.ctx, courseID) {
-					continue
-				}
-				item := map[string]any{"id": e.ID, "name": e.Name, "courseId": courseID, "course": course,
-					"module": e.ModuleName, "instance": e.Instance, "type": e.EventType, "at": unixAt(e.TimeStart),
-					"overdue": bool(e.Overdue), "url": moodle.RedactURL(e.URL), "location": e.Location}
-				if a := e.Action; a != nil {
-					item["action"] = map[string]any{"name": a.Name, "url": moodle.RedactURL(a.URL), "actionable": bool(a.Actionable)}
-				}
-				out = append(out, item)
-			}
-			return map[string]any{"days": days, "events": out, "stored": false}, nil
 		})
 }
 

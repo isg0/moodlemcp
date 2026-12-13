@@ -1,0 +1,400 @@
+// Copyright 2026 Alexander Butenschön
+// SPDX-License-Identifier: Apache-2.0
+
+package tools
+
+import (
+	"cmp"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/isg0/moodlemcp/moodle"
+)
+
+// dueItem is one thing with a deadline: an assignment (an exercise
+// sheet), a quiz or another activity of Moodle's timeline.
+type dueItem struct {
+	Kind     string     `json:"kind"`
+	ID       int64      `json:"id"`
+	CMID     int64      `json:"cmid,omitempty"`
+	CourseID int64      `json:"courseId"`
+	Course   string     `json:"course"`
+	Name     string     `json:"name"`
+	Due      *time.Time `json:"due,omitempty"`
+	// Status: assignments not_submitted, draft, submitted, graded,
+	// reopened, closed (the cut-off passed), teaching (the user grades
+	// it), unknown; quizzes not_attempted, in_progress, attempted; other
+	// activities open.
+	Status      string   `json:"status"`
+	NeedsAction bool     `json:"needsAction"`
+	Overdue     bool     `json:"overdue,omitempty"`
+	Points      *float64 `json:"points,omitempty"`
+	Grade       string   `json:"grade,omitempty"`
+	// Teacher counts (status teaching).
+	Participants *int64 `json:"participants,omitempty"`
+	Submitted    *int64 `json:"submitted,omitempty"`
+	NeedsGrading *int64 `json:"needsGrading,omitempty"`
+	// Detail full.
+	Opens      *time.Time `json:"opens,omitempty"`
+	Cutoff     *time.Time `json:"cutoff,omitempty"`
+	Extension  *time.Time `json:"extension,omitempty"`
+	HandInStep bool       `json:"handInStep,omitempty"`
+	Attempts   *int       `json:"attempts,omitempty"`
+	Allowed    *int64     `json:"attemptsAllowed,omitempty"`
+	Action     string     `json:"action,omitempty"`
+	URL        string     `json:"url,omitempty"`
+}
+
+// dueCounts sum up a list of due items.
+type dueCounts struct {
+	Total        int `json:"total"`
+	NeedsAction  int `json:"needsAction"`
+	NotSubmitted int `json:"notSubmitted"`
+	Drafts       int `json:"drafts"`
+	Submitted    int `json:"submitted"`
+	Overdue      int `json:"overdue"`
+	Assignments  int `json:"assignments"`
+	Quizzes      int `json:"quizzes"`
+	Other        int `json:"other"`
+	Teaching     int `json:"teaching"`
+}
+
+func countDue(items []dueItem) dueCounts {
+	var n dueCounts
+	for _, it := range items {
+		n.Total++
+		switch it.Kind {
+		case "assignment":
+			n.Assignments++
+		case "quiz":
+			n.Quizzes++
+		default:
+			n.Other++
+		}
+		if it.NeedsAction {
+			n.NeedsAction++
+		}
+		if it.Overdue {
+			n.Overdue++
+		}
+		switch it.Status {
+		case "not_submitted", "reopened", "not_attempted":
+			n.NotSubmitted++
+		case "draft", "in_progress":
+			n.Drafts++
+		case "submitted", "graded", "attempted":
+			n.Submitted++
+		case "teaching":
+			n.Teaching++
+		}
+	}
+	return n
+}
+
+// dueWindow is the time window of a due list.
+type dueWindow struct {
+	From time.Time `json:"from"`
+	To   time.Time `json:"to"`
+}
+
+type dueQuery struct {
+	courses   []moodle.Course
+	from, to  time.Time
+	now       time.Time
+	full      bool
+	extra     []moodle.Req // more requests for the first batch
+	onlyOpen  bool
+	keepTaken bool // keep items already done before now (else only open ones)
+}
+
+// due collects the items of courses due in a window in two batches: the
+// assignments, quizzes and timeline events (plus q.extra), then the
+// user's status of each assignment and attempts of each quiz. It returns
+// the items sorted by due time and the answers of q.extra.
+func (c *call) due(q dueQuery) ([]dueItem, []moodle.Res, error) {
+	ids := courseIDs(q.courses)
+	names := courseNames(q.courses)
+	var first []moodle.Req
+	if len(ids) > 0 {
+		first = append(first, moodle.AssignmentsReq(ids), moodle.ByCoursesReq(moodle.FnQuizzes, ids),
+			moodle.ActionEventsReq(q.from, q.to, 50))
+	} else {
+		first = append(first, moodle.Req{}, moodle.Req{}, moodle.Req{})
+	}
+	first = append(first, q.extra...)
+	var send []moodle.Req
+	var at []int
+	for i, r := range first {
+		if r.Function != "" {
+			send = append(send, r)
+			at = append(at, i)
+		}
+	}
+	got, err := c.batch(send)
+	if err != nil {
+		return nil, nil, err
+	}
+	res := make([]moodle.Res, len(first))
+	for j, i := range at {
+		res[i] = got[j]
+	}
+	in := func(sec int64) bool { return sec > 0 && sec >= q.from.Unix() && sec <= q.to.Unix() }
+
+	var assigns []moodle.Assignment
+	if byCourse, err := moodle.AssignmentsByCourse(res[0]); err == nil {
+		for _, id := range ids {
+			for _, a := range byCourse[id] {
+				if in(a.DueDate) {
+					assigns = append(assigns, a)
+				}
+			}
+		}
+	}
+	var quizzes []moodle.Activity
+	if qs, err := moodle.Activities(res[1]); err == nil {
+		for _, qz := range qs {
+			if _, ok := names[qz.Course]; ok && (in(qz.TimeClose) || qz.TimeClose == 0 && in(qz.TimeOpen)) {
+				quizzes = append(quizzes, qz)
+			}
+		}
+	}
+	assigns = assigns[:min(len(assigns), maxStatusPerCall)]
+	quizzes = quizzes[:min(len(quizzes), maxStatusPerCall)]
+
+	var second []moodle.Req
+	for _, a := range assigns {
+		second = append(second, moodle.SubmissionStatusReq(a.ID))
+	}
+	attemptsFn := ""
+	switch {
+	case c.ws.Has(moodle.FnQuizAttempts):
+		attemptsFn = moodle.FnQuizAttempts
+	case c.ws.Has(moodle.FnQuizAttemptsOld):
+		attemptsFn = moodle.FnQuizAttemptsOld
+	}
+	if attemptsFn != "" {
+		for _, qz := range quizzes {
+			second = append(second, moodle.QuizAttemptsReq(attemptsFn, qz.ID))
+		}
+	}
+	answers, err := c.batch(second)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	site := c.ws.Base.String()
+	var items []dueItem
+	for i, a := range assigns {
+		it := dueItem{Kind: "assignment", ID: a.ID, CMID: a.CMID, CourseID: a.Course, Course: names[a.Course], Name: a.Name,
+			Due: unixAt(a.DueDate), Status: "unknown"}
+		if a.Grade > 0 {
+			it.Points = ptr(a.Grade)
+		}
+		var st moodle.StatusWithSummary
+		if moodle.Decode(answers[i], &st) == nil {
+			assignState(&it, &st, a, q.now)
+		}
+		if q.full {
+			it.Opens, it.Cutoff, it.HandInStep = unixAt(a.AllowFrom), unixAt(a.CutoffDate), bool(a.SubmissionDrafts)
+			it.URL = site + "/mod/assign/view.php?id=" + strconv.FormatInt(a.CMID, 10)
+		}
+		items = append(items, it)
+	}
+	for i, qz := range quizzes {
+		due := qz.TimeClose
+		if due == 0 {
+			due = qz.TimeOpen
+		}
+		it := dueItem{Kind: "quiz", ID: qz.ID, CMID: qz.CourseModule, CourseID: qz.Course, Course: names[qz.Course], Name: qz.Name,
+			Due: unixAt(due), Status: "unknown"}
+		if qz.Grade > 0 {
+			it.Points = ptr(qz.Grade)
+		}
+		if attemptsFn != "" {
+			if atts, err := moodle.QuizAttempts(answers[len(assigns)+i]); err == nil {
+				quizState(&it, atts, qz, q.now)
+			}
+		}
+		if q.full {
+			it.Opens, it.Allowed = unixAt(qz.TimeOpen), ptr(qz.Attempts)
+			it.URL = site + "/mod/quiz/view.php?id=" + strconv.FormatInt(qz.CourseModule, 10)
+		}
+		items = append(items, it)
+	}
+	if evs, err := moodle.ActionEvents(res[2]); err == nil {
+		for _, e := range evs {
+			if e.ModuleName == "assign" || e.ModuleName == "quiz" || e.Course == nil {
+				continue
+			}
+			if _, ok := names[e.Course.ID]; !ok {
+				continue
+			}
+			it := dueItem{Kind: "other", ID: e.ID, CourseID: e.Course.ID, Course: names[e.Course.ID], Name: e.Name,
+				Due: unixAt(e.TimeStart), Status: "open", NeedsAction: e.Action == nil || bool(e.Action.Actionable),
+				Overdue: bool(e.Overdue)}
+			if q.full {
+				it.URL = moodle.RedactURL(e.URL)
+				if e.Action != nil {
+					it.Action = e.Action.Name
+				}
+			}
+			items = append(items, it)
+		}
+	}
+	keep := items[:0]
+	for _, it := range items {
+		past := it.Due != nil && it.Due.Before(q.now)
+		if q.onlyOpen && !it.NeedsAction || past && !it.NeedsAction && !q.keepTaken {
+			continue
+		}
+		keep = append(keep, it)
+	}
+	slices.SortStableFunc(keep, func(a, b dueItem) int {
+		return cmp.Or(cmp.Compare(dueSec(a), dueSec(b)), cmp.Compare(a.Course, b.Course), cmp.Compare(a.Name, b.Name))
+	})
+	return keep, res[3:], nil
+}
+
+// dueSec is an item's due time for sorting; items without one go last.
+func dueSec(it dueItem) int64 {
+	if it.Due == nil {
+		return 1 << 62
+	}
+	return it.Due.Unix()
+}
+
+// assignState sets an assignment item's status from the user's
+// submission status (or, for a teacher, the grading summary).
+func assignState(it *dueItem, st *moodle.StatusWithSummary, a moodle.Assignment, now time.Time) {
+	if g := st.GradingSummary; g != nil {
+		it.Status = "teaching"
+		it.Participants, it.Submitted, it.NeedsGrading = ptr(g.ParticipantCount), ptr(g.SubmittedCount), ptr(g.NeedGradingCount)
+		return
+	}
+	status := "new"
+	if sub := st.Own(); sub != nil && sub.Status != "" {
+		status = sub.Status
+	}
+	deadline := a.DueDate
+	if la := st.LastAttempt; la != nil && la.ExtensionDueDate != nil && *la.ExtensionDueDate > 0 {
+		it.Extension = unixAt(*la.ExtensionDueDate)
+		deadline = max(deadline, *la.ExtensionDueDate)
+	}
+	switch status {
+	case "submitted":
+		it.Status = "submitted"
+		if la := st.LastAttempt; la != nil && la.GradingStatus == "graded" {
+			it.Status = "graded"
+		}
+	case "draft", "reopened":
+		it.Status, it.NeedsAction = status, true
+	default:
+		it.Status, it.NeedsAction = "not_submitted", true
+	}
+	if fb := st.Feedback; fb != nil && fb.GradeForDisplay != "" {
+		it.Grade = moodle.HTMLText(fb.GradeForDisplay)
+	}
+	if it.NeedsAction && a.CutoffDate > 0 && now.Unix() > max(a.CutoffDate, deadline) {
+		it.Status, it.NeedsAction = "closed", false
+	}
+	it.Overdue = it.NeedsAction && deadline > 0 && now.Unix() > deadline
+}
+
+// quizState sets a quiz item's status from the user's attempts.
+func quizState(it *dueItem, atts []moodle.QuizAttempt, qz moodle.Activity, now time.Time) {
+	finished, open := 0, 0
+	for _, a := range atts {
+		switch a.State {
+		case "finished":
+			finished++
+		case "inprogress", "overdue":
+			open++
+		}
+	}
+	it.Attempts = ptr(len(atts))
+	switch {
+	case open > 0:
+		it.Status, it.NeedsAction = "in_progress", true
+	case finished > 0:
+		it.Status = "attempted"
+	default:
+		it.Status, it.NeedsAction = "not_attempted", true
+	}
+	if it.NeedsAction && qz.TimeClose > 0 && now.Unix() > qz.TimeClose {
+		it.NeedsAction, it.Overdue = false, true
+	}
+}
+
+// moodle_due
+
+type dueIn struct {
+	termIn
+	CourseID    int64  `json:"courseId,omitempty"`
+	Days        int    `json:"days,omitempty"`
+	OverdueDays *int   `json:"overdueDays,omitempty"`
+	Only        string `json:"only,omitempty"`
+	Detail      string `json:"detail,omitempty"`
+}
+
+type dueOut struct {
+	Term   termView  `json:"term"`
+	Window dueWindow `json:"window"`
+	Counts dueCounts `json:"counts"`
+	Items  []dueItem `json:"items"`
+	Stored bool      `json:"stored"`
+}
+
+func (k *kit) dueTool() *Tool {
+	t := readTool(k, ToolDue, "What is due",
+		"Everything with a deadline in a window (default the next 7 days, plus overdue work of the last 14 days that is still open): "+
+			"assignments (exercise sheets) with the user's submission state (not_submitted, draft, submitted, graded, reopened, closed), "+
+			"quizzes with the user's attempts, and other timeline activities, with points and counts. Answers \"what do I have to "+
+			"hand in this week\" and \"which sheets are still drafts\" in one call. For a course the user teaches, an assignment shows "+
+			"status teaching with the submitted and needs-grading counts (the deadlines the user set).",
+		obj(termProps(termCurrent, map[string]any{
+			"courseId":    optionalCourseProp,
+			"days":        intProp("days ahead (default 7)", 1, maxDueDays),
+			"overdueDays": intProp("days back for overdue work that still needs action (default 14; 0: none)", 0, maxDueDays),
+			"only":        map[string]any{"type": "string", "enum": []string{"open", "all"}, "description": "open: only what still needs the user's action; all (default)"},
+			"detail":      detailProp,
+		})),
+		[]string{moodle.FnUsersCourses, moodle.FnAssignments, moodle.FnQuizzes, moodle.FnActionEvents, moodle.FnSubmissionStatus,
+			moodle.FnQuizAttempts, moodle.FnQuizAttemptsOld},
+		func(c *call, in dueIn) (any, error) {
+			isFull, err := full(in.Detail)
+			if err != nil {
+				return nil, err
+			}
+			if in.Days < 0 || in.Days > maxDueDays || in.OverdueDays != nil && (*in.OverdueDays < 0 || *in.OverdueDays > maxDueDays) {
+				return nil, inputError("days and overdueDays: 0 to 60")
+			}
+			if in.Only != "" && in.Only != "open" && in.Only != "all" {
+				return nil, inputError("only: open or all")
+			}
+			days, back := cmp.Or(in.Days, defaultDueDays), defaultOverdueDays
+			if in.OverdueDays != nil {
+				back = *in.OverdueDays
+			}
+			now := k.now().UTC()
+			cs, view, err := c.termCourses(in.CourseID, in.termIn, now, termCurrent)
+			if err != nil {
+				return nil, err
+			}
+			from, to := now.AddDate(0, 0, -back), now.AddDate(0, 0, days)
+			items, _, err := c.due(dueQuery{courses: cs, from: from, to: to, now: now, full: isFull, onlyOpen: in.Only == "open"})
+			if err != nil {
+				return nil, err
+			}
+			return dueOut{Term: view, Window: dueWindow{From: from, To: to}, Counts: countDue(items), Items: nonNilList(items)}, nil
+		})
+	t.OutputSchema = dueSchema
+	return t
+}
+
+func nonNilList[T any](v []T) []T {
+	if v == nil {
+		return []T{}
+	}
+	return v
+}

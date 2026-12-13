@@ -110,7 +110,7 @@ func obj(v any) map[string]any { m, _ := v.(map[string]any); return m }
 func TestRegistryShape(t *testing.T) {
 	e := newEnv(t)
 	all := e.reg.Tools()
-	if len(all) != 22 {
+	if len(all) != 27 {
 		t.Fatalf("%d tools", len(all))
 	}
 	groups := map[tools.Group]int{}
@@ -130,13 +130,13 @@ func TestRegistryShape(t *testing.T) {
 			t.Errorf("%s: read annotations", tl.Name)
 		}
 	}
-	if groups[tools.GroupRead] != 15 || groups[tools.GroupDiscovery] != 3 || groups[tools.GroupWrite] != 4 {
+	if groups[tools.GroupRead] != 18 || groups[tools.GroupTeach] != 2 || groups[tools.GroupDiscovery] != 3 || groups[tools.GroupWrite] != 4 {
 		t.Errorf("groups: %v", groups)
 	}
-	if n := len(e.reg.Allowed(&tools.StaticPolicy{})); n != 18 {
+	if n := len(e.reg.Allowed(&tools.StaticPolicy{})); n != 23 {
 		t.Errorf("read-only policy allows %d tools", n)
 	}
-	if n := len(e.reg.Allowed(&tools.StaticPolicy{Write: true, Courses: []int64{12}})); n != 21 {
+	if n := len(e.reg.Allowed(&tools.StaticPolicy{Write: true, Courses: []int64{12}})); n != 26 {
 		t.Errorf("scoped write policy allows %d tools", n)
 	}
 	if _, ok := e.reg.Lookup(tools.ToolSiteInfo); !ok {
@@ -265,17 +265,9 @@ func TestGrades(t *testing.T) {
 		t.Errorf("grade item: %v", g)
 	}
 	e.fails(tools.ToolGradeItems, `{"courseId":13}`, "nopermissiontoviewgrades")
-	v = e.ok(tools.ToolCourseGrades, `{}`)
-	if gs := list(v["grades"]); len(gs) != 2 {
-		t.Errorf("course grades: %v", gs)
-	}
-	e.pol.Courses = []int64{12}
-	if gs := list(e.ok(tools.ToolCourseGrades, `{}`)["grades"]); len(gs) != 1 {
-		t.Errorf("scoped course grades: %v", gs)
-	}
 }
 
-func TestCalendarAndUpcoming(t *testing.T) {
+func TestCalendar(t *testing.T) {
 	e := newEnv(t)
 	v := e.ok(tools.ToolCalendar, `{}`)
 	evs := list(v["events"])
@@ -289,19 +281,6 @@ func TestCalendarAndUpcoming(t *testing.T) {
 		t.Errorf("one course: %v", evs)
 	}
 	e.fails(tools.ToolCalendar, `{"futureDays":401}`, "between")
-	v = e.ok(tools.ToolUpcoming, `{"days":10,"limit":5}`)
-	ups := list(v["events"])
-	if len(ups) != 2 {
-		t.Fatalf("upcoming: %v", ups)
-	}
-	act := obj(obj(ups[0])["action"])
-	if u := act["url"].(string); strings.Contains(u, "sesskey") || !strings.Contains(u, "action=editsubmission") {
-		t.Errorf("action url: %v", u)
-	}
-	e.pol.Courses = []int64{12}
-	if ups := list(e.ok(tools.ToolUpcoming, `{}`)["events"]); len(ups) != 1 {
-		t.Errorf("scoped upcoming: %v", ups)
-	}
 }
 
 func TestForumsPostsParticipants(t *testing.T) {
