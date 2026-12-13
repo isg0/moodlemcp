@@ -184,7 +184,7 @@ func TestLauncherDownload(t *testing.T) {
 	public := false
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		paths = append(paths, r.URL.EscapedPath())
-		if tok := r.Header.Get("PRIVATE-TOKEN"); tok != gitlabToken && !(public && tok == "") {
+		if tok := r.Header.Get("PRIVATE-TOKEN"); tok != gitlabToken && (!public || tok != "") {
 			http.Error(w, "401", http.StatusUnauthorized)
 			return
 		}
