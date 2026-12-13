@@ -1,7 +1,7 @@
 # moodlemcp
 
-> **Work in progress.** The repository is private for now and will go
-> public later. Interfaces and tool names may still change.
+> **Work in progress.** Open source under the Apache License 2.0.
+> Interfaces and tool names may still change before 1.0.
 
 moodlemcp is an [MCP](https://modelcontextprotocol.io) server that gives an
 AI assistant live access to **your own Moodle** through the Moodle web
@@ -19,13 +19,14 @@ It runs in two places:
 ## Install as a Claude Code plugin
 
 The repository is a Claude Code plugin marketplace with one plugin. Claude
-Code fetches it with your own git access, so the private repository works
-as long as `git clone git@gitlab.com:isg0/moodlemcp.git` works for you.
+Code fetches it with git; the project is public, so no account is needed:
 
 ```text
-/plugin marketplace add git@gitlab.com:isg0/moodlemcp.git
+/plugin marketplace add https://gitlab.com/isg0/moodlemcp.git
 /plugin install moodlemcp@moodlemcp
 ```
+
+(`git@gitlab.com:isg0/moodlemcp.git` works as well if you prefer SSH.)
 
 When you enable the plugin, Claude Code asks for:
 
@@ -46,10 +47,10 @@ never sees your Moodle token as an argument. It uses the first of:
 2. a prebuilt binary for your OS and CPU in the plugin's `dist/`, checked
    against `dist/SHA256SUMS` (it refuses one that does not match);
 3. a released binary from the project's GitLab Package Registry, when
-   `MOODLEMCP_VERSION` names a release (such as `0.1.0`) and a GitLab token
-   with `read_api` is set in `MOODLEMCP_GITLAB_TOKEN` or `GITLAB_TOKEN`
-   (needed while the project is private). It is checked against the
-   release's `SHA256SUMS` and cached;
+   `MOODLEMCP_VERSION` names a release (such as `0.1.0`). The project is
+   public, so no GitLab token is needed; one in `MOODLEMCP_GITLAB_TOKEN` or
+   `GITLAB_TOKEN` is sent only if set (for a private fork). The download is
+   checked against the release's `SHA256SUMS` and cached;
 4. otherwise a build from the plugin's own source with your Go toolchain
    (Go 1.27 or newer; `GOTOOLCHAIN=auto` fetches it), cached in the plugin's
    data directory under a digest of the source, so it builds once per
@@ -208,7 +209,31 @@ moodlemcp uses the official MCP Go SDK (v1.9.0) and supports:
 
 ## Tools
 
-Read tools (always on):
+**Start here (one call per question).** These read everything they need in
+two to five Moodle requests, batched, answer concisely unless you ask for
+`detail: "full"`, declare an output schema (structured content) and filter
+by term: "this semester" is worked out from the course dates, or you give
+`termFrom`/`termTo`. [docs/use-cases.md](docs/use-cases.md) maps typical
+student, tutor and teacher questions to them.
+
+| Tool | Answers |
+| --- | --- |
+| `moodle_overview` | How many courses am I in this semester, what is coming up: courses with due and open counts, grade, the next deadlines |
+| `moodle_due` | What do I have to hand in this week: assignments (sheets) and quizzes with my state (not submitted, draft, submitted, graded), overdue work, points |
+| `moodle_grade_summary` | My points per course so far against the maximum, course total and rank; feedback with `detail: "full"` |
+| `moodle_admission_progress` | How many points I still need for the exam admission, under the rule you state (or the host app's saved rule; never an invented one) |
+| `moodle_whats_new` | What changed since yesterday (or any time): files, settings, my new grades, new forum discussions |
+
+Teacher and tutor tools (group `teach`; they only work where Moodle gives
+your account the grading capability, and show other people by name only,
+live, never stored):
+
+| Tool | Answers |
+| --- | --- |
+| `moodle_grading_queue` | Ungraded submissions across my courses, most urgent first; a participation overview per assignment with `detail: "full"` |
+| `moodle_assignment_submissions` | Who has (not) submitted sheet 5, drafts, extensions, needs grading; per group for tutors |
+
+Detail tools (always on):
 
 | Tool | What it returns |
 | --- | --- |
@@ -217,9 +242,7 @@ Read tools (always on):
 | `moodle_course_contents` | Sections and activities of a course, files, dates, completion, restrictions |
 | `moodle_assignments` | Assignments with your submission and grading status |
 | `moodle_grade_items` | Grade items of a course with your grade, average and rank |
-| `moodle_course_grades` | Your overall grade per course |
 | `moodle_calendar_events` | Course, group and activity events around today |
-| `moodle_upcoming_deadlines` | Action events (things to do) by due date |
 | `moodle_forum_discussions` | Forums of a course, or the discussions of one forum |
 | `moodle_forum_posts` | The posts of one discussion |
 | `moodle_course_participants` | Names and roles only |
@@ -227,6 +250,9 @@ Read tools (always on):
 | `moodle_course_resources` | Pages, files, links and folders |
 | `moodle_my_groups` | Your groups per course |
 | `moodle_recordings` | BigBlueButton recordings |
+
+`moodle_upcoming_deadlines` and `moodle_course_grades` were replaced by
+`moodle_due` and `moodle_grade_summary` (see the ADR).
 
 Discovery: `moodle_list_functions` (what the site offers, each marked read,
 write or denied), `moodle_describe_function` and `moodle_call_readonly`
@@ -258,11 +284,14 @@ Write tools (only with writes allowed): `moodle_mark_activity_done`,
 - **Network.** Only public addresses over HTTPS by default, no redirects, no
   proxy, size and time limits on every request (SSRF protection).
 - **Nothing is stored.** Every answer is read live from Moodle.
+- **Teacher tools never widen access.** They rely on Moodle's own
+  capability checks, hand out counts or full names only (no ids, e-mail
+  addresses or profiles), and a host can switch the whole `teach` group off.
 
 ## Development
 
 ```sh
-scripts/check.sh          # fmt, lint, tests with the 85% coverage floor, vulnerabilities, licenses, release age
+scripts/check.sh          # fmt, lint, tests with the 90% coverage floor, vulnerabilities, licenses, release age
 scripts/release.sh v0.1.0 # all release binaries into dist/
 ```
 

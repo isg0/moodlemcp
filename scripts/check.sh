@@ -31,7 +31,7 @@ run_lint() {
 run_test() {
 	step "test: go test with coverage (floor ${GO_COVERAGE_MIN}%)"
 	mkdir -p "$cov"
-	go test -count=1 -coverpkg=./cmd/...,./mcpserver/...,./moodle/...,./netguard/...,./tools/... -coverprofile="$cov/go.out" ./...
+	go test -count=1 -coverpkg=./admission/...,./cmd/...,./mcpserver/...,./moodle/...,./netguard/...,./tools/... -coverprofile="$cov/go.out" ./...
 	total=$(go tool cover -func="$cov/go.out" | awk '/^total:/ {sub("%", "", $3); print $3}')
 	echo "Go coverage: ${total}%"
 	awk -v t="$total" -v m="$GO_COVERAGE_MIN" 'BEGIN { exit !(t + 0 >= m + 0) }' ||

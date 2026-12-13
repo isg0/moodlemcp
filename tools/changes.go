@@ -1,0 +1,245 @@
+// Copyright 2026 Alexander Butenschön
+// SPDX-License-Identifier: Apache-2.0
+
+package tools
+
+import (
+	"cmp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/isg0/moodlemcp/moodle"
+)
+
+// moodle_whats_new
+
+type whatsNewIn struct {
+	termIn
+	CourseID int64  `json:"courseId,omitempty"`
+	Since    string `json:"since,omitempty"`
+	Hours    int    `json:"hours,omitempty"`
+	Detail   string `json:"detail,omitempty"`
+}
+
+type newDiscussion struct {
+	Subject  string     `json:"subject"`
+	Author   string     `json:"author,omitempty"`
+	Replies  int64      `json:"replies"`
+	Modified *time.Time `json:"modified,omitempty"`
+}
+
+type changedActivity struct {
+	CourseID    int64           `json:"courseId"`
+	Course      string          `json:"course"`
+	CMID        int64           `json:"cmid"`
+	Name        string          `json:"name"`
+	Type        string          `json:"type"`
+	Changes     []string        `json:"changes"`
+	At          *time.Time      `json:"at,omitempty"`
+	Discussions []newDiscussion `json:"discussions,omitempty"`
+}
+
+type whatsNewOut struct {
+	Since      time.Time         `json:"since"`
+	Term       termView          `json:"term"`
+	Counts     map[string]int    `json:"counts"`
+	Activities []changedActivity `json:"activities"`
+	Errors     []string          `json:"errors,omitempty"`
+	Stored     bool              `json:"stored"`
+}
+
+// areaLabels name Moodle's update areas for people.
+var areaLabels = map[string]string{
+	"configuration": "settings or description", "fileareas": "files", "contentfiles": "files", "introfiles": "files",
+	"completion": "your completion", "ratings": "ratings", "comments": "comments", "gradeitems": "your grade",
+	"outcomes": "outcomes", "discussions": "forum discussions", "submissions": "your submission", "grades": "your grade",
+	"entries": "entries", "attempts": "attempts", "answers": "answers", "pages": "pages", "chapters": "chapters",
+}
+
+// countKey is the counts key of an area.
+func countKey(area string) string {
+	switch area {
+	case "gradeitems", "grades":
+		return "grades"
+	case "discussions":
+		return "forumDiscussions"
+	case "fileareas", "contentfiles", "introfiles":
+		return "files"
+	case "configuration":
+		return "settings"
+	}
+	return "other"
+}
+
+func (k *kit) whatsNewTool() *Tool {
+	t := readTool(k, ToolWhatsNew, "What changed",
+		"What changed in the user's courses since a time (default the last 24 hours): per activity, new or changed files, "+
+			"settings, the user's new grades, forum discussions, comments and ratings, with counts. With detail full, the new forum "+
+			"discussions' subjects and authors (read live, never stored). Answers \"what changed since yesterday\" and \"what did I "+
+			"miss in the forum this week\".",
+		obj(termProps(termCurrent, map[string]any{
+			"courseId": optionalCourseProp,
+			"since":    map[string]any{"type": "string", "description": "start time, RFC 3339 (2026-12-10T08:00:00Z) or a date YYYY-MM-DD; overrides hours"},
+			"hours":    intProp("hours back (default 24, at most 336)", 1, maxNewHours),
+			"detail":   detailProp,
+		})),
+		[]string{moodle.FnUsersCourses, moodle.FnUpdatesSince, moodle.FnContents, moodle.FnDiscussions},
+		func(c *call, in whatsNewIn) (any, error) {
+			isFull, err := full(in.Detail)
+			if err != nil {
+				return nil, err
+			}
+			now := k.now().UTC()
+			since, err := sinceOf(in.Since, in.Hours, now)
+			if err != nil {
+				return nil, err
+			}
+			cs, view, err := c.termCourses(in.CourseID, in.termIn, now, termCurrent)
+			if err != nil {
+				return nil, err
+			}
+			out := whatsNewOut{Since: since, Term: view, Counts: map[string]int{}, Activities: []changedActivity{}}
+			reqs := make([]moodle.Req, 0, len(cs))
+			for _, co := range cs {
+				reqs = append(reqs, moodle.UpdatesSinceReq(co.ID, since))
+			}
+			res, err := c.batch(reqs)
+			if err != nil {
+				return nil, err
+			}
+			changed := map[int64][]moodle.UpdatedInstance{}
+			var withChanges []moodle.Course
+			for i, co := range cs {
+				inst, err := moodle.UpdatesSince(res[i])
+				if err != nil {
+					out.Errors = append(out.Errors, co.ShortName+": "+PublicError(err))
+					continue
+				}
+				for _, u := range inst {
+					if u.ContextLevel == "module" && len(u.Updates) > 0 {
+						changed[co.ID] = append(changed[co.ID], u)
+					}
+				}
+				if len(changed[co.ID]) > 0 {
+					withChanges = append(withChanges, co)
+				}
+			}
+			// The names of the changed activities: one light contents read per
+			// course with changes, in one batch.
+			reqs = reqs[:0]
+			for _, co := range withChanges {
+				reqs = append(reqs, moodle.ContentsLightReq(co.ID))
+			}
+			res, err = c.batch(reqs)
+			if err != nil {
+				return nil, err
+			}
+			type forumAt struct{ act, forum int64 }
+			var forums []forumAt
+			for i, co := range withChanges {
+				mods := map[int64]moodle.Module{}
+				if secs, err := moodle.DecodeSections(res[i]); err == nil {
+					for _, s := range secs {
+						for _, m := range s.Modules {
+							mods[m.ID] = m
+						}
+					}
+				}
+				for _, u := range changed[co.ID] {
+					m, ok := mods[u.ID]
+					if !ok {
+						continue // not visible to the user (anymore)
+					}
+					a := changedActivity{CourseID: co.ID, Course: co.ShortName, CMID: u.ID, Name: m.Name, Type: m.ModName, Changes: []string{}}
+					var latest int64
+					for _, up := range u.Updates {
+						label := areaLabels[up.Name]
+						if label == "" {
+							label = strings.ReplaceAll(up.Name, "_", " ")
+						}
+						if n := len(up.ItemIDs); n > 1 && up.Name == "discussions" {
+							label += " (" + strconv.Itoa(n) + ")"
+						}
+						if !slices.Contains(a.Changes, label) {
+							a.Changes = append(a.Changes, label)
+						}
+						key := countKey(up.Name)
+						if up.Name == "discussions" {
+							out.Counts[key] += max(1, len(up.ItemIDs))
+						} else {
+							out.Counts[key]++
+						}
+						latest = max(latest, up.TimeUpdated)
+						if up.Name == "discussions" && m.ModName == "forum" && isFull {
+							forums = append(forums, forumAt{act: int64(len(out.Activities)), forum: m.Instance})
+						}
+					}
+					a.At = unixAt(latest)
+					out.Activities = append(out.Activities, a)
+				}
+			}
+			out.Counts["activities"] = len(out.Activities)
+			if len(forums) > 0 {
+				reqs = reqs[:0]
+				for _, f := range forums {
+					reqs = append(reqs, moodle.DiscussionsReq(f.forum, 0, maxNewDiscussions))
+				}
+				res, err = c.batch(reqs)
+				if err != nil {
+					return nil, err
+				}
+				for i, f := range forums {
+					ds, err := moodle.Discussions(res[i])
+					if err != nil {
+						continue
+					}
+					list := []newDiscussion{}
+					for _, d := range ds {
+						if d.TimeModified < since.Unix() && d.Created < since.Unix() {
+							continue
+						}
+						subject := cmp.Or(strings.TrimSpace(d.Subject), strings.TrimSpace(d.Name))
+						list = append(list, newDiscussion{Subject: moodle.Clip(subject, 200), Author: moodle.Clip(d.UserFullName, 200),
+							Replies: d.NumReplies, Modified: unixAt(max(d.TimeModified, d.Created))})
+					}
+					out.Activities[f.act].Discussions = list
+				}
+			}
+			slices.SortStableFunc(out.Activities, func(a, b changedActivity) int {
+				return cmp.Or(cmp.Compare(timeSec(b.At), timeSec(a.At)), cmp.Compare(a.Course, b.Course))
+			})
+			return out, nil
+		})
+	t.OutputSchema = whatsNewSchema
+	return t
+}
+
+// sinceOf reads the start of a "what changed" window.
+func sinceOf(since string, hours int, now time.Time) (time.Time, error) {
+	if hours < 0 || hours > maxNewHours {
+		return time.Time{}, inputError("hours: 1 to 336")
+	}
+	if since == "" {
+		return now.Add(-time.Duration(cmp.Or(hours, defaultNewHours)) * time.Hour), nil
+	}
+	t, err := time.Parse(time.RFC3339, since)
+	if err != nil {
+		t, err = time.Parse(time.DateOnly, since)
+	}
+	if err != nil {
+		return time.Time{}, inputError("since: RFC 3339 time or YYYY-MM-DD")
+	}
+	if t.After(now) || now.Sub(t) > 90*24*time.Hour {
+		return time.Time{}, inputError("since: within the last 90 days")
+	}
+	return t.UTC(), nil
+}
+
+func timeSec(t *time.Time) int64 {
+	if t == nil {
+		return 0
+	}
+	return t.Unix()
+}

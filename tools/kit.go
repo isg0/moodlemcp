@@ -28,6 +28,7 @@ type call struct {
 	ctx context.Context
 	ws  *moodle.WS
 	p   Policy
+	s   Session
 }
 
 // open checks the token with the site info and starts one call's session.
@@ -40,7 +41,7 @@ func (k *kit) open(ctx context.Context, s Session, p Policy) (*call, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &call{ctx: ctx, ws: ws, p: p}, nil
+	return &call{ctx: ctx, ws: ws, p: p, s: s}, nil
 }
 
 // result wraps a value with the request count.

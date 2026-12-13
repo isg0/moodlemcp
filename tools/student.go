@@ -1,0 +1,551 @@
+// Copyright 2026 Alexander Butenschön
+// SPDX-License-Identifier: Apache-2.0
+
+package tools
+
+import (
+	"cmp"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/isg0/moodlemcp/admission"
+	"github.com/isg0/moodlemcp/moodle"
+)
+
+// moodle_overview
+
+type overviewIn struct {
+	termIn
+	Days   int    `json:"days,omitempty"`
+	Detail string `json:"detail,omitempty"`
+}
+
+type overviewCourse struct {
+	ID          int64      `json:"id"`
+	ShortName   string     `json:"shortName"`
+	FullName    string     `json:"fullName"`
+	Due         int        `json:"due"`
+	NeedsAction int        `json:"needsAction"`
+	Grade       string     `json:"grade,omitempty"`
+	Progress    *float64   `json:"progress,omitempty"`
+	Start       *time.Time `json:"start,omitempty"`
+	End         *time.Time `json:"end,omitempty"`
+}
+
+type overviewCounts struct {
+	Courses     int `json:"courses"`
+	Due         int `json:"due"`
+	NeedsAction int `json:"needsAction"`
+	Overdue     int `json:"overdue"`
+	Teaching    int `json:"teaching"`
+}
+
+type overviewOut struct {
+	Term    termView         `json:"term"`
+	Window  dueWindow        `json:"window"`
+	Counts  overviewCounts   `json:"counts"`
+	Courses []overviewCourse `json:"courses"`
+	Next    []dueItem        `json:"next"`
+	Stored  bool             `json:"stored"`
+}
+
+func (k *kit) overviewTool() *Tool {
+	t := readTool(k, ToolOverview, "My Moodle at a glance",
+		"Start here. The user's courses of this semester (or another term) with how many deadlines each has in the next days, "+
+			"how many still need the user's action, the course grade, and the next deadlines across all courses. Answers \"how many "+
+			"courses am I in this semester\" and \"what is coming up\" in one call; moodle_due lists every item.",
+		obj(termProps(termCurrent, map[string]any{
+			"days":   intProp("deadline window in days ahead (default 7)", 1, maxDueDays),
+			"detail": detailProp,
+		})),
+		[]string{moodle.FnUsersCourses, moodle.FnAssignments, moodle.FnQuizzes, moodle.FnActionEvents, moodle.FnSubmissionStatus,
+			moodle.FnQuizAttempts, moodle.FnQuizAttemptsOld, moodle.FnCourseGrades},
+		func(c *call, in overviewIn) (any, error) {
+			isFull, err := full(in.Detail)
+			if err != nil {
+				return nil, err
+			}
+			if in.Days < 0 || in.Days > maxDueDays {
+				return nil, inputError("days: 1 to 60")
+			}
+			now := k.now().UTC()
+			cs, view, err := c.termCourses(0, in.termIn, now, termCurrent)
+			if err != nil {
+				return nil, err
+			}
+			from, to := now.AddDate(0, 0, -defaultOverdueDays), now.AddDate(0, 0, cmp.Or(in.Days, defaultDueDays))
+			var extra []moodle.Req
+			if len(cs) > 0 {
+				extra = append(extra, moodle.CourseGradesReq(c.ws.Info.UserID))
+			}
+			items, more, err := c.due(dueQuery{courses: cs, from: from, to: to, now: now, full: isFull, extra: extra})
+			if err != nil {
+				return nil, err
+			}
+			grades := map[int64]string{}
+			if len(more) > 0 {
+				if gs, err := moodle.CourseGrades(more[0]); err == nil {
+					for _, g := range gs {
+						grades[g.CourseID] = moodle.HTMLText(string(g.Grade))
+					}
+				}
+			}
+			out := overviewOut{Term: view, Window: dueWindow{From: from, To: to}, Courses: []overviewCourse{}, Next: []dueItem{}}
+			for _, co := range cs {
+				oc := overviewCourse{ID: co.ID, ShortName: co.ShortName, FullName: co.FullName, Grade: grades[co.ID]}
+				if oc.Grade == "-" {
+					oc.Grade = ""
+				}
+				if isFull {
+					oc.Progress, oc.Start, oc.End = co.Progress, unixAt(co.StartDate), unixAt(co.EndDate)
+				}
+				for _, it := range items {
+					if it.CourseID == co.ID {
+						oc.Due++
+						if it.NeedsAction {
+							oc.NeedsAction++
+						}
+					}
+				}
+				out.Courses = append(out.Courses, oc)
+			}
+			n := countDue(items)
+			out.Counts = overviewCounts{Courses: len(cs), Due: n.Total, NeedsAction: n.NeedsAction, Overdue: n.Overdue, Teaching: n.Teaching}
+			for _, it := range items {
+				if !isFull && len(out.Next) >= maxNextItems {
+					break
+				}
+				out.Next = append(out.Next, it)
+			}
+			return out, nil
+		})
+	t.OutputSchema = overviewSchema
+	return t
+}
+
+// gradeBatch reads the grade items of every course in one batch, with
+// more requests in front (the answers of more come first).
+func (c *call) gradeBatch(cs []moodle.Course, more ...moodle.Req) ([]moodle.Res, [][]moodle.GradeItem, []error, error) {
+	reqs := append([]moodle.Req{}, more...)
+	for _, co := range cs {
+		reqs = append(reqs, moodle.GradeItemsReq(co.ID, c.ws.Info.UserID))
+	}
+	res, err := c.batch(reqs)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	items := make([][]moodle.GradeItem, len(cs))
+	errs := make([]error, len(cs))
+	for i := range cs {
+		items[i], errs[i] = moodle.GradeItems(res[len(more)+i])
+	}
+	return res[:len(more)], items, errs, nil
+}
+
+// moodle_grade_summary
+
+type gradeSumIn struct {
+	termIn
+	CourseID int64  `json:"courseId,omitempty"`
+	Detail   string `json:"detail,omitempty"`
+}
+
+type gradeLine struct {
+	Name       string     `json:"name"`
+	Module     string     `json:"module,omitempty"`
+	Grade      string     `json:"grade,omitempty"`
+	Points     *float64   `json:"points,omitempty"`
+	Max        *float64   `json:"max,omitempty"`
+	Percentage string     `json:"percentage,omitempty"`
+	Average    string     `json:"average,omitempty"`
+	Feedback   string     `json:"feedback,omitempty"`
+	GradedAt   *time.Time `json:"gradedAt,omitempty"`
+}
+
+type gradeCourse struct {
+	CourseID  int64       `json:"courseId"`
+	Course    string      `json:"course"`
+	Graded    int         `json:"graded"`
+	Items     int         `json:"items"`
+	Points    float64     `json:"points"`
+	MaxGraded float64     `json:"maxGraded"`
+	Percent   *float64    `json:"percent,omitempty"`
+	MaxAll    float64     `json:"maxAll"`
+	Total     string      `json:"total,omitempty"`
+	Rank      *int        `json:"rank,omitempty"`
+	Users     *int        `json:"users,omitempty"`
+	Lines     []gradeLine `json:"lines,omitempty"`
+	Error     string      `json:"error,omitempty"`
+}
+
+type gradeSumOut struct {
+	Term    termView      `json:"term"`
+	Courses []gradeCourse `json:"courses"`
+	Stored  bool          `json:"stored"`
+}
+
+func (k *kit) gradeSummaryTool() *Tool {
+	t := readTool(k, ToolGradeSum, "My grades per course",
+		"Per course of this semester (or one course): how many activities are graded, the points so far against the maximum of "+
+			"the graded ones (and of all), the percentage, the course total and rank where the course shows them. With detail full "+
+			"every graded item with its grade, average and feedback (\"what feedback did I get\"). Hidden grades are left out.",
+		obj(termProps(termCurrent, map[string]any{"courseId": optionalCourseProp, "detail": detailProp})),
+		[]string{moodle.FnUsersCourses, moodle.FnGradeItems},
+		func(c *call, in gradeSumIn) (any, error) {
+			isFull, err := full(in.Detail)
+			if err != nil {
+				return nil, err
+			}
+			cs, view, err := c.termCourses(in.CourseID, in.termIn, k.now().UTC(), termCurrent)
+			if err != nil {
+				return nil, err
+			}
+			_, items, errs, err := c.gradeBatch(cs)
+			if err != nil {
+				return nil, err
+			}
+			out := gradeSumOut{Term: view, Courses: []gradeCourse{}}
+			for i, co := range cs {
+				gc := gradeCourse{CourseID: co.ID, Course: co.ShortName}
+				if errs[i] != nil {
+					gc.Error = PublicError(errs[i])
+					out.Courses = append(out.Courses, gc)
+					continue
+				}
+				for _, g := range items[i] {
+					if g.GradeIsHidden {
+						continue
+					}
+					if g.ItemType == "course" {
+						gc.Total, gc.Rank, gc.Users = moodle.HTMLText(g.GradeFormatted), g.Rank, g.NumUsers
+						continue
+					}
+					if g.ItemType == "category" {
+						continue
+					}
+					gc.Items++
+					if g.GradeMax != nil {
+						gc.MaxAll += *g.GradeMax
+					}
+					if g.GradeRaw == nil {
+						continue
+					}
+					gc.Graded++
+					gc.Points += *g.GradeRaw
+					if g.GradeMax != nil {
+						gc.MaxGraded += *g.GradeMax
+					}
+					if isFull {
+						line := gradeLine{Name: g.ItemName, Module: g.ItemModule, Grade: moodle.HTMLText(g.GradeFormatted), Points: g.GradeRaw,
+							Max: g.GradeMax, Percentage: g.Percentage, Average: g.Average, Feedback: text(g.Feedback, 2000)}
+						if g.GradeDateGraded != nil {
+							line.GradedAt = unixAt(*g.GradeDateGraded)
+						}
+						gc.Lines = append(gc.Lines, line)
+					}
+				}
+				gc.Points, gc.MaxGraded, gc.MaxAll = round2(gc.Points), round2(gc.MaxGraded), round2(gc.MaxAll)
+				if gc.MaxGraded > 0 {
+					gc.Percent = ptr(round2(gc.Points / gc.MaxGraded * 100))
+				}
+				if gc.Total == "-" {
+					gc.Total = ""
+				}
+				out.Courses = append(out.Courses, gc)
+			}
+			return out, nil
+		})
+	t.OutputSchema = gradeSumSchema
+	return t
+}
+
+// moodle_admission_progress
+
+type admissionIn struct {
+	termIn
+	CourseID       int64           `json:"courseId,omitempty"`
+	Rule           *admission.Rule `json:"rule,omitempty"`
+	Sheets         []string        `json:"sheets,omitempty"`
+	IncludeQuizzes bool            `json:"includeQuizzes,omitempty"`
+	Detail         string          `json:"detail,omitempty"`
+}
+
+type sheetLine struct {
+	Title    string     `json:"title,omitempty"`
+	Due      *time.Time `json:"due,omitempty"`
+	Achieved *float64   `json:"achieved"`
+	Max      *float64   `json:"max"`
+	Result   string     `json:"result"`
+	Expected bool       `json:"expected,omitempty"`
+}
+
+type admissionCourse struct {
+	CourseID   int64                     `json:"courseId"`
+	Course     string                    `json:"course"`
+	RuleSource string                    `json:"ruleSource"`
+	Rule       *admission.Rule           `json:"rule,omitempty"`
+	State      admission.State           `json:"state"`
+	Summary    string                    `json:"summary"`
+	Combined   admission.Totals          `json:"combined"`
+	PerSheet   *admission.PerSheetStatus `json:"perSheet,omitempty"`
+	Groups     []admission.GroupStatus   `json:"groups,omitempty"`
+	Sheets     []sheetLine               `json:"sheets"`
+	Excluded   []string                  `json:"excluded,omitempty"`
+	Estimated  bool                      `json:"estimated,omitempty"`
+	Incomplete bool                      `json:"incomplete,omitempty"`
+	Note       string                    `json:"note,omitempty"`
+	Error      string                    `json:"error,omitempty"`
+}
+
+type admissionOut struct {
+	Term    termView          `json:"term"`
+	Courses []admissionCourse `json:"courses"`
+	Stored  bool              `json:"stored"`
+}
+
+const noRuleNote = "No admission rule is known for this course. Ask the user for it (for example 50 percent of all sheet points, " +
+	"or 50 percent on every sheet with one allowed fail) and call again with rule; never assume one."
+
+var minSchema = map[string]any{"type": "object", "additionalProperties": false, "required": []string{"value", "unit"},
+	"properties": map[string]any{
+		"value": map[string]any{"type": "number", "exclusiveMinimum": 0},
+		"unit":  map[string]any{"type": "string", "enum": []string{"percent", "points"}},
+	}}
+
+var ruleSchema = map[string]any{"type": "object", "additionalProperties": false,
+	"description": "the course's admission rule as the user stated it (the same JSON as the host app's rule); at least one minimum",
+	"properties": map[string]any{
+		"combined":       withDesc(minSchema, "minimum over all counted sheets, in percent of their maximum or in points"),
+		"perSheet":       withDesc(minSchema, "minimum on every sheet"),
+		"allowedFails":   intProp("sheets that may miss the per-sheet minimum (without one: may stay at 0 points)", 0, admission.MaxSheets),
+		"expectedSheets": intProp("how many sheets the term has, so sheets not yet published count as open", 1, admission.MaxSheets),
+		"groups": map[string]any{"type": "array", "maxItems": 6, "description": "minimums per exercise type; a sheet belongs to the first group with a keyword in its title",
+			"items": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"name", "match", "min"},
+				"properties": map[string]any{
+					"name":  strProp("group name", 1, 60),
+					"match": map[string]any{"type": "array", "minItems": 1, "maxItems": 8, "items": strProp("title keyword", 1, 40)},
+					"min":   minSchema,
+				}}},
+	}}
+
+func withDesc(s map[string]any, desc string) map[string]any {
+	out := make(map[string]any, len(s)+1)
+	for k, v := range s {
+		out[k] = v
+	}
+	out["description"] = desc
+	return out
+}
+
+func (k *kit) admissionTool() *Tool {
+	t := readTool(k, ToolAdmission, "Exam admission progress",
+		"Where the user stands toward the exam admission (Zulassung) of a course from the points of the exercise sheets "+
+			"(assignments): points so far, lost, still open, required and still needed, per-sheet passes and fails, and a state "+
+			"(reached, reachable, missed, unknown). The rule comes from the rule argument (what the user said) or from the host "+
+			"app's saved rule; moodlemcp never invents one, so without a rule it returns the points with state no_rule. "+
+			"Sheets that only track the admission (Zulassung, Übungsschein, Vorrechnen) are left out; bonus sheets add points only.",
+		obj(termProps(termCurrent, map[string]any{
+			"courseId":       intProp("Moodle course id; required with rule", 1, 0),
+			"rule":           ruleSchema,
+			"sheets":         map[string]any{"type": "array", "maxItems": 8, "items": strProp("title keyword", 1, 40), "description": "count only sheets whose title holds one of these words (for example Blatt, Sheet)"},
+			"includeQuizzes": boolProp("count graded quizzes as sheets too (default only assignments)"),
+			"detail":         detailProp,
+		})),
+		[]string{moodle.FnUsersCourses, moodle.FnAssignments, moodle.FnGradeItems},
+		func(c *call, in admissionIn) (any, error) {
+			isFull, err := full(in.Detail)
+			if err != nil {
+				return nil, err
+			}
+			var inRule *admission.Rule
+			if in.Rule != nil {
+				if in.CourseID == 0 {
+					return nil, inputError("a rule belongs to one course: give courseId with rule")
+				}
+				r, err := in.Rule.Normalize()
+				if err != nil {
+					return nil, inputError("rule: " + err.Error())
+				}
+				inRule = &r
+			}
+			cs, view, err := c.termCourses(in.CourseID, in.termIn, k.now().UTC(), termCurrent)
+			if err != nil {
+				return nil, err
+			}
+			var more []moodle.Req
+			if len(cs) > 0 {
+				more = append(more, moodle.AssignmentsReq(courseIDs(cs)))
+			}
+			head, items, errs, err := c.gradeBatch(cs, more...)
+			if err != nil {
+				return nil, err
+			}
+			assigns := map[int64]moodle.Assignment{}
+			if len(head) > 0 {
+				if byCourse, err := moodle.AssignmentsByCourse(head[0]); err == nil {
+					for _, list := range byCourse {
+						for _, a := range list {
+							assigns[a.ID] = a
+						}
+					}
+				}
+			}
+			host := hostRules(c.p, c.s)
+			out := admissionOut{Term: view, Courses: []admissionCourse{}}
+			for i, co := range cs {
+				ac := admissionCourse{CourseID: co.ID, Course: co.ShortName, RuleSource: "none"}
+				rule := inRule
+				if rule != nil {
+					ac.RuleSource = "input"
+				} else if host != nil {
+					r, err := host.AdmissionRule(c.ctx, co.ID)
+					switch {
+					case err != nil:
+						ac.Note = "the app could not read its saved admission rule"
+					case r != nil:
+						if nr, err := r.Normalize(); err == nil {
+							rule, ac.RuleSource = &nr, "host"
+						}
+					}
+				}
+				if errs[i] != nil {
+					ac.Error = PublicError(errs[i])
+					ac.State, ac.Sheets, ac.Combined.State = admission.Unknown, []sheetLine{}, admission.Unknown
+					out.Courses = append(out.Courses, ac)
+					continue
+				}
+				sheets, dues := sheetsOf(co.ID, items[i], assigns, in.Sheets, in.IncludeQuizzes)
+				st := admission.Compute(rule, sheets)
+				ac.Rule, ac.State, ac.Combined, ac.PerSheet = rule, st.State, st.Combined, st.PerSheet
+				ac.Estimated, ac.Incomplete = st.Estimated, st.Incomplete
+				if len(st.Groups) > 0 {
+					ac.Groups = st.Groups
+				}
+				if len(st.Excluded) > 0 {
+					ac.Excluded = st.Excluded
+				}
+				ac.Summary = admissionSummary(st, rule != nil)
+				if rule == nil && ac.Note == "" {
+					ac.Note = noRuleNote
+				}
+				ac.Sheets = []sheetLine{}
+				for _, s := range st.Sheets {
+					if !isFull && s.Expected {
+						continue
+					}
+					ac.Sheets = append(ac.Sheets, sheetLine{Title: s.Title, Due: dues[s.ID], Achieved: s.Achieved, Max: s.Max,
+						Result: s.Result, Expected: s.Expected})
+				}
+				out.Courses = append(out.Courses, ac)
+			}
+			return out, nil
+		})
+	t.OutputSchema = admissionSchema
+	return t
+}
+
+// sheetsOf turns a course's grade items into sheets: assignment items (and
+// quiz items when asked), joined with the assignments for due dates and
+// for a maximum where the grade item has none, in due order.
+func sheetsOf(courseID int64, items []moodle.GradeItem, assigns map[int64]moodle.Assignment, words []string, quizzes bool) ([]admission.Sheet, map[int64]*time.Time) {
+	type row struct {
+		s   admission.Sheet
+		due int64
+	}
+	var rows []row
+	dues := map[int64]*time.Time{}
+	seen := map[int64]bool{}
+	match := func(title string) bool {
+		if len(words) == 0 {
+			return true
+		}
+		t := strings.ToLower(title)
+		for _, w := range words {
+			if w = strings.ToLower(strings.TrimSpace(w)); w != "" && strings.Contains(t, w) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, g := range items {
+		counted := g.ItemModule == "assign" || quizzes && g.ItemModule == "quiz"
+		if g.ItemType != "mod" || !counted || !match(g.ItemName) {
+			continue
+		}
+		s := admission.Sheet{ID: g.ID, Title: g.ItemName, Max: g.GradeMax}
+		if !g.GradeIsHidden {
+			s.Achieved = g.GradeRaw
+		}
+		var due int64
+		if g.ItemModule == "assign" {
+			if a, ok := assigns[g.ItemInstance]; ok && a.Course == courseID {
+				seen[a.ID] = true
+				due = a.DueDate
+				if s.Max == nil && a.Grade > 0 {
+					s.Max = ptr(a.Grade)
+				}
+			}
+		}
+		if s.Max != nil && *s.Max <= 0 {
+			s.Max = nil
+		}
+		rows = append(rows, row{s, due})
+		dues[s.ID] = unixAt(due)
+	}
+	// Assignments with points that have no grade item the user may see.
+	for _, a := range assigns {
+		if a.Course != courseID || seen[a.ID] || a.Grade <= 0 || !match(a.Name) {
+			continue
+		}
+		s := admission.Sheet{ID: -a.ID, Title: a.Name, Max: ptr(a.Grade)}
+		rows = append(rows, row{s, a.DueDate})
+		dues[s.ID] = unixAt(a.DueDate)
+	}
+	slices.SortStableFunc(rows, func(a, b row) int {
+		ad, bd := a.due, b.due
+		if ad == 0 {
+			ad = 1 << 62
+		}
+		if bd == 0 {
+			bd = 1 << 62
+		}
+		return cmp.Or(cmp.Compare(ad, bd), cmp.Compare(a.s.Title, b.s.Title))
+	})
+	out := make([]admission.Sheet, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, r.s)
+	}
+	return out, dues
+}
+
+// admissionSummary is one sentence for the user.
+func admissionSummary(st admission.Status, withRule bool) string {
+	t := st.Combined
+	graded, open := 0, 0
+	for _, s := range st.Sheets {
+		switch {
+		case s.Bonus:
+		case s.Graded:
+			graded++
+		default:
+			open++
+		}
+	}
+	s := fmt.Sprintf("%s of %s points so far on %d graded sheets; %s points still open on %d sheets", num(t.Achieved), num(t.Total), graded, num(t.Open), open)
+	switch {
+	case !withRule:
+		return s + "; no admission rule known."
+	case t.Required != nil:
+		s += fmt.Sprintf("; admission needs %s points, %s still needed", num(*t.Required), num(*t.Needed))
+	}
+	if ps := st.PerSheet; ps != nil {
+		s += fmt.Sprintf("; per sheet %d passed, %d failed of %d allowed", ps.Passed, ps.Failed, ps.AllowedFails)
+	}
+	return s + "; state " + string(st.State) + "."
+}
+
+func num(v float64) string {
+	return strings.TrimSuffix(strings.TrimRight(fmt.Sprintf("%.2f", v), "0"), ".")
+}

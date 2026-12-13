@@ -87,6 +87,7 @@ var ReadOnlyFunctions = map[string]bool{
 	"mod_quiz_get_quizzes_by_courses":                             true,
 	"mod_quiz_get_user_best_grade":                                true,
 	"mod_quiz_get_user_attempts":                                  true,
+	"mod_quiz_get_user_quiz_attempts":                             true,
 	"mod_quiz_get_quiz_access_information":                        true,
 	"mod_quiz_get_quiz_feedback_for_grade":                        true,
 	"mod_choice_get_choices_by_courses":                           true,
@@ -124,6 +125,7 @@ var DeniedFunctions = map[string]string{
 	"mod_assign_get_user_flags":                     "teacher data",
 	"mod_assign_get_grades":                         "every student's grades (teacher data)",
 	"mod_assign_get_submissions":                    "every student's submissions (teacher data)",
+	"mod_assign_list_participants":                  "lists other people; moodle_assignment_submissions shows names and states only",
 }
 
 // ReadOnlyPattern is the shape a read-only function name must have.

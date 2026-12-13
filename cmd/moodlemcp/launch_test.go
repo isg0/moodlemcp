@@ -181,9 +181,10 @@ func TestLauncherDownload(t *testing.T) {
 	body := fakeBinary
 	sums := sumsFor(name, fakeBinary)
 	var paths []string
+	public := false
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		paths = append(paths, r.URL.EscapedPath())
-		if r.Header.Get("PRIVATE-TOKEN") != gitlabToken {
+		if tok := r.Header.Get("PRIVATE-TOKEN"); tok != gitlabToken && (!public || tok != "") {
 			http.Error(w, "401", http.StatusUnauthorized)
 			return
 		}
@@ -206,7 +207,8 @@ func TestLauncherDownload(t *testing.T) {
 	base := cleanEnv("CLAUDE_PLUGIN_ROOT="+root, "CLAUDE_PLUGIN_DATA="+data, "MOODLEMCP_GITLAB_URL="+srv.URL,
 		"CURL_CA_BUNDLE="+ca, "MOODLEMCP_VERSION=1.2.3")
 
-	if _, errs, err := launch(t, root, base, "x"); err == nil || !strings.Contains(errs, "no GitLab token") {
+	// A private project refuses a download without a token.
+	if _, errs, err := launch(t, root, base, "x"); err == nil || !strings.Contains(errs, "could not download") {
 		t.Errorf("without a token: %v %s", err, errs)
 	}
 	body = "#!/bin/sh\necho tampered\n"
@@ -226,5 +228,12 @@ func TestLauncherDownload(t *testing.T) {
 	n := len(paths)
 	if out, _, err := launch(t, root, base, "again"); err != nil || out != "prebuilt again\n" || len(paths) != n {
 		t.Errorf("cached release: %v %q", err, out)
+	}
+	// A public project's registry needs no token.
+	public = true
+	pub := cleanEnv("CLAUDE_PLUGIN_ROOT="+root, "CLAUDE_PLUGIN_DATA="+t.TempDir(), "MOODLEMCP_GITLAB_URL="+srv.URL,
+		"CURL_CA_BUNDLE="+ca, "MOODLEMCP_VERSION=1.2.3")
+	if out, errs, err := launch(t, root, pub, "public"); err != nil || out != "prebuilt public\n" {
+		t.Errorf("public download without a token: %v %q %s", err, out, errs)
 	}
 }

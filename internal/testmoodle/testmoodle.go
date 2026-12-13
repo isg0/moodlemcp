@@ -78,6 +78,19 @@ type Fake struct {
 	Discussions  map[int64][]map[string]any
 	Posts        map[int64]map[string]any // by discussion id: the whole answer
 	Participants map[int64][]map[string]any
+	// Updates are core_course_get_updates_since's instances per course.
+	Updates map[int64][]map[string]any
+	// QuizAttempts are the user's attempts per quiz id.
+	QuizAttempts map[int64][]map[string]any
+	// Gradable are the courses where the user holds mod/assign:grade
+	// (the capabilities filter of mod_assign_get_assignments).
+	Gradable map[int64]bool
+	// AssignParticipants answer mod_assign_list_participants per
+	// assignment id; an assignment without an entry is refused as Moodle
+	// refuses a user without mod/assign:viewgrades.
+	AssignParticipants map[int64][]map[string]any
+	// Params keeps the parameters of the last call of each function.
+	Params map[string]url.Values
 	// Extra answers further functions by name (the generic call).
 	Extra map[string]any
 }
@@ -97,12 +110,15 @@ func AllFunctions() []string {
 		"core_completion_get_activities_completion_status", "core_message_get_messages", "core_user_get_users_by_field",
 		"core_completion_update_activity_completion_status_manually", "mod_assign_save_submission",
 		"mod_assign_submit_for_grading", "mod_forum_add_discussion_post", "mod_forum_add_discussion",
+		"core_course_get_updates_since", "mod_quiz_get_user_quiz_attempts", "mod_quiz_get_user_attempts",
+		"mod_assign_list_participants",
 	}
 }
 
 // New starts a fake site with the seeded data; it stops with the test.
 func New(t testing.TB) *Fake {
-	f := &Fake{Functions: AllFunctions(), Missing: map[string]bool{}, Calls: map[string]int{}, Extra: map[string]any{}}
+	f := &Fake{Functions: AllFunctions(), Missing: map[string]bool{}, Calls: map[string]int{}, Extra: map[string]any{},
+		Params: map[string]url.Values{}}
 	f.seed()
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.Server.Close)
@@ -306,6 +322,7 @@ func nonNil(v []map[string]any) []map[string]any {
 // answer runs one function (the lock held).
 func (f *Fake) answer(fn string, form url.Values) any {
 	f.Calls[fn]++
+	f.Params[fn] = form
 	if f.Missing[fn] {
 		return missing()
 	}
@@ -363,6 +380,9 @@ func (f *Fake) answer(fn string, form url.Values) any {
 	case "mod_assign_get_assignments":
 		courses := []map[string]any{}
 		for _, cid := range list("courseids") {
+			if form.Get("capabilities[0]") == "mod/assign:grade" && !f.Gradable[cid] {
+				continue
+			}
 			courses = append(courses, map[string]any{"id": cid, "fullname": "", "assignments": nonNil(f.Assignments[cid])})
 		}
 		return map[string]any{"courses": courses, "warnings": []any{}}
@@ -416,6 +436,26 @@ func (f *Fake) answer(fn string, form url.Values) any {
 		return p
 	case "core_enrol_get_enrolled_users": //nolint:misspell // British on purpose: Moodle function name
 		return nonNil(f.Participants[id("courseid")])
+	case "core_course_get_updates_since":
+		return map[string]any{"instances": nonNil(f.Updates[id("courseid")]), "warnings": []any{}}
+	case "mod_quiz_get_user_quiz_attempts", "mod_quiz_get_user_attempts":
+		return map[string]any{"attempts": nonNil(f.QuizAttempts[id("quizid")]), "warnings": []any{}}
+	case "mod_assign_list_participants":
+		ps, ok := f.AssignParticipants[id("assignid")]
+		if !ok {
+			return map[string]any{"exception": "required_capability_exception", "errorcode": "nopermissions",
+				"message": "Sorry, but you do not currently have permissions to do that (View grades)."}
+		}
+		if g := id("groupid"); g > 0 {
+			var in []map[string]any
+			for _, p := range ps {
+				if toInt(p["groupid"]) == g {
+					in = append(in, p)
+				}
+			}
+			ps = in
+		}
+		return nonNil(ps)
 	case "mod_quiz_get_user_best_grade":
 		g, ok := f.BestGrades[id("quizid")]
 		if !ok {

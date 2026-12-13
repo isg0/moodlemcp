@@ -1,0 +1,218 @@
+// Copyright 2026 Alexander Butenschön
+// SPDX-License-Identifier: Apache-2.0
+
+package tools
+
+import (
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/isg0/moodlemcp/moodle"
+)
+
+// The task-shaped tools answer one question each in one tool call: they
+// read the courses once, batch every further Moodle request through
+// tool_mobile_call_external_functions, and answer concisely unless asked
+// for detail "full". docs/use-cases.md maps the questions to the tools.
+
+// Tool names of the task-shaped tools.
+const (
+	ToolOverview    = "moodle_overview"
+	ToolDue         = "moodle_due"
+	ToolGradeSum    = "moodle_grade_summary"
+	ToolAdmission   = "moodle_admission_progress"
+	ToolWhatsNew    = "moodle_whats_new"
+	ToolGradingQ    = "moodle_grading_queue"
+	ToolSubmissions = "moodle_assignment_submissions"
+)
+
+// Limits of the task-shaped tools.
+const (
+	defaultDueDays     = 7
+	maxDueDays         = 60
+	defaultOverdueDays = 14
+	defaultNewHours    = 24
+	maxNewHours        = 14 * 24
+	maxNextItems       = 5
+	maxNamesConcise    = 100
+	maxNewDiscussions  = 10
+	// termDays is how long after its start a course still counts as
+	// current. Moodle's default end date is one year after the start, so
+	// "started and not ended" alone would keep last term's courses.
+	termDays = 210
+)
+
+// Detail levels.
+const (
+	detailConcise = "concise"
+	detailFull    = "full"
+)
+
+var detailProp = map[string]any{"type": "string", "enum": []string{detailConcise, detailFull},
+	"description": "concise (default): counts and the fields needed to act; full: every field and list"}
+
+func full(detail string) (bool, error) {
+	switch detail {
+	case "", detailConcise:
+		return false, nil
+	case detailFull:
+		return true, nil
+	}
+	return false, inputError("detail: concise or full")
+}
+
+// Term filters.
+const (
+	termCurrent = "current"
+	termPast    = "past"
+	termFuture  = "future"
+	termAll     = "all"
+)
+
+// termIn are the term arguments a tool embeds.
+type termIn struct {
+	Term     string `json:"term,omitempty"`
+	TermFrom string `json:"termFrom,omitempty"`
+	TermTo   string `json:"termTo,omitempty"`
+}
+
+func termProps(def string, props map[string]any) map[string]any {
+	props["term"] = map[string]any{"type": "string", "enum": []string{termCurrent, termPast, termFuture, termAll},
+		"description": "which courses (default " + def + "): current = started, not ended and started at most 210 days ago " +
+			"(this semester); past, future or all. Ignored when courseId is given"}
+	props["termFrom"] = map[string]any{"type": "string", "format": "date",
+		"description": "with termTo: the courses that start between these dates (YYYY-MM-DD), for an exact semester; overrides term"}
+	props["termTo"] = map[string]any{"type": "string", "format": "date", "description": "end of the termFrom window (YYYY-MM-DD)"}
+	return props
+}
+
+// termView is how the answer names the filter it used.
+type termView struct {
+	Name string     `json:"name"`
+	From *time.Time `json:"from,omitempty"`
+	To   *time.Time `json:"to,omitempty"`
+}
+
+// filter returns the term filter of the arguments; def is the tool's
+// default term.
+func (t termIn) filter(now time.Time, def string) (func(moodle.Course) bool, termView, error) {
+	if t.TermFrom != "" || t.TermTo != "" {
+		from, err1 := time.Parse(time.DateOnly, t.TermFrom)
+		to, err2 := time.Parse(time.DateOnly, t.TermTo)
+		if err1 != nil || err2 != nil || to.Before(from) {
+			return nil, termView{}, inputError("termFrom and termTo: two dates YYYY-MM-DD, termTo not before termFrom")
+		}
+		to = to.Add(24*time.Hour - time.Second)
+		return func(c moodle.Course) bool {
+			return c.StartDate >= from.Unix() && c.StartDate <= to.Unix()
+		}, termView{Name: "dates", From: &from, To: &to}, nil
+	}
+	name := t.Term
+	if name == "" {
+		name = def
+	}
+	n := now.Unix()
+	current := func(c moodle.Course) bool {
+		return !bool(c.Hidden) && (c.StartDate == 0 || c.StartDate <= n && n-c.StartDate <= termDays*86400) &&
+			(c.EndDate == 0 || c.EndDate >= n)
+	}
+	switch name {
+	case termCurrent:
+		return current, termView{Name: name}, nil
+	case termFuture:
+		return func(c moodle.Course) bool { return c.StartDate > n }, termView{Name: name}, nil
+	case termPast:
+		return func(c moodle.Course) bool { return !current(c) && c.StartDate <= n }, termView{Name: name}, nil
+	case termAll:
+		return func(moodle.Course) bool { return true }, termView{Name: name}, nil
+	}
+	return nil, termView{}, inputError("term: current, past, future or all")
+}
+
+// termCourses are the courses of a call: the one given (checked, any
+// term) or the user's courses in the term.
+func (c *call) termCourses(courseID int64, t termIn, now time.Time, def string) ([]moodle.Course, termView, error) {
+	keep, view, err := t.filter(now, def)
+	if err != nil {
+		return nil, view, err
+	}
+	cs, err := c.courses(courseID)
+	if err != nil {
+		return nil, view, err
+	}
+	if courseID > 0 {
+		return cs, termView{Name: "course"}, nil
+	}
+	out := cs[:0]
+	for _, co := range cs {
+		if keep(co) {
+			out = append(out, co)
+		}
+	}
+	if len(out) > maxCourseFanout {
+		out = out[:maxCourseFanout]
+	}
+	return out, view, nil
+}
+
+// batch runs requests the site offers in one batch and returns the
+// answers by position; a request for a function the site does not offer
+// gets that error without a round trip.
+func (c *call) batch(reqs []moodle.Req) ([]moodle.Res, error) {
+	out := make([]moodle.Res, len(reqs))
+	var send []moodle.Req
+	var at []int
+	for i, r := range reqs {
+		if err := c.ws.Need(r.Function); err != nil {
+			out[i] = moodle.Res{Function: r.Function, Err: err}
+			continue
+		}
+		send = append(send, r)
+		at = append(at, i)
+	}
+	res, err := c.run(send)
+	if err != nil {
+		return nil, err
+	}
+	for j, i := range at {
+		out[i] = res[j]
+	}
+	return out, nil
+}
+
+// courseNames maps course ids to short names.
+func courseNames(cs []moodle.Course) map[int64]string {
+	m := make(map[int64]string, len(cs))
+	for _, co := range cs {
+		name := co.ShortName
+		if name == "" {
+			name = co.FullName
+		}
+		m[co.ID] = name
+	}
+	return m
+}
+
+// teacherRefusal turns Moodle's refusal of a teacher function into a
+// clear public text.
+func teacherRefusal(err error) error {
+	me, ok := errors.AsType[*moodle.Error](err)
+	if ok && (strings.Contains(me.Code, "nopermission") || strings.Contains(me.Code, "capability") ||
+		strings.Contains(me.Code, "accessexception") || strings.Contains(me.Code, "requireloginerror")) {
+		return inputError("Moodle refused: the token's user may not see other participants' submissions here " +
+			"(a teacher or tutor role in this course is needed)")
+	}
+	return err
+}
+
+// ptr returns a pointer to v.
+func ptr[T any](v T) *T { return &v }
+
+// round2 rounds to two decimals.
+func round2(v float64) float64 {
+	if v < 0 {
+		return -round2(-v)
+	}
+	return float64(int64(v*100+0.5)) / 100
+}

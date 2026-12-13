@@ -1,0 +1,147 @@
+# Use cases: the questions and the tools that answer them
+
+What students, tutors and teachers ask an assistant about their Moodle,
+which moodlemcp tool answers each question, which Moodle web service
+functions it calls, and how many HTTP requests one tool call costs.
+
+## How the counts work
+
+Every tool call starts with `core_webservice_get_site_info`, which checks
+the token and lists the functions the token may call. That is request 1.
+The task-shaped tools then:
+
+1. read the user's courses once (`core_enrol_get_users_courses`, request 2);
+2. send everything else in one or two batches through
+   `tool_mobile_call_external_functions`. A batch is one HTTP request, and
+   its order is kept in natural key order (`requests[2]` before
+   `requests[10]`).
+
+A site without the batch function gets single calls, so the count grows
+with the number of items (for example 9 instead of 4 for `moodle_due` with
+three assignments and a quiz). The tests check the request count of every
+tool.
+
+**Term.** "This semester" means courses that have started, have not ended
+and started at most 210 days ago. The age check is there because Moodle's
+default end date is one year after the start, which would otherwise keep
+last semester's courses. Courses hidden from the dashboard are left out.
+`term` can also be `past`, `future` or `all`. `termFrom`/`termTo` picks the
+courses that start between two dates, for an exact semester. Naming a
+`courseId` ignores the term.
+
+**Detail.** `detail: "concise"` is the default. It returns counts and the
+fields needed for a follow-up call, roughly a third of the tokens.
+`detail: "full"` adds every field and list: dates, links, feedback and
+names.
+
+## Students
+
+| Question | Tool and arguments | Moodle calls | Requests |
+| --- | --- | --- | --- |
+| How many courses am I in this semester? | `moodle_overview` | site info, users_courses, batch [assignments, quizzes, action events, course grades], batch [submission status ×n, quiz attempts ×m] | 4 (2 with no course in the term) |
+| What is coming up this week? | `moodle_overview` (`counts`, `next`) | same | 4 |
+| What do I have to hand in this week, sheets and tasks? | `moodle_due` (`days` 7, the default) | site info, users_courses, batch [assignments, quizzes, action events], batch [status per assignment, attempts per quiz] | 4 (3 when nothing is due) |
+| How many sheets and exercises are required this week, and which are done? | `moodle_due` (`counts`: total, needsAction, submitted, drafts) | same | 4 |
+| Which submissions are still drafts or not submitted? | `moodle_due` with `only: "open"` and a larger `days` | same | 4 |
+| What is overdue? | `moodle_due` (`overdue`; looks back `overdueDays`, default 14) | same | 4 |
+| Which quizzes are open, and did I attempt them? | `moodle_due` (kind `quiz`, status `not_attempted`, `in_progress` or `attempted`) | same (`mod_quiz_get_user_quiz_attempts`, or `mod_quiz_get_user_attempts` on older sites) | 4 |
+| When is my next deadline? | `moodle_overview` (`next[0]`) or `moodle_due` | same | 4 |
+| When is my next exam? | `moodle_calendar_events` (course events such as "Exam ...") | site info, users_courses, calendar events | 3 |
+| How many points do I have, per course? | `moodle_grade_summary` | site info, users_courses, batch [grade items ×courses] | 3 |
+| What feedback did I get? | `moodle_grade_summary` with `detail: "full"` (feedback per item) | same | 3 |
+| How many points do I still need for the exam admission? | `moodle_admission_progress` with `courseId` and the `rule` the user states, or the host's saved rule | site info, users_courses, batch [assignments, grade items ×courses] | 3 |
+| Can I still reach the admission? | `moodle_admission_progress` (`state`: reached, reachable, missed, unknown) | same | 3 |
+| What changed in my courses since yesterday? | `moodle_whats_new` (default 24 hours, or `since`) | site info, users_courses, batch [updates_since ×courses], batch [contents without files ×changed courses] | 4 (3 when nothing changed) |
+| What did I miss in the forum this week? | `moodle_whats_new` with `hours: 168, detail: "full"` (new discussions with subject and author) | as above, plus batch [discussions ×changed forums] | 5 |
+| Who teaches X, and when are the office hours? | `moodle_course_participants` (roles), then `moodle_my_courses` or `moodle_course_contents` (summary) | participants; courses | 2 + 2 |
+| Which tutorial group am I in? | `moodle_my_groups` | site info, users_courses, batch [groups ×courses] | 3 |
+| Where are the slides and recordings of week 3? | `moodle_course_contents`, `moodle_recordings` | contents; rooms and recordings | 2; 4 |
+
+### The admission rule
+
+Moodle does not know a course's admission rule. It lives in the course
+description, in a PDF or in the lecture. moodlemcp never invents one. The
+rule comes from one of two places:
+
+- **the call:** `rule` with `courseId`, in the host app's JSON form:
+  - `combined`: a minimum over all sheets, `{value, unit: percent|points}`;
+  - `perSheet`: a minimum on every sheet, in the same form;
+  - `allowedFails`: how many sheets may miss the per-sheet minimum;
+  - `expectedSheets`: the term's number of sheets, so sheets not yet
+    published count as open with an estimated maximum;
+  - `groups`: minimums per exercise type, matched by title keywords.
+- **the host:** an embedding app whose `Policy` or `Session` implements
+  `tools.AdmissionRules` hands over the rule the user saved.
+
+Without either, the tool returns the points with state `no_rule` and a
+note to ask the user. Sheets are the course's assignments:
+
+- points come from the user's grade items;
+- the maximum comes from the grade item, or from the assignment when an
+  assignment has no grade item the user can see;
+- `includeQuizzes` adds quizzes;
+- `sheets` narrows the list by title keywords ("Blatt", "Sheet");
+- trackers (Zulassung, Übungsschein, Vorrechnen) are left out;
+- bonus sheets add points but not maximum.
+
+## Tutors
+
+Tutors have the non-editing teacher role. Moodle gives them
+`mod/assign:grade` and `mod/assign:viewgrades`, usually limited to their
+groups.
+
+| Question | Tool and arguments | Moodle calls | Requests |
+| --- | --- | --- | --- |
+| How many submissions of my group must I grade? | `moodle_grading_queue` with `courseId` and `groupId` | site info, users_courses, batch [assignments with `capabilities[0]=mod/assign:grade`], batch [submission status with `groupid` ×n] | 4 |
+| Who in my group has not submitted sheet 5? | `moodle_assignment_submissions` with `courseId`, `assignment: "5"` (or `assignmentId`), `groupId`, `only: "not_submitted"` | site info, users_courses, batch [assignments], batch [list_participants] | 4 |
+| Who has an extension? | `moodle_assignment_submissions` (`extension` per person, `counts.extensions`) | same | 4 |
+| Which groups am I responsible for? | `moodle_my_groups` | as above | 3 |
+
+## Teachers and professors
+
+| Question | Tool and arguments | Moodle calls | Requests |
+| --- | --- | --- | --- |
+| How many submissions are ungraded in my course? | `moodle_grading_queue` with `courseId` | as for tutors | 4 |
+| What is my grading queue across all my courses? | `moodle_grading_queue` (this semester, most urgent first) | same | 4 (3 when the user grades nowhere) |
+| Who has not submitted sheet 5? | `moodle_assignment_submissions`, `only: "not_submitted"` | as for tutors | 4 |
+| How is participation across the assignments of my course? | `moodle_grading_queue` with `courseId`, `detail: "full"` (participants, submitted, drafts, not submitted per assignment) | same | 4 |
+| Which deadlines did I set this week? | `moodle_due` (assignments the user grades show `status: "teaching"` with submitted and needs-grading counts) | as for students | 4 |
+| What changed in my course? | `moodle_whats_new` with `courseId` | as for students | 3 to 5 |
+
+## Permissions and privacy
+
+- **Moodle decides.** Teacher tools only read what Moodle lets the token's
+  user see:
+  - the assignment list uses Moodle's own capability filter
+    (`mod_assign_get_assignments` with `mod/assign:grade`);
+  - the counts are the `gradingsummary` that
+    `mod_assign_get_submission_status` adds only for users who may view
+    grades;
+  - `mod_assign_list_participants` requires `mod/assign:viewgrades`.
+
+  A student gets `teaching: false` from the queue. `moodle_assignment_submissions`
+  gets the error "a teacher or tutor role in this course is needed". Nothing
+  is widened.
+- **Other people are live only.** Names of other users (participants, forum
+  authors) are read for the answer and never stored.
+  `moodle_assignment_submissions` hands out the full name, submission
+  state, needs-grading, extension and, with `detail: "full"`, the group
+  name. It never hands out ids, e-mail addresses or profile fields: they
+  are not even decoded. The grading queue has counts only.
+- **Hosts can switch them off.** The teacher tools are their own group,
+  `teach`, so a host's `Policy` can hide them (`ToolAllowed`). The
+  standalone binary allows them. `mod_assign_list_participants` stays off
+  the generic read-only call (`moodle_call_readonly`).
+- **Course limits apply.** `--courses` and a host's `CourseAllowed` limit
+  every tool, the new ones included.
+
+## Not covered yet
+
+- **Notifications and messages** (`message_popup_get_popup_notifications`,
+  `core_message_get_messages`) carry other people's messages and can mark
+  them read. They stay out of the read tools.
+- **Tasks within a sheet.** Moodle grades an assignment as a whole. Per-task
+  points exist only in an app such as the host app, which reads them from the
+  sheet's PDF and feedback.
+- **Exam registration dates** (Prüfungsanmeldung). These are usually in the
+  university's exam system, not in Moodle.

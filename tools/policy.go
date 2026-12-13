@@ -9,7 +9,34 @@ import (
 	"log/slog"
 	"net/url"
 	"time"
+
+	"github.com/isg0/moodlemcp/admission"
 )
+
+// AdmissionRules is an optional extension of a Policy or a Session: a
+// host that keeps the exam admission rule the user confirmed for a course
+// (the host app's module admission rule) hands it to
+// moodle_admission_progress. A nil rule means none is known. moodlemcp
+// never makes a rule up: without one from the call or from the host the
+// tool counts the points only and says that the rule is unknown.
+type AdmissionRules interface {
+	AdmissionRule(ctx context.Context, courseID int64) (*admission.Rule, error)
+}
+
+// hostRules finds the AdmissionRules of a call: the Policy's first, then
+// the Session's (unwrapped from the registry's per-call session).
+func hostRules(p Policy, s Session) AdmissionRules {
+	if r, ok := p.(AdmissionRules); ok {
+		return r
+	}
+	if f, ok := s.(*fixedSession); ok {
+		s = f.Session
+	}
+	if r, ok := s.(AdmissionRules); ok {
+		return r
+	}
+	return nil
+}
 
 // StaticPolicy is a fixed policy for a single user (the standalone
 // binary): read and discovery tools on, write tools only with Write, every

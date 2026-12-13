@@ -58,6 +58,11 @@ const (
 	// GroupWrite: tools that change data in Moodle. Off unless the Policy
 	// allows them; every call needs a confirmation.
 	GroupWrite Group = "write"
+	// GroupTeach: read-only tools for teachers and tutors (grading queue,
+	// who submitted). They answer only where Moodle grants the token's
+	// user the teacher's capabilities, and they show other people's names
+	// live, never stored.
+	GroupTeach Group = "teach"
 )
 
 // Policy is the host's access management for one caller.
@@ -154,8 +159,12 @@ type Tool struct {
 	Group       Group
 	// InputSchema is a JSON Schema (an object) of the arguments.
 	InputSchema map[string]any
-	Annotations Annotations
-	Handler     Handler
+	// OutputSchema is a JSON Schema (an object) of the structured answer;
+	// nil for tools whose answer has no declared shape. A tool with one
+	// returns structured content that conforms to it.
+	OutputSchema map[string]any
+	Annotations  Annotations
+	Handler      Handler
 	// Functions are the Moodle web service functions the tool may call.
 	Functions []string
 }

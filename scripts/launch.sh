@@ -13,9 +13,10 @@
 #      directory, checked against dist/SHA256SUMS.
 #   3. The cache (CLAUDE_PLUGIN_DATA, else the user cache dir), filled by 4 or 5.
 #   4. A download from the project's GitLab package registry, only when
-#      MOODLEMCP_VERSION names a released version and a GitLab token is set
-#      (MOODLEMCP_GITLAB_TOKEN or GITLAB_TOKEN; the project is private for
-#      now). The binary is checked against the SHA256SUMS of that release.
+#      MOODLEMCP_VERSION names a released version. The project is public, so
+#      no token is needed; a GitLab token (MOODLEMCP_GITLAB_TOKEN or
+#      GITLAB_TOKEN) is sent only when set, for a private fork. The binary is
+#      checked against the SHA256SUMS of that release.
 #   5. A build from the plugin's own source with a local Go toolchain.
 set -eu
 
@@ -97,13 +98,19 @@ if [ -n "${MOODLEMCP_VERSION:-}" ]; then
 	if [ -x "$bin" ]; then
 		exec "$bin" "$@"
 	fi
-	if [ -n "$token" ] && command -v curl >/dev/null 2>&1; then
+	if command -v curl >/dev/null 2>&1; then
 		dir=$cache/release-$MOODLEMCP_VERSION
 		tmp=$cache/download-$MOODLEMCP_VERSION.partial
 		mkdir -p "$tmp"
 		base=$gitlab/api/v4/projects/$project/packages/generic/moodlemcp/$MOODLEMCP_VERSION
-		# The token goes to curl on stdin, never on its command line.
-		get() { printf 'header = "PRIVATE-TOKEN: %s"\n' "$token" | curl -fsSL --proto =https -K - -o "$2" "$base/$1"; }
+		# A token goes to curl on stdin, never on its command line.
+		get() {
+			if [ -n "$token" ]; then
+				printf 'header = "PRIVATE-TOKEN: %s"\n' "$token" | curl -fsSL --proto =https -K - -o "$2" "$base/$1"
+			else
+				curl -fsSL --proto =https -o "$2" "$base/$1"
+			fi
+		}
 		if get SHA256SUMS "$tmp/SHA256SUMS" && get "$name" "$tmp/$name"; then
 			if verify "$tmp/$name" "$tmp/SHA256SUMS"; then
 				chmod 700 "$tmp/$name"
@@ -115,7 +122,7 @@ if [ -n "${MOODLEMCP_VERSION:-}" ]; then
 			say "could not download $name $MOODLEMCP_VERSION from GitLab; building from source instead"
 		fi
 	else
-		say "MOODLEMCP_VERSION is set but no GitLab token (MOODLEMCP_GITLAB_TOKEN) or curl; building from source instead"
+		say "MOODLEMCP_VERSION is set but curl is missing; building from source instead"
 	fi
 fi
 
