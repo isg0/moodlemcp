@@ -81,7 +81,7 @@ func (k *kit) whatsNewTool() *Tool {
 			"miss in the forum this week\".",
 		obj(termProps(termCurrent, map[string]any{
 			"courseId": optionalCourseProp,
-			"since":    map[string]any{"type": "string", "description": "start time, RFC 3339 (2026-12-10T08:00:00Z) or a date YYYY-MM-DD; overrides hours"},
+			"since":    map[string]any{"type": "string", "description": "start time, RFC 3339 (2026-12-10T08:00:00+01:00) or a date YYYY-MM-DD (from the start of that day in any time zone); overrides hours"},
 			"hours":    intProp("hours back (default 24, at most 336)", 1, maxNewHours),
 			"detail":   detailProp,
 		})),
@@ -225,16 +225,20 @@ func sinceOf(since string, hours int, now time.Time) (time.Time, error) {
 		return now.Add(-time.Duration(cmp.Or(hours, defaultNewHours)) * time.Hour), nil
 	}
 	t, err := time.Parse(time.RFC3339, since)
+	early := t
 	if err != nil {
+		// A date: from the start of that day in any time zone.
 		t, err = time.Parse(time.DateOnly, since)
+		early = dayFrom(t)
 	}
 	if err != nil {
 		return time.Time{}, inputError("since: RFC 3339 time or YYYY-MM-DD")
 	}
-	if t.After(now) || now.Sub(t) > 90*24*time.Hour {
+	t, early = t.UTC(), early.UTC()
+	if early.After(now) || now.Sub(t) > 90*24*time.Hour {
 		return time.Time{}, inputError("since: within the last 90 days")
 	}
-	return t.UTC(), nil
+	return early, nil
 }
 
 func timeSec(t *time.Time) int64 {
