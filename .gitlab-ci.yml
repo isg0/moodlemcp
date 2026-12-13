@@ -37,7 +37,10 @@ go:test:
   script:
     # curl lets the launcher's download test run instead of skipping.
     - apk add --no-cache curl >/dev/null
-    - test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+    # Our files only: GOPATH (.cache/go) lives in the project dir for the CI
+    # cache, and third-party sources there need not be gofmt-clean.
+    - unformatted=$(find . -path ./.cache -prune -o -name '*.go' -print | xargs gofmt -l)
+    - test -z "$unformatted" || { echo "$unformatted"; exit 1; }
     - go mod verify
     - go vet ./...
     - sh -n scripts/launch.sh scripts/check.sh scripts/release.sh
