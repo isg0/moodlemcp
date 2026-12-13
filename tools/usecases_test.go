@@ -398,6 +398,10 @@ func TestWhatsNew(t *testing.T) {
 	if acts := items(e.use(tools.ToolWhatsNew, `{"courseId":13,"since":"2026-12-10"}`, 3), "activities"); len(acts) != 0 {
 		t.Errorf("db: %v", acts)
 	}
+	// A date starts where the day starts first (UTC+14).
+	if p := e.f.Params[moodle.FnUpdatesSince]; p.Get("since") != "1796810400" {
+		t.Errorf("since a date: %v", p)
+	}
 	e.fails(tools.ToolWhatsNew, `{"since":"yesterday"}`, "since")
 	e.fails(tools.ToolWhatsNew, `{"since":"2020-01-01"}`, "90 days")
 	e.fails(tools.ToolWhatsNew, `{"hours":400}`, "hours")
