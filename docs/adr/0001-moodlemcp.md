@@ -22,7 +22,10 @@ state:
 - `moodle`: the web service client (form encoding in natural key order so
   `requests[10]` follows `requests[9]`, batching through
   `tool_mobile_call_external_functions` with a fallback to single calls,
-  lenient decoding, the read and write allowlists, redaction), ported from
+  every batch answer checked against its request (the function's shape,
+  the assignment, course, cmid, quiz or discussion it names, and a canary
+  that must come back last; an answer out of step is asked again on its
+  own and dropped if it still names another entity), lenient decoding, the read and write allowlists, redaction), ported from
   the host app.
 - `netguard`: the SSRF-safe HTTP client from the host app.
 - `tools`: the registry. A `Tool` has a name, description, JSON schema,
