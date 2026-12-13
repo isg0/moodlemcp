@@ -203,3 +203,53 @@ func TestComputeWhileSheetsCanCome(t *testing.T) {
 		t.Errorf("rounded threshold: %s %+v", st.State, st.Combined)
 	}
 }
+
+// The grade-item name rules of the host app's web/src/lib/moodle/module.ts.
+func TestGradeItemRole(t *testing.T) {
+	for name, want := range map[string]string{
+		"Übungsbonus":         RoleBonus,
+		"Klausurbonus":        RoleBonus,
+		"Bonuspunkte":         RoleBonus,
+		"Klausur":             RoleExam,
+		"Modulprüfung":        RoleExam,
+		"Pruefung Analysis":   RoleExam,
+		"Final exam":          RoleExam,
+		"Exams":               RoleExam,
+		"Examen":              RoleExam,
+		"Example sheet":       "",
+		"Examination rules":   "",
+		"Probeklausur":        "",
+		"Altklausur 2024":     "",
+		"Mock exam":           "",
+		"Practice exam":       "",
+		"Sample exam":         "",
+		"Exam prep":           "",
+		"Klausurzulassung":    "",
+		"Prüfungsvorleistung": "",
+		"Klausuranmeldung":    "",
+		"Klausureinsicht":     "",
+		"Klausurvorbereitung": "",
+		"Übungsklausur":       "",
+		"Prüfungsblatt 3":     "",
+		"Exam quiz":           "",
+		"Exam admission":      "",
+		"Exam registration":   "",
+		"Übungsblatt 1":       "",
+		"Sheet 4":             "",
+	} {
+		if got := GradeItemRole(name); got != want {
+			t.Errorf("GradeItemRole(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
+
+// The exam is no exercise sheet: it is left out like a tracker.
+func TestComputeLeavesOutTheExam(t *testing.T) {
+	st := Compute(&Rule{Combined: &Min{Value: 50, Unit: Percent}, ExpectedSheets: n(2)}, []Sheet{
+		{ID: 1, Title: "Blatt 1", Max: f(10), Achieved: f(6)}, {ID: 2, Title: "Blatt 2", Max: f(10), Achieved: f(5)},
+		{ID: 3, Title: "Klausur", Max: f(60), Achieved: f(20)}, {ID: 4, Title: "Probeklausur", Max: f(10), Achieved: f(2)},
+	})
+	if len(st.Excluded) != 1 || st.Excluded[0] != "Klausur" || st.Combined.Total != 30 || st.Combined.Achieved != 13 {
+		t.Errorf("excluded %v, combined %+v", st.Excluded, st.Combined)
+	}
+}

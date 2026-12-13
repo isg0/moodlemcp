@@ -162,6 +162,8 @@ type gradeLine struct {
 	Average    string     `json:"average,omitempty"`
 	Feedback   string     `json:"feedback,omitempty"`
 	GradedAt   *time.Time `json:"gradedAt,omitempty"`
+	// Role is what the item counts for by its name: bonus or exam.
+	Role string `json:"role,omitempty"`
 }
 
 type gradeCourse struct {
@@ -190,7 +192,8 @@ func (k *kit) gradeSummaryTool() *Tool {
 	t := readTool(k, ToolGradeSum, "My grades per course",
 		"Per course of this semester (or one course): how many activities are graded, the points so far against the maximum of "+
 			"the graded ones (and of all), the percentage, the course total and rank where the course shows them. With detail full "+
-			"every graded item with its grade, average and feedback (\"what feedback did I get\"). Hidden grades are left out.",
+			"every graded item with its grade, average, feedback (\"what feedback did I get\") and role (bonus or exam, by its name). "+
+			"Hidden grades are left out.",
 		obj(termProps(termCurrent, map[string]any{"courseId": optionalCourseProp, "detail": detailProp})),
 		[]string{moodle.FnUsersCourses, moodle.FnGradeItems},
 		func(c *call, in gradeSumIn) (any, error) {
@@ -239,7 +242,8 @@ func (k *kit) gradeSummaryTool() *Tool {
 					}
 					if isFull {
 						line := gradeLine{Name: g.ItemName, Module: g.ItemModule, Grade: moodle.HTMLText(g.GradeFormatted), Points: g.GradeRaw,
-							Max: g.GradeMax, Percentage: g.Percentage, Average: g.Average, Feedback: text(g.Feedback, 2000)}
+							Max: g.GradeMax, Percentage: g.Percentage, Average: g.Average, Feedback: text(g.Feedback, 2000),
+							Role: admission.GradeItemRole(g.ItemName)}
 						if g.GradeDateGraded != nil {
 							line.GradedAt = unixAt(*g.GradeDateGraded)
 						}
@@ -346,7 +350,8 @@ func (k *kit) admissionTool() *Tool {
 			"(assignments): points so far, lost, still open, required and still needed, per-sheet passes and fails, and a state "+
 			"(reached, reachable, missed, unknown). The rule comes from the rule argument (what the user said) or from the host "+
 			"app's saved rule; moodlemcp never invents one, so without a rule it returns the points with state no_rule. "+
-			"Sheets that only track the admission (Zulassung, Übungsschein, Vorrechnen) are left out; bonus sheets add points only.",
+			"Sheets that only track the admission (Zulassung, Übungsschein, Vorrechnen) and the exam (Klausur) are left out; bonus "+
+			"sheets add points only.",
 		obj(termProps(termCurrent, map[string]any{
 			"courseId":       intProp("Moodle course id; required with rule", 1, 0),
 			"rule":           ruleSchema,

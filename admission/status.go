@@ -112,7 +112,8 @@ type Status struct {
 	// Incomplete: some open sheet has no known or estimated maximum.
 	Incomplete bool `json:"incomplete"`
 	// Excluded are the titles of sheets left out: admission trackers
-	// ("Übungsschein erreicht", "Zulassung", "Vorrechnen").
+	// ("Übungsschein erreicht", "Zulassung", "Vorrechnen") and the exam
+	// ("Klausur", "Final exam").
 	Excluded []string `json:"excluded"`
 }
 
@@ -135,6 +136,38 @@ func IsTracker(title string) bool {
 // IsBonus tells a bonus sheet: its points count, its maximum does not.
 func IsBonus(title string) bool { return reBonus.MatchString(title) && !reWithBonus.MatchString(title) }
 
+// The grade-item name rules of the host app (web/src/lib/moodle/module.ts).
+var (
+	// "Bonus" anywhere in the name: "Übungsbonus", "Klausurbonus".
+	reItemBonus = regexp.MustCompile(`(?i)bonus`)
+	// "Example sheet" is no exam.
+	reExam    = regexp.MustCompile(`(?i)klausur|prüfung|pruefung|\bexam(?:s|en)?\b`)
+	reNotExam = regexp.MustCompile(`(?i)probe|altklausur|mock|practice|sample|prep|zulassung|vorleistung|anmeld|einsicht|vorbereitung|übung|uebung|blatt|quiz|admission|registration`)
+)
+
+// Grade item roles.
+const (
+	RoleBonus = "bonus"
+	RoleExam  = "exam"
+)
+
+// GradeItemRole tells what a grade item counts for from its name: bonus
+// points (RoleBonus), the module exam (RoleExam), or "" when the name does
+// not tell. A mock exam, an exam registration or an exercise sheet is no
+// exam.
+func GradeItemRole(name string) string {
+	switch {
+	case reItemBonus.MatchString(name):
+		return RoleBonus
+	case reExam.MatchString(name) && !reNotExam.MatchString(name):
+		return RoleExam
+	}
+	return ""
+}
+
+// IsExam tells the module exam from an exercise sheet.
+func IsExam(title string) bool { return GradeItemRole(title) == RoleExam }
+
 func round2(v float64) float64 { return math.Round(v*100) / 100 }
 
 func ptr[T any](v T) *T { return &v }
@@ -150,7 +183,7 @@ func Compute(rule *Rule, sheets []Sheet) Status {
 	var sum float64
 	var n int
 	for _, s := range sheets {
-		if IsTracker(s.Title) || IsBonus(s.Title) || s.Max == nil || *s.Max <= 0 {
+		if IsTracker(s.Title) || IsExam(s.Title) || IsBonus(s.Title) || s.Max == nil || *s.Max <= 0 {
 			continue
 		}
 		sum += *s.Max
@@ -163,7 +196,7 @@ func Compute(rule *Rule, sheets []Sheet) Status {
 
 	counted := 0
 	for _, s := range sheets {
-		if IsTracker(s.Title) {
+		if IsTracker(s.Title) || IsExam(s.Title) {
 			st.Excluded = append(st.Excluded, s.Title)
 			continue
 		}

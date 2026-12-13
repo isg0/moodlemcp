@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/isg0/moodlemcp/admission"
 	"github.com/isg0/moodlemcp/moodle"
 )
 
@@ -325,7 +326,7 @@ type gradeItemsIn struct {
 
 func (k *kit) gradeItemsTool() *Tool {
 	return readTool(k, ToolGradeItems, "My grade items",
-		"The user's own grade items of a course: item, type, module, grade, range, percentage, letter, weight, feedback, graded date, and the course's average, the user's rank and the number of users where the course shows them.",
+		"The user's own grade items of a course: item, type, module, grade, range, percentage, letter, weight, feedback, graded date, role (bonus or exam, by the name), and the course's average, the user's rank and the number of users where the course shows them.",
 		obj(map[string]any{"courseId": courseIDProp}, "courseId"),
 		[]string{moodle.FnGradeItems},
 		func(c *call, in gradeItemsIn) (any, error) {
@@ -351,6 +352,9 @@ func (k *kit) gradeItemsTool() *Tool {
 					"average": g.Average, "rank": g.Rank, "users": g.NumUsers, "feedback": text(g.Feedback, 2000)}
 				if g.GradeDateGraded != nil {
 					item["gradedAt"] = unixAt(*g.GradeDateGraded)
+				}
+				if role := admission.GradeItemRole(g.ItemName); role != "" {
+					item["role"] = role
 				}
 				out = append(out, item)
 			}

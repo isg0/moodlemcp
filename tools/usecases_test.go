@@ -481,3 +481,32 @@ func TestTeacherToolsCanBeHidden(t *testing.T) {
 		t.Errorf("hidden teacher tool: %v", err)
 	}
 }
+
+// Grade items carry their role by name; the exam is no admission sheet.
+func TestGradeRolesAndTheExam(t *testing.T) {
+	e := newEnv(t)
+	e.f.Lock(func() {
+		e.f.GradeItems[testmoodle.CourseAlgo] = append(e.f.GradeItems[testmoodle.CourseAlgo],
+			map[string]any{"id": 4, "itemname": "Klausur", "itemtype": "mod", "itemmodule": "assign", "iteminstance": 64, "graderaw": 30.0, "grademax": 60},
+			map[string]any{"id": 5, "itemname": "Übungsbonus", "itemtype": "manual", "graderaw": 2.0, "grademax": 5},
+			map[string]any{"id": 6, "itemname": "Probeklausur", "itemtype": "manual", "graderaw": 1.0, "grademax": 5})
+	})
+	roles := map[string]any{}
+	for _, l := range list(items(e.use(tools.ToolGradeSum, `{"courseId":12,"detail":"full"}`, 3), "courses")[0]["lines"]) {
+		roles[obj(l)["name"].(string)] = obj(l)["role"]
+	}
+	if roles["Klausur"] != "exam" || roles["Übungsbonus"] != "bonus" || roles["Probeklausur"] != nil || roles["Sheet 2"] != nil {
+		t.Errorf("grade summary roles: %v", roles)
+	}
+	roles = map[string]any{}
+	for _, g := range list(e.ok(tools.ToolGradeItems, `{"courseId":12}`)["items"]) {
+		roles[obj(g)["name"].(string)] = obj(g)["role"]
+	}
+	if roles["Klausur"] != "exam" || roles["Übungsbonus"] != "bonus" || roles["Probeklausur"] != nil {
+		t.Errorf("grade item roles: %v", roles)
+	}
+	c := items(e.use(tools.ToolAdmission, `{"courseId":12}`, 3), "courses")[0]
+	if ex := list(c["excluded"]); len(ex) != 1 || ex[0] != "Klausur" || obj(c["combined"])["total"] != float64(20) {
+		t.Errorf("admission with an exam: %v", c)
+	}
+}
