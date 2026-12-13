@@ -278,4 +278,5 @@ lenient decoding, the SSRF-safe HTTP client (`netguard`) and the fake
 Moodle are ported from the host app's `the host app's code`,
 `the host app's code`, `the host app's code` and
 `the host app's code`; the original copyright and authorship stay
-with them. See [LICENSE](LICENSE).
+with their author, who licenses moodlemcp under the Apache License 2.0.
+See [LICENSE](LICENSE) and [NOTICE](NOTICE).

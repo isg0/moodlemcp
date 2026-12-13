@@ -1,4 +1,5 @@
-// Copyright 2026 Alexander Butenschön. All rights reserved.
+// Copyright 2026 Alexander Butenschön
+// SPDX-License-Identifier: Apache-2.0
 // Ported from the host app (the host app, the host app's code).
 
 // Package netguard makes outbound HTTP requests to URLs a user typed in (a

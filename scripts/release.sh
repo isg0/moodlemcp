@@ -1,5 +1,6 @@
 #!/bin/sh
-# Copyright 2026 Alexander Butenschön. All rights reserved.
+# Copyright 2026 Alexander Butenschön
+# SPDX-License-Identifier: Apache-2.0
 #
 # Cross-compiles moodlemcp for Linux, macOS and Windows on amd64 and arm64
 # (pure Go, CGO off) into dist/, with SHA256SUMS.

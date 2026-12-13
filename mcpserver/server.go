@@ -1,4 +1,5 @@
-// Copyright 2026 Alexander Butenschön. All rights reserved.
+// Copyright 2026 Alexander Butenschön
+// SPDX-License-Identifier: Apache-2.0
 
 // Package mcpserver serves a tools.Registry over MCP with the official Go
 // SDK (github.com/modelcontextprotocol/go-sdk): stdio and Streamable HTTP,

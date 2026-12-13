@@ -1,5 +1,6 @@
 #!/bin/sh
-# Copyright 2026 Alexander Butenschön. All rights reserved.
+# Copyright 2026 Alexander Butenschön
+# SPDX-License-Identifier: Apache-2.0
 #
 # Starts moodlemcp for the Claude Code plugin (and anyone else who wants
 # it), then hands over with exec. stdout is the MCP channel: this script

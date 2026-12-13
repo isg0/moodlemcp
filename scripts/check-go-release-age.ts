@@ -1,4 +1,5 @@
-// Copyright 2026 Alexander Butenschön. All rights reserved.
+// Copyright 2026 Alexander Butenschön
+// SPDX-License-Identifier: Apache-2.0
 // Ported from the host app (web/scripts/check-go-release-age.ts).
 /**
  * Fails when a Go module in the given go.mod directories was published less

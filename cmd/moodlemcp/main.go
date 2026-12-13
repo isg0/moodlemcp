@@ -1,4 +1,5 @@
-// Copyright 2026 Alexander Butenschön. All rights reserved.
+// Copyright 2026 Alexander Butenschön
+// SPDX-License-Identifier: Apache-2.0
 
 // Command moodlemcp is an MCP server that gives an AI live access to one
 // user's Moodle through the Moodle web service (stdio by default,

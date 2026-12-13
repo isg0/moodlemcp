@@ -1,4 +1,5 @@
-# Copyright 2026 Alexander Butenschön. All rights reserved.
+# Copyright 2026 Alexander Butenschön
+# SPDX-License-Identifier: Apache-2.0
 #
 # Windows counterpart of launch.sh for MCP clients that start PowerShell
 # (the plugin itself runs launch.sh through sh, which Git for Windows

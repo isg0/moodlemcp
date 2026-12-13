@@ -1,4 +1,5 @@
-// Copyright 2026 Alexander Butenschön. All rights reserved.
+// Copyright 2026 Alexander Butenschön
+// SPDX-License-Identifier: Apache-2.0
 
 // Package tools is the transport-free core of moodlemcp: a registry of
 // MCP tools (name, description, JSON input schema, annotations and

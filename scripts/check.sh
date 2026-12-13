@@ -1,5 +1,6 @@
 #!/bin/sh
-# Copyright 2026 Alexander Butenschön. All rights reserved.
+# Copyright 2026 Alexander Butenschön
+# SPDX-License-Identifier: Apache-2.0
 #
 # The quality gate, the same steps as CI: format, lint, tests with the
 # coverage floor, vulnerabilities, licenses and the release-age policy.
