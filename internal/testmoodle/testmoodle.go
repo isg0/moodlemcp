@@ -89,6 +89,11 @@ type Fake struct {
 	// assignment id; an assignment without an entry is refused as Moodle
 	// refuses a user without mod/assign:viewgrades.
 	AssignParticipants map[int64][]map[string]any
+	// Reorder, when set, changes the answers of each batch before they
+	// are sent (a Moodle that answers out of step, for tests of the
+	// answer checks); Reordered counts the batches it changed.
+	Reorder   func(responses []map[string]any) []map[string]any
+	Reordered int
 	// Params keeps the parameters of the last call of each function.
 	Params map[string]url.Values
 	// Extra answers further functions by name (the generic call).
@@ -254,6 +259,10 @@ func (f *Fake) batch(body string) any {
 		responses = append(responses, map[string]any{"error": false, "data": string(data)})
 	}
 	f.BatchOrders = append(f.BatchOrders, fns)
+	if f.Reorder != nil {
+		responses = f.Reorder(responses)
+		f.Reordered++
+	}
 	return map[string]any{"responses": responses}
 }
 
@@ -389,9 +398,9 @@ func (f *Fake) answer(fn string, form url.Values) any {
 	case "mod_assign_get_submission_status":
 		st, ok := f.Status[id("assignid")]
 		if !ok {
-			return map[string]any{"lastattempt": map[string]any{"submission": map[string]any{"status": "new"}, "gradingstatus": "notgraded"}, "warnings": []any{}}
+			st = map[string]any{"lastattempt": map[string]any{"submission": map[string]any{"status": "new"}, "gradingstatus": "notgraded"}, "warnings": []any{}}
 		}
-		return st
+		return withStatusIDs(st, id("assignid"))
 	case "gradereport_user_get_grade_items":
 		cid := id("courseid")
 		if f.NoGrades[cid] {
@@ -433,13 +442,17 @@ func (f *Fake) answer(fn string, form url.Values) any {
 		if !ok {
 			return noRecord()
 		}
+		p = maps.Clone(p)
+		if posts, ok := p["posts"].([]map[string]any); ok {
+			p["posts"] = withIDs(posts, "discussionid", id("discussionid"))
+		}
 		return p
 	case "core_enrol_get_enrolled_users": //nolint:misspell // British on purpose: Moodle function name
 		return nonNil(f.Participants[id("courseid")])
 	case "core_course_get_updates_since":
 		return map[string]any{"instances": nonNil(f.Updates[id("courseid")]), "warnings": []any{}}
 	case "mod_quiz_get_user_quiz_attempts", "mod_quiz_get_user_attempts":
-		return map[string]any{"attempts": nonNil(f.QuizAttempts[id("quizid")]), "warnings": []any{}}
+		return map[string]any{"attempts": withIDs(f.QuizAttempts[id("quizid")], "quiz", id("quizid"), "userid", UserID), "warnings": []any{}}
 	case "mod_assign_list_participants":
 		ps, ok := f.AssignParticipants[id("assignid")]
 		if !ok {
@@ -463,7 +476,7 @@ func (f *Fake) answer(fn string, form url.Values) any {
 		}
 		return map[string]any{"hasgrade": true, "grade": g, "warnings": []any{}}
 	case "core_group_get_course_user_groups":
-		return map[string]any{"groups": nonNil(f.Groups[id("courseid")]), "warnings": []any{}}
+		return map[string]any{"groups": withIDs(f.Groups[id("courseid")], "courseid", id("courseid")), "warnings": []any{}}
 	case "mod_bigbluebuttonbn_get_recordings":
 		rows := nonNil(f.Recordings[id("bigbluebuttonbnid")])
 		data, _ := json.Marshal(rows)
@@ -530,4 +543,48 @@ func oneModule(sections []map[string]any, cmid int64) []map[string]any {
 		}
 	}
 	return []map[string]any{}
+}
+
+// withIDs copies rows and sets the ids Moodle names them by (key, value
+// pairs), keeping an id a test set itself.
+func withIDs(rows []map[string]any, kv ...any) []map[string]any {
+	out := make([]map[string]any, 0, len(rows))
+	for _, r := range rows {
+		c := maps.Clone(r)
+		for i := 0; i+1 < len(kv); i += 2 {
+			k, _ := kv[i].(string)
+			if _, set := c[k]; !set {
+				c[k] = kv[i+1]
+			}
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// withStatusIDs copies a submission status and names the assignment and
+// the user in it, as Moodle does: the submission and the grade carry
+// both (a team submission only the assignment).
+func withStatusIDs(st map[string]any, assignID int64) map[string]any {
+	out := maps.Clone(st)
+	if la, ok := st["lastattempt"].(map[string]any); ok {
+		la = maps.Clone(la)
+		if sub, ok := la["submission"].(map[string]any); ok {
+			la["submission"] = withIDs([]map[string]any{sub}, "assignment", assignID, "userid", UserID)[0]
+		}
+		if team, ok := la["teamsubmission"].(map[string]any); ok {
+			la["teamsubmission"] = withIDs([]map[string]any{team}, "assignment", assignID, "userid", 0)[0]
+		}
+		out["lastattempt"] = la
+	}
+	if fb, ok := st["feedback"].(map[string]any); ok {
+		fb = maps.Clone(fb)
+		grade, _ := fb["grade"].(map[string]any)
+		if grade == nil {
+			grade = map[string]any{}
+		}
+		fb["grade"] = withIDs([]map[string]any{grade}, "assignment", assignID, "userid", UserID)[0]
+		out["feedback"] = fb
+	}
+	return out
 }

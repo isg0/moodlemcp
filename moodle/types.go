@@ -216,7 +216,17 @@ func AssignmentsByCourse(r Res) (map[int64][]Assignment, error) {
 	}
 	m := map[int64][]Assignment{}
 	for _, c := range out.Courses {
-		m[c.ID] = append(m[c.ID], c.Assignments...)
+		for _, a := range c.Assignments {
+			// An assignment belongs to the course it is listed under;
+			// one that names another course is not this course's.
+			switch {
+			case a.Course == 0:
+				a.Course = c.ID
+			case a.Course != c.ID:
+				continue
+			}
+			m[c.ID] = append(m[c.ID], a)
+		}
 	}
 	return m, nil
 }

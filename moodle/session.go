@@ -28,7 +28,10 @@ type WS struct {
 	Off map[string]bool
 	// Requests counts the web service requests of the session.
 	Requests int
-	noBatch  bool
+	// Rechecked counts the answers of untrusted batches asked again one
+	// by one (see checkAnswer).
+	Rechecked int
+	noBatch   bool
 }
 
 // BatchFunction runs several web service functions in one request, as the
@@ -143,18 +146,14 @@ func (s *WS) Run(ctx context.Context, reqs []Req) ([]Res, error) {
 			return out, err
 		}
 		if !s.Batching() {
-			r := reqs[next]
-			var raw json.RawMessage
-			err := s.Call(ctx, r.Function, r.Params, &raw)
-			out[next].Raw, out[next].Err = raw, err
-			if errors.Is(err, ErrAuth) {
+			if err := s.single(ctx, reqs[next], &out[next]); err != nil {
 				return out, err
 			}
 			next++
 			continue
 		}
-		end := min(next+batchSize, len(reqs))
-		done, err := s.batch(ctx, reqs[next:end], out[next:end])
+		end := min(next+batchSize-1, len(reqs)) // one place for the canary
+		done, untrusted, err := s.batch(ctx, reqs[next:end], out[next:end])
 		if errors.Is(err, ErrAuth) {
 			return out, err
 		}
@@ -175,19 +174,92 @@ func (s *WS) Run(ctx context.Context, reqs []Req) ([]Res, error) {
 			s.noBatch = true
 			continue
 		}
+		if err := s.verify(ctx, reqs[next:next+done], out[next:next+done], untrusted); err != nil {
+			return out, err
+		}
 		next += done
 	}
 	return out, nil
 }
 
+// single runs one request on its own into res; an answer about another
+// entity becomes an error. Only a refused token is returned.
+func (s *WS) single(ctx context.Context, r Req, res *Res) error {
+	var raw json.RawMessage
+	err := s.Call(ctx, r.Function, r.Params, &raw)
+	res.Raw, res.Err = raw, err
+	if err == nil && checkAnswer(r, raw, s.Info.UserID) == mismatched {
+		res.Raw, res.Err = nil, mismatchError(r.Function)
+	}
+	if errors.Is(err, ErrAuth) {
+		return err
+	}
+	return nil
+}
+
+// verify checks the answers of one batch against their requests. When
+// one names another entity than asked for, the batch is out of step:
+// every answer it holds that no id confirmed (failures too) is asked
+// again on its own.
+func (s *WS) verify(ctx context.Context, reqs []Req, out []Res, untrusted bool) error {
+	got := make([]verdict, len(reqs))
+	bad := untrusted
+	for i := range reqs {
+		if out[i].Err == nil {
+			got[i] = checkAnswer(reqs[i], out[i].Raw, s.Info.UserID)
+			bad = bad || got[i] == mismatched
+		}
+	}
+	if !bad {
+		return nil
+	}
+	for i := range reqs {
+		if got[i] == matched {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		s.Rechecked++
+		out[i] = Res{Function: reqs[i].Function}
+		if err := s.single(ctx, reqs[i], &out[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// canary is the last request of a batch of several: an action events
+// read of a window in 1970, which finds nothing and answers in a shape no
+// other request has ("firstid"). When its answer is not last, Moodle
+// answered out of step, also for answers that name no entity.
+func canary() Req {
+	return Req{Function: FnActionEvents, Params: url.Values{"timesortfrom": {"1"}, "timesortto": {"2"}, "limitnum": {"1"}}}
+}
+
+func isCanary(raw json.RawMessage) bool {
+	var v map[string]json.RawMessage
+	if json.Unmarshal(raw, &v) != nil {
+		return false
+	}
+	_, events := v["events"]
+	_, first := v["firstid"]
+	return events && first
+}
+
 // batch sends one batch; done is how many requests Moodle answered (it
 // stops at the first failing one, so the rest go in the next batch).
-func (s *WS) batch(ctx context.Context, reqs []Req, out []Res) (int, error) {
+// untrusted: the canary came back in another place.
+func (s *WS) batch(ctx context.Context, reqs []Req, out []Res) (done int, untrusted bool, err error) {
+	sent := reqs
+	if len(reqs) > 1 && s.Has(FnActionEvents) {
+		sent = append(slices.Clip(reqs), canary())
+	}
 	form := url.Values{}
-	for i, r := range reqs {
+	for i, r := range sent {
 		args, err := nestParams(r.Params)
 		if err != nil {
-			return 0, err
+			return 0, false, err
 		}
 		p := "requests[" + strconv.Itoa(i) + "]"
 		form.Set(p+"[function]", r.Function)
@@ -201,7 +273,11 @@ func (s *WS) batch(ctx context.Context, reqs []Req, out []Res) (int, error) {
 		} `json:"responses"`
 	}
 	if err := s.Call(ctx, BatchFunction, form, &answer); err != nil {
-		return 0, err
+		return 0, false, err
+	}
+	if len(sent) > len(reqs) && len(answer.Responses) == len(sent) {
+		last := answer.Responses[len(reqs)]
+		untrusted = bool(last.Error) || last.Data == nil || !isCanary(json.RawMessage(*last.Data))
 	}
 	n := min(len(answer.Responses), len(reqs))
 	var authErr error
@@ -229,7 +305,7 @@ func (s *WS) batch(ctx context.Context, reqs []Req, out []Res) (int, error) {
 		}
 		out[i].Raw = json.RawMessage(*a.Data)
 	}
-	return n, authErr
+	return n, untrusted, authErr
 }
 
 // nestParams turns REST form parameters ("options[0][name]=cmid") into the

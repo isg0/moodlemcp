@@ -82,7 +82,7 @@ func termProps(def string, props map[string]any) map[string]any {
 		"description": "which courses (default " + def + "): current = started, not ended and started at most 210 days ago " +
 			"(this semester); past, future or all. Ignored when courseId is given"}
 	props["termFrom"] = map[string]any{"type": "string", "format": "date",
-		"description": "with termTo: the courses that start between these dates (YYYY-MM-DD), for an exact semester; overrides term"}
+		"description": "with termTo: the courses that start between these dates (YYYY-MM-DD, each the whole day in any time zone), for an exact semester; overrides term"}
 	props["termTo"] = map[string]any{"type": "string", "format": "date", "description": "end of the termFrom window (YYYY-MM-DD)"}
 	return props
 }
@@ -103,7 +103,7 @@ func (t termIn) filter(now time.Time, def string) (func(moodle.Course) bool, ter
 		if err1 != nil || err2 != nil || to.Before(from) {
 			return nil, termView{}, inputError("termFrom and termTo: two dates YYYY-MM-DD, termTo not before termFrom")
 		}
-		to = to.Add(24*time.Hour - time.Second)
+		from, to = dayFrom(from), dayTo(to)
 		return func(c moodle.Course) bool {
 			return c.StartDate >= from.Unix() && c.StartDate <= to.Unix()
 		}, termView{Name: "dates", From: &from, To: &to}, nil
@@ -129,6 +129,22 @@ func (t termIn) filter(now time.Time, def string) (func(moodle.Course) bool, ter
 	}
 	return nil, termView{}, inputError("term: current, past, future or all")
 }
+
+// A date the user gives (YYYY-MM-DD) means that calendar day where the
+// user is, and moodlemcp does not know the user's time zone. Moodle keeps
+// a course's start at local midnight: 12 October in Berlin is 11 October
+// 22:00 UTC, which a UTC day would miss. So a date covers its day in every
+// time zone, from UTC+14 to UTC-12.
+const (
+	zoneAhead  = 14 * time.Hour
+	zoneBehind = 12 * time.Hour
+)
+
+// dayFrom is the earliest instant of a date (UTC midnight) anywhere.
+func dayFrom(d time.Time) time.Time { return d.Add(-zoneAhead) }
+
+// dayTo is the last second of a date (UTC midnight) anywhere.
+func dayTo(d time.Time) time.Time { return d.Add(24*time.Hour + zoneBehind - time.Second) }
 
 // termCourses are the courses of a call: the one given (checked, any
 // term) or the user's courses in the term.

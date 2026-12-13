@@ -66,13 +66,18 @@ func TestComputeCombined(t *testing.T) {
 	if st.State != Reached {
 		t.Fatalf("%v", st.State)
 	}
-	st = Compute(&Rule{Combined: &Min{Value: 90, Unit: Percent}}, sheets[:2])
+	// Falling short is missed only when no more sheets can come.
+	st = Compute(&Rule{Combined: &Min{Value: 90, Unit: Percent}, ExpectedSheets: n(2)}, sheets[:2])
 	if st.State != Missed {
 		t.Fatalf("%v", st.State)
 	}
+	st = Compute(&Rule{Combined: &Min{Value: 90, Unit: Percent}}, sheets[:2])
+	if st.State != Unknown {
+		t.Fatalf("term open: %v", st.State)
+	}
 	// An open sheet without any known maximum: missed is not claimed.
 	st = Compute(&Rule{Combined: &Min{Value: 19, Unit: Points}}, []Sheet{{Title: "S1", Achieved: f(1)}, {Title: "S2"}})
-	if st.State != Unknown || !st.Incomplete || st.Combined.State != Missed {
+	if st.State != Unknown || !st.Incomplete || st.Combined.State != Unknown {
 		t.Fatalf("%v %v", st.State, st.Incomplete)
 	}
 	st = Compute(&Rule{Combined: &Min{Value: 50, Unit: Percent}}, []Sheet{{Title: "S1"}})
@@ -109,17 +114,142 @@ func TestComputePerSheetAndGroups(t *testing.T) {
 	if st.Sheets[0].Result != ResultFail || st.State != Missed {
 		t.Fatalf("%+v", st)
 	}
-	st = Compute(&Rule{PerSheet: &Min{Value: 50, Unit: Percent}}, []Sheet{{Title: "A", Achieved: f(1)}})
+	st = Compute(&Rule{PerSheet: &Min{Value: 50, Unit: Percent}, ExpectedSheets: n(1)}, []Sheet{{Title: "A", Achieved: f(1)}})
 	if st.Sheets[0].Result != ResultPass || st.State != Reached {
 		t.Fatalf("%+v", st)
+	}
+	// While more sheets can come, the per-sheet rule is not reached yet.
+	st = Compute(&Rule{PerSheet: &Min{Value: 50, Unit: Percent}}, []Sheet{{Title: "A", Achieved: f(1)}})
+	if st.State != Reachable {
+		t.Fatalf("term open: %v", st.State)
 	}
 	if !IsTracker("Übungsschein erreicht") || IsTracker("Sheet 1") || !IsBonus("Bonus: extra") || IsBonus("Sheet") {
 		t.Error("tracker or bonus")
 	}
-	if st := Compute(&Rule{Combined: &Min{Value: 1, Unit: Points}}, nil); st.State != Missed {
-		t.Errorf("no sheets: %v", st.State)
+	if st := Compute(&Rule{Combined: &Min{Value: 1, Unit: Points}}, nil); st.State != Unknown {
+		t.Errorf("no sheets, more can come: %v", st.State)
 	}
 	if overall(nil) != Unknown {
 		t.Error("overall of nothing")
+	}
+}
+
+// Ported from the host app c64b397: numbered sheets are sheets with points,
+// a sheet with a bonus task is no bonus sheet.
+func TestIsTrackerAndBonus(t *testing.T) {
+	for title, want := range map[string]bool{
+		"Übungsschein erreicht":               true,
+		"Zulassung":                           true,
+		"Vorrechnen":                          true,
+		"Anmeldung zur Übung":                 true,
+		"Übungsblatt 4 (zulassungsrelevant)":  false,
+		"Sheet 7: Image Registration":         false,
+		"Blatt 3: Admission control":          false,
+		"Blatt 3":                             false,
+		"Exercise 2":                          false,
+		"Übungsblatt Nr. 5 – Zulassungsblatt": false,
+	} {
+		if got := IsTracker(title); got != want {
+			t.Errorf("IsTracker(%q) = %v", title, got)
+		}
+	}
+	for title, want := range map[string]bool{
+		"Bonusblatt":                         true,
+		"Blatt 13 (Bonus)":                   true,
+		"Bonus exercise sheet":               true,
+		"Zusatzblatt - Bonus":                true,
+		"Blatt 3 mit Bonusaufgabe":           false,
+		"Sheet 4 (incl. bonus exercise)":     false,
+		"Übungsblatt 2 und eine Bonusfrage":  false,
+		"Blatt 1":                            false,
+		"Abonnement":                         false,
+		"Sheet 5 with a bonus task included": false,
+	} {
+		if got := IsBonus(title); got != want {
+			t.Errorf("IsBonus(%q) = %v", title, got)
+		}
+	}
+}
+
+// Honest states while sheets can still come (the host app c64b397).
+func TestComputeWhileSheetsCanCome(t *testing.T) {
+	graded := []Sheet{{ID: 1, Title: "Blatt 1", Max: f(20), Achieved: f(15)}, {ID: 2, Title: "Blatt 2", Max: f(20), Achieved: f(5)},
+		{ID: 3, Title: "Blatt 3", Max: f(20), Achieved: f(10)}}
+	pct := func(v float64) *Min { return &Min{Value: v, Unit: Percent} }
+	pts := func(v float64) *Min { return &Min{Value: v, Unit: Points} }
+	for _, c := range []struct {
+		name string
+		rule Rule
+		want State
+	}{
+		{"percent reached, term open", Rule{Combined: pct(50)}, Reachable},
+		{"percent reached, term known", Rule{Combined: pct(50), ExpectedSheets: n(3)}, Reached},
+		{"points short, term open", Rule{Combined: pts(50)}, Unknown},
+		{"points short, term known", Rule{Combined: pts(50), ExpectedSheets: n(3)}, Missed},
+		{"points reached, term open", Rule{Combined: pts(30)}, Reached},
+		{"points with a sheet still to come", Rule{Combined: pts(50), ExpectedSheets: n(4)}, Reachable},
+		{"fails allowed, term open", Rule{PerSheet: pct(50), AllowedFails: n(3)}, Reachable},
+		{"fails allowed, term known", Rule{PerSheet: pct(50), AllowedFails: n(3), ExpectedSheets: n(3)}, Reached},
+		{"group with sheets still to come", Rule{Groups: []Group{{Name: "P", Match: []string{"blatt"}, Min: *pts(60)}}, ExpectedSheets: n(6)}, Unknown},
+		{"group, term known", Rule{Groups: []Group{{Name: "P", Match: []string{"blatt"}, Min: *pct(50)}}, ExpectedSheets: n(3)}, Reached},
+	} {
+		if st := Compute(&c.rule, graded); st.State != c.want {
+			t.Errorf("%s: %s, want %s (%+v)", c.name, st.State, c.want, st.Combined)
+		}
+	}
+	// The state compares against the required points as shown.
+	st := Compute(&Rule{Combined: pct(33.333), ExpectedSheets: n(1)}, []Sheet{{ID: 1, Title: "Blatt 1", Max: f(10), Achieved: f(3.33)}})
+	if st.State != Reached || *st.Combined.Required != 3.33 || *st.Combined.Needed != 0 {
+		t.Errorf("rounded threshold: %s %+v", st.State, st.Combined)
+	}
+}
+
+// The grade-item name rules of the host app's web/src/lib/moodle/module.ts.
+func TestGradeItemRole(t *testing.T) {
+	for name, want := range map[string]string{
+		"Übungsbonus":         RoleBonus,
+		"Klausurbonus":        RoleBonus,
+		"Bonuspunkte":         RoleBonus,
+		"Klausur":             RoleExam,
+		"Modulprüfung":        RoleExam,
+		"Pruefung Analysis":   RoleExam,
+		"Final exam":          RoleExam,
+		"Exams":               RoleExam,
+		"Examen":              RoleExam,
+		"Example sheet":       "",
+		"Examination rules":   "",
+		"Probeklausur":        "",
+		"Altklausur 2024":     "",
+		"Mock exam":           "",
+		"Practice exam":       "",
+		"Sample exam":         "",
+		"Exam prep":           "",
+		"Klausurzulassung":    "",
+		"Prüfungsvorleistung": "",
+		"Klausuranmeldung":    "",
+		"Klausureinsicht":     "",
+		"Klausurvorbereitung": "",
+		"Übungsklausur":       "",
+		"Prüfungsblatt 3":     "",
+		"Exam quiz":           "",
+		"Exam admission":      "",
+		"Exam registration":   "",
+		"Übungsblatt 1":       "",
+		"Sheet 4":             "",
+	} {
+		if got := GradeItemRole(name); got != want {
+			t.Errorf("GradeItemRole(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
+
+// The exam is no exercise sheet: it is left out like a tracker.
+func TestComputeLeavesOutTheExam(t *testing.T) {
+	st := Compute(&Rule{Combined: &Min{Value: 50, Unit: Percent}, ExpectedSheets: n(2)}, []Sheet{
+		{ID: 1, Title: "Blatt 1", Max: f(10), Achieved: f(6)}, {ID: 2, Title: "Blatt 2", Max: f(10), Achieved: f(5)},
+		{ID: 3, Title: "Klausur", Max: f(60), Achieved: f(20)}, {ID: 4, Title: "Probeklausur", Max: f(10), Achieved: f(2)},
+	})
+	if len(st.Excluded) != 1 || st.Excluded[0] != "Klausur" || st.Combined.Total != 30 || st.Combined.Achieved != 13 {
+		t.Errorf("excluded %v, combined %+v", st.Excluded, st.Combined)
 	}
 }

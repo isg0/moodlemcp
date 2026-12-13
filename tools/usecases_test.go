@@ -121,6 +121,18 @@ func TestTermFilter(t *testing.T) {
 			t.Errorf("%s: %s, want %s", args, got, want)
 		}
 	}
+	// Moodle keeps a start at local midnight: 1 October in Berlin is
+	// 30 September 22:00 UTC, and still a course of 1 October; one that
+	// starts on 30 September in Berlin is not.
+	e.f.Lock(func() {
+		e.f.Courses = append(e.f.Courses,
+			map[string]any{"id": 23, "shortname": "BERLIN", "startdate": 1790805600}, // 2026-10-01 00:00 Europe/Berlin
+			map[string]any{"id": 24, "shortname": "SEPT", "startdate": 1790719200},   // 2026-09-30 00:00 Europe/Berlin
+			map[string]any{"id": 25, "shortname": "HAWAII", "startdate": 1793440800}) // 2026-10-31 00:00 Pacific/Honolulu
+	})
+	if got := names(`{"termFrom":"2026-10-01","termTo":"2026-10-31"}`); got != "ALGO,DB,BERLIN,HAWAII" {
+		t.Errorf("local midnights: %s", got)
+	}
 	e.fails(tools.ToolOverview, `{"termFrom":"2026-10-01"}`, "termFrom")
 	e.fails(tools.ToolOverview, `{"termFrom":"2026-10-01","termTo":"2026-09-01"}`, "termFrom")
 }
@@ -386,6 +398,10 @@ func TestWhatsNew(t *testing.T) {
 	if acts := items(e.use(tools.ToolWhatsNew, `{"courseId":13,"since":"2026-12-10"}`, 3), "activities"); len(acts) != 0 {
 		t.Errorf("db: %v", acts)
 	}
+	// A date starts where the day starts first (UTC+14).
+	if p := e.f.Params[moodle.FnUpdatesSince]; p.Get("since") != "1796810400" {
+		t.Errorf("since a date: %v", p)
+	}
 	e.fails(tools.ToolWhatsNew, `{"since":"yesterday"}`, "since")
 	e.fails(tools.ToolWhatsNew, `{"since":"2020-01-01"}`, "90 days")
 	e.fails(tools.ToolWhatsNew, `{"hours":400}`, "hours")
@@ -479,5 +495,34 @@ func TestTeacherToolsCanBeHidden(t *testing.T) {
 	}
 	if _, err := e.reg.Call(context.Background(), e.sess, p, tools.ToolGradingQ, nil, tools.Confirm{}); !errors.Is(err, tools.ErrUnknownTool) {
 		t.Errorf("hidden teacher tool: %v", err)
+	}
+}
+
+// Grade items carry their role by name; the exam is no admission sheet.
+func TestGradeRolesAndTheExam(t *testing.T) {
+	e := newEnv(t)
+	e.f.Lock(func() {
+		e.f.GradeItems[testmoodle.CourseAlgo] = append(e.f.GradeItems[testmoodle.CourseAlgo],
+			map[string]any{"id": 4, "itemname": "Klausur", "itemtype": "mod", "itemmodule": "assign", "iteminstance": 64, "graderaw": 30.0, "grademax": 60},
+			map[string]any{"id": 5, "itemname": "Übungsbonus", "itemtype": "manual", "graderaw": 2.0, "grademax": 5},
+			map[string]any{"id": 6, "itemname": "Probeklausur", "itemtype": "manual", "graderaw": 1.0, "grademax": 5})
+	})
+	roles := map[string]any{}
+	for _, l := range list(items(e.use(tools.ToolGradeSum, `{"courseId":12,"detail":"full"}`, 3), "courses")[0]["lines"]) {
+		roles[obj(l)["name"].(string)] = obj(l)["role"]
+	}
+	if roles["Klausur"] != "exam" || roles["Übungsbonus"] != "bonus" || roles["Probeklausur"] != nil || roles["Sheet 2"] != nil {
+		t.Errorf("grade summary roles: %v", roles)
+	}
+	roles = map[string]any{}
+	for _, g := range list(e.ok(tools.ToolGradeItems, `{"courseId":12}`)["items"]) {
+		roles[obj(g)["name"].(string)] = obj(g)["role"]
+	}
+	if roles["Klausur"] != "exam" || roles["Übungsbonus"] != "bonus" || roles["Probeklausur"] != nil {
+		t.Errorf("grade item roles: %v", roles)
+	}
+	c := items(e.use(tools.ToolAdmission, `{"courseId":12}`, 3), "courses")[0]
+	if ex := list(c["excluded"]); len(ex) != 1 || ex[0] != "Klausur" || obj(c["combined"])["total"] != float64(20) {
+		t.Errorf("admission with an exam: %v", c)
 	}
 }
