@@ -85,3 +85,12 @@ func TestOptionValueAndIDSet(t *testing.T) {
 		t.Errorf("ids skip a broken one: %v", in)
 	}
 }
+
+// An assignment is filed under the course Moodle lists it under.
+func TestAssignmentsByCourseKeepsTheCourse(t *testing.T) {
+	r := Res{Function: FnAssignments, Raw: json.RawMessage(`{"courses":[{"id":12,"assignments":[{"id":61},{"id":62,"course":12},{"id":63,"course":13}]}]}`)}
+	m, err := AssignmentsByCourse(r)
+	if err != nil || len(m[12]) != 2 || m[12][0].Course != 12 || len(m[13]) != 0 {
+		t.Errorf("%+v %v", m, err)
+	}
+}
