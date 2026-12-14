@@ -60,8 +60,7 @@ const (
 
 // detailProp is the detail argument's schema (a new map per tool).
 func detailProp() map[string]any {
-	return map[string]any{"type": "string", "enum": []string{detailConcise, detailFull},
-		"description": "concise (default) or full"}
+	return map[string]any{"type": "string", "enum": []string{detailConcise, detailFull}}
 }
 
 // Term filters.
@@ -79,22 +78,22 @@ type termIn struct {
 	TermTo   string `json:"termTo,omitempty"`
 }
 
-// termProps adds the term arguments. The texts are short hints: the
-// server instructions define the terms once.
-// datePattern is a date YYYY-MM-DD; sincePattern is that date or an
-// RFC 3339 time (seconds required, as time.RFC3339 reads it). The input
-// schema refuses anything else before a request reaches Moodle.
+// datePattern is a date YYYY-MM-DD; sincePattern is that date or a date
+// and time with a zone, seconds optional (the minute stamps of the
+// answers are valid since values). The input schema refuses anything
+// else before a request reaches Moodle.
 const (
 	datePattern  = `^\d{4}-\d{2}-\d{2}$`
-	sincePattern = `^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2}))?$`
+	sincePattern = `^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2}))?$`
 )
 
+// termProps adds the term arguments. The texts are short hints: the
+// server instructions define the terms once; the pattern checks a date.
 func termProps(def string, props map[string]any) map[string]any {
 	props["term"] = map[string]any{"type": "string", "enum": []string{termCurrent, termPast, termFuture, termAll},
 		"description": "which courses (default " + def + ")"}
-	props["termFrom"] = map[string]any{"type": "string", "format": "date", "pattern": datePattern,
-		"description": "courses starting from (with termTo)"}
-	props["termTo"] = map[string]any{"type": "string", "format": "date", "pattern": datePattern, "description": "courses starting until"}
+	props["termFrom"] = map[string]any{"type": "string", "pattern": datePattern, "description": "YYYY-MM-DD; courses starting from"}
+	props["termTo"] = map[string]any{"type": "string", "pattern": datePattern, "description": "YYYY-MM-DD; courses starting until"}
 	return props
 }
 

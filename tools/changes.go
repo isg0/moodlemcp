@@ -91,7 +91,7 @@ func (k *kit) whatsNewTool() *Tool {
 			"miss in the forum this week\".",
 		obj(termProps(termCurrent, map[string]any{
 			"courseId": optionalCourseProp,
-			"since":    map[string]any{"type": "string", "pattern": sincePattern, "description": "start time, RFC 3339 (2026-12-10T08:00:00+01:00) or a date YYYY-MM-DD (from the start of that day in the user's time zone); overrides hours"},
+			"since":    map[string]any{"type": "string", "pattern": sincePattern, "description": "YYYY-MM-DD (from the start of that day in the user's zone) or a time with a zone (2026-12-10T08:00+01:00); overrides hours"},
 			"hours":    intProp("hours back (default 24, at most 336)", 1, maxNewHours),
 			"detail":   detailProp(),
 		})),
@@ -255,13 +255,17 @@ func sinceOf(since string, hours int, now time.Time) (t time.Time, date bool, er
 		return now.Add(-time.Duration(cmp.Or(hours, defaultNewHours)) * time.Hour), false, nil
 	}
 	t, err = time.Parse(time.RFC3339, since)
+	if err != nil {
+		// A minute stamp of an answer ("2026-12-14T09:30+01:00").
+		t, err = time.Parse("2006-01-02T15:04Z07:00", since)
+	}
 	early := t
 	if err != nil {
 		t, err = time.Parse(time.DateOnly, since)
 		early, date = dayFrom(t), true
 	}
 	if err != nil {
-		return time.Time{}, false, inputError("since: RFC 3339 time or YYYY-MM-DD")
+		return time.Time{}, false, inputError("since: YYYY-MM-DD or a date and time with a zone (2026-12-14T09:30+01:00)")
 	}
 	if early.After(now) || now.Sub(t) > 90*24*time.Hour {
 		return time.Time{}, false, inputError("since: within the last 90 days")
