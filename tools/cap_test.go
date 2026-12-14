@@ -1,0 +1,46 @@
+// Copyright 2026 Alexander Butenschön
+// SPDX-License-Identifier: Apache-2.0
+
+package tools_test
+
+import (
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/isg0/moodlemcp/internal/testmoodle"
+	"github.com/isg0/moodlemcp/tools"
+)
+
+// manyCourses adds n current courses to the fake, so a call over every
+// course reaches the course cap.
+func manyCourses(e *env, n int) {
+	e.f.Lock(func() {
+		for i := range n {
+			id := int64(300 + i)
+			e.f.Courses = append(e.f.Courses, map[string]any{"id": id, "shortname": "C" + strconv.Itoa(i),
+				"startdate": testmoodle.Now - 10*86400 - int64(i)})
+			e.f.Roles[id] = []string{"student"}
+		}
+	})
+}
+
+// Every answer the course cap cut says which courses it kept (the ones
+// that started last) and how to reach the others.
+func TestCappedAnswersSayWhichCoursesTheyKept(t *testing.T) {
+	e := newEnv(t)
+	manyCourses(e, 60)
+	for _, name := range []string{tools.ToolOverview, tools.ToolDue, tools.ToolGradeSum, tools.ToolAdmission, tools.ToolWhatsNew,
+		tools.ToolAssignments, tools.ToolGradingQ} {
+		v := e.ok(name, `{}`)
+		term := obj(v["term"])
+		if term["truncated"] != true || !strings.Contains(str(term["note"]), "started last") {
+			t.Errorf("%s: term %v", name, term)
+		}
+	}
+	if v := e.ok(tools.ToolGroups, `{}`); v["truncated"] != true || !strings.Contains(str(v["note"]), "started last") {
+		t.Errorf("groups: %v %v", v["truncated"], v["note"])
+	}
+}
+
+func str(v any) string { s, _ := v.(string); return s }

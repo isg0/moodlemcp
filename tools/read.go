@@ -797,6 +797,7 @@ type groupsOut struct {
 	Groups    []groupItem `json:"groups"`
 	Truncated bool        `json:"truncated,omitempty"`
 	Omitted   int         `json:"omitted,omitempty"`
+	Note      string      `json:"note,omitempty"`
 	Stored    bool        `json:"stored"`
 }
 
@@ -827,6 +828,9 @@ func (k *kit) groupsTool() *Tool {
 				return nil, err
 			}
 			out := groupsOut{Groups: []groupItem{}, Truncated: omitted > 0, Omitted: omitted}
+			if omitted > 0 {
+				out.Note = capNote(omitted)
+			}
 			for i, co := range cs {
 				gs, err := moodle.UserGroups(answers[i])
 				if err != nil {
