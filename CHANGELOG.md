@@ -148,6 +148,27 @@ development state on `main`.
   write.
 - For hosts: write events carry the course and a hash of the preview, and
   an optional `CourseFilterPolicy` checks many courses in one call.
+- Course filters, forum tracking, section dates and notifications:
+  - `semester` on `moodle_overview`, `moodle_due`, `moodle_whats_new` and
+    `moodle_my_courses` takes the labels people use (`WiSe 2026/27`,
+    `WS26`, `Wintersemester 2026`, `Fall 2026`, `SoSe 2026`, `SS26`,
+    `Spring 2027`). It keeps the courses whose name, short name, id number
+    or category names that semester. A course that names no semester is
+    matched by its start date (winter October to March, summer April to
+    September, an approximation), and `term.semesterMatch` says which.
+  - `teacher` on the same tools keeps the courses one of whose Moodle
+    course contacts has that name (or part of it); the answer lists their
+    teachers. `moodle_my_courses` with detail full names every course's
+    teachers.
+  - `moodle_forum_discussions` shows Moodle's own read tracking (unread
+    posts per forum and discussion), filters by `unread` and `since`, and
+    reads a course's announcements with `forum: "announcements"`.
+  - `moodle_notifications`: your own Moodle notifications, newest first,
+    with the unread count. Reading them marks nothing read (checked in
+    Moodle's source, 4.5 and 5.3).
+  - `moodle_course_contents` with detail full dates each section (weekly
+    format, or dates in the section name) and marks the current and the
+    highlighted section.
 
 ### Changed
 
