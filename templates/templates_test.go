@@ -46,7 +46,7 @@ func run(t *testing.T, name, text, program string, args ...string) (dir string, 
 // logTail is the end of the run's log, or of its output without a log.
 func logTail(dir, name string, out []byte) string {
 	text := string(out)
-	if log, err := os.ReadFile(filepath.Join(dir, strings.TrimSuffix(name, filepath.Ext(name))+".log")); err == nil {
+	if log, err := os.ReadFile(filepath.Join(dir, strings.TrimSuffix(name, filepath.Ext(name))+".log")); err == nil { //nolint:gosec // the log of the test's own run in its temp dir
 		text = string(log)
 	}
 	if lines := strings.Split(text, "\n"); len(lines) > 40 {
