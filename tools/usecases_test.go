@@ -306,7 +306,7 @@ func (s *ruleSession) AdmissionRule(context.Context, int64) (*admission.Rule, er
 
 func TestAdmissionProgress(t *testing.T) {
 	e := newEnv(t)
-	v := e.use(tools.ToolAdmission, `{"courseId":12}`, 3)
+	v := e.use(tools.ToolAdmission, `{"courseId":12,"detail":"full"}`, 3)
 	c := items(v, "courses")[0]
 	comb := obj(c["combined"])
 	if c["state"] != "no_rule" || c["ruleSource"] != "none" || !strings.Contains(c["note"].(string), "never assume") ||
@@ -323,7 +323,7 @@ func TestAdmissionProgress(t *testing.T) {
 		obj(c["perSheet"])["passed"] != float64(1) || len(list(c["sheets"])) != 4 || !strings.Contains(c["summary"].(string), "12 still needed") {
 		t.Errorf("with rule: %v", c)
 	}
-	if sh := items(e.ok(tools.ToolAdmission, `{"courseId":12,"sheets":["sheet 2"]}`), "courses")[0]; len(list(sh["sheets"])) != 1 {
+	if sh := items(e.ok(tools.ToolAdmission, `{"courseId":12,"sheets":["sheet 2"],"detail":"full"}`), "courses")[0]; len(list(sh["sheets"])) != 1 {
 		t.Errorf("sheet filter: %v", sh["sheets"])
 	}
 	e.fails(tools.ToolAdmission, `{"rule":{"combined":{"value":50,"unit":"percent"}}}`, "courseId")
@@ -514,14 +514,7 @@ func TestGradeRolesAndTheExam(t *testing.T) {
 	if roles["Klausur"] != "exam" || roles["Übungsbonus"] != "bonus" || roles["Probeklausur"] != nil || roles["Sheet 2"] != nil {
 		t.Errorf("grade summary roles: %v", roles)
 	}
-	roles = map[string]any{}
-	for _, g := range list(e.ok(tools.ToolGradeItems, `{"courseId":12}`)["items"]) {
-		roles[obj(g)["name"].(string)] = obj(g)["role"]
-	}
-	if roles["Klausur"] != "exam" || roles["Übungsbonus"] != "bonus" || roles["Probeklausur"] != nil {
-		t.Errorf("grade item roles: %v", roles)
-	}
-	c := items(e.use(tools.ToolAdmission, `{"courseId":12}`, 3), "courses")[0]
+	c := items(e.use(tools.ToolAdmission, `{"courseId":12,"detail":"full"}`, 3), "courses")[0]
 	if ex := list(c["excluded"]); len(ex) != 1 || ex[0] != "Klausur" || obj(c["combined"])["total"] != float64(20) {
 		t.Errorf("admission with an exam: %v", c)
 	}

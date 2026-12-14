@@ -35,7 +35,29 @@ type gradingQIn struct {
 	termIn
 	CourseID int64  `json:"courseId,omitempty"`
 	GroupID  int64  `json:"groupId,omitempty"`
+	Group    string `json:"group,omitempty"`
 	Detail   string `json:"detail,omitempty"`
+}
+
+// groupProp filters by a part of a group's name, for a lecturer who is in
+// no group and so has no group id from moodle_my_groups.
+var groupProp = strProp("only the group whose name holds this text (\"Tutorial B\"), when the group id is not known", 1, 100)
+
+// groupFilter checks the group arguments and returns a matcher of group
+// names; nil when no group name is given.
+func groupFilter(courseID, groupID int64, group string) (func(string) bool, error) {
+	want := strings.ToLower(strings.TrimSpace(group))
+	switch {
+	case (groupID != 0 || group != "") && courseID == 0:
+		return nil, inputError("groupId and group need courseId")
+	case groupID != 0 && group != "":
+		return nil, inputError("give groupId or group (a part of its name), not both")
+	case group != "" && want == "":
+		return nil, inputError("group: a part of the group's name")
+	case want == "":
+		return nil, nil
+	}
+	return func(name string) bool { return strings.Contains(strings.ToLower(name), want) }, nil
 }
 
 type queueAssign struct {
@@ -71,6 +93,7 @@ type gradingQOut struct {
 	Counts    queueCounts   `json:"counts"`
 	Courses   []queueCourse `json:"courses"`
 	Truncated bool          `json:"truncated,omitempty"`
+	Omitted   int           `json:"omitted,omitempty"`
 	Note      string        `json:"note,omitempty"`
 	Stored    bool          `json:"stored"`
 }
@@ -84,19 +107,21 @@ func (k *kit) gradingQueueTool() *Tool {
 		obj(termProps(termCurrent, map[string]any{
 			"courseId": optionalCourseProp,
 			"groupId":  intProp("only this group's counts (with courseId; group ids from moodle_my_groups)", 1, 0),
+			"group":    groupProp,
 			"detail":   detailProp,
 		})),
-		[]string{moodle.FnUsersCourses, moodle.FnAssignments, moodle.FnSubmissionStatus},
+		[]string{moodle.FnUsersCourses, moodle.FnAssignments, moodle.FnSubmissionStatus, moodle.FnListParticipants},
 		func(c *call, in gradingQIn) (any, error) {
 			isFull, err := full(in.Detail)
 			if err != nil {
 				return nil, err
 			}
-			if in.GroupID != 0 && in.CourseID == 0 {
-				return nil, inputError("groupId needs courseId")
+			inGroup, err := groupFilter(in.CourseID, in.GroupID, in.Group)
+			if err != nil {
+				return nil, err
 			}
 			now := k.now().UTC()
-			cs, view, err := c.termCourses(in.CourseID, in.termIn, now, termCurrent)
+			cs, view, err := c.termCourses(in.CourseID, in.termIn, now, termCurrent, isFull)
 			if err != nil {
 				return nil, err
 			}
@@ -136,11 +161,18 @@ func (k *kit) gradingQueueTool() *Tool {
 				return cmp.Compare(dueOrLast(a.DueDate), dueOrLast(b.DueDate))
 			})
 			if len(list) > maxStatusPerCall {
-				list, out.Truncated = list[:maxStatusPerCall], true
+				out.Truncated, out.Omitted = true, len(list)-maxStatusPerCall
+				list = list[:maxStatusPerCall]
 			}
 			reqs := make([]moodle.Req, 0, len(list))
 			for _, a := range list {
-				reqs = append(reqs, moodle.SubmissionStatusForGroupReq(a.ID, in.GroupID))
+				if inGroup != nil {
+					// By group name: count the participants Moodle lists
+					// with their group (names are read, never handed out).
+					reqs = append(reqs, moodle.ListParticipantsReq(a.ID, 0))
+				} else {
+					reqs = append(reqs, moodle.SubmissionStatusForGroupReq(a.ID, in.GroupID))
+				}
 			}
 			answers, err := c.batch(reqs)
 			if err != nil {
@@ -151,7 +183,15 @@ func (k *kit) gradingQueueTool() *Tool {
 			for i, a := range list {
 				qa := queueAssign{ID: a.ID, CMID: a.CMID, Name: a.Name, Due: unixAt(a.DueDate), GradingDue: unixAt(a.GradingDueDate)}
 				var st moodle.StatusWithSummary
-				if err := moodle.Decode(answers[i], &st); err != nil {
+				if inGroup != nil {
+					ps, err := moodle.AssignParticipants(answers[i])
+					if err != nil {
+						qa.Error = PublicError(teacherRefusal(err))
+					} else {
+						out.Teaching = true
+						groupCounts(&qa, ps, inGroup)
+					}
+				} else if err := moodle.Decode(answers[i], &st); err != nil {
 					qa.Error = PublicError(err)
 				} else if g := st.GradingSummary; g != nil {
 					out.Teaching = true
@@ -181,8 +221,29 @@ func (k *kit) gradingQueueTool() *Tool {
 			}
 			return out, nil
 		})
-	t.OutputSchema = gradingQSchema
+	t.OutputSchema = outSchema[gradingQOut]()
 	return t
+}
+
+// groupCounts counts the participants of an assignment in the group.
+func groupCounts(qa *queueAssign, ps []moodle.AssignParticipant, inGroup func(string) bool) {
+	for _, p := range ps {
+		if !inGroup(p.GroupName) {
+			continue
+		}
+		qa.Participants++
+		switch personStatus(p) {
+		case "submitted":
+			qa.Submitted++
+		case "draft":
+			qa.Drafts++
+		default:
+			qa.NotSubmitted++
+		}
+		if p.RequireGrading {
+			qa.NeedsGrading++
+		}
+	}
 }
 
 func dueOrLast(sec int64) int64 {
@@ -199,6 +260,7 @@ type submissionsIn struct {
 	AssignmentID int64  `json:"assignmentId,omitempty"`
 	Assignment   string `json:"assignment,omitempty"`
 	GroupID      int64  `json:"groupId,omitempty"`
+	Group        string `json:"group,omitempty"`
 	Only         string `json:"only,omitempty"`
 	Detail       string `json:"detail,omitempty"`
 }
@@ -245,6 +307,7 @@ func (k *kit) submissionsTool() *Tool {
 			"assignmentId": intProp("Moodle assignment id", 1, 0),
 			"assignment":   strProp("a part of the assignment's name (\"Sheet 5\") when the id is not known", 1, 200),
 			"groupId":      intProp("only this group (a tutor's group, ids from moodle_my_groups)", 1, 0),
+			"group":        groupProp,
 			"only":         map[string]any{"type": "string", "enum": submissionFilters, "description": "which people to list (default all)"},
 			"detail":       detailProp,
 		}, "courseId"),
@@ -263,6 +326,10 @@ func (k *kit) submissionsTool() *Tool {
 			}
 			if in.CourseID < 1 || in.AssignmentID < 0 || in.GroupID < 0 {
 				return nil, inputError("ids must be positive numbers")
+			}
+			inGroup, err := groupFilter(in.CourseID, in.GroupID, in.Group)
+			if err != nil {
+				return nil, err
 			}
 			if _, err := c.courses(in.CourseID); err != nil {
 				return nil, err
@@ -289,11 +356,16 @@ func (k *kit) submissionsTool() *Tool {
 			}
 			out := submissionsOut{CourseID: in.CourseID, AssignmentID: a.ID, Assignment: a.Name, Due: unixAt(a.DueDate), Only: only,
 				People: []submissionPerson{}}
+			// Moodle answers at most MaxListedParticipants: there may be more.
+			out.Truncated = len(ps) >= moodle.MaxListedParticipants
 			limit := maxNamesConcise
 			if isFull {
 				limit = moodle.MaxListedParticipants
 			}
 			for _, p := range ps {
+				if inGroup != nil && !inGroup(p.GroupName) {
+					continue
+				}
 				sp := submissionPerson{Name: moodle.Clip(p.FullName, 200), Status: personStatus(p), NeedsGrading: bool(p.RequireGrading),
 					Extension: bool(p.GrantedExtension)}
 				out.Counts.Participants++
@@ -325,7 +397,7 @@ func (k *kit) submissionsTool() *Tool {
 			}
 			return out, nil
 		})
-	t.OutputSchema = submissionsSchema
+	t.OutputSchema = outSchema[submissionsOut](map[string][]string{"status": {"not_submitted", "draft", "submitted", "reopened"}, "only": submissionFilters})
 	return t
 }
 

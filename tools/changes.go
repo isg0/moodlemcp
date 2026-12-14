@@ -47,6 +47,7 @@ type whatsNewOut struct {
 	Counts     map[string]int    `json:"counts"`
 	Activities []changedActivity `json:"activities"`
 	Errors     []string          `json:"errors,omitempty"`
+	Incomplete bool              `json:"incomplete,omitempty"`
 	Stored     bool              `json:"stored"`
 }
 
@@ -96,7 +97,7 @@ func (k *kit) whatsNewTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
-			cs, view, err := c.termCourses(in.CourseID, in.termIn, now, termCurrent)
+			cs, view, err := c.termCourses(in.CourseID, in.termIn, now, termCurrent, isFull)
 			if err != nil {
 				return nil, err
 			}
@@ -109,12 +110,13 @@ func (k *kit) whatsNewTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
+			var probs problems
 			changed := map[int64][]moodle.UpdatedInstance{}
 			var withChanges []moodle.Course
 			for i, co := range cs {
 				inst, err := moodle.UpdatesSince(res[i])
 				if err != nil {
-					out.Errors = append(out.Errors, co.ShortName+": "+PublicError(err))
+					probs.add(co.ShortName+" changes", err)
 					continue
 				}
 				for _, u := range inst {
@@ -140,16 +142,22 @@ func (k *kit) whatsNewTool() *Tool {
 			var forums []forumAt
 			for i, co := range withChanges {
 				mods := map[int64]moodle.Module{}
-				if secs, err := moodle.DecodeSections(res[i]); err == nil {
-					for _, s := range secs {
-						for _, m := range s.Modules {
-							mods[m.ID] = m
-						}
+				secs, err := moodle.DecodeSections(res[i])
+				if err != nil {
+					// The changes stay, without the activities' names.
+					probs.add(co.ShortName+" activity names", err)
+				}
+				for _, s := range secs {
+					for _, m := range s.Modules {
+						mods[m.ID] = m
 					}
 				}
 				for _, u := range changed[co.ID] {
 					m, ok := mods[u.ID]
-					if !ok {
+					switch {
+					case !ok && err != nil:
+						m = moodle.Module{ID: u.ID, Name: "activity " + strconv.FormatInt(u.ID, 10) + " changed"}
+					case !ok:
 						continue // not visible to the user (anymore)
 					}
 					a := changedActivity{CourseID: co.ID, Course: co.ShortName, CMID: u.ID, Name: m.Name, Type: m.ModName, Changes: []string{}}
@@ -193,6 +201,7 @@ func (k *kit) whatsNewTool() *Tool {
 				for i, f := range forums {
 					ds, err := moodle.Discussions(res[i])
 					if err != nil {
+						probs.add(out.Activities[f.act].Name+" discussions", err)
 						continue
 					}
 					list := []newDiscussion{}
@@ -210,9 +219,10 @@ func (k *kit) whatsNewTool() *Tool {
 			slices.SortStableFunc(out.Activities, func(a, b changedActivity) int {
 				return cmp.Or(cmp.Compare(timeSec(b.At), timeSec(a.At)), cmp.Compare(a.Course, b.Course))
 			})
+			out.Errors, out.Incomplete = probs, probs.any()
 			return out, nil
 		})
-	t.OutputSchema = whatsNewSchema
+	t.OutputSchema = outSchema[whatsNewOut]()
 	return t
 }
 

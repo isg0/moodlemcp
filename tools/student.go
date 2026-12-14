@@ -43,12 +43,15 @@ type overviewCounts struct {
 }
 
 type overviewOut struct {
-	Term    termView         `json:"term"`
-	Window  dueWindow        `json:"window"`
-	Counts  overviewCounts   `json:"counts"`
-	Courses []overviewCourse `json:"courses"`
-	Next    []dueItem        `json:"next"`
-	Stored  bool             `json:"stored"`
+	Term       termView         `json:"term"`
+	Window     dueWindow        `json:"window"`
+	Counts     overviewCounts   `json:"counts"`
+	Courses    []overviewCourse `json:"courses"`
+	Next       []dueItem        `json:"next"`
+	Truncated  bool             `json:"truncated,omitempty"`
+	Errors     []string         `json:"errors,omitempty"`
+	Incomplete bool             `json:"incomplete,omitempty"`
+	Stored     bool             `json:"stored"`
 }
 
 func (k *kit) overviewTool() *Tool {
@@ -71,7 +74,7 @@ func (k *kit) overviewTool() *Tool {
 				return nil, inputError("days: 1 to 60")
 			}
 			now := k.now().UTC()
-			cs, view, err := c.termCourses(0, in.termIn, now, termCurrent)
+			cs, view, err := c.termCourses(0, in.termIn, now, termCurrent, isFull)
 			if err != nil {
 				return nil, err
 			}
@@ -80,19 +83,23 @@ func (k *kit) overviewTool() *Tool {
 			if len(cs) > 0 {
 				extra = append(extra, moodle.CourseGradesReq(c.ws.Info.UserID))
 			}
-			items, more, err := c.due(dueQuery{courses: cs, from: from, to: to, now: now, full: isFull, extra: extra})
+			r, err := c.due(dueQuery{courses: cs, from: from, to: to, now: now, full: isFull, extra: extra})
 			if err != nil {
 				return nil, err
 			}
+			items, more, probs := r.items, r.extra, r.probs
 			grades := map[int64]string{}
 			if len(more) > 0 {
-				if gs, err := moodle.CourseGrades(more[0]); err == nil {
+				if gs, err := moodle.CourseGrades(more[0]); err != nil {
+					probs.add("course grades", err)
+				} else {
 					for _, g := range gs {
 						grades[g.CourseID] = moodle.HTMLText(string(g.Grade))
 					}
 				}
 			}
-			out := overviewOut{Term: view, Window: dueWindow{From: from, To: to}, Courses: []overviewCourse{}, Next: []dueItem{}}
+			out := overviewOut{Term: view, Window: window(from, to), Courses: []overviewCourse{}, Next: []dueItem{},
+				Truncated: r.truncated, Errors: probs, Incomplete: probs.any()}
 			for _, co := range cs {
 				oc := overviewCourse{ID: co.ID, ShortName: co.ShortName, FullName: co.FullName, Grade: grades[co.ID]}
 				if oc.Grade == "-" {
@@ -119,9 +126,12 @@ func (k *kit) overviewTool() *Tool {
 				}
 				out.Next = append(out.Next, it)
 			}
+			if !isFull {
+				conciseItems(out.Next) // the courses list names them
+			}
 			return out, nil
 		})
-	t.OutputSchema = overviewSchema
+	t.OutputSchema = outSchema[overviewOut](dueEnums)
 	return t
 }
 
@@ -152,14 +162,24 @@ type gradeSumIn struct {
 	Detail   string `json:"detail,omitempty"`
 }
 
+// gradeLine is one grade item (detail full): everything Moodle's user
+// grade report shows of it.
 type gradeLine struct {
 	Name       string     `json:"name"`
+	Type       string     `json:"type,omitempty"`
 	Module     string     `json:"module,omitempty"`
+	CMID       int64      `json:"cmid,omitempty"`
 	Grade      string     `json:"grade,omitempty"`
 	Points     *float64   `json:"points,omitempty"`
+	Min        *float64   `json:"min,omitempty"`
 	Max        *float64   `json:"max,omitempty"`
+	Range      string     `json:"range,omitempty"`
 	Percentage string     `json:"percentage,omitempty"`
+	Letter     string     `json:"letter,omitempty"`
+	Weight     *float64   `json:"weight,omitempty"`
 	Average    string     `json:"average,omitempty"`
+	Rank       *int       `json:"rank,omitempty"`
+	Users      *int       `json:"users,omitempty"`
 	Feedback   string     `json:"feedback,omitempty"`
 	GradedAt   *time.Time `json:"gradedAt,omitempty"`
 	// Role is what the item counts for by its name: bonus or exam.
@@ -167,33 +187,41 @@ type gradeLine struct {
 }
 
 type gradeCourse struct {
-	CourseID  int64       `json:"courseId"`
-	Course    string      `json:"course"`
-	Graded    int         `json:"graded"`
-	Items     int         `json:"items"`
-	Points    float64     `json:"points"`
-	MaxGraded float64     `json:"maxGraded"`
-	Percent   *float64    `json:"percent,omitempty"`
-	MaxAll    float64     `json:"maxAll"`
-	Total     string      `json:"total,omitempty"`
-	Rank      *int        `json:"rank,omitempty"`
-	Users     *int        `json:"users,omitempty"`
-	Lines     []gradeLine `json:"lines,omitempty"`
-	Error     string      `json:"error,omitempty"`
+	CourseID  int64    `json:"courseId"`
+	Course    string   `json:"course"`
+	Graded    int      `json:"graded"`
+	Items     int      `json:"items"`
+	Points    float64  `json:"points"`
+	MaxGraded float64  `json:"maxGraded"`
+	Percent   *float64 `json:"percent,omitempty"`
+	MaxAll    float64  `json:"maxAll"`
+	Total     string   `json:"total,omitempty"`
+	Rank      *int     `json:"rank,omitempty"`
+	Users     *int     `json:"users,omitempty"`
+	// Hidden counts the grade items whose grade is hidden from the user.
+	Hidden int `json:"hidden,omitempty"`
+	// LeftOut names graded items without a maximum: their points are not
+	// added, so the percentage stays true.
+	LeftOut []string    `json:"leftOut,omitempty"`
+	Lines   []gradeLine `json:"lines,omitempty"`
+	Error   string      `json:"error,omitempty"`
 }
 
 type gradeSumOut struct {
-	Term    termView      `json:"term"`
-	Courses []gradeCourse `json:"courses"`
-	Stored  bool          `json:"stored"`
+	Term       termView      `json:"term"`
+	Courses    []gradeCourse `json:"courses"`
+	Errors     []string      `json:"errors,omitempty"`
+	Incomplete bool          `json:"incomplete,omitempty"`
+	Stored     bool          `json:"stored"`
 }
 
 func (k *kit) gradeSummaryTool() *Tool {
 	t := readTool(k, ToolGradeSum, "My grades per course",
 		"Per course of this semester (or one course): how many activities are graded, the points so far against the maximum of "+
 			"the graded ones (and of all), the percentage, the course total and rank where the course shows them. With detail full "+
-			"every graded item with its grade, average, feedback (\"what feedback did I get\") and role (bonus or exam, by its name). "+
-			"Hidden grades are left out.",
+			"every grade item: type, module, grade, range, percentage, letter, weight, average, rank, number of users, feedback "+
+			"(\"what feedback did I get\"), graded date and role (bonus or exam, by its name). "+
+			"Hidden grades are counted as hidden; a grade without a maximum is listed in leftOut, not added to the points.",
 		obj(termProps(termCurrent, map[string]any{"courseId": optionalCourseProp, "detail": detailProp})),
 		[]string{moodle.FnUsersCourses, moodle.FnGradeItems},
 		func(c *call, in gradeSumIn) (any, error) {
@@ -201,7 +229,7 @@ func (k *kit) gradeSummaryTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
-			cs, view, err := c.termCourses(in.CourseID, in.termIn, k.now().UTC(), termCurrent)
+			cs, view, err := c.termCourses(in.CourseID, in.termIn, k.now().UTC(), termCurrent, isFull)
 			if err != nil {
 				return nil, err
 			}
@@ -210,20 +238,28 @@ func (k *kit) gradeSummaryTool() *Tool {
 				return nil, err
 			}
 			out := gradeSumOut{Term: view, Courses: []gradeCourse{}}
+			var probs problems
 			for i, co := range cs {
 				gc := gradeCourse{CourseID: co.ID, Course: co.ShortName}
 				if errs[i] != nil {
 					gc.Error = PublicError(errs[i])
+					probs.add(co.ShortName+" grades", errs[i])
 					out.Courses = append(out.Courses, gc)
 					continue
 				}
 				for _, g := range items[i] {
 					if g.GradeIsHidden {
+						if g.ItemType != "course" && g.ItemType != "category" {
+							gc.Hidden++
+						}
 						continue
 					}
 					if g.ItemType == "course" {
 						gc.Total, gc.Rank, gc.Users = moodle.HTMLText(g.GradeFormatted), g.Rank, g.NumUsers
 						continue
+					}
+					if isFull {
+						gc.Lines = append(gc.Lines, lineOf(g))
 					}
 					if g.ItemType == "category" {
 						continue
@@ -236,18 +272,11 @@ func (k *kit) gradeSummaryTool() *Tool {
 						continue
 					}
 					gc.Graded++
-					gc.Points += *g.GradeRaw
-					if g.GradeMax != nil {
+					if g.GradeMax == nil || *g.GradeMax <= 0 {
+						gc.LeftOut = append(gc.LeftOut, g.ItemName)
+					} else {
+						gc.Points += *g.GradeRaw
 						gc.MaxGraded += *g.GradeMax
-					}
-					if isFull {
-						line := gradeLine{Name: g.ItemName, Module: g.ItemModule, Grade: moodle.HTMLText(g.GradeFormatted), Points: g.GradeRaw,
-							Max: g.GradeMax, Percentage: g.Percentage, Average: g.Average, Feedback: text(g.Feedback, 2000),
-							Role: admission.GradeItemRole(g.ItemName)}
-						if g.GradeDateGraded != nil {
-							line.GradedAt = unixAt(*g.GradeDateGraded)
-						}
-						gc.Lines = append(gc.Lines, line)
 					}
 				}
 				gc.Points, gc.MaxGraded, gc.MaxAll = round2(gc.Points), round2(gc.MaxGraded), round2(gc.MaxAll)
@@ -259,10 +288,23 @@ func (k *kit) gradeSummaryTool() *Tool {
 				}
 				out.Courses = append(out.Courses, gc)
 			}
+			out.Errors, out.Incomplete = probs, probs.any()
 			return out, nil
 		})
-	t.OutputSchema = gradeSumSchema
+	t.OutputSchema = outSchema[gradeSumOut](map[string][]string{"role": {admission.RoleBonus, admission.RoleExam}})
 	return t
+}
+
+// lineOf is a grade item as a line of the full grade summary.
+func lineOf(g moodle.GradeItem) gradeLine {
+	l := gradeLine{Name: g.ItemName, Type: g.ItemType, Module: g.ItemModule, CMID: g.CMID, Grade: moodle.HTMLText(g.GradeFormatted),
+		Points: g.GradeRaw, Min: g.GradeMin, Max: g.GradeMax, Range: g.RangeFormatted, Percentage: g.Percentage, Letter: g.Letter,
+		Weight: g.WeightRaw, Average: g.Average, Rank: g.Rank, Users: g.NumUsers, Feedback: text(g.Feedback, 2000),
+		Role: admission.GradeItemRole(g.ItemName)}
+	if g.GradeDateGraded != nil {
+		l.GradedAt = unixAt(*g.GradeDateGraded)
+	}
+	return l
 }
 
 // moodle_admission_progress
@@ -277,12 +319,12 @@ type admissionIn struct {
 }
 
 type sheetLine struct {
-	Title    string     `json:"title,omitempty"`
-	Due      *time.Time `json:"due,omitempty"`
-	Achieved *float64   `json:"achieved"`
-	Max      *float64   `json:"max"`
-	Result   string     `json:"result"`
-	Expected bool       `json:"expected,omitempty"`
+	Title    string   `json:"title,omitempty"`
+	Due      *stamp   `json:"due,omitempty"`
+	Achieved *float64 `json:"achieved"`
+	Max      *float64 `json:"max"`
+	Result   string   `json:"result"`
+	Expected bool     `json:"expected,omitempty"`
 }
 
 type admissionCourse struct {
@@ -304,9 +346,11 @@ type admissionCourse struct {
 }
 
 type admissionOut struct {
-	Term    termView          `json:"term"`
-	Courses []admissionCourse `json:"courses"`
-	Stored  bool              `json:"stored"`
+	Term       termView          `json:"term"`
+	Courses    []admissionCourse `json:"courses"`
+	Errors     []string          `json:"errors,omitempty"`
+	Incomplete bool              `json:"incomplete,omitempty"`
+	Stored     bool              `json:"stored"`
 }
 
 const noRuleNote = "No admission rule is known for this course. Ask the user for it (for example 50 percent of all sheet points, " +
@@ -318,21 +362,21 @@ var minSchema = map[string]any{"type": "object", "additionalProperties": false, 
 		"unit":  map[string]any{"type": "string", "enum": []string{"percent", "points"}},
 	}}
 
-const expectedSheetsDesc = "how many sheets the term has, so sheets not yet published count as open; without it more sheets " +
-	"can come, so a shortfall shows unknown (not missed) and a share reached shows reachable"
-
+// ruleSchema turns a spoken rule into JSON: "50 percent of all points"
+// is combined, "half of each sheet, one may fail" is perSheet with
+// allowedFails, "12 sheets" is expectedSheets.
 var ruleSchema = map[string]any{"type": "object", "additionalProperties": false,
-	"description": "the course's admission rule as the user stated it (the same JSON as the host app's rule); at least one minimum",
+	"description": "the admission rule as the user stated it; at least one minimum",
 	"properties": map[string]any{
-		"combined":       withDesc(minSchema, "minimum over all counted sheets, in percent of their maximum or in points"),
-		"perSheet":       withDesc(minSchema, "minimum on every sheet"),
-		"allowedFails":   intProp("sheets that may miss the per-sheet minimum (without one: may stay at 0 points)", 0, admission.MaxSheets),
-		"expectedSheets": intProp(expectedSheetsDesc, 1, admission.MaxSheets),
-		"groups": map[string]any{"type": "array", "maxItems": 6, "description": "minimums per exercise type; a sheet belongs to the first group with a keyword in its title",
+		"combined":       withDesc(minSchema, "minimum over all sheets together"),
+		"perSheet":       withDesc(minSchema, "minimum on each sheet"),
+		"allowedFails":   intProp("sheets that may miss the per-sheet minimum (without one: score 0)", 0, admission.MaxSheets),
+		"expectedSheets": intProp("sheets the term will have; unpublished ones count as open", 1, admission.MaxSheets),
+		"groups": map[string]any{"type": "array", "maxItems": 6, "description": "minimums per exercise type, matched by title keyword",
 			"items": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"name", "match", "min"},
 				"properties": map[string]any{
-					"name":  strProp("group name", 1, 60),
-					"match": map[string]any{"type": "array", "minItems": 1, "maxItems": 8, "items": strProp("title keyword", 1, 40)},
+					"name":  map[string]any{"type": "string", "minLength": 1, "maxLength": 60},
+					"match": map[string]any{"type": "array", "minItems": 1, "maxItems": 8, "items": map[string]any{"type": "string", "minLength": 1, "maxLength": 40}},
 					"min":   minSchema,
 				}}},
 	}}
@@ -378,7 +422,7 @@ func (k *kit) admissionTool() *Tool {
 				}
 				inRule = &r
 			}
-			cs, view, err := c.termCourses(in.CourseID, in.termIn, k.now().UTC(), termCurrent)
+			cs, view, err := c.termCourses(in.CourseID, in.termIn, k.now().UTC(), termCurrent, isFull)
 			if err != nil {
 				return nil, err
 			}
@@ -390,9 +434,14 @@ func (k *kit) admissionTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
+			var probs problems
 			assigns := map[int64]moodle.Assignment{}
 			if len(head) > 0 {
-				if byCourse, err := moodle.AssignmentsByCourse(head[0]); err == nil {
+				if byCourse, err := moodle.AssignmentsByCourse(head[0]); err != nil {
+					// Without them due dates and maximums of sheets without a
+					// grade item are missing.
+					probs.add("assignments", err)
+				} else {
 					for _, list := range byCourse {
 						for _, a := range list {
 							assigns[a.ID] = a
@@ -420,6 +469,7 @@ func (k *kit) admissionTool() *Tool {
 				}
 				if errs[i] != nil {
 					ac.Error = PublicError(errs[i])
+					probs.add(co.ShortName+" grades", errs[i])
 					ac.State, ac.Sheets, ac.Combined.State = admission.Unknown, []sheetLine{}, admission.Unknown
 					out.Courses = append(out.Courses, ac)
 					continue
@@ -438,9 +488,13 @@ func (k *kit) admissionTool() *Tool {
 				if rule == nil && ac.Note == "" {
 					ac.Note = noRuleNote
 				}
+				if !isFull {
+					// Concise: the summary says the rest; the rule is the caller's own.
+					ac.Rule, ac.PerSheet, ac.Excluded = nil, nil, nil
+				}
 				ac.Sheets = []sheetLine{}
 				for _, s := range st.Sheets {
-					if !isFull && s.Expected {
+					if !isFull && (s.Expected || s.Result == admission.ResultPass || s.Result == admission.ResultBonus) {
 						continue
 					}
 					ac.Sheets = append(ac.Sheets, sheetLine{Title: s.Title, Due: dues[s.ID], Achieved: s.Achieved, Max: s.Max,
@@ -448,22 +502,23 @@ func (k *kit) admissionTool() *Tool {
 				}
 				out.Courses = append(out.Courses, ac)
 			}
+			out.Errors, out.Incomplete = probs, probs.any()
 			return out, nil
 		})
-	t.OutputSchema = admissionSchema
+	t.OutputSchema = outSchema[admissionOut](admissionEnums)
 	return t
 }
 
 // sheetsOf turns a course's grade items into sheets: assignment items (and
 // quiz items when asked), joined with the assignments for due dates and
 // for a maximum where the grade item has none, in due order.
-func sheetsOf(courseID int64, items []moodle.GradeItem, assigns map[int64]moodle.Assignment, words []string, quizzes bool) ([]admission.Sheet, map[int64]*time.Time) {
+func sheetsOf(courseID int64, items []moodle.GradeItem, assigns map[int64]moodle.Assignment, words []string, quizzes bool) ([]admission.Sheet, map[int64]*stamp) {
 	type row struct {
 		s   admission.Sheet
 		due int64
 	}
 	var rows []row
-	dues := map[int64]*time.Time{}
+	dues := map[int64]*stamp{}
 	seen := map[int64]bool{}
 	match := func(title string) bool {
 		if len(words) == 0 {
@@ -482,8 +537,8 @@ func sheetsOf(courseID int64, items []moodle.GradeItem, assigns map[int64]moodle
 		if g.ItemType != "mod" || !counted || !match(g.ItemName) {
 			continue
 		}
-		s := admission.Sheet{ID: g.ID, Title: g.ItemName, Max: g.GradeMax}
-		if !g.GradeIsHidden {
+		s := admission.Sheet{ID: g.ID, Title: g.ItemName, Max: g.GradeMax, Hidden: bool(g.GradeIsHidden)}
+		if !s.Hidden {
 			s.Achieved = g.GradeRaw
 		}
 		var due int64
@@ -500,7 +555,7 @@ func sheetsOf(courseID int64, items []moodle.GradeItem, assigns map[int64]moodle
 			s.Max = nil
 		}
 		rows = append(rows, row{s, due})
-		dues[s.ID] = unixAt(due)
+		dues[s.ID] = minuteAt(due)
 	}
 	// Assignments with points that have no grade item the user may see.
 	for _, a := range assigns {
@@ -509,7 +564,7 @@ func sheetsOf(courseID int64, items []moodle.GradeItem, assigns map[int64]moodle
 		}
 		s := admission.Sheet{ID: -a.ID, Title: a.Name, Max: ptr(a.Grade)}
 		rows = append(rows, row{s, a.DueDate})
-		dues[s.ID] = unixAt(a.DueDate)
+		dues[s.ID] = minuteAt(a.DueDate)
 	}
 	slices.SortStableFunc(rows, func(a, b row) int {
 		ad, bd := a.due, b.due
@@ -531,10 +586,12 @@ func sheetsOf(courseID int64, items []moodle.GradeItem, assigns map[int64]moodle
 // admissionSummary is one sentence for the user.
 func admissionSummary(st admission.Status, withRule bool) string {
 	t := st.Combined
-	graded, open := 0, 0
+	graded, open, hidden := 0, 0, 0
 	for _, s := range st.Sheets {
 		switch {
 		case s.Bonus:
+		case s.Hidden:
+			hidden++
 		case s.Graded:
 			graded++
 		default:
@@ -542,6 +599,9 @@ func admissionSummary(st admission.Status, withRule bool) string {
 		}
 	}
 	s := fmt.Sprintf("%s of %s points so far on %d graded sheets; %s points still open on %d sheets", num(t.Achieved), num(t.Total), graded, num(t.Open), open)
+	if hidden > 0 {
+		s += fmt.Sprintf("; %d sheets with a hidden grade", hidden)
+	}
 	switch {
 	case !withRule:
 		return s + "; no admission rule known."

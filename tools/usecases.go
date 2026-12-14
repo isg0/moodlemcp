@@ -4,7 +4,9 @@
 package tools
 
 import (
+	"cmp"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -77,13 +79,14 @@ type termIn struct {
 	TermTo   string `json:"termTo,omitempty"`
 }
 
+// termProps adds the term arguments. The texts are short hints: the
+// server instructions define the terms once.
 func termProps(def string, props map[string]any) map[string]any {
 	props["term"] = map[string]any{"type": "string", "enum": []string{termCurrent, termPast, termFuture, termAll},
-		"description": "which courses (default " + def + "): current = started, not ended and started at most 210 days ago " +
-			"(this semester); past, future or all. Ignored when courseId is given"}
+		"description": "which courses (default " + def + ")"}
 	props["termFrom"] = map[string]any{"type": "string", "format": "date",
-		"description": "with termTo: the courses that start between these dates (YYYY-MM-DD, each the whole day in any time zone), for an exact semester; overrides term"}
-	props["termTo"] = map[string]any{"type": "string", "format": "date", "description": "end of the termFrom window (YYYY-MM-DD)"}
+		"description": "with termTo: courses starting between the dates; overrides term"}
+	props["termTo"] = map[string]any{"type": "string", "format": "date", "description": "end of the termFrom window"}
 	return props
 }
 
@@ -92,7 +95,22 @@ type termView struct {
 	Name string     `json:"name"`
 	From *time.Time `json:"from,omitempty"`
 	To   *time.Time `json:"to,omitempty"`
+	// Truncated: more courses matched than one call reads
+	// (maxCourseFanout); Omitted counts those left out, the ones that
+	// started longest ago.
+	Truncated bool `json:"truncated,omitempty"`
+	Omitted   int  `json:"omitted,omitempty"`
+	// Excluded counts the user's courses the term left out;
+	// ExcludedNames (detail full) names them.
+	Excluded      int      `json:"excluded,omitempty"`
+	ExcludedNames []string `json:"excludedNames,omitempty"`
+	// Note says how to reach the other courses when the current term has
+	// none.
+	Note string `json:"note,omitempty"`
 }
+
+const emptyTermNote = "No course of the user is current (started, not ended, started at most 210 days ago). " +
+	"Year-long or older courses need term \"all\" or termFrom and termTo (YYYY-MM-DD)."
 
 // filter returns the term filter of the arguments; def is the tool's
 // default term.
@@ -147,8 +165,9 @@ func dayFrom(d time.Time) time.Time { return d.Add(-zoneAhead) }
 func dayTo(d time.Time) time.Time { return d.Add(24*time.Hour + zoneBehind - time.Second) }
 
 // termCourses are the courses of a call: the one given (checked, any
-// term) or the user's courses in the term.
-func (c *call) termCourses(courseID int64, t termIn, now time.Time, def string) ([]moodle.Course, termView, error) {
+// term) or the user's courses in the term. The view counts (and with
+// full names) the courses the term left out.
+func (c *call) termCourses(courseID int64, t termIn, now time.Time, def string, full bool) ([]moodle.Course, termView, error) {
 	keep, view, err := t.filter(now, def)
 	if err != nil {
 		return nil, view, err
@@ -160,16 +179,44 @@ func (c *call) termCourses(courseID int64, t termIn, now time.Time, def string) 
 	if courseID > 0 {
 		return cs, termView{Name: "course"}, nil
 	}
-	out := cs[:0]
+	out := make([]moodle.Course, 0, len(cs))
 	for _, co := range cs {
 		if keep(co) {
 			out = append(out, co)
+			continue
+		}
+		view.Excluded++
+		if full {
+			view.ExcludedNames = append(view.ExcludedNames, cmp.Or(co.ShortName, co.FullName))
 		}
 	}
-	if len(out) > maxCourseFanout {
-		out = out[:maxCourseFanout]
+	if len(out) == 0 && view.Name == termCurrent && view.Excluded > 0 {
+		view.Note = emptyTermNote
 	}
+	out, view.Omitted = capCourses(out)
+	view.Truncated = view.Omitted > 0
 	return out, view, nil
+}
+
+// capCourses keeps the maxCourseFanout courses that started last, in
+// their order, and returns how many it left out.
+func capCourses(cs []moodle.Course) ([]moodle.Course, int) {
+	if len(cs) <= maxCourseFanout {
+		return cs, 0
+	}
+	byStart := slices.Clone(cs)
+	slices.SortStableFunc(byStart, func(a, b moodle.Course) int { return cmp.Compare(b.StartDate, a.StartDate) })
+	keep := map[int64]bool{}
+	for _, co := range byStart[:maxCourseFanout] {
+		keep[co.ID] = true
+	}
+	out := make([]moodle.Course, 0, maxCourseFanout)
+	for _, co := range cs {
+		if keep[co.ID] && len(out) < maxCourseFanout {
+			out = append(out, co)
+		}
+	}
+	return out, len(cs) - len(out)
 }
 
 // batch runs requests the site offers in one batch and returns the
@@ -222,6 +269,27 @@ func teacherRefusal(err error) error {
 	return err
 }
 
+// stamp is a time to the minute, in UTC ("2026-12-14T14:40Z"):
+// deadlines need no seconds, and every character of an answer costs.
+type stamp time.Time
+
+// minuteAt is a Unix time as a stamp, nil for none.
+func minuteAt(sec int64) *stamp {
+	if sec <= 0 {
+		return nil
+	}
+	s := stamp(time.Unix(sec, 0))
+	return &s
+}
+
+// Unix is the stamp's Unix time.
+func (s stamp) Unix() int64 { return time.Time(s).Unix() }
+
+// MarshalJSON writes the stamp to the minute.
+func (s stamp) MarshalJSON() ([]byte, error) {
+	return []byte(`"` + time.Time(s).UTC().Format("2006-01-02T15:04Z") + `"`), nil
+}
+
 // ptr returns a pointer to v.
 func ptr[T any](v T) *T { return &v }
 
@@ -232,3 +300,27 @@ func round2(v float64) float64 {
 	}
 	return float64(int64(v*100+0.5)) / 100
 }
+
+// maxProblems caps the errors list of one answer.
+const maxProblems = 20
+
+// problems collect what a tool could not read, as fixed texts that name
+// the course or item. An answer with any problem is incomplete: a failed
+// read must never look like "nothing there".
+type problems []string
+
+// add notes a failed read of what.
+func (p *problems) add(what string, err error) { p.note(what + ": " + PublicError(err)) }
+
+// note adds a problem text.
+func (p *problems) note(text string) {
+	switch {
+	case len(*p) < maxProblems:
+		*p = append(*p, text)
+	case len(*p) == maxProblems:
+		*p = append(*p, "more reads failed")
+	}
+}
+
+// any tells whether a read failed.
+func (p problems) any() bool { return len(p) > 0 }

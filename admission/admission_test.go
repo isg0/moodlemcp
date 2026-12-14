@@ -114,12 +114,12 @@ func TestComputePerSheetAndGroups(t *testing.T) {
 	if st.Sheets[0].Result != ResultFail || st.State != Missed {
 		t.Fatalf("%+v", st)
 	}
-	st = Compute(&Rule{PerSheet: &Min{Value: 50, Unit: Percent}, ExpectedSheets: n(1)}, []Sheet{{Title: "A", Achieved: f(1)}})
+	st = Compute(&Rule{PerSheet: &Min{Value: 50, Unit: Percent}, ExpectedSheets: n(1)}, []Sheet{{Title: "A", Max: f(2), Achieved: f(1)}})
 	if st.Sheets[0].Result != ResultPass || st.State != Reached {
 		t.Fatalf("%+v", st)
 	}
 	// While more sheets can come, the per-sheet rule is not reached yet.
-	st = Compute(&Rule{PerSheet: &Min{Value: 50, Unit: Percent}}, []Sheet{{Title: "A", Achieved: f(1)}})
+	st = Compute(&Rule{PerSheet: &Min{Value: 50, Unit: Percent}}, []Sheet{{Title: "A", Max: f(2), Achieved: f(1)}})
 	if st.State != Reachable {
 		t.Fatalf("term open: %v", st.State)
 	}
@@ -251,5 +251,34 @@ func TestComputeLeavesOutTheExam(t *testing.T) {
 	})
 	if len(st.Excluded) != 1 || st.Excluded[0] != "Klausur" || st.Combined.Total != 30 || st.Combined.Achieved != 13 {
 		t.Errorf("excluded %v, combined %+v", st.Excluded, st.Combined)
+	}
+}
+
+// A hidden grade is neither open nor lost: the sheet shows hidden and the
+// admission cannot be called missed while it is unknown.
+func TestHiddenSheetIsNotOpen(t *testing.T) {
+	rule := &Rule{Combined: &Min{Value: 50, Unit: Percent}, ExpectedSheets: n(2)}
+	st := Compute(rule, []Sheet{{ID: 1, Title: "Sheet 1", Max: f(10), Achieved: f(2)}, {ID: 2, Title: "Sheet 2", Max: f(10), Hidden: true}})
+	if st.Sheets[1].Result != ResultHidden || st.Combined.Open != 0 || st.Combined.State != Unknown || st.State != Unknown {
+		t.Fatalf("hidden sheet: %+v %+v", st.Sheets[1], st.Combined)
+	}
+	per := Compute(&Rule{PerSheet: &Min{Value: 5, Unit: Points}, AllowedFails: n(0), ExpectedSheets: n(2)},
+		[]Sheet{{ID: 1, Title: "Sheet 1", Max: f(10), Achieved: f(6)}, {ID: 2, Title: "Sheet 2", Max: f(10), Hidden: true}})
+	if ps := per.PerSheet; ps.Unknown != 1 || ps.Open != 0 || ps.State != Unknown {
+		t.Fatalf("per sheet with a hidden grade: %+v", ps)
+	}
+}
+
+// A graded sheet without a known maximum cannot pass a percent minimum.
+func TestNoMaximumDoesNotPassAPercentMinimum(t *testing.T) {
+	st := Compute(&Rule{PerSheet: &Min{Value: 50, Unit: Percent}, ExpectedSheets: n(1)},
+		[]Sheet{{ID: 1, Title: "Sheet 1", Achieved: f(1)}})
+	if st.Sheets[0].Result != ResultUnknown || st.PerSheet.Passed != 0 || st.PerSheet.State != Unknown || st.State != Unknown {
+		t.Fatalf("no maximum: %+v %+v", st.Sheets[0], st.PerSheet)
+	}
+	// In points it still can.
+	st = Compute(&Rule{PerSheet: &Min{Value: 1, Unit: Points}, ExpectedSheets: n(1)}, []Sheet{{ID: 1, Title: "Sheet 1", Achieved: f(1)}})
+	if st.Sheets[0].Result != ResultPass || st.State != Reached {
+		t.Fatalf("points: %+v %v", st.Sheets[0], st.State)
 	}
 }

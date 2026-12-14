@@ -27,12 +27,20 @@ default end date is one year after the start, which would otherwise keep
 last semester's courses. Courses hidden from the dashboard are left out.
 `term` can also be `past`, `future` or `all`. `termFrom`/`termTo` picks the
 courses that start between two dates, for an exact semester. Naming a
-`courseId` ignores the term.
+`courseId` ignores the term. The answer's `term` counts the courses it left
+out (`excluded`, with `detail: "full"` also their names), and an empty
+current term says how to reach the others in a `note`.
 
 **Detail.** `detail: "concise"` is the default. It returns counts and the
 fields needed for a follow-up call, roughly a third of the tokens.
 `detail: "full"` adds every field and list: dates, links, feedback and
-names.
+names. Every read tool takes `detail`.
+
+**Failures and caps.** A read that fails (an error answer, a function the
+site lacks) never looks like "nothing there": the answer lists it in
+`errors` and sets `incomplete`. A capped list (60 assignments or quizzes,
+60 courses, 50 timeline events) keeps what is due closest to now and sets
+`truncated` with the number `omitted`.
 
 ## Students
 
@@ -49,6 +57,7 @@ names.
 | When is my next exam? | `moodle_calendar_events` (course events such as "Exam ...") | site info, users_courses, calendar events | 3 |
 | How many points do I have, per course? | `moodle_grade_summary` | site info, users_courses, batch [grade items ×courses] | 3 |
 | What feedback did I get? | `moodle_grade_summary` with `detail: "full"` (feedback per item) | same | 3 |
+| What are all my grade items in course X, with range, letter, weight and rank? | `moodle_grade_summary` with `courseId` and `detail: "full"` (one line per grade item) | same | 3 |
 | How many points do I still need for the exam admission? | `moodle_admission_progress` with `courseId` and the `rule` the user states, or the host's saved rule | site info, users_courses, batch [assignments, grade items ×courses] | 3 |
 | Can I still reach the admission? | `moodle_admission_progress` (`state`: reached, reachable, missed, unknown) | same | 3 |
 | What changed in my courses since yesterday? | `moodle_whats_new` (default 24 hours, or `since`) | site info, users_courses, batch [updates_since ×courses], batch [contents without files ×changed courses] | 4 (3 when nothing changed) |
@@ -102,6 +111,7 @@ groups.
 | Question | Tool and arguments | Moodle calls | Requests |
 | --- | --- | --- | --- |
 | How many submissions are ungraded in my course? | `moodle_grading_queue` with `courseId` | as for tutors | 4 |
+| How far is tutorial group B with sheet 5? (a lecturer in no group) | `moodle_grading_queue` or `moodle_assignment_submissions` with `courseId` and `group: "Tutorial B"` (a part of the group's name; the queue then counts from the participants list) | site info, users_courses, batch [assignments], batch [list_participants ×n] | 4 |
 | What is my grading queue across all my courses? | `moodle_grading_queue` (this semester, most urgent first) | same | 4 (3 when the user grades nowhere) |
 | Who has not submitted sheet 5? | `moodle_assignment_submissions`, `only: "not_submitted"` | as for tutors | 4 |
 | How is participation across the assignments of my course? | `moodle_grading_queue` with `courseId`, `detail: "full"` (participants, submitted, drafts, not submitted per assignment) | same | 4 |
