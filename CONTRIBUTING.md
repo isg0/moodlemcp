@@ -24,6 +24,27 @@ Apache-2.0.
 - **Tools and AI assistants** are fine to use. You stay responsible for what
   you submit: review it, test it and make sure you may license it.
 
+## The fake Moodle
+
+Tests run against the fake Moodle in `internal/testmoodle`. It is strict
+where Moodle is: each function takes the parameters Moodle 4.5 declares
+(the `signatures` in `params.go`), and an unknown or missing required
+parameter, or an integer that is not one, gets Moodle's
+`invalid_parameter_exception`. A test fails when the code under test sent
+such a call. A test that sends bad parameters on purpose sets
+`AllowInvalid`. When you teach the fake a new function, add its
+signature as Moodle declares it.
+
+Modes make the site fail as real ones do:
+
+- `Outage` answers with an HTTP status and an HTML page instead of the web
+  service (`Maintenance()` is a 503, `ProxyError()` a 502), for the
+  functions it names or for all.
+- `Debug` adds Moodle's `debuginfo` (with `DebugSecret` in it) to every
+  exception; no answer may carry it.
+- `Stall` names functions whose requests get no answer until the client
+  gives up, alone or in a batch.
+
 ## Before you open a merge request
 
 ```sh
