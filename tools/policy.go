@@ -111,9 +111,16 @@ func (p *StaticPolicy) AfterCall(ctx context.Context, e Event) {
 	if p.Log == nil {
 		return
 	}
-	p.Log.LogAttrs(ctx, slog.LevelInfo, "moodle tool call", slog.String("tool", e.Tool), slog.String("group", string(e.Group)),
+	attrs := []slog.Attr{slog.String("tool", e.Tool), slog.String("group", string(e.Group)),
 		slog.String("outcome", string(e.Outcome)), slog.String("error", e.Error), slog.Int("requests", e.Requests),
-		slog.Duration("duration", e.Duration))
+		slog.Duration("duration", e.Duration)}
+	if e.CourseID > 0 {
+		attrs = append(attrs, slog.Int64("course", e.CourseID))
+	}
+	if e.Preview != "" {
+		attrs = append(attrs, slog.String("preview", e.Preview))
+	}
+	p.Log.LogAttrs(ctx, slog.LevelInfo, "moodle tool call", attrs...)
 }
 
 // StaticSession is a session with a fixed site and token (the standalone

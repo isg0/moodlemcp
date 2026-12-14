@@ -125,6 +125,13 @@ type Event struct {
 	Duration time.Duration
 	// Requests counts the Moodle web service requests of the call.
 	Requests int
+	// CourseID is the Moodle course a write acts on, when known (from its
+	// preview); 0 otherwise.
+	CourseID int64
+	// Preview is the hash of a write's preview (the one shown, or the
+	// one confirmed): it ties a written event to its pending one without
+	// carrying the content.
+	Preview string
 }
 
 // Outcome is how a call ended.
@@ -522,6 +529,12 @@ func (r *Registry) Call(ctx context.Context, s Session, p Policy, name string, a
 	requests := 0
 	if res != nil {
 		requests = res.Requests
+		if res.Preview != nil {
+			ev.CourseID = previewCourse(*res.Preview)
+		}
+	}
+	if req.Confirmed {
+		ev.Preview = req.preview
 	}
 	partial := false
 	if err != nil {
@@ -543,6 +556,7 @@ func (r *Registry) Call(ctx context.Context, s Session, p Policy, name string, a
 		pv := redactPreview(*res.Preview, token)
 		pend := &Pending{Preview: pv, Expires: r.opts.Now().Add(r.opts.ConfirmTTL)}
 		ph := previewHash(*res.Preview)
+		ev.Preview = ph
 		if c.Mode == ModeMRTR {
 			pend.State, err = r.confirm.newState(bind, ph)
 		} else {
@@ -600,6 +614,23 @@ func (r *Registry) answer(value any, token string, partial bool) (json.RawMessag
 		return nil, errTooLarge
 	}
 	return out, nil
+}
+
+// previewCourse is the courseId of a preview's details, 0 when it has
+// none.
+func previewCourse(p Preview) int64 {
+	switch v := p.Details["courseId"].(type) {
+	case int64:
+		return v
+	case int:
+		return int64(v)
+	case json.Number:
+		n, _ := v.Int64()
+		return n
+	case float64:
+		return int64(v)
+	}
+	return 0
 }
 
 // redactPreview cleans a preview's texts of tokens.
