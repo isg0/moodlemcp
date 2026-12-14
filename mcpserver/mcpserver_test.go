@@ -224,24 +224,30 @@ func TestV2StatelessOverHTTP(t *testing.T) {
 func TestV2HeaderRules(t *testing.T) {
 	t.Parallel()
 	fx := newFixture(t, false)
+	call := map[string]any{"name": tools.ToolListFunctions, "arguments": map[string]any{}, "_meta": meta(false)}
+	// Control: matching headers on the same fixture are answered.
+	if r := fx.post(v2("tools/call", tools.ToolListFunctions), "tools/call", 1, call); r.Status != http.StatusOK || r.Result == nil {
+		t.Fatalf("matching headers: %d %s", r.Status, r.Raw)
+	}
+	code := func(r rpcResp) float64 { c, _ := r.Error["code"].(float64); return c }
 	// Mcp-Name must match the tool name.
-	r := fx.post(v2("tools/call", "moodle_other"), "tools/call", 1, map[string]any{"name": tools.ToolListFunctions, "arguments": map[string]any{}, "_meta": meta(false)})
-	if r.Error == nil && r.Status == 200 {
-		t.Errorf("Mcp-Name mismatch accepted: %d %s", r.Status, r.Raw)
+	r := fx.post(v2("tools/call", "moodle_other"), "tools/call", 1, call)
+	if r.Status != http.StatusBadRequest || code(r) != -32020 {
+		t.Errorf("Mcp-Name mismatch: %d %s", r.Status, r.Raw)
 	}
 	// Mcp-Method must match the method.
 	r = fx.post(v2("tools/list", ""), "server/discover", 1, map[string]any{"_meta": meta(false)})
-	if r.Error == nil && r.Status == 200 {
-		t.Errorf("Mcp-Method mismatch accepted: %d %s", r.Status, r.Raw)
+	if r.Status != http.StatusBadRequest || code(r) != -32020 {
+		t.Errorf("Mcp-Method mismatch: %d %s", r.Status, r.Raw)
 	}
-	// An unknown protocol version is refused.
+	// An unknown protocol version is refused and the supported ones named.
 	h := v2("tools/list", "")
 	h["MCP-Protocol-Version"] = "2099-01-01"
 	m := meta(false)
 	m["io.modelcontextprotocol/protocolVersion"] = "2099-01-01"
 	r = fx.post(h, "tools/list", 1, map[string]any{"_meta": m})
-	if r.Status == 200 && r.Error == nil {
-		t.Errorf("unknown version accepted: %s", r.Raw)
+	if r.Status != http.StatusBadRequest || code(r) != -32022 || !strings.Contains(r.Raw, `"supported":["2026-07-28"`) {
+		t.Errorf("unknown version: %d %s", r.Status, r.Raw)
 	}
 }
 
@@ -316,19 +322,18 @@ func TestV1HandshakeOverHTTP(t *testing.T) {
 	}
 }
 
+// initialize negotiates down to the newest handshake revision: an older
+// unsupported revision and 2026-07-28 (which needs no handshake) both get
+// 2025-11-25.
 func TestVersionNegotiation(t *testing.T) {
 	t.Parallel()
 	fx := newFixture(t, false)
-	r := fx.post(map[string]string{"MCP-Protocol-Version": ""}, "initialize", 1, map[string]any{
-		"protocolVersion": "2024-11-05", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "old", "version": "1"}})
-	got, _ := r.Result["protocolVersion"].(string)
-	if got == "2024-11-05" || got == "" {
-		t.Errorf("an unsupported revision was accepted: %s", r.Raw)
-	}
-	r = fx.post(map[string]string{"MCP-Protocol-Version": ""}, "initialize", 1, map[string]any{
-		"protocolVersion": "2026-07-28", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "new", "version": "1"}})
-	if r.Error == nil && r.Result["protocolVersion"] == "2026-07-28" {
-		t.Log("initialize offered 2026-07-28")
+	for _, asked := range []string{"2024-11-05", "2026-07-28"} {
+		r := fx.post(map[string]string{"MCP-Protocol-Version": ""}, "initialize", 1, map[string]any{
+			"protocolVersion": asked, "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "c", "version": "1"}})
+		if r.Error != nil || r.Result["protocolVersion"] != "2025-11-25" {
+			t.Errorf("initialize %s: %s", asked, r.Raw)
+		}
 	}
 }
 
