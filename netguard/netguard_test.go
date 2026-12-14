@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -61,6 +62,14 @@ func TestPublicAddr(t *testing.T) {
 		"2001:2f:ffff::1":        false, // end of ORCHIDv2
 		"2001:30::1":             true,  // just past ORCHIDv2
 		"100:0:0:1::1":           true,  // outside the discard-only /64
+		"::ffff:0:7f00:1":        false, // IPv4-translated 127.0.0.1
+		"::ffff:0:a9fe:a9fe":     false, // IPv4-translated metadata address
+		"2001:2::1":              false, // benchmarking
+		"2001:2:0:ffff::1":       false,
+		"3fff::1":                false, // documentation (RFC 9637)
+		"3fff:fff:ffff::1":       false,
+		"2001:3::1":              true, // just past benchmarking
+		"3fff:1000::1":           true, // just past 3fff::/20
 	}
 	for in, want := range cases {
 		if got := PublicAddr(netip.MustParseAddr(in)); got != want {
@@ -320,8 +329,10 @@ func TestLimits(t *testing.T) {
 	if !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("big = %v, want too large", err)
 	}
-	if err := getErr(t, c, base+"/slow"); err == nil {
-		t.Fatal("slow request did not time out")
+	// The slow answer fails as a timeout, not as any other error.
+	var ne net.Error
+	if err := getErr(t, c, base+"/slow"); !errors.Is(err, context.DeadlineExceeded) && (!errors.As(err, &ne) || !ne.Timeout()) {
+		t.Fatalf("slow = %v, want a timeout", err)
 	}
 	// Exactly at the limit is fine.
 	c2 := testClient(func(string) []netip.Addr { return []netip.Addr{loop} }, Options{MaxBytes: 2000})
