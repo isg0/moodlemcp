@@ -241,12 +241,12 @@ func (k *kit) callReadOnlyTool() *Tool {
 			}
 			// The generic call opens without Only: it runs any function
 			// the read-only allowlist passes (checked above).
+			if nullUserArg(in.Arguments) {
+				return nil, errOwnUserOnly
+			}
 			c, err := k.openUnrestricted(ctx, s, p)
 			if err != nil {
 				return nil, err
-			}
-			if nullUserArg(in.Arguments) {
-				return &Result{Requests: c.ws.Requests}, errOwnUserOnly
 			}
 			if err := ownUserOnly(params, c.ws.Info.UserID); err != nil {
 				return &Result{Requests: c.ws.Requests}, err
