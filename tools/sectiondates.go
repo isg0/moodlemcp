@@ -58,10 +58,10 @@ const monthAlt = `(januar|january|jan|februar|february|feb|märz|maerz|mär|marc
 // The date patterns, in the order they are tried; a later one never
 // takes a part of the name an earlier one read.
 var (
-	isoDate     = regexp.MustCompile(`(?:^|[^\d])(\d{4})-(\d{2})-(\d{2})(?:$|[^\d])`)
-	dottedDate  = regexp.MustCompile(`(?:^|[^\d.])(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2})?(?:$|[^\d])`)
-	dayMonth    = regexp.MustCompile(`(?i)(?:^|[^\d\p{L}])(\d{1,2})\.?\s+` + monthAlt + `\.?(?:\s+(\d{4}))?(?:$|[^\d\p{L}])`)
-	monthDay    = regexp.MustCompile(`(?i)(?:^|[^\d\p{L}])` + monthAlt + `\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?(?:$|[^\d\p{L}])`)
+	isoDate      = regexp.MustCompile(`(?:^|[^\d])(\d{4})-(\d{2})-(\d{2})(?:$|[^\d])`)
+	dottedDate   = regexp.MustCompile(`(?:^|[^\d.])(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2})?(?:$|[^\d])`)
+	dayMonth     = regexp.MustCompile(`(?i)(?:^|[^\d\p{L}])(\d{1,2})\.?\s+` + monthAlt + `\.?(?:\s+(\d{4}))?(?:$|[^\d\p{L}])`)
+	monthDay     = regexp.MustCompile(`(?i)(?:^|[^\d\p{L}])` + monthAlt + `\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?(?:$|[^\d\p{L}])`)
 	datePatterns = []*regexp.Regexp{isoDate, dottedDate, dayMonth, monthDay}
 )
 
