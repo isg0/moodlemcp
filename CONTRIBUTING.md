@@ -52,6 +52,27 @@ Modes make the site fail as real ones do:
 - `Stall` names functions whose requests get no answer until the client
   gives up, alone or in a batch.
 
+## Development setup
+
+`scripts/check.sh` needs a few programs on your machine. The Go tools it
+uses (golangci-lint, govulncheck, osv-scanner, go-licenses) are pinned in
+`devtools/go.mod` and `devtools/golangci/go.mod` and run through `go tool`:
+Go downloads and builds them on first use, so you do not install them
+yourself.
+
+| You need | For | Install |
+|---|---|---|
+| Go 1.27.4 or later | everything | [go.dev/dl](https://go.dev/dl/), or your package manager if it has 1.27.4 or later. With the default `GOTOOLCHAIN=auto`, Go fetches 1.27.5 (the `toolchain` line in `go.mod`) by itself. |
+| A C compiler (gcc or clang) | `test` with the race detector (it needs cgo) | Arch: `pacman -S gcc`; Debian/Ubuntu: `apt install gcc`; Fedora: `dnf install gcc`; macOS: `xcode-select --install`. Without one, `test` runs without the race detector and says so; `GO_RACE=off` skips it on purpose. |
+| [bun](https://bun.sh) | `age` (release-age policy, part of `deps`) | `curl -fsSL https://bun.sh/install \| bash`, or your package manager (macOS: `brew install oven-sh/bun/bun`; Windows: `winget install Oven-sh.Bun`). |
+| git | the repo, `go mod` downloads | your package manager |
+| Network access | the first run (Go modules and tools), `vuln` (vulnerability databases) | — |
+| [minisign](https://jedisct1.github.io/minisign/) | signing releases only (`scripts/sign.sh`, maintainers) | Arch: `pacman -S minisign`; Debian/Ubuntu: `apt install minisign`; macOS: `brew install minisign`; Windows: `winget install jedisct1.minisign`. |
+
+The first full run downloads and builds the pinned tools, which takes a few
+minutes and about 1 GB in Go's caches. When the disk gets low,
+`go clean -cache -testcache` frees that space; it is rebuilt on the next run.
+
 ## Before you open a merge request
 
 ```sh
