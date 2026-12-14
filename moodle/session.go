@@ -12,6 +12,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
+
+	"github.com/isg0/moodlemcp/netguard"
 )
 
 // WS is one view of a site with one token: the site info (the functions
@@ -34,6 +38,9 @@ type WS struct {
 	noBatch   bool
 	// only, when set, limits the read path to these functions (Only).
 	only map[string]bool
+	// mu guards Off and the counts while single calls run at once; a view
+	// of Only shares it with its session (they share Off).
+	mu *sync.Mutex
 }
 
 // Errors of the read path's gate (Call, One, Run): a tool never reaches a
@@ -112,7 +119,7 @@ func (c *Client) Open(ctx context.Context, base *url.URL, token string) (*WS, er
 
 // NewWS starts a session with a known site info.
 func (c *Client) NewWS(base *url.URL, token string, info SiteInfo) *WS {
-	return &WS{c: c, Base: base, token: token, Info: info, Off: map[string]bool{}}
+	return &WS{c: c, Base: base, token: token, Info: info, Off: map[string]bool{}, mu: &sync.Mutex{}}
 }
 
 func (s *WS) String() string {
@@ -131,7 +138,14 @@ func (s *WS) Token() string { return s.token }
 
 // Has tells whether the site lists a function for the token and no answer
 // turned it off.
-func (s *WS) Has(function string) bool { return s.Info.Has(function) && !s.Off[function] }
+func (s *WS) Has(function string) bool {
+	if !s.Info.Has(function) {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.Off[function]
+}
 
 // Need returns an error unless the site offers a function to the token.
 func (s *WS) Need(function string) error {
@@ -172,7 +186,9 @@ func Decode(r Res, out any) error {
 // note turns a function off when the site does not offer it.
 func (s *WS) note(function string, err error) {
 	if FeatureOff(err) {
+		s.mu.Lock()
 		s.Off[function] = true
+		s.mu.Unlock()
 	}
 }
 
@@ -188,7 +204,9 @@ func (s *WS) Call(ctx context.Context, function string, params url.Values, out a
 
 // call sends one function without the gate.
 func (s *WS) call(ctx context.Context, function string, params url.Values, out any) error {
+	s.mu.Lock()
 	s.Requests++
+	s.mu.Unlock()
 	err := s.c.Call(ctx, s.Base, s.token, function, params, out)
 	s.note(function, err)
 	return err
@@ -225,52 +243,92 @@ func (s *WS) Run(ctx context.Context, reqs []Req) ([]Res, error) {
 	return out, err
 }
 
+// Limits of a run: after maxEarlyStops batches that Moodle stopped early
+// (a failing request ends a batch), the rest of the run goes one by one;
+// single calls run singleWorkers at a time.
+const (
+	maxEarlyStops = 2
+	singleWorkers = 4
+)
+
 // run is Run for requests that passed the gate.
 func (s *WS) run(ctx context.Context, reqs []Req) ([]Res, error) {
 	out := make([]Res, len(reqs))
 	for i, r := range reqs {
 		out[i].Function = r.Function
 	}
-	next := 0
+	next, stops := 0, 0
 	for next < len(reqs) {
 		if err := ctx.Err(); err != nil {
+			fill(out[next:], err)
 			return out, err
 		}
-		if !s.Batching() {
-			if err := s.single(ctx, reqs[next], &out[next]); err != nil {
-				return out, err
-			}
-			next++
-			continue
+		if !s.Batching() || stops >= maxEarlyStops {
+			return out, s.singles(ctx, reqs[next:], out[next:])
 		}
 		end := min(next+batchSize-1, len(reqs)) // one place for the canary
-		done, untrusted, err := s.batch(ctx, reqs[next:end], out[next:end])
+		done, untrusted, err := s.sendBatch(ctx, reqs[next:end], out[next:end])
 		if errors.Is(err, ErrAuth) {
+			fill(out[next+done:], err)
 			return out, err
 		}
-		if err != nil {
-			// The batch call itself failed: a site without it falls back
-			// to single calls; any other failure is every answer's.
-			if FeatureOff(err) {
-				s.noBatch = true
-				continue
+		if done > 0 {
+			if verr := s.verify(ctx, reqs[next:next+done], out[next:next+done], untrusted); verr != nil {
+				fill(out[next+done:], verr)
+				return out, verr
 			}
-			for i := next; i < end; i++ {
-				out[i].Err = err
-			}
-			next = end
-			continue
 		}
-		if done == 0 {
+		switch {
+		case err != nil && FeatureOff(err):
+			// A site without batching: the rest goes one by one.
 			s.noBatch = true
-			continue
+			next += done
+		case err != nil:
+			// The batch call itself failed: every answer still open
+			// carries the error.
+			fill(out[next+done:end], err)
+			next = end
+		case done == 0:
+			s.noBatch = true
+		default:
+			if done < end-next {
+				stops++
+			}
+			next += done
 		}
-		if err := s.verify(ctx, reqs[next:next+done], out[next:next+done], untrusted); err != nil {
-			return out, err
-		}
-		next += done
 	}
 	return out, nil
+}
+
+// fill gives every answer still open (no answer, no error) the error.
+func fill(out []Res, err error) {
+	for i := range out {
+		if out[i].Err == nil && out[i].Raw == nil {
+			out[i].Err = err
+		}
+	}
+}
+
+// sendBatch sends one batch; an answer over the size cap splits it in
+// half and sends the halves, down to a single call. done counts the
+// requests answered from the start (see batch).
+func (s *WS) sendBatch(ctx context.Context, reqs []Req, out []Res) (done int, untrusted bool, err error) {
+	done, untrusted, err = s.batch(ctx, reqs, out)
+	if !errors.Is(err, netguard.ErrTooLarge) {
+		return done, untrusted, err
+	}
+	if len(reqs) == 1 {
+		// On its own the answer is not escaped into a batch, so it may
+		// fit; if not, the error stays with it.
+		return 1, false, s.single(ctx, reqs[0], &out[0])
+	}
+	h := len(reqs) / 2
+	d1, u1, err := s.sendBatch(ctx, reqs[:h], out[:h])
+	if err != nil || d1 < h {
+		return d1, u1, err
+	}
+	d2, u2, err := s.sendBatch(ctx, reqs[h:], out[h:])
+	return h + d2, u1 || u2, err
 }
 
 // single runs one request on its own into res; an answer about another
@@ -288,10 +346,55 @@ func (s *WS) single(ctx context.Context, r Req, res *Res) error {
 	return nil
 }
 
+// singles runs requests one by one, singleWorkers at a time, each answer
+// in its place. A refused token or the end of ctx stops it: the requests
+// not sent carry that error, which singles returns.
+func (s *WS) singles(ctx context.Context, reqs []Req, out []Res) error {
+	idx := make([]int, len(reqs))
+	for i := range idx {
+		idx[i] = i
+	}
+	return s.parallel(ctx, reqs, out, idx)
+}
+
+// parallel runs the requests at the positions idx (see singles).
+func (s *WS) parallel(ctx context.Context, reqs []Req, out []Res, idx []int) error {
+	run, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range min(singleWorkers, len(idx)) {
+		wg.Go(func() {
+			for {
+				k := int(next.Add(1)) - 1
+				if k >= len(idx) {
+					return
+				}
+				i := idx[k]
+				if run.Err() != nil {
+					out[i] = Res{Function: reqs[i].Function, Err: context.Cause(run)}
+					continue
+				}
+				if err := s.single(run, reqs[i], &out[i]); err != nil {
+					stop(err)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if run.Err() != nil {
+		return context.Cause(run)
+	}
+	return nil
+}
+
 // verify checks the answers of one batch against their requests. When
 // one names another entity than asked for, the batch is out of step:
-// every answer it holds that no id confirmed (failures too) is asked
-// again on its own.
+// batching is turned off for the rest of the session, and every answer
+// it holds that no id confirmed (failures too) is asked again on its own.
 func (s *WS) verify(ctx context.Context, reqs []Req, out []Res, untrusted bool) error {
 	got := make([]verdict, len(reqs))
 	bad := untrusted
@@ -304,20 +407,18 @@ func (s *WS) verify(ctx context.Context, reqs []Req, out []Res, untrusted bool) 
 	if !bad {
 		return nil
 	}
+	s.noBatch = true
+	var again []int
 	for i := range reqs {
-		if got[i] == matched {
-			continue
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		s.Rechecked++
-		out[i] = Res{Function: reqs[i].Function}
-		if err := s.single(ctx, reqs[i], &out[i]); err != nil {
-			return err
+		if got[i] != matched {
+			again = append(again, i)
+			out[i] = Res{Function: reqs[i].Function}
 		}
 	}
-	return nil
+	s.mu.Lock()
+	s.Rechecked += len(again)
+	s.mu.Unlock()
+	return s.parallel(ctx, reqs, out, again)
 }
 
 // canary is the last request of a batch of several: an action events
