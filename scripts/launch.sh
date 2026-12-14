@@ -10,7 +10,9 @@
 # Where the binary comes from, first match wins:
 #   1. MOODLEMCP_BIN: a binary you name yourself.
 #   2. A prebuilt binary for this OS and CPU in the plugin's dist/
-#      directory, checked against dist/SHA256SUMS.
+#      directory, checked against dist/SHA256SUMS, and used only when its
+#      "version" is the wanted one (the one of step 3); otherwise a note
+#      on stderr and the next step.
 #   3. A released binary: MOODLEMCP_VERSION, else the plugin's own version
 #      (the "version" of .claude-plugin/plugin.json). Cached under
 #      CLAUDE_PLUGIN_DATA (else the user cache dir) with the digest it was
@@ -22,7 +24,9 @@
 #      release ("moodlemcp <version> SHA256SUMS"). The project is public, so no token is
 #      needed; MOODLEMCP_GITLAB_TOKEN is sent only to another GitLab
 #      (MOODLEMCP_GITLAB_URL, for a private fork), and never across a
-#      redirect. MOODLEMCP_VERSION=source skips the download.
+#      redirect. MOODLEMCP_VERSION=source skips the download. Only
+#      X.Y.Z versions are published: a pre-release version (1.2.0-rc1)
+#      finds no download and builds from source.
 #   4. A build from the plugin's own source with a local Go toolchain
 #      (Go 1.27.4 or later), cached under a digest of the source.
 set -eu
@@ -35,6 +39,17 @@ gohint="install Go 1.27.4 or later (https://go.dev/dl/), set MOODLEMCP_VERSION t
 
 say() { printf 'moodlemcp launcher: %s\n' "$*" >&2; }
 die() { say "$*"; exit 1; }
+
+# cleanup removes this run's download directory, if any. A removal that
+# fails (a sandbox that forbids it) is harmless: the directory is private
+# and the system's temp cleaning takes it later.
+tmp=
+cleanup() {
+	if [ -n "$tmp" ]; then
+		rm -rf -- "$tmp" 2>/dev/null || :
+		tmp=
+	fi
+}
 
 if [ -n "${MOODLEMCP_BIN:-}" ]; then
 	exec "$MOODLEMCP_BIN" "$@"
@@ -87,12 +102,33 @@ verify() {
 	[ "$(sha256 "$1")" = "$want" ]
 }
 
-# 2. A prebuilt binary shipped next to the plugin.
+# The version this start wants: MOODLEMCP_VERSION, else the plugin's own.
+version=${MOODLEMCP_VERSION:-}
+if [ -z "$version" ] && [ -f "$root/.claude-plugin/plugin.json" ]; then
+	version=$(sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$root/.claude-plugin/plugin.json" | head -n 1)
+fi
+if [ -n "$version" ] && [ "$version" != source ]; then
+	# Digits and dots, an optional -suffix; never a path.
+	printf '%s\n' "$version" | grep -Eq '^[0-9]+(\.[0-9]+)*(-[0-9A-Za-z.-]+)?$' ||
+		die "MOODLEMCP_VERSION (or the plugin version) must be a release such as 1.2.3, or \"source\""
+fi
+
+# 2. A prebuilt binary shipped next to the plugin, only when it is the
+# wanted version (a tag build says vX.Y.Z): a leftover build of another
+# version or commit never stands in for the release or the source.
 if [ -f "$root/dist/$name" ]; then
-	if [ -f "$root/dist/SHA256SUMS" ] && verify "$root/dist/$name" "$root/dist/SHA256SUMS"; then
-		exec "$root/dist/$name" "$@"
+	if [ ! -f "$root/dist/SHA256SUMS" ] || ! verify "$root/dist/$name" "$root/dist/SHA256SUMS"; then
+		die "dist/$name does not match dist/SHA256SUMS; refusing to run it"
 	fi
-	die "dist/$name does not match dist/SHA256SUMS; refusing to run it"
+	if [ -z "$version" ] || [ "$version" = source ]; then
+		say "dist/$name: no release version is named (MOODLEMCP_VERSION=source, or no plugin version); not using it"
+	else
+		have=$("$root/dist/$name" version </dev/null 2>/dev/null | tr -d '\r') || have=
+		if [ "$have" = "moodlemcp $version" ] || [ "$have" = "moodlemcp v$version" ]; then
+			exec "$root/dist/$name" "$@"
+		fi
+		say "dist/$name is not version $version (a leftover build?); not using it"
+	fi
 fi
 
 if [ -n "${CLAUDE_PLUGIN_DATA:-}" ]; then
@@ -106,14 +142,7 @@ umask 077
 mkdir -p "$cache"
 
 # 3. A released binary: MOODLEMCP_VERSION, else the plugin's version.
-version=${MOODLEMCP_VERSION:-}
-if [ -z "$version" ] && [ -f "$root/.claude-plugin/plugin.json" ]; then
-	version=$(sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$root/.claude-plugin/plugin.json" | head -n 1)
-fi
 if [ -n "$version" ] && [ "$version" != source ]; then
-	# Digits and dots, an optional -suffix; never a path.
-	printf '%s\n' "$version" | grep -Eq '^[0-9]+(\.[0-9]+)*(-[0-9A-Za-z.-]+)?$' ||
-		die "MOODLEMCP_VERSION (or the plugin version) must be a release such as 1.2.3, or \"source\""
 	dir=$cache/release-$version
 	bin=$dir/$name
 	# A cached release runs only while it still has the digest it was
@@ -148,6 +177,10 @@ if [ -n "$version" ] && [ "$version" != source ]; then
 		# checked files are moved out of it, so nothing another run or
 		# another user left behind is ever used.
 		tmp=$(mktemp -d) || die "could not make a download directory in the temp directory"
+		# Removed when the run ends, also by die or a signal; exec skips
+		# the trap, so the run calls cleanup itself before it.
+		trap cleanup EXIT
+		trap 'exit 1' HUP INT TERM
 		base=$gitlab/api/v4/projects/$project/packages/generic/moodlemcp/$version
 		# A token goes to curl on stdin, never on its command line, and
 		# never follows a redirect.
@@ -183,12 +216,14 @@ if [ -n "$version" ] && [ "$version" != source ]; then
 				# leaves a mismatch, which the next start downloads again.
 				mv -f "$dir/.$name.sha256.$$" "$bin.sha256"
 				mv -f "$dir/.$name.$$" "$bin"
+				cleanup
 				exec "$bin" "$@"
 			fi
 			say "the download of $name $version does not match its SHA256SUMS; not using it"
 		else
 			say "could not download $name $version from GitLab; building from source instead (Go 1.27.4 or later; MOODLEMCP_VERSION names another release)"
 		fi
+		cleanup
 	fi
 fi
 
@@ -201,7 +236,12 @@ if [ ! -x "$bin" ]; then
 	command -v go >/dev/null 2>&1 || die "no prebuilt binary for $os/$arch and no Go toolchain to build one: $gohint"
 	say "building moodlemcp from source (once per version) into $cache"
 	mkdir -p "$cache/src-$key"
-	(cd "$root" && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=src-$key" -o "$bin.tmp" ./cmd/moodlemcp) >&2 || die "the build failed (it needs Go 1.27.4 or later; or $gohint)"
-	mv "$bin.tmp" "$bin"
+	# Each run builds under a name of its own, then renames it into place:
+	# two starts at once never write or move the other's file.
+	if ! (cd "$root" && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=src-$key" -o "$bin.$$" ./cmd/moodlemcp) >&2; then
+		rm -f -- "$bin.$$" 2>/dev/null || :
+		die "the build failed (it needs Go 1.27.4 or later; or $gohint)"
+	fi
+	mv -f "$bin.$$" "$bin"
 fi
 exec "$bin" "$@"

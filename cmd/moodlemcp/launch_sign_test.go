@@ -183,23 +183,17 @@ func TestLauncherDownloadLeavesOnlyTheCheckedBinary(t *testing.T) {
 	if got, want := releaseDir(t, data, "1.2.3"), []string{name, name + ".sha256"}; !slices.Equal(got, want) {
 		t.Errorf("release directory = %v, want %v", got, want)
 	}
+	// Each run removes its download directory (launch_cleanup_test.go);
+	// where a sandbox forbids the removal, what stays is private and
+	// never holds the checked binary.
 	runs, err := filepath.Glob(filepath.Join(tmp, "*"))
-	if err != nil || len(runs) != 2 {
-		t.Fatalf("want one download directory per run in TMPDIR, got %v %v", runs, err)
+	if err != nil || len(runs) > 2 {
+		t.Fatalf("want at most one download directory per run in TMPDIR, got %v %v", runs, err)
 	}
-	left := 0
 	for _, run := range runs {
 		if info, err := os.Stat(run); err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
 			t.Errorf("download directory %s is not private: %v %v", run, info, err)
 		}
-		if _, err := os.Stat(filepath.Join(run, name)); err == nil {
-			left++
-		}
-	}
-	// The refused binary stays in its run's directory; the checked one
-	// was moved into the cache.
-	if left != 1 {
-		t.Errorf("%d binaries left in the temp directory, want 1", left)
 	}
 }
 
@@ -267,9 +261,10 @@ func TestSignScript(t *testing.T) {
 	}
 }
 
-func TestReleaseCheck(t *testing.T) {
-	t.Parallel()
-	launcherOS(t)
+// releaseRoot is a checkout with release-check.sh, plugin version 1.2.3
+// and, when pub is true, a scripts/minisign.pub.
+func releaseRoot(t *testing.T, pub bool) string {
+	t.Helper()
 	root := scriptRoot(t, "release-check.sh")
 	if err := os.MkdirAll(filepath.Join(root, ".claude-plugin"), 0o750); err != nil {
 		t.Fatal(err)
@@ -277,6 +272,32 @@ func TestReleaseCheck(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, ".claude-plugin", "plugin.json"), []byte("{\n  \"name\": \"moodlemcp\",\n  \"version\": \"1.2.3\"\n}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if pub {
+		if err := os.WriteFile(filepath.Join(root, "scripts", "minisign.pub"), []byte("untrusted comment: test\nRWQtest\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+// A tag without scripts/minisign.pub in the repository fails before
+// anything is published: the launcher could not check its signature.
+func TestReleaseCheckNeedsThePublicKey(t *testing.T) {
+	t.Parallel()
+	launcherOS(t)
+	root := releaseRoot(t, false)
+	if err := os.WriteFile(filepath.Join(root, "CHANGELOG.md"), []byte("# Changelog\n\n## [1.2.3] - 2026-12-20\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, errs, err := runScript(t, root, "release-check.sh", scriptEnv(), "v1.2.3"); err == nil || !strings.Contains(errs, "scripts/minisign.pub") {
+		t.Errorf("a release without the public key: %v %s", err, errs)
+	}
+}
+
+func TestReleaseCheck(t *testing.T) {
+	t.Parallel()
+	launcherOS(t)
+	root := releaseRoot(t, true)
 	changelog := func(body string) {
 		if err := os.WriteFile(filepath.Join(root, "CHANGELOG.md"), []byte("# Changelog\n\n"+body), 0o600); err != nil {
 			t.Fatal(err)

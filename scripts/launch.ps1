@@ -3,7 +3,8 @@
 #
 # Windows counterpart of launch.sh for MCP clients that start PowerShell
 # (the plugin itself runs launch.sh through sh, which Git for Windows
-# provides). Same order: MOODLEMCP_BIN, a checked prebuilt in dist\, a
+# provides). Not tested on a Windows machine yet. Same order:
+# MOODLEMCP_BIN, a checked prebuilt in dist\ of the wanted version, a
 # checked release (MOODLEMCP_VERSION, else the plugin's own version;
 # re-checked before every start; signed SHA256SUMS, whose trusted comment
 # names the release, when the plugin holds scripts\minisign.pub; https
@@ -27,10 +28,33 @@ function Test-Sum($file, $sums) {
 	return (Get-FileHash -Algorithm SHA256 $file).Hash.ToLower() -eq ($line -split '\s+')[0].ToLower()
 }
 
+# The version this start wants: MOODLEMCP_VERSION, else the plugin's own.
+$version = $env:MOODLEMCP_VERSION
+$manifest = Join-Path $root '.claude-plugin\plugin.json'
+if (-not $version -and (Test-Path $manifest)) {
+	try { $version = (Get-Content -Raw $manifest | ConvertFrom-Json).version } catch { $version = $null }
+}
+# Digits and dots, an optional -suffix; never a path.
+if ($version -and $version -ne 'source' -and $version -cnotmatch '^[0-9]+(\.[0-9]+)*(-[0-9A-Za-z.-]+)?$') {
+	Say 'MOODLEMCP_VERSION (or the plugin version) must be a release such as 1.2.3, or "source"'; exit 1
+}
+
+# A prebuilt binary in dist\, only when it is the wanted version (a tag
+# build says vX.Y.Z): a leftover build never stands in for the release.
 $dist = Join-Path $root "dist\$name"
 if (Test-Path $dist) {
-	if ((Test-Path "$root\dist\SHA256SUMS") -and (Test-Sum $dist "$root\dist\SHA256SUMS")) { & $dist @args; exit $LASTEXITCODE }
-	Say "dist\$name does not match dist\SHA256SUMS; refusing to run it"; exit 1
+	if (-not ((Test-Path "$root\dist\SHA256SUMS") -and (Test-Sum $dist "$root\dist\SHA256SUMS"))) {
+		Say "dist\$name does not match dist\SHA256SUMS; refusing to run it"; exit 1
+	}
+	if (-not $version -or $version -eq 'source') {
+		Say "dist\$name`: no release version is named (MOODLEMCP_VERSION=source, or no plugin version); not using it"
+	} else {
+		$ErrorActionPreference = 'Continue'
+		$have = "$(& $dist version 2> $null)".Trim()
+		$ErrorActionPreference = 'Stop'
+		if ($have -ceq "moodlemcp $version" -or $have -ceq "moodlemcp v$version") { & $dist @args; exit $LASTEXITCODE }
+		Say "dist\$name is not version $version (a leftover build?); not using it"
+	}
 }
 
 $cache = if ($env:CLAUDE_PLUGIN_DATA) { Join-Path $env:CLAUDE_PLUGIN_DATA 'bin' } else { Join-Path $env:LOCALAPPDATA 'moodlemcp\bin' }
@@ -40,16 +64,7 @@ $goHint = 'install Go 1.27.4 or later (https://go.dev/dl/), set MOODLEMCP_VERSIO
 function Get-Sum($file) { (Get-FileHash -Algorithm SHA256 $file).Hash.ToLower() }
 
 # A released binary: MOODLEMCP_VERSION, else the plugin's own version.
-$version = $env:MOODLEMCP_VERSION
-$manifest = Join-Path $root '.claude-plugin\plugin.json'
-if (-not $version -and (Test-Path $manifest)) {
-	try { $version = (Get-Content -Raw $manifest | ConvertFrom-Json).version } catch { $version = $null }
-}
 if ($version -and $version -ne 'source') {
-	# Digits and dots, an optional -suffix; never a path.
-	if ($version -cnotmatch '^[0-9]+(\.[0-9]+)*(-[0-9A-Za-z.-]+)?$') {
-		Say 'MOODLEMCP_VERSION (or the plugin version) must be a release such as 1.2.3, or "source"'; exit 1
-	}
 	$dir = Join-Path $cache "release-$version"
 	$bin = Join-Path $dir $name
 	# A cached release runs only while it still has the digest it was
@@ -171,10 +186,27 @@ if (-not (Test-Path $bin)) {
 	Say "building moodlemcp from source (once per version) into $cache"
 	New-Item -ItemType Directory -Force -Path (Split-Path $bin) | Out-Null
 	$env:CGO_ENABLED = '0'
+	# Each start builds under a name of its own, then renames it into
+	# place: two starts at once never write or move the other's file.
+	$part = "$bin.$PID.tmp"
+	# Windows PowerShell 5.1 turns a native tool's stderr into errors,
+	# which 'Stop' would throw (as for minisign above).
+	$ErrorActionPreference = 'Continue'
 	Push-Location $root
-	try { & go build -trimpath -ldflags "-s -w -X main.version=src-$key" -o $bin ./cmd/moodlemcp 2>&1 | ForEach-Object { [Console]::Error.WriteLine($_) } }
-	finally { Pop-Location }
-	if (-not (Test-Path $bin)) { Say "the build failed (it needs Go 1.27.4 or later; or $goHint)"; exit 1 }
+	try {
+		& go build -trimpath -ldflags "-s -w -X main.version=src-$key" -o $part ./cmd/moodlemcp 2>&1 | ForEach-Object { [Console]::Error.WriteLine("$_") }
+		$code = $LASTEXITCODE
+	} finally { Pop-Location; $ErrorActionPreference = 'Stop' }
+	if ($code -ne 0 -or -not (Test-Path $part)) {
+		Remove-Item -Force -ErrorAction SilentlyContinue $part
+		Say "the build failed (it needs Go 1.27.4 or later; or $goHint)"; exit 1
+	}
+	try { Move-Item -Force $part $bin } catch {
+		# Another start put the same build in place first and may be
+		# running it (Windows keeps a running binary in place).
+		Remove-Item -Force -ErrorAction SilentlyContinue $part
+		if (-not (Test-Path $bin)) { Say "the build failed (it needs Go 1.27.4 or later; or $goHint)"; exit 1 }
+	}
 }
 & $bin @args
 exit $LASTEXITCODE
