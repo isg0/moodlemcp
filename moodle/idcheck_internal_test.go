@@ -38,3 +38,26 @@ func TestIDCheckReadsOnlyTheIDs(t *testing.T) {
 		t.Errorf("%.0f allocations for an id check", n)
 	}
 }
+
+// The zone answers are checked too: the profile must be the user's, the
+// settings answer must hold settings.
+func TestZoneAnswersAreChecked(t *testing.T) {
+	t.Parallel()
+	reqs := ZoneReqs(42)
+	for _, c := range []struct {
+		r    Req
+		raw  string
+		want verdict
+	}{
+		{reqs[0], `{"settings":[{"name":"timezone","value":"UTC"}],"warnings":[]}`, unchecked},
+		{reqs[0], `{"events":[]}`, mismatched},
+		{reqs[1], `[{"id":42,"timezone":"99"}]`, matched},
+		{reqs[1], `[{"id":7,"timezone":"Asia/Tokyo"}]`, mismatched},
+		{reqs[1], `{"settings":[]}`, mismatched},
+		{reqs[1], `[]`, unchecked},
+	} {
+		if got := checkAnswer(c.r, json.RawMessage(c.raw), 42); got != c.want {
+			t.Errorf("%s %s: verdict %v, want %v", c.r.Function, c.raw, got, c.want)
+		}
+	}
+}

@@ -176,6 +176,9 @@ func (f *Fake) seed() {
 	f.AssignParticipants = map[int64][]map[string]any{}
 	// The user studies in every seeded course; SeedTeacher adds a course
 	// the user tutors.
+	// A user who keeps the default zone on a site set to UTC (Moodle
+	// installs with the server's zone; forcetimezone 99 forces none).
+	f.Zone = Zone{User: "99", Site: "UTC", Force: "99"}
 	f.Roles = map[int64][]string{CourseAlgo: {"student"}, CourseDB: {"student"}, 99: {"student"}}
 }
 

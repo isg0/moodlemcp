@@ -161,6 +161,11 @@ type Fake struct {
 	// for core_user_get_course_user_profiles; a course without an entry
 	// answers a profile without roles.
 	Roles map[int64][]string
+	// Zone holds the time zone values Moodle 4.5 and 5.3 declare (the
+	// same in both lines): the user's profile zone for
+	// core_user_get_users_by_field, the site's zone settings for
+	// tool_mobile_get_config (section locationsettings).
+	Zone Zone
 	// Extra answers further functions by name (the generic call).
 	Extra map[string]any
 	// Invalid records the calls refused for their parameters
@@ -177,6 +182,19 @@ type Fake struct {
 	// Stall names functions whose requests get no answer until the
 	// client gives up (a single call, or a batch that holds one).
 	Stall []string
+}
+
+// Zone are the time zone values of the fake: "99" is Moodle's "the
+// default" (the user's: the site's zone; the site's: the server's).
+type Zone struct {
+	// User is the profile's timezone; UserHidden leaves it out of the
+	// profile, as Moodle does for a field the admin hides
+	// (hiddenuserfields).
+	User       string
+	UserHidden bool
+	// Site is the setting timezone, Force the setting forcetimezone.
+	Site  string
+	Force string
 }
 
 // Outage is a site that answers with a web page instead of the web
@@ -222,7 +240,7 @@ func allFunctions() []string {
 		"core_completion_update_activity_completion_status_manually", "mod_assign_save_submission",
 		"mod_assign_submit_for_grading", "mod_forum_add_discussion_post", "mod_forum_add_discussion",
 		"core_course_get_updates_since", "mod_quiz_get_user_quiz_attempts", "mod_quiz_get_user_attempts",
-		"mod_assign_list_participants", "core_user_get_course_user_profiles",
+		"mod_assign_list_participants", "core_user_get_course_user_profiles", "tool_mobile_get_config",
 	}
 }
 
@@ -687,6 +705,21 @@ func (f *Fake) answerBase(fn string, form url.Values) any {
 		return nonNil(ps)
 	case "core_user_get_course_user_profiles":
 		return f.profiles(form)
+	case "core_user_get_users_by_field":
+		return f.usersByField(form)
+	case "tool_mobile_get_config":
+		// admin/tool/mobile/classes/api.php get_config: the section
+		// locationsettings holds timezone and forcetimezone (PARAM_RAW
+		// values); an empty section holds every setting.
+		settings := []map[string]any{}
+		if s := form.Get("section"); s == "" || s == "locationsettings" {
+			settings = append(settings, map[string]any{"name": "timezone", "value": f.Zone.Site},
+				map[string]any{"name": "forcetimezone", "value": f.Zone.Force})
+		}
+		if form.Get("section") == "" {
+			settings = append(settings, map[string]any{"name": "sitename", "value": "Fake Moodle"})
+		}
+		return map[string]any{"settings": settings, "warnings": []any{}}
 	case "mod_quiz_get_user_best_grade":
 		g, ok := f.BestGrades[id("quizid")]
 		if !ok {
@@ -786,6 +819,33 @@ func (f *Fake) profiles(form url.Values) any {
 		}
 		out = append(out, map[string]any{"id": u, "fullname": "Sam Student", "email": "sam@example.org",
 			"enrolledcourses": []map[string]any{}, "roles": roles})
+	}
+	return out
+}
+
+// usersByField answers core_user_get_users_by_field for the field id:
+// the user's own profile (user_description, user/externallib.php); other
+// users are not found (the fake has nobody else to show).
+func (f *Fake) usersByField(form url.Values) any {
+	if form.Get("field") != "id" {
+		return map[string]any{"exception": "coding_exception", "errorcode": "codingerror",
+			"message": "Coding error detected, it must be fixed by a programmer: invalid field parameter"}
+	}
+	out := []map[string]any{}
+	for i := 0; ; i++ {
+		v := form.Get("values[" + strconv.Itoa(i) + "]")
+		if v == "" {
+			break
+		}
+		if n, _ := strconv.ParseInt(v, 10, 64); n != UserID {
+			continue
+		}
+		u := map[string]any{"id": UserID, "fullname": "Sam Student", "email": "sam@example.org", "lang": "en",
+			"profileimageurl": "https://moodle.invalid/pix/u/f1.png", "profileimageurlsmall": "https://moodle.invalid/pix/u/f2.png"}
+		if f.Zone.User != "" && !f.Zone.UserHidden {
+			u["timezone"] = f.Zone.User
+		}
+		out = append(out, u)
 	}
 	return out
 }
