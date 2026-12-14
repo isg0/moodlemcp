@@ -495,7 +495,7 @@ func submissionStatus(st *moodle.SubmissionStatus, isFull bool) *assignStatus {
 type calendarIn struct {
 	CourseID   int64  `json:"courseId,omitempty"`
 	PastDays   int    `json:"pastDays,omitempty"`
-	FutureDays int    `json:"futureDays,omitempty"`
+	FutureDays *int   `json:"futureDays,omitempty"`
 	Detail     string `json:"detail,omitempty"`
 }
 
@@ -526,8 +526,8 @@ func (k *kit) calendarTool() *Tool {
 		"Course, group and activity events (lectures, exams, deadlines) of one course or every course in a window around today: name, type, module, start and duration; with detail full also the description as text and the event ids. Never the user's private events.",
 		obj(map[string]any{
 			"courseId":   optionalCourseProp,
-			"pastDays":   intProp("days back from today (default 0)", 0, maxWindowDays),
-			"futureDays": intProp("days ahead (default 60)", 0, maxWindowDays),
+			"pastDays":   intProp("whole days back before today (default 0)", 0, maxWindowDays),
+			"futureDays": intProp("whole days ahead after today (default 60; 0: today only)", 0, maxWindowDays),
 			"detail":     detailProp,
 		}),
 		[]string{moodle.FnUsersCourses, moodle.FnCalendarEvents},
@@ -536,16 +536,22 @@ func (k *kit) calendarTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
-			if in.PastDays < 0 || in.FutureDays < 0 || in.PastDays > maxWindowDays || in.FutureDays > maxWindowDays {
+			future := defaultFutureDays
+			if in.FutureDays != nil {
+				future = *in.FutureDays
+			}
+			if in.PastDays < 0 || future < 0 || in.PastDays > maxWindowDays || future > maxWindowDays {
 				return nil, inputError("pastDays and futureDays must be between 0 and 400")
 			}
-			future := cmp.Or(in.FutureDays, defaultFutureDays)
 			cs, err := c.courses(in.CourseID)
 			if err != nil {
 				return nil, err
 			}
-			now := k.now()
-			from, to := now.AddDate(0, 0, -in.PastDays), now.AddDate(0, 0, future)
+			// Whole UTC days: today starts at 00:00 UTC, so this
+			// morning's events are in the window.
+			now := k.now().UTC()
+			today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+			from, to := today.AddDate(0, 0, -in.PastDays), today.AddDate(0, 0, future+1).Add(-time.Second)
 			out := calendarOut{From: from.UTC(), To: to.UTC(), Events: []calendarEvent{}}
 			if len(cs) == 0 {
 				return out, nil
