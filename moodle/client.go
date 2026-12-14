@@ -65,6 +65,9 @@ type Error struct {
 	// err is the error it stands for (ErrAuth, a network error), for
 	// errors.Is and errors.As; never shown.
 	err error
+	// answered: Moodle itself refused this one request with a web
+	// service exception (see Refused).
+	answered bool
 }
 
 func (e *Error) Error() string { return e.Msg }
@@ -290,7 +293,17 @@ func wsFailure(function string, we wsError) error {
 		// Not a missing course or module: the site has no such function.
 		code = "functionmissing"
 	}
-	return &Error{Msg: "Moodle refused " + function + " (" + code + ")", Code: code}
+	return &Error{Msg: "Moodle refused " + function + " (" + code + ")", Code: code, answered: true}
+}
+
+// Refused tells whether Moodle itself answered a request with a web
+// service exception that refuses it (no permission, a hidden course, a
+// missing record) or does not offer its function: the site and the token
+// work, Moodle just has nothing to give for it. A web page, a transport
+// error, a refused token or an unreadable answer is not a refusal.
+func Refused(err error) bool {
+	var me *Error
+	return FeatureOff(err) || (errors.As(err, &me) && me.answered)
 }
 
 // FeatureOff tells whether an error means the site does not offer a

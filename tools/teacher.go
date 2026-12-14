@@ -88,6 +88,7 @@ type queueCounts struct {
 }
 
 type gradingQOut struct {
+	readErrors
 	Term      termView      `json:"term"`
 	Teaching  bool          `json:"teaching"`
 	Counts    queueCounts   `json:"counts"`
@@ -144,7 +145,7 @@ func (k *kit) gradingQueueTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
-			roles := c.roles(cs, res[1:])
+			roles := c.roles(cs, res[1:], nil)
 			var list []moodle.Assignment
 			for _, co := range cs {
 				if roles[co.ID] == moodle.RoleStudent {
@@ -200,6 +201,7 @@ func (k *kit) gradingQueueTool() *Tool {
 			}
 			names := courseNames(cs)
 			idx := map[int64]int{}
+			var probs problems
 			for i, a := range list {
 				qa := queueAssign{ID: a.ID, CMID: a.CMID, Name: a.Name, Due: unixAt(a.DueDate), GradingDue: unixAt(a.GradingDueDate)}
 				var st moodle.StatusWithSummary
@@ -207,12 +209,14 @@ func (k *kit) gradingQueueTool() *Tool {
 					ps, err := moodle.AssignParticipants(answers[i])
 					if err != nil {
 						qa.Error = PublicError(teacherRefusal(err))
+						probs.add("participants of "+a.Name, teacherRefusal(err))
 					} else {
 						out.Teaching = true
 						groupCounts(&qa, ps, inGroup)
 					}
 				} else if err := moodle.Decode(answers[i], &st); err != nil {
 					qa.Error = PublicError(err)
+					probs.add("grading summary of "+a.Name, err)
 				} else if g := st.GradingSummary; g != nil {
 					out.Teaching = true
 					qa.Participants, qa.Submitted, qa.Drafts, qa.NeedsGrading = g.ParticipantCount, g.SubmittedCount, g.DraftCount, g.NeedGradingCount
@@ -236,6 +240,7 @@ func (k *kit) gradingQueueTool() *Tool {
 				out.Counts.Assignments++
 			}
 			out.Counts.Courses = len(out.Courses)
+			out.failed(probs)
 			if !out.Teaching && out.Note == "" {
 				out.Note = "Moodle gives this user no grading summary in these courses"
 			}
@@ -364,7 +369,7 @@ func (k *kit) submissionsTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
-			roles := c.roles(cs, res[1:])
+			roles := c.roles(cs, res[1:], nil)
 			byCourse, err := moodle.AssignmentsByCourse(res[0])
 			if err != nil {
 				return nil, err

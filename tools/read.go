@@ -118,6 +118,7 @@ type myCourse struct {
 
 type myCoursesOut struct {
 	answerMeta
+	readErrors
 	Courses []myCourse `json:"courses"`
 	Count   int        `json:"count"`
 	// RolesOmitted counts the courses whose role was not read (role
@@ -150,8 +151,10 @@ func (k *kit) myCoursesTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
-			roles := c.roles(read, res)
+			var probs problems
+			roles := c.roles(read, res, &probs)
 			out := myCoursesOut{Courses: []myCourse{}, RolesOmitted: omitted}
+			out.failed(probs)
 			if omitted > 0 {
 				out.Note = "The roles of only the " + strconv.Itoa(maxCourseFanout) + " courses that started last were read; " +
 					strconv.Itoa(omitted) + " earlier ones show role unknown (moodle_overview with a term or termFrom and termTo that matches them reads their roles)."
@@ -355,6 +358,7 @@ type assignItem struct {
 
 type assignmentsOut struct {
 	answerMeta
+	readErrors
 	Term            termView     `json:"term"`
 	Assignments     []assignItem `json:"assignments"`
 	Count           int          `json:"count"`
@@ -416,6 +420,7 @@ func (k *kit) assignmentsTool() *Tool {
 				return nil, err
 			}
 			budget := textBudget
+			var probs problems
 			for i, a := range list {
 				intro := text(a.Intro, min(2000, max(budget, 0)))
 				budget -= len([]rune(intro))
@@ -428,6 +433,7 @@ func (k *kit) assignmentsTool() *Tool {
 					var st moodle.SubmissionStatus
 					if err := moodle.Decode(answers[i], &st); err != nil {
 						item.Status = &assignStatus{Error: PublicError(err)}
+						probs.add("status of "+a.Name, err)
 					} else {
 						item.Status = submissionStatus(&st, isFull)
 					}
@@ -435,6 +441,7 @@ func (k *kit) assignmentsTool() *Tool {
 				out.Assignments = append(out.Assignments, item)
 			}
 			out.Count = len(out.Assignments)
+			out.failed(probs)
 			if withStatus && len(list) > maxStatusPerCall {
 				out.StatusTruncated, out.StatusOmitted = true, len(list)-maxStatusPerCall
 			}
@@ -610,6 +617,7 @@ type quizItem struct {
 
 type quizzesOut struct {
 	answerMeta
+	readErrors
 	Quizzes            []quizItem `json:"quizzes"`
 	BestGradeTruncated bool       `json:"bestGradeTruncated,omitempty"`
 	BestGradeOmitted   int        `json:"bestGradeOmitted,omitempty"`
@@ -641,6 +649,7 @@ func (k *kit) quizzesTool() *Tool {
 				return nil, err
 			}
 			out := quizzesOut{Quizzes: []quizItem{}}
+			var probs problems
 			for i, q := range acts {
 				item := quizItem{ID: q.ID, CMID: q.CourseModule, CourseID: q.Course, Name: q.Name, Opens: unixAt(q.TimeOpen),
 					Closes: unixAt(q.TimeClose), TimeLimitSeconds: q.TimeLimit, AttemptsAllowed: q.Attempts, MaxGrade: q.Grade}
@@ -648,12 +657,15 @@ func (k *kit) quizzesTool() *Tool {
 					item.Intro = text(q.Intro, 1000)
 				}
 				if i < len(answers) {
-					if best, err := moodle.QuizBestGrade(answers[i]); err == nil {
-						item.BestGrade = best
+					best, err := moodle.QuizBestGrade(answers[i])
+					if err != nil {
+						probs.add("best grade of "+q.Name, err)
 					}
+					item.BestGrade = best
 				}
 				out.Quizzes = append(out.Quizzes, item)
 			}
+			out.failed(probs)
 			if len(reqs) > 0 && len(acts) > maxStatusPerCall {
 				out.BestGradeTruncated, out.BestGradeOmitted = true, len(acts)-maxStatusPerCall
 			}
@@ -714,6 +726,7 @@ type resourceItem struct {
 // resourcesOut has a list per kind asked for, or the error of its read.
 type resourcesOut struct {
 	answerMeta
+	readErrors
 	Pages         *[]resourceItem `json:"pages,omitempty"`
 	Resources     *[]resourceItem `json:"resources,omitempty"`
 	URLs          *[]resourceItem `json:"urls,omitempty"`
@@ -789,11 +802,13 @@ func (k *kit) resourcesTool() *Tool {
 				return nil, err
 			}
 			budget := textBudget
+			var probs problems
 			for i, kind := range names {
 				dst, msg := out.slot(kind)
 				acts, err := moodle.Activities(answers[i])
 				if err != nil {
 					*msg = PublicError(err)
+					probs.add(kind+" list", err)
 					continue
 				}
 				list := []resourceItem{}
@@ -816,6 +831,7 @@ func (k *kit) resourcesTool() *Tool {
 				}
 				*dst = &list
 			}
+			out.failed(probs)
 			return out, nil
 		})
 	t.OutputSchema = outSchema[resourcesOut]()
@@ -833,6 +849,7 @@ type groupItem struct {
 }
 
 type groupsOut struct {
+	readErrors
 	Groups    []groupItem `json:"groups"`
 	Truncated bool        `json:"truncated,omitempty"`
 	Omitted   int         `json:"omitted,omitempty"`
@@ -870,16 +887,19 @@ func (k *kit) groupsTool() *Tool {
 			if omitted > 0 {
 				out.Note = capNote(omitted)
 			}
+			var probs problems
 			for i, co := range cs {
 				gs, err := moodle.UserGroups(answers[i])
 				if err != nil {
 					out.Groups = append(out.Groups, groupItem{CourseID: co.ID, Error: PublicError(err)})
+					probs.add(co.ShortName+" groups", err)
 					continue
 				}
 				for _, g := range gs {
 					out.Groups = append(out.Groups, groupItem{CourseID: co.ID, ID: g.ID, Name: g.Name, Description: text(g.Description, 2000)})
 				}
 			}
+			out.failed(probs)
 			return out, nil
 		})
 	t.OutputSchema = outSchema[groupsOut]()
@@ -906,6 +926,7 @@ type roomItem struct {
 
 type recordingsOut struct {
 	answerMeta
+	readErrors
 	Rooms               []roomItem `json:"rooms"`
 	RecordingsTruncated bool       `json:"recordingsTruncated,omitempty"`
 	RecordingsOmitted   int        `json:"recordingsOmitted,omitempty"`
@@ -937,6 +958,7 @@ func (k *kit) recordingsTool() *Tool {
 				return nil, err
 			}
 			out := recordingsOut{Rooms: []roomItem{}}
+			var probs problems
 			for i, r := range rooms {
 				room := roomItem{CourseID: r.Course, Name: r.Name}
 				if isFull {
@@ -946,6 +968,7 @@ func (k *kit) recordingsTool() *Tool {
 					recs, err := moodle.Recordings(answers[i])
 					if err != nil {
 						room.Error = PublicError(err)
+						probs.add("recordings of "+r.Name, err)
 					}
 					room.Recordings = []recordingItem{}
 					for _, rec := range recs {
@@ -954,6 +977,7 @@ func (k *kit) recordingsTool() *Tool {
 				}
 				out.Rooms = append(out.Rooms, room)
 			}
+			out.failed(probs)
 			if len(reqs) > 0 && len(rooms) > maxRecordingsPerRun {
 				out.RecordingsTruncated, out.RecordingsOmitted = true, len(rooms)-maxRecordingsPerRun
 			}

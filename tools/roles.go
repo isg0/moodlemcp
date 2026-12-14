@@ -28,18 +28,25 @@ func (c *call) roleReqs(cs []moodle.Course) []moodle.Req {
 }
 
 // roles reads the answers of roleReqs (in course order) by course id. A
-// course whose role could not be read (the site does not offer the
-// function, Moodle refused it, as it does for a hidden course) is
-// unknown: that says what it is and is never taken for student, so it is
-// not reported as a failed read.
-func (c *call) roles(cs []moodle.Course, res []moodle.Res) map[int64]string {
+// course whose role Moodle refused (the site does not offer the function,
+// or Moodle refuses it, as it does for a hidden course) is unknown: that
+// says what it is and is never taken for student, so it is not a failed
+// read. Any other failure (a web page, an unreadable answer, the way
+// there) also leaves the role unknown and goes to probs when it is not
+// nil: a read that failed never looks like a role Moodle withheld.
+func (c *call) roles(cs []moodle.Course, res []moodle.Res, probs *problems) map[int64]string {
 	out := make(map[int64]string, len(cs))
 	for i, co := range cs {
 		out[co.ID] = moodle.RoleUnknown
-		if i < len(res) {
-			if role, err := moodle.CourseRole(res[i], c.ws.Info.UserID); err == nil {
-				out[co.ID] = role
-			}
+		if i >= len(res) {
+			continue
+		}
+		role, err := moodle.CourseRole(res[i], c.ws.Info.UserID)
+		switch {
+		case err == nil:
+			out[co.ID] = role
+		case probs != nil && !moodle.Refused(err):
+			probs.add(co.ShortName+" role", err)
 		}
 	}
 	return out

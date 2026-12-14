@@ -114,7 +114,7 @@ func (k *kit) overviewTool() *Tool {
 			if len(more) > 1 {
 				roleRes = more[1:]
 			}
-			roles := c.roles(cs, roleRes)
+			roles := c.roles(cs, roleRes, &probs)
 			out := overviewOut{Term: view, Window: window(from, to), Courses: []overviewCourse{}, Next: []dueItem{},
 				Truncated: r.truncated, Omitted: r.omitted, CompleteUntil: r.completeUntil, Errors: probs, Incomplete: probs.any()}
 			if r.completeUntil != nil {

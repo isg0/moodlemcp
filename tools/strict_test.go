@@ -57,12 +57,18 @@ func TestToolsWithAWebPageForTheBatch(t *testing.T) {
 	})
 	// These two read only the site info, which still answers.
 	noBatch := map[string]bool{tools.ToolListFunctions: true, tools.ToolDescribe: true}
+	// A tool whose reads are single requests sends no batch (moodle.WS.Run
+	// sends a run of one request on its own) and gets a full answer.
+	batches := e.f.Count(moodle.BatchFunction)
 	eachReadCall(t, e, func(tool, args string, a *tools.Answer) {
 		all := a.Err + string(a.Value)
 		if strings.Contains(all, "portal") || strings.Contains(all, "<!DOCTYPE") || strings.Contains(all, "unreadable answer to tool_mobile") {
 			t.Errorf("%s %s: %q %s", tool, args, a.Err, a.Value)
 		}
-		if noBatch[tool] {
+		n := e.f.Count(moodle.BatchFunction)
+		sent := n > batches
+		batches = n
+		if noBatch[tool] || !sent {
 			if a.Err != "" {
 				t.Errorf("%s %s: %q", tool, args, a.Err)
 			}
