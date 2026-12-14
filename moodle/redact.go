@@ -92,14 +92,20 @@ func flatten(out url.Values, name string, v any, depth int) error {
 }
 
 // TokenParam tells whether a form parameter would carry a credential or
-// steer the web service call itself; arguments must never name one.
+// steer the web service call itself; arguments must never name one. Every
+// part of a nested name counts ("options[0][wstoken]"), and every name
+// that starts with moodlews or wstoken (moodlewssettingfilter and the
+// other settings of the call) is refused.
 func TokenParam(k string) bool {
-	base, _, _ := strings.Cut(strings.ToLower(k), "[")
-	switch base {
-	case "wsfunction", "moodlewsrestformat":
-		return true
+	k = strings.ToLower(k)
+	for part := range strings.SplitSeq(k, "[") {
+		part = strings.TrimSuffix(part, "]")
+		switch {
+		case part == "wsfunction", strings.HasPrefix(part, "moodlews"), strings.HasPrefix(part, "wstoken"), Credential(part):
+			return true
+		}
 	}
-	return Credential(base)
+	return false
 }
 
 // tokenKeys are JSON keys and URL parameters that carry a credential.
@@ -134,8 +140,12 @@ var reTokenFile = regexp.MustCompile(`/tokenpluginfile\.php/[^/?#]+/`)
 
 // RedactURL removes credentials from a URL: token query parameters go,
 // user information goes, and a tokenpluginfile.php path loses its token
-// segment (the file keeps its path under pluginfile.php).
+// segment (the file keeps its path under pluginfile.php). A link without
+// a query, a user part or a token file path is returned as it is.
 func RedactURL(raw string) string {
+	if !strings.ContainsAny(raw, "?@") && !strings.Contains(raw, "tokenpluginfile.php") {
+		return raw
+	}
 	s := reTokenFile.ReplaceAllString(raw, "/pluginfile.php/")
 	u, err := url.Parse(s)
 	if err != nil || u.Scheme == "" {
@@ -207,9 +217,11 @@ func RedactValue(v any, secrets ...string) any {
 
 // RedactString removes tokens from URLs in s, the values of credentials
 // written as name=value in plain text ("token=...", "key=...") and every
-// occurrence of the secrets.
+// occurrence of the secrets, also escaped for a URL (query or path) or
+// for HTML. Text without a link that holds a query, a user part or a
+// token file path, and without a name=value pair, costs a scan only.
 func RedactString(s string, secrets ...string) string {
-	if strings.Contains(s, "://") || strings.Contains(s, "tokenpluginfile.php") {
+	if strings.Contains(s, "tokenpluginfile.php") || (strings.Contains(s, "://") && strings.ContainsAny(s, "?@")) {
 		if !strings.ContainsAny(s, " \n\t\"<>") {
 			s = RedactURL(s)
 		} else {
@@ -217,15 +229,40 @@ func RedactString(s string, secrets ...string) string {
 			s = reTokenFile.ReplaceAllString(s, "/pluginfile.php/")
 		}
 	}
-	if strings.Contains(s, "=") {
+	if hasPair(s) {
 		s = reCredentialInText.ReplaceAllStringFunc(s, redactPair)
 	}
 	for _, sec := range secrets {
-		if len(sec) >= 8 {
-			s = strings.ReplaceAll(s, sec, "[redacted]")
+		if len(sec) < 8 {
+			continue
+		}
+		s = strings.ReplaceAll(s, sec, "[redacted]")
+		for _, form := range [...]string{url.QueryEscape(sec), url.PathEscape(sec), html.EscapeString(sec)} {
+			if form != sec {
+				s = strings.ReplaceAll(s, form, "[redacted]")
+			}
 		}
 	}
 	return s
+}
+
+// hasPair tells whether s holds a name=value pair: an "=" right after a
+// letter, digit or "_" (reCredentialInText's names).
+func hasPair(s string) bool {
+	for i := strings.IndexByte(s, '='); i >= 0; {
+		if i > 0 {
+			c := s[i-1]
+			if c == '_' || ('0' <= c && c <= '9') || ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') {
+				return true
+			}
+		}
+		j := strings.IndexByte(s[i+1:], '=')
+		if j < 0 {
+			return false
+		}
+		i += 1 + j
+	}
+	return false
 }
 
 // redactPair takes one match of reCredentialInText apart by hand (not
