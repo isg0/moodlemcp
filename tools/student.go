@@ -224,8 +224,10 @@ type gradeCourse struct {
 	Users     *int     `json:"users,omitempty"`
 	// Hidden counts the grade items whose grade is hidden from the user.
 	Hidden int `json:"hidden,omitempty"`
-	// LeftOut names graded items without a maximum: their points are not
-	// added, so the percentage stays true.
+	// LeftOut names graded items whose points do not add up (no maximum
+	// above the minimum, or an exam graded from a minimum other than 0):
+	// they are not added, so the percentage stays true. Percent counts
+	// every other grade from its minimum: (raw-min)/(max-min).
 	LeftOut []string    `json:"leftOut,omitempty"`
 	Lines   []gradeLine `json:"lines,omitempty"`
 	Error   string      `json:"error,omitempty"`
@@ -246,7 +248,7 @@ func (k *kit) gradeSummaryTool() *Tool {
 			"the graded ones (and of all), the percentage, the course total and rank where the course shows them. With detail full "+
 			"every grade item: type, module, grade, range, percentage, letter, weight, average, rank, number of users, feedback "+
 			"(\"what feedback did I get\"), graded date and role (bonus or exam, by its name). "+
-			"Hidden grades are counted as hidden; a grade without a maximum is listed in leftOut, not added to the points.",
+			"Hidden grades are counted as hidden; a grade without a maximum, or an exam grade on a scale not starting at 0, is listed in leftOut, not added to the points.",
 		obj(termProps(termCurrent, map[string]any{"courseId": optionalCourseProp, "detail": detailProp})),
 		[]string{moodle.FnUsersCourses, moodle.FnGradeItems},
 		func(c *call, in gradeSumIn) (any, error) {
@@ -266,6 +268,7 @@ func (k *kit) gradeSummaryTool() *Tool {
 			var probs problems
 			for i, co := range cs {
 				gc := gradeCourse{CourseID: co.ID, Course: co.ShortName}
+				var above, span float64 // the grades and maxima counted from each minimum
 				if errs[i] != nil {
 					gc.Error = PublicError(errs[i])
 					probs.add(co.ShortName+" grades", errs[i])
@@ -297,16 +300,19 @@ func (k *kit) gradeSummaryTool() *Tool {
 						continue
 					}
 					gc.Graded++
-					if g.GradeMax == nil || *g.GradeMax <= 0 {
+					if !addsPoints(g) {
 						gc.LeftOut = append(gc.LeftOut, g.ItemName)
-					} else {
-						gc.Points += *g.GradeRaw
-						gc.MaxGraded += *g.GradeMax
+						continue
 					}
+					lo := ptrVal(g.GradeMin)
+					gc.Points += *g.GradeRaw
+					gc.MaxGraded += *g.GradeMax
+					above += *g.GradeRaw - lo
+					span += *g.GradeMax - lo
 				}
 				gc.Points, gc.MaxGraded, gc.MaxAll = round2(gc.Points), round2(gc.MaxGraded), round2(gc.MaxAll)
-				if gc.MaxGraded > 0 {
-					gc.Percent = ptr(round2(gc.Points / gc.MaxGraded * 100))
+				if span > 0 {
+					gc.Percent = ptr(round2(above / span * 100))
 				}
 				if gc.Total == "-" {
 					gc.Total = ""
@@ -318,6 +324,28 @@ func (k *kit) gradeSummaryTool() *Tool {
 		})
 	t.OutputSchema = outSchema[gradeSumOut](map[string][]string{"role": {admission.RoleBonus, admission.RoleExam}})
 	return t
+}
+
+// addsPoints tells whether a graded item's points add up with others: it
+// has a maximum above its minimum, and it is no exam graded on a scale
+// that does not start at 0 (a German 1.0 to 5.0, where less is better).
+func addsPoints(g moodle.GradeItem) bool {
+	lo := ptrVal(g.GradeMin)
+	switch {
+	case g.GradeMax == nil || *g.GradeMax <= 0 || *g.GradeMax <= lo:
+		return false
+	case lo != 0 && admission.GradeItemRole(g.ItemName) == admission.RoleExam:
+		return false
+	}
+	return true
+}
+
+// ptrVal is *p, or 0 for nil.
+func ptrVal(p *float64) float64 {
+	if p == nil {
+		return 0
+	}
+	return *p
 }
 
 // lineOf is a grade item as a line of the full grade summary.
