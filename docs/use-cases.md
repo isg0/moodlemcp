@@ -37,12 +37,18 @@ comes from the user's own course profile
 site without that function, the overview shows `tutor` where Moodle's
 grading summary shows the user grades, and `unknown` elsewhere.
 
-**Term.** "This semester" means courses that have started, have not ended
-and started at most 210 days ago. The age check is there because Moodle's
-default end date is one year after the start, which would otherwise keep
-last semester's courses. Courses hidden from the dashboard are left out.
+**Term.** "This semester" means courses that have started and have not
+ended, and that started at most 210 days ago unless the teacher set an end
+date of their own. Moodle gives a new course the end date start + the
+site's course duration (365 days by default) unless the teacher sets one;
+that default end says nothing about the term and would keep last summer's
+courses current all winter, so an end date within a day of start + 365 days
+does not count. A year-long course with a real end date stays current until
+it ends. Courses hidden from the dashboard are left out.
 `term` can also be `past`, `future` or `all`. `termFrom`/`termTo` picks the
-courses that start between two dates, for an exact semester. Naming a
+courses that start between two dates, for an exact semester; a date counts
+in every time zone, because a course starts at midnight of the course's
+zone, which need not be the user's. Naming a
 `courseId` ignores the term. The answer's `term` counts the courses it left
 out (`excluded`, with `detail: "full"` also their names). Its `note` says
 how to reach the others when the current term is empty, or when the course
@@ -54,9 +60,30 @@ fields needed for a follow-up call, roughly a third of the tokens.
 `detail: "full"` adds every field and list: dates, links, feedback and
 names. Every read tool takes `detail`.
 
-**Failures and caps.** A read that fails (an error answer, a function the
-site lacks) never looks like "nothing there": the answer lists it in
-`errors` and sets `incomplete`. A capped list (60 assignments or quizzes,
+**Times.** Every time is in the user's Moodle time zone, to the minute with
+its offset (`2026-12-15T00:00+01:00`), and every answer with times names the
+zone in `timezone`. The zone is Moodle's own choice for the user: the
+site's forced zone, else the profile's zone, else for "default" (99) the
+site's zone. The tools read it with their first requests, in the same batch
+(the user's own profile by `core_user_get_users_by_field`, the site's zone
+settings by `tool_mobile_get_config` with section `locationsettings`); a
+host that names the zone (`tools.ZoneSession`) saves the reads. When the
+profile hides the zone, names no zone, or the site offers neither function,
+the answer uses the site's zone or UTC and says so in `timezoneNote`.
+"Today" (`moodle_calendar_events`), the windows of `moodle_due` and
+`moodle_overview` (from the start of the day `overdueDays` back to the end
+of the day `days` ahead) and a `since` date of `moodle_whats_new` are whole
+calendar days of that zone, also across a summer time switch.
+
+**Failures and caps.** A read that was tried and failed (an error answer, a
+function the site lists that turned out missing) never looks like "nothing
+there": the answer lists it in `errors` and sets `incomplete`. A function
+the site does not offer at all is a note, not a failure: for example
+`moodle_course_resources` marks a kind the site lacks, and `moodle_due` and
+`moodle_overview` say in `note` that quiz states are unknown when the site
+offers no quiz attempts function. The exception is a function the site's
+Moodle line has in its mobile service (both supported lines have a quiz
+attempts function): a site that lists none answers `incomplete`. A capped list (60 assignments or quizzes,
 60 courses, 50 timeline events) sets `truncated` with the number
 `omitted`. Assignments and quizzes keep what is due closest to now, courses
 the ones that started last.

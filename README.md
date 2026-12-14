@@ -400,10 +400,25 @@ A few fields can appear in any answer:
 
 | Field | Meaning |
 | --- | --- |
-| `errors`, `incomplete` | A part could not be read (Moodle refused it, the site lacks the function, time ran out). The answer lists what is missing instead of looking empty. When the time runs out, `moodle_due`, `moodle_overview`, `moodle_grade_summary`, `moodle_admission_progress` and `moodle_whats_new` answer what they read so far, with "Moodle did not answer in time; the answer is incomplete" in `errors` (and each read it cut short, followed by "Moodle did not answer in time"); they fail only if nothing was read yet |
+| `timezone`, `timezoneNote` | Every answer with times names the zone they are in: your Moodle time zone (an IANA name such as `Europe/Berlin`). Each time is to the minute with its offset (`2026-12-15T00:00+01:00`; UTC ends in `Z`). `timezoneNote` says why it is not your own zone when that could not be read (hidden by the site, not a zone name): then the site's zone, else UTC |
+| `errors`, `incomplete` | A part could not be read (Moodle refused it, a function the site lists failed, time ran out). The answer lists what is missing instead of looking empty. When the time runs out, `moodle_due`, `moodle_overview`, `moodle_grade_summary`, `moodle_admission_progress` and `moodle_whats_new` answer what they read so far, with "Moodle did not answer in time; the answer is incomplete" in `errors` (and each read it cut short, followed by "Moodle did not answer in time"); they fail only if nothing was read yet |
 | `truncated`, `omitted` | A list hit a cap (for example 60 assignments or 60 courses) and counts what it left out. Assignments and quizzes keep what is due closest to now, courses the ones that started last. An answer above the output cap loses list entries and is marked `truncated` instead of failing |
 | `term.excluded`, `term.note` | How many of your courses the term left out (names with `detail: "full"`). The `note` says how to reach the others: when the current term is empty, or when the course cap kept only the 60 courses that started last. `moodle_my_groups` has the same cap and `note` |
 | `rolesOmitted`, `note` | `moodle_my_courses` reads the roles of at most 60 courses, the ones that started last; the others show role `unknown`, counted in `rolesOmitted` and explained in `note` |
+
+**Times in your time zone.** Times are in the zone Moodle shows you your
+own dates in, read from Moodle as Moodle works it out: the site's forced
+zone if the admin set one, else the zone of your Moodle profile, else (for
+"default") the site's zone. So a student abroad or in an online course of
+another country sees deadlines in their own time. The zone comes with the
+tool's first requests (`core_user_get_users_by_field` for your own profile
+only, `tool_mobile_get_config` for the site's zone settings), in the same
+batch, so it costs no extra round trip. "Today", the `days` windows of
+`moodle_due` and `moodle_overview` and a `since` date of `moodle_whats_new`
+are whole days of that zone. A host app that knows the zone can name it
+instead (`tools.ZoneSession`); then nothing is read. The zone database is
+built into the binary (Go's `time/tzdata`, about 420 KB), so zones resolve
+on Windows and minimal systems too.
 
 **Your role per course.** `moodle_overview` and `moodle_my_courses` show
 `role` for each course: `student`, `tutor` (non-editing teacher), `teacher`

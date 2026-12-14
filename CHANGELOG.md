@@ -77,6 +77,19 @@ development state on `main`.
   ([docs/moodle-versions.md](docs/moodle-versions.md)).
 - The fake Moodle of the tests models both supported lines, 4.5 and 5.3,
   as their source declares them, and the tests run against each.
+- Times are in your Moodle time zone, read from Moodle (forced site zone,
+  else your profile's zone, else the site's zone) with the tool's first
+  requests, at no extra round trip: every time is to the minute with its
+  offset (`2026-12-15T00:00+01:00`), and every answer with times names the
+  zone (`timezone`, with `timezoneNote` when it fell back to the site's
+  zone or UTC). A host can name the zone instead (`tools.ZoneSession`). The
+  zone database is built in (`time/tzdata`, about 420 KB).
+- `moodle_quizzes` shows a quiz's due date (`due`, Moodle 5.x).
+- The hand-in preview shows the submission statement it accepts.
+- `moodle_due` and `moodle_overview` add `completeUntil` (with a `note`)
+  when the timeline holds more events than one call reads: everything up
+  to it is complete; ask with a shorter `days` window for the rest.
+- `moodle_course_participants` takes `roles` (only these roles).
 
 ### Changed
 
@@ -116,6 +129,27 @@ development state on `main`.
 - `moodle_describe_function` gives `core_user_get_course_user_profiles` the
   reason "other people's profiles and roles; moodle_overview and
   moodle_my_courses show the user's own role per course".
+- Times were UTC with seconds in some answers; now every time is a stamp in
+  your zone, to the minute. "Today", the `days` windows of `moodle_due` and
+  `moodle_overview` and a `since` date of `moodle_whats_new` are whole days
+  of your zone (the due windows used to be now plus or minus whole days).
+  `term.from` and `term.to` echo the dates given.
+- "Current" term: a course is current when it has started and not ended,
+  and either started at most 210 days ago or has an end date of its own.
+  Moodle's default end date (start + 365 days) no longer keeps a summer
+  course current in winter.
+- `points` of `moodle_due` and `moodle_overview` items is `maxPoints`.
+- `moodle_course_participants` with `detail: "concise"` lists everyone but
+  the students and counts them in `studentCount`; `detail: "full"` lists
+  all.
+- `moodle_calendar_events` with `futureDays: 0` reads today only.
+- `moodle_overview` passes on `omitted`, the assignments and quizzes the
+  cap left out, as `moodle_due` does.
+- `moodle_admission_progress` counts a sheet not handed in before its
+  cut-off as lost (`closed`).
+- A function the site does not offer is a note, not an incomplete answer,
+  unless the site's Moodle line has it in its mobile service (a quiz
+  attempts function on 4.5 and 5.x).
 
 ### Fixed
 
