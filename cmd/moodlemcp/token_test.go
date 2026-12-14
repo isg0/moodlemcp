@@ -4,6 +4,9 @@
 package main
 
 import (
+	"encoding/json"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/isg0/moodlemcp/internal/testmoodle"
+	"github.com/isg0/moodlemcp/tools"
 )
 
 // standIn is a stand-in keyring tool on a PATH of its own: it keeps the
@@ -308,5 +312,44 @@ func TestKeyringPerSystem(t *testing.T) {
 		if _, err := findKeyring(goos, t.TempDir()+string(os.PathListSeparator)+"relative/bin"); err == nil {
 			t.Errorf("%s: a keyring without a tool", goos)
 		}
+	}
+}
+
+// moodle_list_functions names the token's source in its setup part, and
+// the write mode the flags chose.
+//
+//nolint:paralleltest // isolate sets environment variables (t.Setenv)
+func TestListFunctionsNamesTheTokenSource(t *testing.T) {
+	isolate(t)
+	f := testmoodle.New(t)
+	k := newStandIn(t, "secret-tool", secretToolScript)
+	e := map[string]string{"MOODLE_URL": f.URL(), "PATH": k.dir}
+	if code, _, errs := runCmd(t, []string{"token", "set", "--allow-private-site"}, e, testmoodle.Token); code != 0 {
+		t.Fatal(errs)
+	}
+	c, err := loadConfig([]string{"--allow-private-site", "--allow-write", "--deny-tools", "moodle_forum_post"}, envOf(e), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := newApp(t.Context(), c, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ans, err := a.reg.Call(t.Context(), a.sess, a.pol, tools.ToolListFunctions, json.RawMessage(`{"filter":"site_info"}`), tools.Confirm{})
+	if err != nil || ans.Err != "" {
+		t.Fatalf("list_functions: %v %v", err, ans)
+	}
+	if strings.Contains(string(ans.Value), testmoodle.Token) {
+		t.Fatal("the answer holds the token")
+	}
+	var v struct {
+		Setup map[string]any `json:"setup"`
+	}
+	if err := json.Unmarshal(ans.Value, &v); err != nil {
+		t.Fatal(err)
+	}
+	if v.Setup["credentialSource"] != srcKeyring || v.Setup["writes"] != "on: every write asks for confirmation" ||
+		v.Setup["tools"] != float64(len(a.reg.Allowed(a.pol))) {
+		t.Errorf("setup: %v", v.Setup)
 	}
 }

@@ -188,7 +188,7 @@ type app struct {
 	cfg  *config
 	log  *slog.Logger
 	reg  *tools.Registry
-	sess *tools.StaticSession
+	sess *hostSession
 	pol  *filteredPolicy
 	mc   *moodle.Client
 	// tokenSource names where the token came from (never the token).
@@ -225,8 +225,19 @@ func newApp(ctx context.Context, cfg *config, log *slog.Logger) (*app, error) {
 	}
 	pol := &filteredPolicy{StaticPolicy: static, filter: cfg.Tools}
 	return &app{cfg: cfg, log: log, reg: reg, mc: mc, pol: pol, tokenSource: source,
-		sess: &tools.StaticSession{SiteURL: site, TokenValue: token}}, nil
+		sess: &hostSession{StaticSession: &tools.StaticSession{SiteURL: site, TokenValue: token}, source: source}}, nil
 }
+
+// hostSession is the binary's session: the token and where it came from
+// (tools.TokenSourceSession; moodle_list_functions shows the source, never
+// the token).
+type hostSession struct {
+	*tools.StaticSession
+	source string
+}
+
+// TokenSource implements tools.TokenSourceSession.
+func (s *hostSession) TokenSource() string { return s.source }
 
 func (a *app) options() mcpserver.Options {
 	return mcpserver.Options{Name: "moodlemcp", Version: version, Log: a.log}

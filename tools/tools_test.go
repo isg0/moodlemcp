@@ -447,7 +447,8 @@ func TestPolicyHooksAndErrors(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	e.ok(tools.ToolListFunctions, `{}`)
-	if len(e.pol.events) != 1 || e.pol.events[0].Outcome != tools.OutcomeOK || e.pol.events[0].Requests != 1 || e.pol.events[0].Session == "" {
+	// Two requests: the site info, then the batch that reads the zone.
+	if len(e.pol.events) != 1 || e.pol.events[0].Outcome != tools.OutcomeOK || e.pol.events[0].Requests != 2 || e.pol.events[0].Session == "" {
 		t.Errorf("event: %+v", e.pol.events)
 	}
 	e.pol.refuse = errors.New("too many calls")
