@@ -109,7 +109,7 @@ func (k *kit) whatsNewTool() *Tool {
 			}
 			if date {
 				// A date: from the start of that day in the user's zone.
-				since = time.Date(since.Year(), since.Month(), since.Day(), 0, 0, 0, 0, c.location())
+				since = dayStart(since.Year(), since.Month(), since.Day(), c.location())
 			}
 			out := whatsNewOut{Since: c.in(since), Term: view, Counts: map[string]int{}, Activities: []changedActivity{}}
 			reqs := make([]moodle.Req, 0, len(cs))

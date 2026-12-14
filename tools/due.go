@@ -108,9 +108,9 @@ func window(from, to time.Time) dueWindow { return dueWindow{From: stamp(from), 
 // around now: from the start of the day back days ago to the end of the
 // day ahead days from today (DST-safe: days are calendar days).
 func dayWindow(now time.Time, loc *time.Location, back, ahead int) (from, to time.Time) {
-	today := startOfDay(now.In(loc))
-	from = today.AddDate(0, 0, -back)
-	to = time.Date(today.Year(), today.Month(), today.Day()+ahead+1, 0, 0, 0, 0, loc).Add(-time.Second)
+	t := now.In(loc)
+	from = dayStart(t.Year(), t.Month(), t.Day()-back, loc)
+	to = dayStart(t.Year(), t.Month(), t.Day()+ahead+1, loc).Add(-time.Second)
 	return from, to
 }
 
