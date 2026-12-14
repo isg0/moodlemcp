@@ -95,7 +95,7 @@ func (fx *fixture) post(headers map[string]string, method string, id int, params
 		body["id"] = id
 	}
 	raw, _ := json.Marshal(body)
-	req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, fx.srv.URL, bytes.NewReader(raw))
+	req, _ := http.NewRequestWithContext(fx.t.Context(), http.MethodPost, fx.srv.URL, bytes.NewReader(raw))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("Authorization", "Bearer "+bearer)
@@ -153,6 +153,7 @@ func toolText(t *testing.T, r rpcResp) string {
 }
 
 func TestV2StatelessOverHTTP(t *testing.T) {
+	t.Parallel()
 	fx := newFixture(t, false)
 	r := fx.post(v2("server/discover", ""), "server/discover", 1, map[string]any{"_meta": meta(false)})
 	if r.Status != 200 || r.Result["resultType"] != "complete" {
@@ -221,6 +222,7 @@ func TestV2StatelessOverHTTP(t *testing.T) {
 }
 
 func TestV2HeaderRules(t *testing.T) {
+	t.Parallel()
 	fx := newFixture(t, false)
 	// Mcp-Name must match the tool name.
 	r := fx.post(v2("tools/call", "moodle_other"), "tools/call", 1, map[string]any{"name": tools.ToolListFunctions, "arguments": map[string]any{}, "_meta": meta(false)})
@@ -244,6 +246,7 @@ func TestV2HeaderRules(t *testing.T) {
 }
 
 func TestHTTPAuth(t *testing.T) {
+	t.Parallel()
 	fx := newFixture(t, false)
 	for _, auth := range []string{"", "Bearer wrong", "Basic " + bearer, bearer} {
 		r := fx.post(map[string]string{"Authorization": auth, "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/list"}, "tools/list", 1, map[string]any{"_meta": meta(false)})
@@ -251,7 +254,7 @@ func TestHTTPAuth(t *testing.T) {
 			t.Errorf("auth %q: %d", auth, r.Status)
 		}
 	}
-	req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, fx.srv.URL+"?access_token="+bearer, strings.NewReader(`{}`))
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, fx.srv.URL+"?access_token="+bearer, strings.NewReader(`{}`))
 	req.Header.Set("Authorization", "Bearer "+bearer)
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -262,7 +265,7 @@ func TestHTTPAuth(t *testing.T) {
 		t.Errorf("token in URL: %d", res.StatusCode)
 	}
 	// A cross-origin browser request is refused.
-	req, _ = http.NewRequestWithContext(context.Background(), http.MethodPost, fx.srv.URL, strings.NewReader(`{}`))
+	req, _ = http.NewRequestWithContext(t.Context(), http.MethodPost, fx.srv.URL, strings.NewReader(`{}`))
 	req.Header.Set("Authorization", "Bearer "+bearer)
 	req.Header.Set("Sec-Fetch-Site", "cross-site")
 	res, err = http.DefaultClient.Do(req)
@@ -276,8 +279,10 @@ func TestHTTPAuth(t *testing.T) {
 }
 
 func TestV1HandshakeOverHTTP(t *testing.T) {
+	t.Parallel()
 	for _, ver := range []string{"2025-11-25", "2025-06-18", "2025-03-26"} {
 		t.Run(ver, func(t *testing.T) {
+			t.Parallel()
 			fx := newFixture(t, true)
 			r := fx.post(map[string]string{"MCP-Protocol-Version": ""}, "initialize", 1, map[string]any{
 				"protocolVersion": ver, "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "old", "version": "1"}})
@@ -312,6 +317,7 @@ func TestV1HandshakeOverHTTP(t *testing.T) {
 }
 
 func TestVersionNegotiation(t *testing.T) {
+	t.Parallel()
 	fx := newFixture(t, false)
 	r := fx.post(map[string]string{"MCP-Protocol-Version": ""}, "initialize", 1, map[string]any{
 		"protocolVersion": "2024-11-05", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "old", "version": "1"}})
@@ -327,6 +333,7 @@ func TestVersionNegotiation(t *testing.T) {
 }
 
 func TestMRTROverHTTP(t *testing.T) {
+	t.Parallel()
 	fx := newFixture(t, true)
 	args := map[string]any{"cmid": 502}
 	r := fx.callV2(tools.ToolMarkDone, args, nil)
@@ -366,6 +373,7 @@ func TestMRTROverHTTP(t *testing.T) {
 }
 
 func TestV2WithoutElicitationUsesTokens(t *testing.T) {
+	t.Parallel()
 	fx := newFixture(t, true)
 	p := map[string]any{"name": tools.ToolMarkDone, "arguments": map[string]any{"cmid": 502}, "_meta": meta(false)}
 	r := fx.post(v2("tools/call", tools.ToolMarkDone), "tools/call", 1, p)
@@ -385,7 +393,7 @@ func newStdio(t *testing.T, fx *fixture) *stdio {
 	t.Helper()
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	srv := mcpserver.NewServer(fx.reg, fx.sess, fx.pol, mcpserver.Options{})
 	done := make(chan struct{})
 	go func() {
@@ -425,6 +433,7 @@ func (s *stdio) send(id int, method string, params map[string]any) map[string]an
 }
 
 func TestStdioV2AndV1(t *testing.T) {
+	t.Parallel()
 	fx := newFixture(t, true)
 	s := newStdio(t, fx)
 	r := s.send(1, "server/discover", map[string]any{"_meta": meta(true)})

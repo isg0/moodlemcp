@@ -4,7 +4,6 @@
 package moodle_test
 
 import (
-	"context"
 	"errors"
 	"slices"
 	"testing"
@@ -42,6 +41,7 @@ func status(t *testing.T, r moodle.Res) string {
 // The Serie 4 case of the host app: the submission status of one assignment
 // must never show up under another, whatever order Moodle answers in.
 func TestSwappedStatusesLandOnTheirAssignment(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name    string
 		reorder func([]map[string]any) []map[string]any
@@ -53,10 +53,11 @@ func TestSwappedStatusesLandOnTheirAssignment(t *testing.T) {
 	} {
 		reorder := c.reorder
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			f := testmoodle.New(t)
 			ws := open(t, f)
 			f.Lock(func() { f.Reorder = reorder })
-			res, err := ws.Run(context.Background(), []moodle.Req{moodle.SubmissionStatusReq(61), moodle.SubmissionStatusReq(62)})
+			res, err := ws.Run(t.Context(), []moodle.Req{moodle.SubmissionStatusReq(61), moodle.SubmissionStatusReq(62)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -73,13 +74,14 @@ func TestSwappedStatusesLandOnTheirAssignment(t *testing.T) {
 // Answers that name no entity (best grades, recordings) are caught by the
 // canary and by their shape, and asked again.
 func TestSwappedAnswersWithoutIDs(t *testing.T) {
+	t.Parallel()
 	f := testmoodle.New(t)
 	ws := open(t, f)
 	f.Lock(func() {
 		f.Reorder = reverse
 		f.BestGrades[72] = 3
 	})
-	res, err := ws.Run(context.Background(), []moodle.Req{
+	res, err := ws.Run(t.Context(), []moodle.Req{
 		moodle.QuizBestGradeReq(71), moodle.QuizBestGradeReq(72), moodle.QuizBestGradeReq(73),
 	})
 	if err != nil {
@@ -103,7 +105,7 @@ func TestSwappedAnswersWithoutIDs(t *testing.T) {
 	// batches again.
 	ws = open(t, f)
 	f.Lock(func() { f.Reorder = swapFirst; f.Reordered = 0 })
-	res, err = ws.Run(context.Background(), []moodle.Req{moodle.RecordingsReq(91), moodle.QuizBestGradeReq(71), moodle.GradeItemsReq(12, testmoodle.UserID)})
+	res, err = ws.Run(t.Context(), []moodle.Req{moodle.RecordingsReq(91), moodle.QuizBestGradeReq(71), moodle.GradeItemsReq(12, testmoodle.UserID)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,6 +127,7 @@ func TestSwappedAnswersWithoutIDs(t *testing.T) {
 // An answer confirmed by its id is kept; an answer that still names
 // another entity on its own is dropped with an error, never handed out.
 func TestMismatchOnItsOwnIsAnError(t *testing.T) {
+	t.Parallel()
 	f := testmoodle.New(t)
 	ws := open(t, f)
 	f.Lock(func() {
@@ -132,7 +135,7 @@ func TestMismatchOnItsOwnIsAnError(t *testing.T) {
 		st := f.Status[61]
 		st["lastattempt"].(map[string]any)["submission"].(map[string]any)["assignment"] = 62
 	})
-	res, err := ws.Run(context.Background(), []moodle.Req{moodle.SubmissionStatusReq(61), moodle.SubmissionStatusReq(62)})
+	res, err := ws.Run(t.Context(), []moodle.Req{moodle.SubmissionStatusReq(61), moodle.SubmissionStatusReq(62)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +150,7 @@ func TestMismatchOnItsOwnIsAnError(t *testing.T) {
 	// Without batching, the same check applies.
 	f.Offer(moodle.BatchFunction, false)
 	ws = open(t, f)
-	res, err = ws.Run(context.Background(), []moodle.Req{moodle.SubmissionStatusReq(61)})
+	res, err = ws.Run(t.Context(), []moodle.Req{moodle.SubmissionStatusReq(61)})
 	if err != nil || !errors.As(res[0].Err, &me) || me.Code != moodle.CodeMismatch {
 		t.Errorf("single call: %v %v", err, res[0].Err)
 	}
@@ -155,6 +158,7 @@ func TestMismatchOnItsOwnIsAnError(t *testing.T) {
 
 // Grade items of one course never land on another course.
 func TestSwappedGradeItems(t *testing.T) {
+	t.Parallel()
 	f := testmoodle.New(t)
 	ws := open(t, f)
 	f.Lock(func() {
@@ -162,7 +166,7 @@ func TestSwappedGradeItems(t *testing.T) {
 		f.NoGrades[testmoodle.CourseDB] = false
 		f.GradeItems[testmoodle.CourseDB] = []map[string]any{{"id": 9, "itemname": "DB sheet", "itemtype": "mod", "graderaw": 4.0}}
 	})
-	res, err := ws.Run(context.Background(), []moodle.Req{
+	res, err := ws.Run(t.Context(), []moodle.Req{
 		moodle.GradeItemsReq(testmoodle.CourseAlgo, testmoodle.UserID), moodle.GradeItemsReq(testmoodle.CourseDB, testmoodle.UserID),
 	})
 	if err != nil {
@@ -178,11 +182,12 @@ func TestSwappedGradeItems(t *testing.T) {
 // Without the canary function, swapped answers are still caught where
 // they name their entity.
 func TestSwappedWithoutCanary(t *testing.T) {
+	t.Parallel()
 	f := testmoodle.New(t)
 	f.Offer(moodle.FnActionEvents, false)
 	ws := open(t, f)
 	f.Lock(func() { f.Reorder = reverse })
-	res, err := ws.Run(context.Background(), []moodle.Req{moodle.SubmissionStatusReq(61), moodle.SubmissionStatusReq(62)})
+	res, err := ws.Run(t.Context(), []moodle.Req{moodle.SubmissionStatusReq(61), moodle.SubmissionStatusReq(62)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,10 +201,11 @@ func TestSwappedWithoutCanary(t *testing.T) {
 
 // In step, nothing is asked twice and the canary closes each batch.
 func TestInStepBatchIsTrusted(t *testing.T) {
+	t.Parallel()
 	f := testmoodle.New(t)
 	ws := open(t, f)
 	before := f.Requests
-	res, err := ws.Run(context.Background(), []moodle.Req{moodle.SubmissionStatusReq(61), moodle.QuizBestGradeReq(71)})
+	res, err := ws.Run(t.Context(), []moodle.Req{moodle.SubmissionStatusReq(61), moodle.QuizBestGradeReq(71)})
 	if err != nil || res[0].Err != nil || res[1].Err != nil {
 		t.Fatalf("%v %v %v", err, res[0].Err, res[1].Err)
 	}

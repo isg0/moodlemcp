@@ -9,6 +9,7 @@ func f(v float64) *float64 { return &v }
 func n(v int) *int         { return &v }
 
 func TestNormalize(t *testing.T) {
+	t.Parallel()
 	bad := map[string]Rule{
 		"empty":         {},
 		"unit":          {Combined: &Min{Value: 40, Unit: "half"}},
@@ -40,6 +41,7 @@ func TestNormalize(t *testing.T) {
 }
 
 func TestComputeNoRule(t *testing.T) {
+	t.Parallel()
 	st := Compute(nil, []Sheet{{ID: 1, Title: "Sheet 1", Max: f(10), Achieved: f(7)}, {ID: 2, Title: "Sheet 2", Max: f(10)},
 		{Title: "Zulassung erreicht"}})
 	if st.State != NoRule || st.Combined.Achieved != 7 || st.Combined.Total != 20 || st.Combined.Open != 10 || st.Combined.Lost != 3 {
@@ -51,6 +53,7 @@ func TestComputeNoRule(t *testing.T) {
 }
 
 func TestComputeCombined(t *testing.T) {
+	t.Parallel()
 	rule := &Rule{Combined: &Min{Value: 50, Unit: Percent}, ExpectedSheets: n(4)}
 	sheets := []Sheet{{ID: 1, Title: "Sheet 1", Max: f(10), Achieved: f(8)}, {ID: 2, Title: "Sheet 2", Max: f(10), Achieved: f(2)},
 		{ID: 3, Title: "Bonus sheet", Max: f(5), Achieved: f(5)}}
@@ -87,6 +90,7 @@ func TestComputeCombined(t *testing.T) {
 }
 
 func TestComputePerSheetAndGroups(t *testing.T) {
+	t.Parallel()
 	rule := &Rule{PerSheet: &Min{Value: 50, Unit: Percent}, AllowedFails: n(1),
 		Groups: []Group{{Name: "Programming", Match: []string{"prog"}, Min: Min{Value: 5, Unit: Points}}}}
 	sheets := []Sheet{{ID: 1, Title: "Sheet 1", Max: f(10), Achieved: f(4)}, {ID: 2, Title: "Prog sheet", Max: f(10), Achieved: f(6)},
@@ -137,6 +141,7 @@ func TestComputePerSheetAndGroups(t *testing.T) {
 // Ported from the host app c64b397: numbered sheets are sheets with points,
 // a sheet with a bonus task is no bonus sheet.
 func TestIsTrackerAndBonus(t *testing.T) {
+	t.Parallel()
 	for title, want := range map[string]bool{
 		"Übungsschein erreicht":               true,
 		"Zulassung":                           true,
@@ -173,6 +178,7 @@ func TestIsTrackerAndBonus(t *testing.T) {
 
 // Honest states while sheets can still come (the host app c64b397).
 func TestComputeWhileSheetsCanCome(t *testing.T) {
+	t.Parallel()
 	graded := []Sheet{{ID: 1, Title: "Blatt 1", Max: f(20), Achieved: f(15)}, {ID: 2, Title: "Blatt 2", Max: f(20), Achieved: f(5)},
 		{ID: 3, Title: "Blatt 3", Max: f(20), Achieved: f(10)}}
 	pct := func(v float64) *Min { return &Min{Value: v, Unit: Percent} }
@@ -206,6 +212,7 @@ func TestComputeWhileSheetsCanCome(t *testing.T) {
 
 // The grade-item name rules of the host app's web/src/lib/moodle/module.ts.
 func TestGradeItemRole(t *testing.T) {
+	t.Parallel()
 	for name, want := range map[string]string{
 		"Übungsbonus":         RoleBonus,
 		"Klausurbonus":        RoleBonus,
@@ -245,6 +252,7 @@ func TestGradeItemRole(t *testing.T) {
 
 // The exam is no exercise sheet: it is left out like a tracker.
 func TestComputeLeavesOutTheExam(t *testing.T) {
+	t.Parallel()
 	st := Compute(&Rule{Combined: &Min{Value: 50, Unit: Percent}, ExpectedSheets: n(2)}, []Sheet{
 		{ID: 1, Title: "Blatt 1", Max: f(10), Achieved: f(6)}, {ID: 2, Title: "Blatt 2", Max: f(10), Achieved: f(5)},
 		{ID: 3, Title: "Klausur", Max: f(60), Achieved: f(20)}, {ID: 4, Title: "Probeklausur", Max: f(10), Achieved: f(2)},
@@ -257,6 +265,7 @@ func TestComputeLeavesOutTheExam(t *testing.T) {
 // A hidden grade is neither open nor lost: the sheet shows hidden and the
 // admission cannot be called missed while it is unknown.
 func TestHiddenSheetIsNotOpen(t *testing.T) {
+	t.Parallel()
 	rule := &Rule{Combined: &Min{Value: 50, Unit: Percent}, ExpectedSheets: n(2)}
 	st := Compute(rule, []Sheet{{ID: 1, Title: "Sheet 1", Max: f(10), Achieved: f(2)}, {ID: 2, Title: "Sheet 2", Max: f(10), Hidden: true}})
 	if st.Sheets[1].Result != ResultHidden || st.Combined.Open != 0 || st.Combined.State != Unknown || st.State != Unknown {
@@ -271,6 +280,7 @@ func TestHiddenSheetIsNotOpen(t *testing.T) {
 
 // A graded sheet without a known maximum cannot pass a percent minimum.
 func TestNoMaximumDoesNotPassAPercentMinimum(t *testing.T) {
+	t.Parallel()
 	st := Compute(&Rule{PerSheet: &Min{Value: 50, Unit: Percent}, ExpectedSheets: n(1)},
 		[]Sheet{{ID: 1, Title: "Sheet 1", Achieved: f(1)}})
 	if st.Sheets[0].Result != ResultUnknown || st.PerSheet.Passed != 0 || st.PerSheet.State != Unknown || st.State != Unknown {

@@ -4,7 +4,6 @@
 package moodle_test
 
 import (
-	"context"
 	"errors"
 	"testing"
 
@@ -15,19 +14,20 @@ import (
 // The read path of a session never sends a write function, whatever a
 // tool asks for: only WS.Write does, after the write allowlist.
 func TestReadPathRefusesWrites(t *testing.T) {
+	t.Parallel()
 	f := testmoodle.New(t)
 	ws := open(t, f)
 	before := f.Requests
 	var out any
 	for _, fn := range []string{moodle.FnSaveSubmission, moodle.FnAddPost, "mod_foo_delete_thing", "core_course_update_courses", "mod_x_get_submit_y"} {
-		if err := ws.Call(context.Background(), fn, nil, &out); !errors.Is(err, moodle.ErrWriteFunction) {
+		if err := ws.Call(t.Context(), fn, nil, &out); !errors.Is(err, moodle.ErrWriteFunction) {
 			t.Errorf("Call(%s) = %v", fn, err)
 		}
 	}
-	if err := ws.One(context.Background(), moodle.CompletionReq(502, true), &out); !errors.Is(err, moodle.ErrWriteFunction) {
+	if err := ws.One(t.Context(), moodle.CompletionReq(502, true), &out); !errors.Is(err, moodle.ErrWriteFunction) {
 		t.Errorf("One(completion) = %v", err)
 	}
-	res, err := ws.Run(context.Background(), []moodle.Req{moodle.AddPostReq(1, "s", "m"), moodle.QuizBestGradeReq(71), moodle.SubmitReq(61)})
+	res, err := ws.Run(t.Context(), []moodle.Req{moodle.AddPostReq(1, "s", "m"), moodle.QuizBestGradeReq(71), moodle.SubmitReq(61)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestReadPathRefusesWrites(t *testing.T) {
 	if n := f.Requests - before; n != 1 {
 		t.Errorf("%d HTTP requests, want 1 (the read)", n)
 	}
-	if _, err := ws.Write(context.Background(), moodle.CompletionReq(502, true)); err != nil {
+	if _, err := ws.Write(t.Context(), moodle.CompletionReq(502, true)); err != nil {
 		t.Errorf("Write: %v", err)
 	}
 }
@@ -51,9 +51,10 @@ func TestReadPathRefusesWrites(t *testing.T) {
 // Only limits a session to the functions a tool declares (and the site
 // info); the session it came from keeps all of them.
 func TestOnlyLimitsTheFunctions(t *testing.T) {
+	t.Parallel()
 	f := testmoodle.New(t)
 	ws := open(t, f)
-	ctx := context.Background()
+	ctx := t.Context()
 	v := ws.Only(moodle.FnQuizBestGrade, moodle.FnCompletionManually)
 	res, err := v.Run(ctx, []moodle.Req{moodle.QuizBestGradeReq(71), moodle.UserGroupsReq(12, testmoodle.UserID)})
 	if err != nil {

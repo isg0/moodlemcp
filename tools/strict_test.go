@@ -29,6 +29,7 @@ func eachReadCall(t *testing.T, e *env, check func(name, args string, a *tools.A
 // A site in maintenance or behind a failing proxy: every tool says to
 // try again later, and no part of the page reaches the answer.
 func TestToolsDuringAnOutage(t *testing.T) {
+	t.Parallel()
 	for name, o := range map[string]*testmoodle.Outage{"maintenance": testmoodle.Maintenance(), "proxy": testmoodle.ProxyError()} {
 		e := newEnv(t)
 		e.f.SeedTeacher()
@@ -46,6 +47,7 @@ func TestToolsDuringAnOutage(t *testing.T) {
 // the tools report "not Moodle" for what they could not read, and the
 // page never reaches the answer.
 func TestToolsWithAWebPageForTheBatch(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.f.SeedTeacher()
 	e.f.Lock(func() {
@@ -63,6 +65,7 @@ func TestToolsWithAWebPageForTheBatch(t *testing.T) {
 // A site with debugging on adds debuginfo to every exception: no tool
 // passes it on.
 func TestToolsNeverPassOnDebugInfo(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.f.SeedTeacher()
 	e.f.Lock(func() {

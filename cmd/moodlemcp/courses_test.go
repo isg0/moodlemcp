@@ -14,6 +14,8 @@ import (
 
 // A course restriction that is set must name courses: junk or an empty
 // list is an error, never "every course".
+//
+//nolint:paralleltest // isolate sets environment variables (t.Setenv)
 func TestCoursesFlagIsStrict(t *testing.T) {
 	isolate(t)
 	site := map[string]string{"MOODLE_URL": "https://moodle.example.org"}
@@ -28,6 +30,7 @@ func TestCoursesFlagIsStrict(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // isolate sets environment variables (t.Setenv)
 func TestCoursesConfigEmptyIsAnError(t *testing.T) {
 	dir := isolate(t)
 	path := filepath.Join(dir, "c.json")

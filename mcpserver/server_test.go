@@ -12,6 +12,7 @@ import (
 )
 
 func TestSupportedVersionsIsACopy(t *testing.T) {
+	t.Parallel()
 	v := mcpserver.SupportedVersions()
 	if len(v) == 0 || v[0] != mcpserver.Version20260728 {
 		t.Fatalf("versions: %v", v)
@@ -25,6 +26,7 @@ func TestSupportedVersionsIsACopy(t *testing.T) {
 // Read-only tools carry no destructiveHint, and the title lives in the
 // tool's title only.
 func TestToolAnnotations(t *testing.T) {
+	t.Parallel()
 	fx := newFixture(t, true)
 	r := fx.post(v2("tools/list", ""), "tools/list", 1, map[string]any{"_meta": meta(false)})
 	list, _ := r.Result["tools"].([]any)
@@ -61,6 +63,7 @@ func TestToolAnnotations(t *testing.T) {
 // An answer whose confirm field is not a boolean is not a yes, and it is
 // logged for debugging.
 func TestMRTRNonBoolConfirm(t *testing.T) {
+	t.Parallel()
 	fx := newFixture(t, true)
 	args := map[string]any{"cmid": 502}
 	r := fx.callV2(tools.ToolMarkDone, args, nil)
@@ -76,13 +79,15 @@ func TestMRTRNonBoolConfirm(t *testing.T) {
 }
 
 func TestInstructionsCarryTheSharedRules(t *testing.T) {
+	t.Parallel()
+	instructions := mcpserver.DefaultInstructions
 	for _, want := range []string{
 		"Every tool reads live from Moodle and stores nothing; only the write tools change anything.",
 		`Term: "current" (the default) means courses that have started, have not ended and started at most 210 days ago; use term "all" or termFrom/termTo (YYYY-MM-DD) for year-long courses or an exact semester. A courseId bypasses the term.`,
 		"call again with it only after the user agreed to that preview",
 		"The overview shows the user's role per course; use the teacher tools only for courses where the user is a tutor or teacher.",
 	} {
-		if !strings.Contains(mcpserver.DefaultInstructions, want) {
+		if !strings.Contains(instructions, want) {
 			t.Errorf("instructions lack %q", want)
 		}
 	}

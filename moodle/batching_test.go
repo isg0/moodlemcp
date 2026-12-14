@@ -101,17 +101,18 @@ func checkGrades(t *testing.T, res []moodle.Res) {
 // A batch found out of step turns batching off for the rest of the
 // session: later runs go one by one at once, not batch then recheck.
 func TestOutOfStepBatchTurnsBatchingOff(t *testing.T) {
+	t.Parallel()
 	f := testmoodle.New(t)
 	ws := open(t, f)
 	f.Lock(func() { f.Reorder = reverse })
-	if _, err := ws.Run(context.Background(), bestGrades(f, 3)); err != nil {
+	if _, err := ws.Run(t.Context(), bestGrades(f, 3)); err != nil {
 		t.Fatal(err)
 	}
 	if ws.Batching() {
 		t.Error("batching stays on after a batch out of step")
 	}
 	batches := f.Count(moodle.BatchFunction)
-	res, err := ws.Run(context.Background(), bestGrades(f, 3))
+	res, err := ws.Run(t.Context(), bestGrades(f, 3))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,6 +124,7 @@ func TestOutOfStepBatchTurnsBatchingOff(t *testing.T) {
 
 // Two batches that stop early in one run: the rest goes one by one.
 func TestTwoEarlyStopsSwitchToSingleCalls(t *testing.T) {
+	t.Parallel()
 	f := testmoodle.New(t)
 	ws := open(t, f)
 	reqs := []moodle.Req{
@@ -130,7 +132,7 @@ func TestTwoEarlyStopsSwitchToSingleCalls(t *testing.T) {
 		moodle.QuizBestGradeReq(71), moodle.QuizBestGradeReq(71), moodle.QuizBestGradeReq(71),
 	}
 	before := f.Requests
-	res, err := ws.Run(context.Background(), reqs)
+	res, err := ws.Run(t.Context(), reqs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,11 +154,12 @@ func TestTwoEarlyStopsSwitchToSingleCalls(t *testing.T) {
 // A batch whose answer is over the size cap is split in half until it
 // fits, down to single calls.
 func TestTooLargeBatchIsSplit(t *testing.T) {
+	t.Parallel()
 	for _, maxFns := range []int{7, 1} {
 		f := testmoodle.New(t)
 		d := &doer{maxFns: maxFns}
 		ws := session(t, f, d)
-		res, err := ws.Run(context.Background(), bestGrades(f, 20))
+		res, err := ws.Run(t.Context(), bestGrades(f, 20))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -169,11 +172,12 @@ func TestTooLargeBatchIsSplit(t *testing.T) {
 
 // Without batching the requests run four at a time, answers in order.
 func TestSingleCallsRunConcurrently(t *testing.T) {
+	t.Parallel()
 	f := testmoodle.New(t)
 	f.Offer(moodle.BatchFunction, false)
 	d := &doer{hold: 20 * time.Millisecond}
 	ws := session(t, f, d)
-	res, err := ws.Run(context.Background(), bestGrades(f, 12))
+	res, err := ws.Run(t.Context(), bestGrades(f, 12))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,9 +193,10 @@ func TestSingleCallsRunConcurrently(t *testing.T) {
 // A context that ends stops the single calls; what was not asked carries
 // the error, never an empty answer.
 func TestSingleCallsStopWithTheContext(t *testing.T) {
+	t.Parallel()
 	f := testmoodle.New(t)
 	f.Offer(moodle.BatchFunction, false)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	d := &doer{hold: 10 * time.Millisecond, cancelAt: 2, cancel: cancel}
 	ws := session(t, f, d)
@@ -211,11 +216,12 @@ func TestSingleCallsStopWithTheContext(t *testing.T) {
 
 // A refused token ends the single calls too.
 func TestSingleCallsStopOnAuth(t *testing.T) {
+	t.Parallel()
 	f := testmoodle.New(t)
 	f.Offer(moodle.BatchFunction, false)
 	ws := open(t, f)
 	bad := client().NewWS(ws.Base, "wrong-token-123", ws.Info)
-	res, err := bad.Run(context.Background(), bestGrades(f, 10))
+	res, err := bad.Run(t.Context(), bestGrades(f, 10))
 	if !errors.Is(err, moodle.ErrAuth) {
 		t.Fatalf("Run = %v", err)
 	}

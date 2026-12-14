@@ -103,6 +103,7 @@ func copySource(t *testing.T, from, to string) {
 }
 
 func TestLauncherBuildsFromSource(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds the binary")
 	}
@@ -151,6 +152,7 @@ func fakeRoot(t *testing.T) string {
 }
 
 func TestLauncherPrebuiltIsChecked(t *testing.T) {
+	t.Parallel()
 	plat := launcherOS(t)
 	root := fakeRoot(t)
 	name := "moodlemcp-" + plat
@@ -276,6 +278,7 @@ func needCurl(t *testing.T) {
 }
 
 func TestLauncherDownload(t *testing.T) {
+	t.Parallel()
 	plat := launcherOS(t)
 	needCurl(t)
 	name := "moodlemcp-" + plat
@@ -332,6 +335,7 @@ func TestLauncherDownload(t *testing.T) {
 // Without MOODLEMCP_VERSION the launcher fetches the plugin's own release,
 // so a plugin install needs no Go.
 func TestLauncherDefaultsToThePluginVersion(t *testing.T) {
+	t.Parallel()
 	plat := launcherOS(t)
 	needCurl(t)
 	name := "moodlemcp-" + plat
@@ -365,6 +369,7 @@ func TestLauncherDefaultsToThePluginVersion(t *testing.T) {
 
 // The shipped plugin manifest names the version the launcher downloads.
 func TestPluginManifestHasAVersion(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join(repoRoot(t), ".claude-plugin", "plugin.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -378,6 +383,7 @@ func TestPluginManifestHasAVersion(t *testing.T) {
 }
 
 func TestLauncherRefusesABadVersion(t *testing.T) {
+	t.Parallel()
 	launcherOS(t)
 	needCurl(t)
 	rel := newRelease(t, "1.0.0", "")
@@ -395,6 +401,7 @@ func TestLauncherRefusesABadVersion(t *testing.T) {
 
 // A token never follows a redirect; a public download may.
 func TestLauncherTokenNeverFollowsARedirect(t *testing.T) {
+	t.Parallel()
 	plat := launcherOS(t)
 	needCurl(t)
 	name := "moodlemcp-" + plat
@@ -426,6 +433,7 @@ func TestLauncherTokenNeverFollowsARedirect(t *testing.T) {
 // A cached release is checked again before every start; a changed binary
 // is downloaded again, and an old cache directory is replaced in place.
 func TestLauncherRechecksTheCache(t *testing.T) {
+	t.Parallel()
 	plat := launcherOS(t)
 	needCurl(t)
 	name := "moodlemcp-" + plat
@@ -457,6 +465,7 @@ func TestLauncherRechecksTheCache(t *testing.T) {
 // With a signing key in the plugin, SHA256SUMS must carry a valid
 // minisign signature. minisign is a stand-in script here.
 func TestLauncherChecksTheSignature(t *testing.T) {
+	t.Parallel()
 	plat := launcherOS(t)
 	needCurl(t)
 	name := "moodlemcp-" + plat

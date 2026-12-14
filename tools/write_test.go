@@ -4,7 +4,6 @@
 package tools_test
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -55,9 +54,10 @@ func withConfirm(args, token string) string {
 }
 
 func TestWriteToolsOffWithoutWrite(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	for _, name := range []string{tools.ToolMarkDone, tools.ToolSaveSubmission, tools.ToolSubmit, tools.ToolForumPost} {
-		if _, err := e.reg.Call(context.Background(), e.sess, e.pol, name, json.RawMessage(`{}`), tools.Confirm{}); !errors.Is(err, tools.ErrUnknownTool) {
+		if _, err := e.reg.Call(t.Context(), e.sess, e.pol, name, json.RawMessage(`{}`), tools.Confirm{}); !errors.Is(err, tools.ErrUnknownTool) {
 			t.Errorf("%s callable without Write: %v", name, err)
 		}
 	}
@@ -67,6 +67,7 @@ func TestWriteToolsOffWithoutWrite(t *testing.T) {
 }
 
 func TestTokenConfirmationFlow(t *testing.T) {
+	t.Parallel()
 	e := writeEnv(t)
 	args := `{"cmid":502}`
 	p := e.preview(tools.ToolMarkDone, args, tools.Confirm{})
@@ -108,7 +109,7 @@ func TestTokenConfirmationFlow(t *testing.T) {
 	p = e.preview(tools.ToolMarkDone, args, tools.Confirm{})
 	other := &tools.StaticSession{SiteURL: e.sess.SiteURL, TokenValue: testmoodle.Token}
 	other.SiteURL = mustURL(t, strings.Replace(e.f.URL(), "127.0.0.1", "localhost", 1))
-	if _, err := e.reg.Call(context.Background(), other, e.pol, tools.ToolMarkDone, json.RawMessage(withConfirm(args, p.Token)), tools.Confirm{}); err != nil {
+	if _, err := e.reg.Call(t.Context(), other, e.pol, tools.ToolMarkDone, json.RawMessage(withConfirm(args, p.Token)), tools.Confirm{}); err != nil {
 		t.Fatal(err)
 	}
 	if writes(e) != 1 {
@@ -134,6 +135,7 @@ func containsOutcome(l []tools.Outcome, o tools.Outcome) bool {
 }
 
 func TestTokenExpires(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	now := time.Unix(testmoodle.Now, 0)
 	clock := func() time.Time { return now }
@@ -152,6 +154,7 @@ func TestTokenExpires(t *testing.T) {
 }
 
 func TestMRTRConfirmationFlow(t *testing.T) {
+	t.Parallel()
 	e := writeEnv(t)
 	args := `{"discussionId":101,"replyToPostId":1002,"message":"Thanks!\nSee you <there>."}`
 	p := e.preview(tools.ToolForumPost, args, tools.Confirm{Mode: tools.ModeMRTR})
@@ -200,13 +203,14 @@ func TestMRTRConfirmationFlow(t *testing.T) {
 	// A state from another registry key does not verify.
 	other, _ := tools.New(clientFor(), tools.Options{})
 	p = e.preview(tools.ToolForumPost, args, tools.Confirm{Mode: tools.ModeMRTR})
-	a2, _ := other.Call(context.Background(), e.sess, e.pol, tools.ToolForumPost, json.RawMessage(args), tools.Confirm{Mode: tools.ModeMRTR, State: p.State, Answered: true, Accepted: true})
+	a2, _ := other.Call(t.Context(), e.sess, e.pol, tools.ToolForumPost, json.RawMessage(args), tools.Confirm{Mode: tools.ModeMRTR, State: p.State, Answered: true, Accepted: true})
 	if a2.Err == "" || writes(e) != 1 {
 		t.Error("a state verified under another key")
 	}
 }
 
 func TestSharedConfirmKey(t *testing.T) {
+	t.Parallel()
 	e := writeEnv(t)
 	key := []byte(strings.Repeat("k", 32))
 	a, _ := tools.New(clientFor(), tools.Options{ConfirmKey: key, Now: func() time.Time { return time.Unix(testmoodle.Now, 0) }})
@@ -228,6 +232,7 @@ func (e *env) confirmed(name, args string) *tools.Answer {
 }
 
 func TestMarkDoneChecks(t *testing.T) {
+	t.Parallel()
 	e := writeEnv(t)
 	e.fails(tools.ToolMarkDone, `{"cmid":503}`, "no manual completion")
 	e.fails(tools.ToolMarkDone, `{"cmid":504}`, "no manual completion")
@@ -241,6 +246,7 @@ func TestMarkDoneChecks(t *testing.T) {
 }
 
 func TestSaveAndSubmit(t *testing.T) {
+	t.Parallel()
 	e := writeEnv(t)
 	p := e.preview(tools.ToolSaveSubmission, `{"assignmentId":61,"text":"My answer: 42"}`, tools.Confirm{})
 	if !strings.Contains(p.Preview.Summary, "Sheet 1") {
@@ -273,6 +279,7 @@ func TestSaveAndSubmit(t *testing.T) {
 }
 
 func TestForumPostChecks(t *testing.T) {
+	t.Parallel()
 	e := writeEnv(t)
 	a := e.confirmed(tools.ToolForumPost, `{"forumId":32,"courseId":12,"subject":"Study group","message":"Who joins?"}`)
 	if a.Err != "" || e.f.Writes[0].Function != moodle.FnAddDiscussion || e.f.Writes[0].Params.Get("forumid") != "32" {
@@ -291,6 +298,7 @@ func TestForumPostChecks(t *testing.T) {
 }
 
 func TestWriteFunctionMissing(t *testing.T) {
+	t.Parallel()
 	e := writeEnv(t)
 	e.f.Offer(moodle.FnCompletionManually, false)
 	e.fails(tools.ToolMarkDone, `{"cmid":502}`, "does not offer")

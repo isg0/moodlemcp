@@ -49,6 +49,7 @@ func interceptWrites(t *testing.T, e *env, fn string, answer func(w http.Respons
 }
 
 func TestWriteRefusedByMoodleIsNotAccepted(t *testing.T) {
+	t.Parallel()
 	e := writeEnv(t)
 	interceptWrites(t, e, moodle.FnCompletionManually, func(w http.ResponseWriter) {
 		_, _ = io.WriteString(w, `{"status":false,"warnings":[{"item":"cm","warningcode":"nopermission<script>","message":"secret text"}]}`)
@@ -68,6 +69,7 @@ func TestWriteRefusedByMoodleIsNotAccepted(t *testing.T) {
 }
 
 func TestWriteAcceptedWithoutWarnings(t *testing.T) {
+	t.Parallel()
 	e := writeEnv(t)
 	a := e.confirmed(tools.ToolMarkDone, `{"cmid":502}`)
 	var v map[string]any
@@ -89,6 +91,7 @@ func TestWriteAcceptedWithoutWarnings(t *testing.T) {
 }
 
 func TestWriteMayHaveBeenApplied(t *testing.T) {
+	t.Parallel()
 	const want = "the write may have been applied; check Moodle before trying again"
 	// An unreadable answer after the request was sent.
 	e := writeEnv(t)
@@ -120,6 +123,7 @@ func TestWriteMayHaveBeenApplied(t *testing.T) {
 }
 
 func TestChangedPreviewNeedsNewConfirmation(t *testing.T) {
+	t.Parallel()
 	rename := func(e *env, name string) {
 		e.f.Lock(func() { e.f.Modules[502]["name"] = name })
 	}

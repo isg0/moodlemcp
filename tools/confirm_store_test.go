@@ -4,7 +4,6 @@
 package tools_test
 
 import (
-	"context"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +29,7 @@ func replicas(t *testing.T, store tools.ConfirmStore) (a, b *tools.Registry) {
 }
 
 func TestSharedStoreStopsCrossReplicaReplay(t *testing.T) {
+	t.Parallel()
 	e := writeEnv(t)
 	a, b := replicas(t, tools.NewMemoryConfirmStore())
 	args := `{"cmid":502}`
@@ -63,6 +63,7 @@ func TestSharedStoreStopsCrossReplicaReplay(t *testing.T) {
 // state used on one replica verifies once more on another. This is the
 // documented limit of Options.ConfirmStore's default.
 func TestOwnStoresRememberOnlyTheirNonces(t *testing.T) {
+	t.Parallel()
 	e := writeEnv(t)
 	a, b := replicas(t, nil)
 	args := `{"cmid":502}`
@@ -86,7 +87,8 @@ func TestOwnStoresRememberOnlyTheirNonces(t *testing.T) {
 }
 
 func TestMemoryConfirmStore(t *testing.T) {
-	ctx := context.Background()
+	t.Parallel()
+	ctx := t.Context()
 	s := tools.NewMemoryConfirmStore()
 	now := time.Unix(testmoodle.Now, 0)
 	exp := now.Add(time.Minute)
@@ -118,7 +120,8 @@ func TestMemoryConfirmStore(t *testing.T) {
 }
 
 func TestMemoryConfirmStoreIsBounded(t *testing.T) {
-	ctx := context.Background()
+	t.Parallel()
+	ctx := t.Context()
 	s := tools.NewMemoryConfirmStore()
 	now := time.Unix(testmoodle.Now, 0)
 	exp := now.Add(time.Minute)

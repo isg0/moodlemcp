@@ -13,6 +13,7 @@ import (
 	"github.com/isg0/moodlemcp/internal/testmoodle"
 )
 
+//nolint:paralleltest // isolate sets environment variables (t.Setenv)
 func TestSettingsAreValidated(t *testing.T) {
 	isolate(t)
 	site := map[string]string{"MOODLE_URL": "https://moodle.example.org"}
@@ -30,6 +31,7 @@ func TestSettingsAreValidated(t *testing.T) {
 			t.Errorf("MOODLEMCP_ALLOW_WRITE=%q: %v", v, err)
 		}
 	}
+	//nolint:gocritic // mapKey: " false " tests that surrounding spaces are trimmed.
 	for v, want := range map[string]bool{"true": true, "TRUE": true, "1": true, "false": false, "0": false, "": false, " false ": false} {
 		e := map[string]string{"MOODLE_URL": "https://moodle.example.org", "MOODLEMCP_ALLOW_WRITE": v}
 		if c, err := loadConfig(nil, envOf(e), io.Discard); err != nil || c.AllowWrite != want {
@@ -38,6 +40,7 @@ func TestSettingsAreValidated(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // isolate sets environment variables (t.Setenv)
 func TestConfigFileSettingsAreValidated(t *testing.T) {
 	dir := isolate(t)
 	path := filepath.Join(dir, "c.json")
@@ -58,6 +61,7 @@ func TestConfigFileSettingsAreValidated(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // isolate sets environment variables (t.Setenv)
 func TestStartupErrorsNameThePluginSetting(t *testing.T) {
 	isolate(t)
 	_, _, errs := runCmd(t, []string{"check"}, nil, "")
@@ -82,6 +86,7 @@ func TestStartupErrorsNameThePluginSetting(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // isolate sets environment variables (t.Setenv)
 func TestOneHelpScreen(t *testing.T) {
 	isolate(t)
 	code, help, _ := runCmd(t, []string{"help"}, nil, "")
@@ -106,6 +111,7 @@ func TestOneHelpScreen(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // isolate sets environment variables (t.Setenv)
 func TestCheckReport(t *testing.T) {
 	isolate(t)
 	f := testmoodle.New(t)
@@ -126,6 +132,7 @@ func TestCheckReport(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // isolate sets environment variables (t.Setenv)
 func TestHTTPBindIsLocalUnlessAllowed(t *testing.T) {
 	isolate(t)
 	f := testmoodle.New(t)
@@ -144,6 +151,7 @@ func TestHTTPBindIsLocalUnlessAllowed(t *testing.T) {
 }
 
 func TestAllowedHosts(t *testing.T) {
+	t.Parallel()
 	for addr, want := range map[string][]string{
 		"127.0.0.1:8765": {"127.0.0.1", "localhost", "::1"},
 		"localhost:8765": {"localhost", "127.0.0.1", "::1"},

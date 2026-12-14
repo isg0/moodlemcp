@@ -10,6 +10,7 @@ import (
 )
 
 func TestLimiterForgetsQuietKeys(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_000_000, 0)
 	l := NewLimiter(2, time.Minute)
 	l.now = func() time.Time { return now }
@@ -24,6 +25,7 @@ func TestLimiterForgetsQuietKeys(t *testing.T) {
 }
 
 func TestNewLimiterAllowsAtLeastOneCall(t *testing.T) {
+	t.Parallel()
 	for _, n := range []int{0, -5} {
 		l := NewLimiter(n, time.Minute)
 		if ok, _ := l.Allow("k"); !ok {

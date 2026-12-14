@@ -193,11 +193,11 @@ func (a *app) options() mcpserver.Options {
 }
 
 func (a *app) serveStdio(ctx context.Context, stdin io.Reader, stdout io.Writer) int {
-	a.log.Info("serving MCP over stdio", "site", a.sess.SiteURL.Host, "write", a.cfg.AllowWrite)
+	a.log.InfoContext(ctx, "serving MCP over stdio", "site", a.sess.SiteURL.Host, "write", a.cfg.AllowWrite)
 	srv := mcpserver.NewServer(a.reg, a.sess, a.pol, a.options())
 	err := srv.Run(ctx, &stdioTransport{in: stdin, out: stdout})
 	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, io.EOF) {
-		a.log.Error("stdio server stopped", "err", tools.PublicError(err))
+		a.log.ErrorContext(ctx, "stdio server stopped", "err", tools.PublicError(err))
 		return 1
 	}
 	return 0
@@ -219,7 +219,7 @@ func (a *app) serveHTTP(ctx context.Context, stderr io.Writer) int {
 			_, _ = fmt.Fprintln(stderr, "moodlemcp: --http on an address other computers can reach needs --allow-remote; use 127.0.0.1:port to stay on this computer")
 			return 2
 		}
-		a.log.Warn("listening beyond this computer: anyone who reaches the port and has the bearer token can use your Moodle", "addr", a.cfg.HTTP)
+		a.log.WarnContext(ctx, "listening beyond this computer: anyone who reaches the port and has the bearer token can use your Moodle", "addr", a.cfg.HTTP)
 	}
 	opts := a.options()
 	opts.AllowedHosts = allowedHosts(a.cfg.HTTP)
@@ -232,7 +232,7 @@ func (a *app) serveHTTP(ctx context.Context, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "moodlemcp: cannot listen on", a.cfg.HTTP)
 		return 1
 	}
-	a.log.Info("serving MCP over HTTP", "url", "http://"+ln.Addr().String()+"/mcp", "site", a.sess.SiteURL.Host, "write", a.cfg.AllowWrite)
+	a.log.InfoContext(ctx, "serving MCP over HTTP", "url", "http://"+ln.Addr().String()+"/mcp", "site", a.sess.SiteURL.Host, "write", a.cfg.AllowWrite)
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
 	select {
@@ -245,7 +245,7 @@ func (a *app) serveHTTP(ctx context.Context, stderr io.Writer) int {
 		if errors.Is(err, http.ErrServerClosed) {
 			return 0
 		}
-		a.log.Error("HTTP server stopped", "err", err)
+		a.log.ErrorContext(ctx, "HTTP server stopped", "err", err)
 		return 1
 	}
 }

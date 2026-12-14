@@ -23,6 +23,7 @@ import (
 // address of the httptest server.
 
 func TestPublicAddr(t *testing.T) {
+	t.Parallel()
 	cases := map[string]bool{
 		"8.8.8.8":                true,
 		"2a00:1450:4001::200e":   true,
@@ -69,6 +70,7 @@ func TestPublicAddr(t *testing.T) {
 }
 
 func TestCheckURL(t *testing.T) {
+	t.Parallel()
 	prod := New(Options{})
 	for _, raw := range []string{
 		"http://calendar.example.org/a.ics",        // plain http in production
@@ -98,6 +100,7 @@ func TestCheckURL(t *testing.T) {
 }
 
 func TestRedact(t *testing.T) {
+	t.Parallel()
 	u, _ := url.Parse("https://cal.example.org/private/abc123/basic.ics?token=s3cret")
 	if got := Redact(u); got != "https://cal.example.org/…" || strings.Contains(got, "s3cret") {
 		t.Fatalf("redact = %q", got)
@@ -127,7 +130,7 @@ func testClient(lookup func(host string) []netip.Addr, o Options) *Client {
 
 func get(t *testing.T, c *Client, raw string) (*http.Response, error) {
 	t.Helper()
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, raw, nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, raw, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,6 +156,7 @@ func port(ts *httptest.Server) string {
 var loop = netip.MustParseAddr("127.0.0.1")
 
 func TestDialPinsTheCheckedAddress(t *testing.T) {
+	t.Parallel()
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "BEGIN:VCALENDAR")
 	}))
@@ -172,6 +176,7 @@ func TestDialPinsTheCheckedAddress(t *testing.T) {
 }
 
 func TestBlockedAddresses(t *testing.T) {
+	t.Parallel()
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
 	defer ts.Close()
 	p := port(ts)
@@ -207,6 +212,7 @@ func TestBlockedAddresses(t *testing.T) {
 }
 
 func TestDNSRebinding(t *testing.T) {
+	t.Parallel()
 	var hits atomic.Int32
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hits.Add(1)
@@ -236,6 +242,7 @@ func TestDNSRebinding(t *testing.T) {
 }
 
 func TestRedirects(t *testing.T) {
+	t.Parallel()
 	var target *httptest.Server
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ok", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "fine") })
@@ -281,7 +288,7 @@ func TestRedirects(t *testing.T) {
 		t.Errorf("error leaks the URL: %v", err)
 	}
 	// A request marked WithoutRedirects gets the 3xx itself.
-	req, _ := http.NewRequestWithContext(WithoutRedirects(context.Background()), http.MethodGet, base+"/to-ok", nil)
+	req, _ := http.NewRequestWithContext(WithoutRedirects(t.Context()), http.MethodGet, base+"/to-ok", nil)
 	res, err = c.Do(req)
 	if err != nil || res.StatusCode != http.StatusFound {
 		t.Fatalf("no-redirect = %v, %v", res, err)
@@ -290,6 +297,7 @@ func TestRedirects(t *testing.T) {
 }
 
 func TestLimits(t *testing.T) {
+	t.Parallel()
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/slow" {
 			select {

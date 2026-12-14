@@ -10,6 +10,7 @@ import (
 )
 
 func TestCheckAnswer(t *testing.T) {
+	t.Parallel()
 	const user = 42
 	contents := ContentsReq(12, 504)
 	byInstance := ModuleByInstanceReq("assign", 61)
@@ -72,6 +73,7 @@ func TestCheckAnswer(t *testing.T) {
 }
 
 func TestOptionValueAndIDSet(t *testing.T) {
+	t.Parallel()
 	p := url.Values{"options[0][name]": {"excludecontents"}, "options[0][value]": {"1"},
 		"options[1][name]": {"cmid"}, "options[1][value]": {"504"}}
 	if got := optionValue(p, "cmid"); got != 504 {
@@ -88,6 +90,7 @@ func TestOptionValueAndIDSet(t *testing.T) {
 
 // An assignment is filed under the course Moodle lists it under.
 func TestAssignmentsByCourseKeepsTheCourse(t *testing.T) {
+	t.Parallel()
 	r := Res{Function: FnAssignments, Raw: json.RawMessage(`{"courses":[{"id":12,"assignments":[{"id":61},{"id":62,"course":12},{"id":63,"course":13}]}]}`)}
 	m, err := AssignmentsByCourse(r)
 	if err != nil || len(m[12]) != 2 || m[12][0].Course != 12 || len(m[13]) != 0 {

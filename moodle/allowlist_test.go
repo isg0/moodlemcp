@@ -13,6 +13,7 @@ import (
 // The allowlists are read through accessors; what they hand out is a
 // copy, so no caller can widen them.
 func TestAllowlistAccessorsHandOutCopies(t *testing.T) {
+	t.Parallel()
 	names := moodle.ReadOnlyNames()
 	if !slices.IsSorted(names) || !slices.Contains(names, "core_course_get_contents") || len(names) < 40 {
 		t.Fatalf("ReadOnlyNames: %d names, sorted %v", len(names), slices.IsSorted(names))

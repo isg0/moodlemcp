@@ -15,6 +15,8 @@ var timeZero = time.Unix(0, 0)
 
 // An answer whose check compares no id is judged by its shape alone: a
 // long list is not decoded value by value.
+//
+//nolint:paralleltest // testing.AllocsPerRun panics in a parallel test
 func TestShapeCheckDoesNotDecodeTheAnswer(t *testing.T) {
 	var b strings.Builder
 	b.WriteString(`[`)
@@ -47,6 +49,7 @@ func TestShapeCheckDoesNotDecodeTheAnswer(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // testing.AllocsPerRun panics in a parallel test
 func TestSiteInfoHasIsASetLookup(t *testing.T) {
 	info := SiteInfo{}
 	for i := range 500 {
@@ -98,6 +101,7 @@ func deref(p *jsonText) string {
 // profile is a mismatch, the user's own confirms nothing, so the canary
 // still decides whether the batch was in step.
 func TestCourseProfileCheck(t *testing.T) {
+	t.Parallel()
 	r := CourseRoleReq(42, 12)
 	for raw, want := range map[string]verdict{
 		`[{"id":42,"roles":[{"shortname":"student"}]}]`: unchecked,

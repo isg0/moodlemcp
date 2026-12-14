@@ -4,7 +4,6 @@
 package moodle_test
 
 import (
-	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -18,6 +17,7 @@ import (
 const privateKey = "privkey-should-not-leak"
 
 func TestRedactDropsPrivateKeys(t *testing.T) {
+	t.Parallel()
 	raw := json.RawMessage(`{"userprivateaccesskey":"` + privateKey + `","UserPrivateAccessKey":"` + privateKey + `",
 		"privatekey":"` + privateKey + `","nested":[{"mytokenvalue":"` + privateKey + `","apiKeyPrivateKey":"` + privateKey + `"}],
 		"sitename":"Fake Moodle","courseid":12}`)
@@ -36,10 +36,11 @@ func TestRedactDropsPrivateKeys(t *testing.T) {
 }
 
 func TestRedactSiteInfoThroughTheSession(t *testing.T) {
+	t.Parallel()
 	f := testmoodle.New(t)
 	ws := open(t, f)
 	var raw json.RawMessage
-	if err := ws.Call(context.Background(), moodle.SiteInfoFunction, nil, &raw); err != nil {
+	if err := ws.Call(t.Context(), moodle.SiteInfoFunction, nil, &raw); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(raw), privateKey) {
@@ -58,6 +59,7 @@ func TestRedactSiteInfoThroughTheSession(t *testing.T) {
 }
 
 func TestRedactCredentialsInProse(t *testing.T) {
+	t.Parallel()
 	for _, in := range []string{
 		"use token=abc123secret to sign in",
 		"wstoken=abc123secret",
@@ -80,6 +82,7 @@ func TestRedactCredentialsInProse(t *testing.T) {
 }
 
 func TestRedactSecretInAKey(t *testing.T) {
+	t.Parallel()
 	tok := testmoodle.Token
 	out, err := moodle.Redact(json.RawMessage(`{"`+tok+`":1,"a":{"x`+tok+`y":2}}`), tok)
 	if err != nil || strings.Contains(string(out), tok) {
@@ -123,6 +126,7 @@ func FuzzRedact(f *testing.F) {
 // Redaction keeps the text as it is: no < for "<" or & for "&",
 // which cost tokens and read badly.
 func TestRedactKeepsHTMLCharacters(t *testing.T) {
+	t.Parallel()
 	out, err := moodle.Redact(json.RawMessage(`{"name":"A < B & C > D","n":1}`))
 	if err != nil {
 		t.Fatal(err)

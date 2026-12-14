@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/url"
 	"slices"
 	"strconv"
@@ -208,7 +207,7 @@ func (k *kit) callReadOnlyTool() *Tool {
 			// The allowlist check runs first: a refused function never
 			// reaches Moodle.
 			if err := moodle.CheckReadOnly(fn); err != nil {
-				return nil, inputError(fmt.Sprintf("%s: %s (read-only get functions only; see moodle_list_functions)", err, clipName(fn)))
+				return nil, inputError(refusal(fn, err))
 			}
 			params, err := moodle.FormParams(in.Arguments)
 			if err != nil {
@@ -335,7 +334,16 @@ func marshalPlain(v any) ([]byte, error) {
 	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
 }
 
+// refusal is the text of a generic call the allowlist refused: the
+// allowlist's fixed reason for the function when it has one, never the
+// name the caller sent.
+func refusal(fn string, err error) string {
+	msg := err.Error()
+	if why := moodle.DeniedReason(fn); why != "" && !strings.Contains(msg, why) {
+		msg += ": " + why
+	}
+	return msg + " (read-only get functions only; see moodle_list_functions)"
+}
+
 // maxCallBytes caps the generic call's answer before the registry's cap.
 const maxCallBytes = 150_000
-
-func clipName(s string) string { return moodle.Clip(s, 100) }

@@ -67,7 +67,7 @@ func newEnv(t *testing.T) *env {
 // call runs a tool and fails the test on a missing tool or a leaked token.
 func (e *env) call(name, args string, c tools.Confirm) *tools.Answer {
 	e.t.Helper()
-	a, err := e.reg.Call(context.Background(), e.sess, e.pol, name, json.RawMessage(args), c)
+	a, err := e.reg.Call(e.t.Context(), e.sess, e.pol, name, json.RawMessage(args), c)
 	if err != nil {
 		e.t.Fatalf("%s: %v", name, err)
 	}
@@ -108,6 +108,7 @@ func list(v any) []any { l, _ := v.([]any); return l }
 func obj(v any) map[string]any { m, _ := v.(map[string]any); return m }
 
 func TestRegistryShape(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	all := e.reg.Tools()
 	groups := map[tools.Group]int{}
@@ -168,6 +169,7 @@ func TestRegistryShape(t *testing.T) {
 }
 
 func TestSiteHeaderAndCourses(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	// moodle_list_functions starts with what moodle_site_info gave, also
 	// with a filter that lists nothing.
@@ -202,6 +204,7 @@ func TestSiteHeaderAndCourses(t *testing.T) {
 }
 
 func TestCourseContents(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	v := e.ok(tools.ToolCourseContents, `{"courseId":12}`)
 	secs := list(v["sections"])
@@ -240,6 +243,7 @@ func TestCourseContents(t *testing.T) {
 }
 
 func TestAssignments(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	v := e.ok(tools.ToolAssignments, `{}`)
 	as := list(v["assignments"])
@@ -266,6 +270,7 @@ func TestAssignments(t *testing.T) {
 }
 
 func TestGrades(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	v := e.ok(tools.ToolGradeSum, `{"courseId":12,"detail":"full"}`)
 	items := list(obj(list(v["courses"])[0])["lines"])
@@ -282,6 +287,7 @@ func TestGrades(t *testing.T) {
 }
 
 func TestCalendar(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	v := e.ok(tools.ToolCalendar, `{}`)
 	evs := list(v["events"])
@@ -298,6 +304,7 @@ func TestCalendar(t *testing.T) {
 }
 
 func TestForumsPostsParticipants(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	v := e.ok(tools.ToolForums, `{"courseId":12}`)
 	if fs := list(v["forums"]); len(fs) != 2 {
@@ -340,6 +347,7 @@ func TestForumsPostsParticipants(t *testing.T) {
 }
 
 func TestActivitiesTools(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	v := e.ok(tools.ToolQuizzes, `{}`)
 	qs := list(v["quizzes"])
@@ -375,6 +383,7 @@ func TestActivitiesTools(t *testing.T) {
 }
 
 func TestDiscovery(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	v := e.ok(tools.ToolListFunctions, `{}`)
 	tot := obj(v["totals"])
@@ -408,6 +417,7 @@ func TestDiscovery(t *testing.T) {
 }
 
 func TestCallReadOnly(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	v := e.ok(tools.ToolCallReadOnly, `{"function":"gradereport_user_get_grade_items","arguments":{"courseid":12,"userid":42}}`)
 	if v["result"] == nil || v["truncated"] != nil {
@@ -438,12 +448,13 @@ func TestCallReadOnly(t *testing.T) {
 	}
 	// With a course limit the generic call is not offered at all.
 	e.pol.Courses = []int64{12}
-	if _, err := e.reg.Call(context.Background(), e.sess, e.pol, tools.ToolCallReadOnly, json.RawMessage(`{"function":"core_course_get_contents"}`), tools.Confirm{}); !errors.Is(err, tools.ErrUnknownTool) {
+	if _, err := e.reg.Call(t.Context(), e.sess, e.pol, tools.ToolCallReadOnly, json.RawMessage(`{"function":"core_course_get_contents"}`), tools.Confirm{}); !errors.Is(err, tools.ErrUnknownTool) {
 		t.Errorf("scoped generic call: %v", err)
 	}
 }
 
 func TestPolicyHooksAndErrors(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.ok(tools.ToolListFunctions, `{}`)
 	if len(e.pol.events) != 1 || e.pol.events[0].Outcome != tools.OutcomeOK || e.pol.events[0].Requests != 1 || e.pol.events[0].Session == "" {
@@ -452,30 +463,30 @@ func TestPolicyHooksAndErrors(t *testing.T) {
 	e.pol.refuse = errors.New("too many calls")
 	e.fails(tools.ToolListFunctions, `{}`, "too many calls")
 	e.pol.refuse = nil
-	if _, err := e.reg.Call(context.Background(), e.sess, e.pol, "nope", nil, tools.Confirm{}); !errors.Is(err, tools.ErrUnknownTool) {
+	if _, err := e.reg.Call(t.Context(), e.sess, e.pol, "nope", nil, tools.Confirm{}); !errors.Is(err, tools.ErrUnknownTool) {
 		t.Error("unknown tool")
 	}
-	if _, err := e.reg.Call(context.Background(), e.sess, e.pol, tools.ToolMarkDone, nil, tools.Confirm{}); !errors.Is(err, tools.ErrUnknownTool) {
+	if _, err := e.reg.Call(t.Context(), e.sess, e.pol, tools.ToolMarkDone, nil, tools.Confirm{}); !errors.Is(err, tools.ErrUnknownTool) {
 		t.Error("write tool reachable without Write")
 	}
 	bad := &tools.StaticSession{SiteURL: e.sess.SiteURL, TokenValue: "wrong-token-0000"}
-	a, _ := e.reg.Call(context.Background(), bad, e.pol, tools.ToolListFunctions, nil, tools.Confirm{})
+	a, _ := e.reg.Call(t.Context(), bad, e.pol, tools.ToolListFunctions, nil, tools.Confirm{})
 	// A refused token names its likely cause, not only that it was refused.
 	if !strings.Contains(a.Err, "refused the token: it is wrong, was reset or has expired") {
 		t.Errorf("bad token: %q", a.Err)
 	}
 	empty := &tools.StaticSession{SiteURL: e.sess.SiteURL}
-	if a, _ := e.reg.Call(context.Background(), empty, e.pol, tools.ToolListFunctions, nil, tools.Confirm{}); !strings.Contains(a.Err, "no Moodle token") {
+	if a, _ := e.reg.Call(t.Context(), empty, e.pol, tools.ToolListFunctions, nil, tools.Confirm{}); !strings.Contains(a.Err, "no Moodle token") {
 		t.Errorf("no token: %q", a.Err)
 	}
 	e.f.Server.Close()
-	if a, _ := e.reg.Call(context.Background(), e.sess, e.pol, tools.ToolListFunctions, nil, tools.Confirm{}); a.Err != "Moodle could not be reached; try again later" {
+	if a, _ := e.reg.Call(t.Context(), e.sess, e.pol, tools.ToolListFunctions, nil, tools.Confirm{}); a.Err != "Moodle could not be reached; try again later" {
 		t.Errorf("unreachable: %q", a.Err)
 	}
 	lim := tools.NewLimiter(2, time.Minute)
 	p := &tools.StaticPolicy{Limit: lim}
 	for i := range 3 {
-		err := p.BeforeCall(context.Background(), nil)
+		err := p.BeforeCall(t.Context(), nil)
 		if (err != nil) != (i == 2) {
 			t.Errorf("limiter call %d: %v", i, err)
 		}
@@ -483,6 +494,7 @@ func TestPolicyHooksAndErrors(t *testing.T) {
 }
 
 func TestPublicError(t *testing.T) {
+	t.Parallel()
 	cases := map[error]string{
 		netguard.ErrBlocked:                          "not allowed",
 		netguard.ErrTooLarge:                         "too much data",
@@ -502,17 +514,18 @@ func TestPublicError(t *testing.T) {
 }
 
 func TestOutputCapAndTimeout(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	mc := moodle.New(netguard.New(netguard.Options{AllowHTTP: true, AllowAddr: func(netip.Addr) bool { return true }}))
 	small, err := tools.New(mc, tools.Options{MaxOutputBytes: 30, Timeout: time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, _ := small.Call(context.Background(), e.sess, e.pol, tools.ToolMyCourses, nil, tools.Confirm{})
+	a, _ := small.Call(t.Context(), e.sess, e.pol, tools.ToolMyCourses, nil, tools.Confirm{})
 	if !strings.Contains(a.Err, "too large") {
 		t.Errorf("cap: %q", a.Err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	a, _ = small.Call(ctx, e.sess, e.pol, tools.ToolMyCourses, nil, tools.Confirm{})
 	if a.Err == "" {
@@ -521,6 +534,7 @@ func TestOutputCapAndTimeout(t *testing.T) {
 }
 
 func TestStaticSessionNeverPrintsToken(t *testing.T) {
+	t.Parallel()
 	s := &tools.StaticSession{SiteURL: nil, TokenValue: testmoodle.Token}
 	if strings.Contains(s.String()+s.GoString()+s.ID(), testmoodle.Token) {
 		t.Error("session prints its token")

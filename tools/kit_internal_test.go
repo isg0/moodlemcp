@@ -9,6 +9,7 @@ import (
 )
 
 func TestDecodeArgsRejectsTrailingData(t *testing.T) {
+	t.Parallel()
 	var in struct {
 		N int `json:"n"`
 	}
@@ -26,6 +27,7 @@ func TestDecodeArgsRejectsTrailingData(t *testing.T) {
 }
 
 func TestDecodeArgsNamesTheField(t *testing.T) {
+	t.Parallel()
 	var in struct {
 		N int `json:"n"`
 	}

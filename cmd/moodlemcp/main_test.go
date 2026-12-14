@@ -52,7 +52,7 @@ func tokenFile(t *testing.T, dir string, mode os.FileMode) string {
 func runCmd(t *testing.T, args []string, e map[string]string, stdin string) (int, string, string) {
 	t.Helper()
 	var out, errb bytes.Buffer
-	code := run(context.Background(), args, envOf(e), strings.NewReader(stdin), &out, &errb)
+	code := run(t.Context(), args, envOf(e), strings.NewReader(stdin), &out, &errb)
 	all := out.String() + errb.String()
 	if strings.Contains(all, testmoodle.Token) {
 		t.Fatalf("the output holds the token: %s", all)
@@ -60,6 +60,7 @@ func runCmd(t *testing.T, args []string, e map[string]string, stdin string) (int
 	return code, out.String(), errb.String()
 }
 
+//nolint:paralleltest // isolate sets environment variables (t.Setenv)
 func TestVersionAndHelp(t *testing.T) {
 	isolate(t)
 	if code, out, _ := runCmd(t, []string{"version"}, nil, ""); code != 0 || !strings.HasPrefix(out, "moodlemcp ") {
@@ -76,6 +77,7 @@ func TestVersionAndHelp(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // isolate sets environment variables (t.Setenv)
 func TestCheck(t *testing.T) {
 	isolate(t)
 	f := testmoodle.New(t)
@@ -100,6 +102,7 @@ func TestCheck(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // isolate sets environment variables (t.Setenv)
 func TestConfigPrecedence(t *testing.T) {
 	dir := isolate(t)
 	tf := tokenFile(t, dir, 0o600)
@@ -170,6 +173,7 @@ func TestConfigPrecedence(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // isolate sets environment variables (t.Setenv)
 func TestTokenFileChecks(t *testing.T) {
 	dir := isolate(t)
 	if runtime.GOOS != "windows" {
@@ -212,6 +216,7 @@ func TestTokenFileChecks(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // isolate sets environment variables (t.Setenv)
 func TestServeStdioInProcess(t *testing.T) {
 	isolate(t)
 	f := testmoodle.New(t)
@@ -221,7 +226,7 @@ func TestServeStdioInProcess(t *testing.T) {
 	var errb bytes.Buffer
 	done := make(chan int)
 	go func() {
-		done <- run(context.Background(), []string{"--allow-private-site", "--log-level", "debug"}, envOf(e), inR, outW, &errb)
+		done <- run(t.Context(), []string{"--allow-private-site", "--log-level", "debug"}, envOf(e), inR, outW, &errb)
 		_ = outW.Close()
 	}()
 	line := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"moodle_list_functions","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"t","version":"1"}}}}` + "\n"
@@ -246,7 +251,7 @@ func TestServeStdioInProcess(t *testing.T) {
 
 func freePort(t *testing.T) string {
 	t.Helper()
-	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,6 +260,7 @@ func freePort(t *testing.T) string {
 	return addr
 }
 
+//nolint:paralleltest // isolate sets environment variables (t.Setenv)
 func TestServeHTTP(t *testing.T) {
 	isolate(t)
 	f := testmoodle.New(t)
@@ -267,7 +273,7 @@ func TestServeHTTP(t *testing.T) {
 	if code, _, _ := runCmd(t, []string{"--allow-private-site", "--http", "nonsense"}, e, ""); code != 2 {
 		t.Error("bad address accepted")
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	var errb bytes.Buffer
 	done := make(chan int)
 	go func() {
@@ -276,7 +282,7 @@ func TestServeHTTP(t *testing.T) {
 	var res *http.Response
 	body := `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"t","version":"1"}}}}`
 	for range 50 {
-		req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, "http://"+addr+"/mcp", strings.NewReader(body))
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+addr+"/mcp", strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+e["MOODLEMCP_HTTP_TOKEN"])
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "application/json, text/event-stream")
@@ -308,6 +314,8 @@ func TestServeHTTP(t *testing.T) {
 // TestBuiltBinaryOverStdio builds the command and talks to it over stdio
 // as an MCP client would: once on 2026-07-28 and once with the
 // initialize handshake of 2025-06-18.
+//
+//nolint:paralleltest // isolate sets environment variables (t.Setenv)
 func TestBuiltBinaryOverStdio(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds the binary")
@@ -341,7 +349,7 @@ func TestBuiltBinaryOverStdio(t *testing.T) {
 		}, []string{`"protocolVersion":"2025-06-18"`, "Fake Moodle"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, bin, "--site", f.URL(), "--token-file", tf, "--allow-private-site") //nolint:gosec // test: runs the binary it built
 			cmd.Env = []string{"HOME=" + dir, "XDG_CONFIG_HOME=" + dir}
