@@ -3,20 +3,59 @@ linters:
   default: standard
   enable:
     - bodyclose
+    - contextcheck
+    - copyloopvar
+    - depguard
+    - errname
     - errorlint
+    - exhaustive
+    - forbidigo
+    - gocritic
+    - godot
     - gosec
+    - intrange
     - misspell
     - noctx
     - nolintlint
+    - paralleltest
+    - perfsprint
     - revive
+    - sloglint
     - unconvert
     - usestdlibvars
+    - usetesting
   settings:
+    depguard:
+      rules:
+        # Shipped code may import only the standard library, the MCP SDK,
+        # jsonschema-go and this module (no new module dependencies).
+        shipped:
+          list-mode: strict
+          files:
+            - $all
+          allow:
+            - $gostd
+            - github.com/modelcontextprotocol/go-sdk
+            - github.com/google/jsonschema-go
+            - github.com/isg0/moodlemcp
+    forbidigo:
+      # Output goes through the writers and loggers handed in, never straight
+      # to the process's stdout (the stdio transport owns it).
+      forbid:
+        - pattern: ^fmt\.Print(f|ln)?$
+        - pattern: ^log\.(Print|Fatal|Panic)(f|ln)?$
+      analyze-types: true
     misspell:
       locale: US
     nolintlint:
       require-explanation: true
       require-specific: true
+    usetesting:
+      context-background: true
+      context-todo: true
+    sloglint:
+      no-global: all
+      context: scope
 formatters:
   enable:
     - gofmt
