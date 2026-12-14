@@ -75,6 +75,13 @@ var signatures = map[string][]string{
 		"requests[][settingraw]:bool", "requests[][settingfilter]:bool", "requests[][settingfileurl]:bool", "requests[][settinglang]"},
 }
 
+// HasSignature tells whether the fake checks the parameters of fn (it
+// has fn's signature).
+func HasSignature(fn string) bool {
+	_, ok := signatures[fn]
+	return ok
+}
+
 // since53 are the parameters 5.3 declares beyond 4.5's (tag v5.3.2).
 var since53 = map[string][]string{
 	"mod_assign_list_participants": {"marking:bool"},

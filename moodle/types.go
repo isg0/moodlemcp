@@ -391,12 +391,27 @@ func CalendarEvents(r Res) ([]CalendarEvent, error) {
 	return out.Events, err
 }
 
+// MaxActionEvents is the most action events Moodle answers at once
+// (limitnum 1 to 50, calendar/classes/local/api.php in 4.5 and 5.3).
+const MaxActionEvents = 50
+
 // ActionEventsReq reads the user's action events (deadlines to act on)
-// from a time on, at most limit.
+// whose timesort lies from..to (both inclusive), sorted by timesort then
+// id, at most limit (1 to MaxActionEvents). ActionEventsAfterReq reads the
+// next page.
 func ActionEventsReq(from, to time.Time, limit int) Req {
 	return Req{Function: FnActionEvents, Params: url.Values{
 		"timesortfrom": {itoa(from.Unix())}, "timesortto": {itoa(to.Unix())}, "limitnum": {strconv.Itoa(limit)},
 	}}
+}
+
+// ActionEventsAfterReq reads the page after the event afterID (the last
+// of the page before): events of a later timesort, or of the same
+// timesort with a higher id (Moodle's aftereventid).
+func ActionEventsAfterReq(from, to time.Time, limit int, afterID int64) Req {
+	r := ActionEventsReq(from, to, limit)
+	r.Params.Set("aftereventid", itoa(afterID))
+	return r
 }
 
 // ActionEvent is an event with something to do (hand in, attempt).
@@ -408,9 +423,13 @@ type ActionEvent struct {
 	Instance   int64  `json:"instance"`
 	EventType  string `json:"eventtype"`
 	TimeStart  int64  `json:"timestart"`
-	Overdue    Bool   `json:"overdue"`
-	URL        string `json:"url"`
-	Course     *struct {
+	// TimeSort is the time Moodle sorts and pages the action events by
+	// (the due or close time an action is about); the window of
+	// ActionEventsReq and aftereventid apply to it.
+	TimeSort int64  `json:"timesort"`
+	Overdue  Bool   `json:"overdue"`
+	URL      string `json:"url"`
+	Course   *struct {
 		ID       int64  `json:"id"`
 		FullName string `json:"fullname"`
 	} `json:"course"`

@@ -58,7 +58,7 @@ var declared = map[string][]string{
 	FnCalendarEvents: {"events", "events.id", "events.name", "events.description", "events.courseid", "events.modulename",
 		"events.instance", "events.eventtype", "events.timestart", "events.timeduration"},
 	FnActionEvents: {"events", "events.id", "events.name", "events.location", "events.modulename", "events.instance",
-		"events.eventtype", "events.timestart", "events.overdue", "events.url", "events.course", "events.course.id",
+		"events.eventtype", "events.timestart", "events.timesort", "events.overdue", "events.url", "events.course", "events.course.id",
 		"events.course.fullname", "events.action", "events.action.name", "events.action.url", "events.action.actionable"},
 	FnForums: {"id", "course", "type", "name", "intro", "cmid", "numdiscussions"},
 	FnDiscussions: {"discussions", "discussions.id", "discussions.discussion", "discussions.name", "discussions.subject",
@@ -90,6 +90,17 @@ var declared = map[string][]string{
 	// tool_mobile\external::get_config_returns.
 	FnUserByField:  {"id", "timezone"},
 	FnMobileConfig: {"settings", "settings.name", "settings.value"},
+	// The write functions' answers: status and warnings of the manual
+	// completion (completion/classes/external.php), the warnings list of
+	// saving and handing in (mod/assign/externallib.php), the post id,
+	// post export and messages of a reply and the discussion id of a new
+	// discussion (mod/forum/externallib.php).
+	FnCompletionManually: {"status", "warnings"},
+	FnSaveSubmission:     {"item", "itemid", "warningcode", "message"},
+	FnSubmitForGrading:   {"item", "itemid", "warningcode", "message"},
+	FnAddPost: {"postid", "warnings", "post", "post.id", "post.discussionid", "post.parentid", "post.subject",
+		"post.author", "post.author.id", "messages", "messages.type", "messages.message"},
+	FnAddDiscussion: {"discussionid", "warnings"},
 	// No opening or closing time: get_bigbluebuttonbns_by_courses declares none.
 	FnBBB: {"bigbluebuttonbns", "bigbluebuttonbns.id", "bigbluebuttonbns.coursemodule", "bigbluebuttonbns.course",
 		"bigbluebuttonbns.name", "bigbluebuttonbns.intro"},

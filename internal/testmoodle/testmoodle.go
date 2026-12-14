@@ -659,7 +659,7 @@ func (f *Fake) answerBase(fn string, form url.Values) any {
 		}
 		return map[string]any{"events": out, "warnings": []any{}}
 	case "core_calendar_get_action_events_by_timesort":
-		return map[string]any{"events": nonNil(f.ActionEvents), "firstid": 1, "lastid": 2}
+		return f.actionEvents(form)
 	case "mod_forum_get_forums_by_courses":
 		want := map[int64]bool{}
 		for _, c := range list("courseids") {
@@ -792,7 +792,7 @@ func (f *Fake) write(fn string, form url.Values) any {
 	case "mod_assign_submit_for_grading":
 		return []any{}
 	case "mod_forum_add_discussion_post":
-		return map[string]any{"postid": 9001, "warnings": []any{}, "post": map[string]any{"id": 9001}}
+		return f.addedPost(form)
 	default:
 		return map[string]any{"discussionid": 7001, "warnings": []any{}}
 	}
@@ -840,6 +840,111 @@ func (f *Fake) profiles(form url.Values) any {
 			"enrolledcourses": []map[string]any{}, "roles": roles})
 	}
 	return out
+}
+
+// actionEvents answers core_calendar_get_action_events_by_timesort as
+// Moodle's event vault does (calendar/classes/local/api.php and
+// event_vault.php, the same in 4.5 and 5.3): limitnum must be 1 to 50
+// (default 20); the events whose timesort (a seeded event without one
+// sorts by its timestart) lies in timesortfrom..timesortto (both
+// inclusive, no upper bound without timesortto), sorted by timesort then
+// id; with aftereventid (an event of the list), only those after it: a
+// later timesort, or the same timesort and a higher id. firstid and
+// lastid name the first and the last event (null without events). Every
+// event carries its timesort.
+func (f *Fake) actionEvents(form url.Values) any {
+	num := func(k string, def int64) int64 {
+		if !form.Has(k) {
+			return def
+		}
+		n, _ := strconv.ParseInt(form.Get(k), 10, 64)
+		return n
+	}
+	limit := num("limitnum", 20)
+	if limit < 1 || limit > 50 {
+		return map[string]any{"exception": "moodle_exception", "errorcode": "Limit must be between 1 and 50 (inclusive)",
+			"message": "error/Limit must be between 1 and 50 (inclusive)"}
+	}
+	from, to := num("timesortfrom", 0), num("timesortto", -1)
+	sortOf := func(e map[string]any) int64 {
+		if v, ok := e["timesort"]; ok {
+			return toInt(v)
+		}
+		return toInt(e["timestart"])
+	}
+	evs := make([]map[string]any, 0, len(f.ActionEvents))
+	for _, e := range f.ActionEvents {
+		e = maps.Clone(e)
+		e["timesort"] = sortOf(e)
+		evs = append(evs, e)
+	}
+	slices.SortStableFunc(evs, func(a, b map[string]any) int {
+		if c := toInt(a["timesort"]) - toInt(b["timesort"]); c != 0 {
+			return int(max(min(c, 1), -1))
+		}
+		return int(max(min(toInt(a["id"])-toInt(b["id"]), 1), -1))
+	})
+	var after map[string]any
+	if id := num("aftereventid", 0); id > 0 {
+		if i := slices.IndexFunc(evs, func(e map[string]any) bool { return toInt(e["id"]) == id }); i >= 0 {
+			after = evs[i]
+		}
+	}
+	out := []map[string]any{}
+	for _, e := range evs {
+		ts, id := toInt(e["timesort"]), toInt(e["id"])
+		switch {
+		case ts < from, to >= 0 && ts > to:
+			continue
+		case after != nil && toInt(after["timesort"]) >= from &&
+			!(ts > toInt(after["timesort"]) || (ts == toInt(after["timesort"]) && id > toInt(after["id"]))):
+			continue
+		}
+		out = append(out, e)
+	}
+	ans := map[string]any{"events": out, "firstid": nil, "lastid": nil}
+	if len(out) > 0 {
+		ans["firstid"], ans["lastid"] = out[0]["id"], out[len(out)-1]["id"]
+	}
+	return ans
+}
+
+// addedPost answers mod_forum_add_discussion_post as Moodle does: the
+// new post id, warnings, the post as the forum's post exporter sends it
+// (mod/forum/classes/local/exporters/post.php and author.php, 4.5 and
+// 5.3) and the two success messages.
+func (f *Fake) addedPost(form url.Values) any {
+	parent, _ := strconv.ParseInt(form.Get("postid"), 10, 64)
+	var discussion int64
+	for d, p := range f.Posts {
+		posts, _ := p["posts"].([]map[string]any)
+		if slices.ContainsFunc(posts, func(x map[string]any) bool { return toInt(x["id"]) == parent }) {
+			discussion = d
+		}
+	}
+	const id = 9001
+	site := f.URL()
+	post := map[string]any{
+		"id": id, "subject": form.Get("subject"), "replysubject": "Re: " + form.Get("subject"), "label": "",
+		"message": form.Get("message"), "messageformat": 1,
+		"author": map[string]any{"id": UserID, "fullname": "Sam Student", "isdeleted": false, "groups": []any{},
+			"urls": map[string]any{"profile": site + "/user/view.php?id=42", "profileimage": site + "/pix/u/f1.png"}},
+		"discussionid": discussion, "hasparent": true, "parentid": parent, "timecreated": Now, "timemodified": Now,
+		"unread": nil, "isdeleted": false, "isprivatereply": false, "haswordcount": false, "wordcount": nil, "charcount": nil,
+		"capabilities": map[string]any{"view": true, "edit": true, "delete": true, "split": false, "reply": true,
+			"selfenrol": false, "export": false, "controlreadstatus": false, "canreplyprivately": false},
+		"urls": map[string]any{"view": site + "/mod/forum/discuss.php?d=" + strconv.FormatInt(discussion, 10) + "#p9001",
+			"viewisolated": site + "/mod/forum/discuss.php?d=" + strconv.FormatInt(discussion, 10) + "&parent=9001",
+			"viewparent":   nil, "edit": site + "/mod/forum/post.php?edit=9001", "delete": site + "/mod/forum/post.php?delete=9001",
+			"split": nil, "reply": site + "/mod/forum/post.php?reply=9001", "export": nil, "markasread": nil,
+			"markasunread": nil, "discuss": site + "/mod/forum/discuss.php?d=" + strconv.FormatInt(discussion, 10)},
+		"attachments": []any{}, "messageinlinefiles": []any{}, "tags": []any{},
+		"html": map[string]any{"rating": nil, "taglist": nil, "authorsubheading": "<div>by Sam Student</div>"},
+	}
+	return map[string]any{"postid": id, "warnings": []any{}, "post": post, "messages": []map[string]any{
+		{"type": "success", "message": "Your post was successfully added."},
+		{"type": "success", "message": "You have 30 mins to edit it if you want to make any changes."},
+	}}
 }
 
 // page is rows from the from-th on, at most limit of them (0: all).
