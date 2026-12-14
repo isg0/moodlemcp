@@ -4,9 +4,12 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // scripts/check.sh licenses keeps go-licenses' stderr, which names the
@@ -40,6 +43,46 @@ func TestCheckScriptLicensesKeepsErrors(t *testing.T) {
 		}
 		if tc.want != "" && !strings.Contains(errs, tc.want) {
 			t.Errorf("%s: stderr lost %q:\n%s", tc.name, tc.want, errs)
+		}
+	}
+}
+
+// scripts/check.sh age refuses a Go module younger than 14 days unless an
+// exception that has not expired lists it, and reports which one.
+func TestCheckScriptAgeRefusesYoungModules(t *testing.T) {
+	t.Parallel()
+	launcherOS(t)
+	stamp := func(d time.Duration) string { return time.Now().UTC().Add(d).Format("2006-01-02T15:04:05Z") }
+	day := func(d time.Duration) string { return time.Now().UTC().Add(d).Format("2006-01-02") }
+	const mod = "example.com/young@v1.2.3"
+	for _, tc := range []struct {
+		name, list, exceptions string
+		wantOK                 bool
+	}{
+		{"old enough", "example.com/old@v1.0.0 " + stamp(-30*24*time.Hour) + "\n", "", true},
+		{"too young", mod + " " + stamp(-3*24*time.Hour) + "\n", "", false},
+		{"accepted early", mod + " " + stamp(-3*24*time.Hour) + "\n", mod + " " + day(5*24*time.Hour) + " a reason\n", true},
+		{"exception expired", mod + " " + stamp(-3*24*time.Hour) + "\n", mod + " " + day(-24*time.Hour) + " a reason\n", false},
+		{"exception for another version", mod + " " + stamp(-3*24*time.Hour) + "\n", "example.com/young@v1.2.2 " + day(5*24*time.Hour) + " a reason\n", false},
+	} {
+		// A stand-in go: "go list -m ..." prints the module list of the case.
+		fakeGo := "#!/bin/sh\nprintf '%s' \"$FAKE_LIST\"\n"
+		root := scriptRoot(t, "check.sh")
+		for _, d := range []string{"devtools/golangci"} {
+			if err := os.MkdirAll(filepath.Join(root, d), 0o750); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(root, "scripts", "release-age-exceptions.txt"), []byte("# header\n"+tc.exceptions), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		env := scriptEnv("PATH="+standIns(t, map[string]string{"go": fakeGo}), "GO_COVERAGE_MIN=0", "FAKE_LIST="+tc.list)
+		out, errs, err := runScript(t, root, "check.sh", env, "age")
+		if tc.wantOK != (err == nil) {
+			t.Errorf("%s: %v\nstdout %s\nstderr %s", tc.name, err, out, errs)
+		}
+		if !tc.wantOK && !strings.Contains(out, "too new: "+mod) {
+			t.Errorf("%s: the young module is not named:\n%s", tc.name, out)
 		}
 	}
 }

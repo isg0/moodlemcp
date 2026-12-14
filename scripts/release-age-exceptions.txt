@@ -1,0 +1,5 @@
+# Go module versions accepted before they are 14 days old (scripts/check.sh age).
+# One per line: module@version, the day the rule would allow it anyway
+# (YYYY-MM-DD; the line stops counting after it, delete it then), reason.
+golang.org/x/net@v0.64.0 2026-12-22 fixes GO-2026-7051 and GO-2026-7052 (dev tooling in devtools/); the user chose to upgrade early
+golang.org/x/crypto@v0.60.0 2026-12-18 required by golang.org/x/net v0.64.0 (same early upgrade)

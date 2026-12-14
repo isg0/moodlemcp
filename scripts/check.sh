@@ -105,17 +105,31 @@ run_licenses() {
 	echo "licenses: ok"
 }
 
-# age: every Go module at least 14 days old. It needs bun; with
-# GO_LIST_DIR set it reads the module lists from there instead of running
-# go (CI: the deps:modules job writes them on the pinned Go image).
+# age: every Go module at least 14 days old (supply-chain hardening). The
+# time is the one `go list -m` reports: when the module proxy first saw the
+# version. Accepted early upgrades are in scripts/release-age-exceptions.txt.
+# Go has no built-in cooldown yet (golang/go#76485); once the module proxy
+# offers one through GOPROXY, this step can go.
 run_age() {
-	step "deps: release age"
-	if ! command -v bun >/dev/null 2>&1; then
-		echo "ERROR: bun is not installed, so the release-age check cannot run (https://bun.sh)." >&2
-		echo "Install bun, or leave the step out: scripts/check.sh fmt lint test vuln licenses" >&2
-		return 1
-	fi
-	bun scripts/check-go-release-age.ts . devtools devtools/golangci
+	step "deps: release age (14 days)"
+	now=$(date -u +%s)
+	then=$((now - 14 * 86400))
+	fmt=%Y-%m-%dT%H:%M:%SZ
+	# GNU and busybox date take -d @seconds, BSD and macOS date take -r.
+	cutoff=$(date -u -d "@$then" +$fmt 2>/dev/null || date -u -r "$then" +$fmt)
+	today=$(date -u +%Y-%m-%d)
+	status=0
+	for d in . devtools devtools/golangci; do
+		(cd "$d" && go list -m -f '{{if and (not .Main) .Time}}{{.Path}}@{{.Version}} {{.Time.UTC.Format "2006-01-02T15:04:05Z"}}{{end}}' all) |
+			awk -v cutoff="$cutoff" -v today="$today" -v dir="$d" '
+				FNR == NR { if ($0 !~ /^#/ && NF >= 2 && today <= $2) ok[$1] = 1; next }
+				NF == 2 && $2 > cutoff && !($1 in ok) {
+					print "too new: " $1 " published " substr($2, 1, 10) " (" dir ")"; bad = 1
+				}
+				END { exit bad }' scripts/release-age-exceptions.txt - || status=1
+	done
+	[ "$status" -eq 0 ] || { echo "Go modules must be at least 14 days old (or listed in scripts/release-age-exceptions.txt)" >&2; return 1; }
+	echo "release age: every Go module is at least 14 days old"
 }
 
 run_deps() {

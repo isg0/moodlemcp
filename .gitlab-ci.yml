@@ -20,7 +20,6 @@ include:
 
 variables:
   GO_IMAGE: golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1
-  BUN_IMAGE: oven/bun:1.4.4-alpine@sha256:4cf82f5686b196504fe119db3fcd9185b191f82ece82c40680e597228ec6070a
   GOLANGCI_IMAGE: golangci/golangci-lint:v2.15.0@sha256:fbfcfd12a6f8d7f1b97b3362ca80fc2a244d46863148c73cb88e7793af96c481
   TRIVY_IMAGE: aquasec/trivy:0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c
   GOFLAGS: -mod=readonly
@@ -70,32 +69,15 @@ deps:vulnerabilities:
   script:
     - sh scripts/check.sh vuln
 
-# Release age: every Go module at least 14 days old (the host app's policy).
-# The module lists come from the pinned Go image; the Bun job only reads
-# them, so no unpinned Go is installed and no toolchain is fetched.
-deps:modules:
-  stage: check
+# Release age: every Go module at least 14 days old (scripts/check.sh age;
+# Go has no built-in cooldown yet). Runs on the pinned Go image with the
+# local toolchain, so no unpinned Go is installed and none is fetched.
+deps:policy:
+  stage: security
   image: $GO_IMAGE
   cache: *go-cache
   variables:
     GOTOOLCHAIN: local
-  script:
-    - mkdir -p go-list
-    # The same format as scripts/check-go-release-age.ts (FORMAT).
-    - |
-      for d in . devtools devtools/golangci; do
-        (cd "$d" && go list -m -f '{{.Path}}|{{.Version}}|{{.Main}}|{{if .Time}}{{.Time.Format "2006-01-02T15:04:05Z07:00"}}{{end}}' all) >"go-list/$(printf '%s' "$d" | tr '/.' '__').txt"
-      done
-  artifacts:
-    expire_in: 1 day
-    paths: [go-list/]
-
-deps:policy:
-  stage: security
-  image: $BUN_IMAGE
-  needs: [deps:modules]
-  variables:
-    GO_LIST_DIR: go-list
   script:
     - sh scripts/check.sh age
 

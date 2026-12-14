@@ -111,6 +111,10 @@ development state on `main`.
 
 ### Changed
 
+- Development: the release-age check (every Go module at least 14 days old)
+  is a step of `scripts/check.sh` in shell, so bun is no longer needed;
+  early upgrades are listed in `scripts/release-age-exceptions.txt`. A new
+  `secrets` step runs gitleaks over every commit and trivy over the tree.
 - `moodle_grade_items` is folded into `moodle_grade_summary` (`courseId`
   with `detail: "full"`), and `moodle_site_info` into
   `moodle_list_functions`.

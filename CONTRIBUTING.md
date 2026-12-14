@@ -64,7 +64,6 @@ yourself.
 |---|---|---|
 | Go 1.27.4 or later | everything | [go.dev/dl](https://go.dev/dl/), or your package manager if it has 1.27.4 or later. With the default `GOTOOLCHAIN=auto`, Go fetches 1.27.5 (the `toolchain` line in `go.mod`) by itself. |
 | A C compiler (gcc or clang) | `test` with the race detector (it needs cgo) | Arch: `pacman -S gcc`; Debian/Ubuntu: `apt install gcc`; Fedora: `dnf install gcc`; macOS: `xcode-select --install`. Without one, `test` runs without the race detector and says so; `GO_RACE=off` skips it on purpose. |
-| [bun](https://bun.sh) | `age` (release-age policy, part of `deps`) | `curl -fsSL https://bun.sh/install \| bash`, or your package manager (macOS: `brew install oven-sh/bun/bun`; Windows: `winget install Oven-sh.Bun`). |
 | [gitleaks](https://github.com/gitleaks/gitleaks) and [trivy](https://trivy.dev) | `secrets` (secrets in every commit; secrets and misconfigurations in the tree) | Arch: `pacman -S gitleaks trivy`; macOS: `brew install gitleaks trivy`; Debian/Ubuntu and Fedora: the release packages from each project's page; Windows: `winget install Gitleaks.Gitleaks AquaSecurity.Trivy`. A made-up secret in a test is listed by fingerprint in `.gitleaksignore`, never allowlisted by path. |
 | git | the repo, `go mod` downloads | your package manager |
 | Network access | the first run (Go modules and tools), `vuln` (vulnerability databases) | — |
@@ -81,14 +80,16 @@ scripts/check.sh            # formatting and shell syntax, lint, tests with the 
 scripts/check.sh fmt lint test   # the offline steps only
 ```
 
-It has to pass; CI runs the same script, step by step. You need Go 1.27.4
-or later (CI and `go.mod`'s `toolchain` line use 1.27.5), and
-[bun](https://bun.sh) for the release-age step (`age`, part of `deps`):
-without bun that step fails; leave it out with
-`scripts/check.sh fmt lint test vuln licenses`. New
+It has to pass; CI runs the same script, step by step. What it needs is in
+[Development setup](#development-setup); a step whose tool is missing fails
+and says so, so leave such a step out by naming the others, for example
+`scripts/check.sh fmt lint test vuln licenses age`. New
 behavior needs a test. The coverage floor is in `scripts/go-coverage-min`:
 raise it when coverage rises, never lower it. A new dependency must have a
-license on the allowlist that `scripts/check.sh` checks.
+license on the allowlist that `scripts/check.sh` checks, and every Go module
+must be at least 14 days old. An early upgrade, such as a security fix, goes
+into `scripts/release-age-exceptions.txt` with the day the rule would allow
+it anyway and the reason.
 
 - **Write in American English:** code, comments, docs and commit messages.
 - **Use Conventional Commits:** `feat(moodle): …`, `fix(netguard): …`,
