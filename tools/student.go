@@ -190,23 +190,25 @@ type gradeSumIn struct {
 // gradeLine is one grade item (detail full): everything Moodle's user
 // grade report shows of it.
 type gradeLine struct {
-	Name       string     `json:"name"`
-	Type       string     `json:"type,omitempty"`
-	Module     string     `json:"module,omitempty"`
-	CMID       int64      `json:"cmid,omitempty"`
-	Grade      string     `json:"grade,omitempty"`
-	Points     *float64   `json:"points,omitempty"`
-	Min        *float64   `json:"min,omitempty"`
-	Max        *float64   `json:"max,omitempty"`
-	Range      string     `json:"range,omitempty"`
-	Percentage string     `json:"percentage,omitempty"`
-	Letter     string     `json:"letter,omitempty"`
-	Weight     *float64   `json:"weight,omitempty"`
-	Average    string     `json:"average,omitempty"`
-	Rank       *int       `json:"rank,omitempty"`
-	Users      *int       `json:"users,omitempty"`
-	Feedback   string     `json:"feedback,omitempty"`
-	GradedAt   *time.Time `json:"gradedAt,omitempty"`
+	Name       string   `json:"name"`
+	Type       string   `json:"type,omitempty"`
+	Module     string   `json:"module,omitempty"`
+	CMID       int64    `json:"cmid,omitempty"`
+	Grade      string   `json:"grade,omitempty"`
+	Points     *float64 `json:"points,omitempty"`
+	Min        *float64 `json:"min,omitempty"`
+	Max        *float64 `json:"max,omitempty"`
+	Range      string   `json:"range,omitempty"`
+	Percentage string   `json:"percentage,omitempty"`
+	Letter     string   `json:"letter,omitempty"`
+	Weight     *float64 `json:"weight,omitempty"`
+	Average    string   `json:"average,omitempty"`
+	Rank       *int     `json:"rank,omitempty"`
+	Users      *int     `json:"users,omitempty"`
+	Feedback   string   `json:"feedback,omitempty"`
+	// FeedbackTruncated: the feedback was cut to fit.
+	FeedbackTruncated bool       `json:"feedbackTruncated,omitempty"`
+	GradedAt          *time.Time `json:"gradedAt,omitempty"`
 	// Role is what the item counts for by its name: bonus or exam.
 	Role string `json:"role,omitempty"`
 }
@@ -353,8 +355,8 @@ func ptrVal(p *float64) float64 {
 func lineOf(g moodle.GradeItem) gradeLine {
 	l := gradeLine{Name: g.ItemName, Type: g.ItemType, Module: g.ItemModule, CMID: g.CMID, Grade: moodle.HTMLText(g.GradeFormatted),
 		Points: g.GradeRaw, Min: g.GradeMin, Max: g.GradeMax, Range: g.RangeFormatted, Percentage: g.Percentage, Letter: g.Letter,
-		Weight: g.WeightRaw, Average: g.Average, Rank: g.Rank, Users: g.NumUsers, Feedback: text(g.Feedback, 2000),
-		Role: admission.GradeItemRole(g.ItemName)}
+		Weight: g.WeightRaw, Average: g.Average, Rank: g.Rank, Users: g.NumUsers, Role: admission.GradeItemRole(g.ItemName)}
+	l.Feedback, l.FeedbackTruncated = clipText(g.Feedback, 2000)
 	if g.GradeDateGraded != nil {
 		l.GradedAt = unixAt(*g.GradeDateGraded)
 	}
