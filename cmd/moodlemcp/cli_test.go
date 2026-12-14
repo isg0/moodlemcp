@@ -30,6 +30,7 @@ func TestSettingsAreValidated(t *testing.T) {
 			t.Errorf("MOODLEMCP_ALLOW_WRITE=%q: %v", v, err)
 		}
 	}
+	//nolint:gocritic // mapKey: " false " tests that surrounding spaces are trimmed.
 	for v, want := range map[string]bool{"true": true, "TRUE": true, "1": true, "false": false, "0": false, "": false, " false ": false} {
 		e := map[string]string{"MOODLE_URL": "https://moodle.example.org", "MOODLEMCP_ALLOW_WRITE": v}
 		if c, err := loadConfig(nil, envOf(e), io.Discard); err != nil || c.AllowWrite != want {

@@ -30,10 +30,11 @@ func incomplete(t *testing.T, what string, v map[string]any, want ...string) {
 	if v["incomplete"] != true {
 		t.Errorf("%s: not marked incomplete: %v", what, v)
 	}
-	errs := ""
+	var b strings.Builder
 	for _, e := range list(v["errors"]) {
-		errs += e.(string) + "\n"
+		b.WriteString(e.(string) + "\n")
 	}
+	errs := b.String()
 	for _, w := range want {
 		if !strings.Contains(errs, w) {
 			t.Errorf("%s: errors %q lack %q", what, errs, w)

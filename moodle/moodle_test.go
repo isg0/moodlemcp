@@ -36,6 +36,7 @@ func open(t *testing.T, f *testmoodle.Fake) *moodle.WS {
 }
 
 func TestParseSite(t *testing.T) {
+	//nolint:gocritic // mapKey: the leading space tests that ParseSite trims it.
 	for raw, want := range map[string]string{
 		"moodle.example.org":          "https://moodle.example.org",
 		" https://m.example.org/lms/": "https://m.example.org/lms",

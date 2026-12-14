@@ -379,6 +379,8 @@ func overall(states []State) State {
 			return Missed
 		case Unknown:
 			unknown = true
+		case Reached, Reachable, NoRule:
+			// Decided by all and unknown below.
 		}
 		if s != Reached {
 			all = false
