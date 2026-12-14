@@ -40,10 +40,16 @@ const (
 	maxNextItems       = 5
 	maxNamesConcise    = 100
 	maxNewDiscussions  = 10
-	// termDays is how long after its start a course without an end date
-	// still counts as current. A course with an end date is current until
-	// it ends (a year-long course too).
+	// termDays is how long after its start a course without an end date,
+	// or with Moodle's default one (defaultEnd), still counts as current.
+	// A course with an end date of its own is current until it ends (a
+	// year-long course too).
 	termDays = 210
+	// courseYear is Moodle's default course duration
+	// (moodlecourse/courseduration, default YEARSECS = 365 days): a new
+	// course ends that long after its start unless the teacher sets an
+	// end date.
+	courseYear = 365 * 86400
 )
 
 // Detail levels.
@@ -113,7 +119,7 @@ type termView struct {
 	Note string `json:"note,omitempty"`
 }
 
-const emptyTermNote = "No course of the user is current (started and not ended; without an end date, started at most 210 days ago). " +
+const emptyTermNote = "No course of the user is current (started and not ended; without an end date of its own, started at most 210 days ago). " +
 	"Year-long or older courses need term \"all\" or termFrom and termTo (YYYY-MM-DD)."
 
 // filter returns the term filter of the arguments; def is the tool's
@@ -140,10 +146,13 @@ func (t termIn) filter(now time.Time, def string) (func(moodle.Course) bool, ter
 		if bool(c.Hidden) || c.StartDate > n {
 			return false
 		}
-		if c.EndDate > 0 {
-			return c.EndDate >= n
+		if c.EndDate > 0 && c.EndDate < n {
+			return false
 		}
-		return c.StartDate == 0 || n-c.StartDate <= termDays*86400
+		if c.StartDate == 0 || n-c.StartDate <= termDays*86400 {
+			return true
+		}
+		return c.EndDate > 0 && !defaultEnd(c)
 	}
 	switch name {
 	case termCurrent:
@@ -175,6 +184,14 @@ func dayFrom(d time.Time) time.Time { return d.Add(-zoneAhead) }
 
 // dayTo is the last second of a date (UTC midnight) anywhere.
 func dayTo(d time.Time) time.Time { return d.Add(24*time.Hour + zoneBehind - time.Second) }
+
+// defaultEnd tells whether a course's end date is Moodle's default one,
+// start + courseYear, within a day (summer time, a teacher who moved the
+// start by a day).
+func defaultEnd(c moodle.Course) bool {
+	d := c.EndDate - c.StartDate - courseYear
+	return d >= -86400 && d <= 86400
+}
 
 // termCourses are the courses of a call: the one given (checked, any
 // term) or the user's courses in the term. The view counts (and with
