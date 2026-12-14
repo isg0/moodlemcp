@@ -366,8 +366,8 @@ func (t *Tool) clone() *Tool {
 	return &c
 }
 
-// deepCopy copies a JSON-like value (maps, lists and the slice types the
-// schemas use); scalars are returned as they are.
+// deepCopy copies a JSON-like value (maps, lists and the []string of
+// enums and required lists); scalars are returned as they are.
 func deepCopy(v any) any {
 	switch t := v.(type) {
 	case map[string]any:
@@ -380,28 +380,12 @@ func deepCopy(v any) any {
 		}
 		return out
 	case []any:
-		if t == nil {
-			return t
-		}
-		out := make([]any, len(t))
-		for i, e := range t {
+		out := slices.Clone(t)
+		for i, e := range out {
 			out[i] = deepCopy(e)
 		}
 		return out
-	case []map[string]any:
-		if t == nil {
-			return t
-		}
-		out := make([]map[string]any, len(t))
-		for i, e := range t {
-			out[i], _ = deepCopy(e).(map[string]any)
-		}
-		return out
 	case []string:
-		return slices.Clone(t)
-	case []int:
-		return slices.Clone(t)
-	case []int64:
 		return slices.Clone(t)
 	}
 	return v
@@ -920,10 +904,15 @@ func rule(node map[string]any, kw string) string {
 			return "must be one of: " + vals
 		}
 		return "has a value that is not allowed"
-	case "exclusiveMinimum":
-		return fmt.Sprintf("must be more than %v", node["exclusiveMinimum"])
-	case "exclusiveMaximum":
-		return fmt.Sprintf("must be less than %v", node["exclusiveMaximum"])
+	case "exclusiveMinimum", "exclusiveMaximum":
+		v, ok := node[kw]
+		switch {
+		case !ok:
+			return "is out of range"
+		case kw == "exclusiveMinimum":
+			return fmt.Sprintf("must be more than %v", v)
+		}
+		return fmt.Sprintf("must be less than %v", v)
 	case "minimum", "maximum":
 		switch {
 		case hasMin && hasMax:
