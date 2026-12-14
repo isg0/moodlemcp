@@ -100,10 +100,18 @@ func (k *kit) forumsTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
+			ids := make([]int64, 0, len(forums))
+			for _, f := range forums {
+				ids = append(ids, f.Course)
+			}
+			allowed, err := c.allowedSet(ids)
+			if err != nil {
+				return nil, err
+			}
 			found := in.ForumID == 0
 			list := []forumItem{}
 			for _, f := range forums {
-				if !c.p.CourseAllowed(c.ctx, f.Course) {
+				if !allowed[f.Course] {
 					continue
 				}
 				if f.ID == in.ForumID {

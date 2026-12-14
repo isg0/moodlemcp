@@ -387,11 +387,11 @@ func (k *kit) assignmentsTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
+			// The courses were checked by termCourses: only their
+			// assignments are kept.
 			var list []moodle.Assignment
 			for _, id := range courseIDs(cs) {
-				if c.p.CourseAllowed(c.ctx, id) {
-					list = append(list, byCourse[id]...)
-				}
+				list = append(list, byCourse[id]...)
 			}
 			// The status reads are capped: the assignments due closest to
 			// now come first.
@@ -560,8 +560,16 @@ func (k *kit) calendarTool() *Tool {
 				return nil, err
 			}
 			slices.SortStableFunc(evs, func(a, b moodle.CalendarEvent) int { return cmp.Compare(a.TimeStart, b.TimeStart) })
+			ids := make([]int64, 0, len(evs))
+			for _, e := range evs {
+				ids = append(ids, e.CourseID)
+			}
+			allowed, err := c.allowedSet(ids)
+			if err != nil {
+				return nil, err
+			}
 			for i, e := range evs {
-				if e.CourseID > 0 && !c.p.CourseAllowed(c.ctx, e.CourseID) || e.EventType == "user" || e.EventType == "site" {
+				if e.CourseID > 0 && !allowed[e.CourseID] || e.EventType == "user" || e.EventType == "site" {
 					continue
 				}
 				if len(out.Events) >= maxEventsPerCall {
@@ -678,13 +686,20 @@ func (c *call) byCourses(function string, courseID int64) ([]moodle.Activity, er
 	if err != nil {
 		return nil, err
 	}
-	out := acts[:0]
-	for _, a := range acts {
-		if c.p.CourseAllowed(c.ctx, a.Course) {
-			out = append(out, a)
-		}
+	allowed, err := c.allowedSet(activityCourses(acts))
+	if err != nil {
+		return nil, err
 	}
-	return out, nil
+	return slices.DeleteFunc(acts, func(a moodle.Activity) bool { return !allowed[a.Course] }), nil
+}
+
+// activityCourses are the course ids of activities, in their order.
+func activityCourses(acts []moodle.Activity) []int64 {
+	out := make([]int64, 0, len(acts))
+	for _, a := range acts {
+		out = append(out, a.Course)
+	}
+	return out
 }
 
 // moodle_course_resources
@@ -785,17 +800,27 @@ func (k *kit) resourcesTool() *Tool {
 			}
 			budget := textBudget
 			var probs problems
+			acts := make([][]moodle.Activity, len(names))
+			errs := make([]error, len(names))
+			var ids []int64
+			for i := range names {
+				acts[i], errs[i] = moodle.Activities(answers[i])
+				ids = append(ids, activityCourses(acts[i])...)
+			}
+			allowed, err := c.allowedSet(ids)
+			if err != nil {
+				return nil, err
+			}
 			for i, kind := range names {
 				dst, msg := out.slot(kind)
-				acts, err := moodle.Activities(answers[i])
-				if err != nil {
+				if err := errs[i]; err != nil {
 					*msg = PublicError(err)
 					probs.add(kind+" list", err)
 					continue
 				}
 				list := []resourceItem{}
-				for _, a := range acts {
-					if !c.p.CourseAllowed(c.ctx, a.Course) {
+				for _, a := range acts[i] {
+					if !allowed[a.Course] {
 						continue
 					}
 					item := resourceItem{ID: a.ID, CMID: a.CourseModule, CourseID: a.Course, Name: a.Name, Intro: text(a.Intro, 1000)}
