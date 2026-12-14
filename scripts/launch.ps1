@@ -186,10 +186,27 @@ if (-not (Test-Path $bin)) {
 	Say "building moodlemcp from source (once per version) into $cache"
 	New-Item -ItemType Directory -Force -Path (Split-Path $bin) | Out-Null
 	$env:CGO_ENABLED = '0'
+	# Each start builds under a name of its own, then renames it into
+	# place: two starts at once never write or move the other's file.
+	$part = "$bin.$PID.tmp"
+	# Windows PowerShell 5.1 turns a native tool's stderr into errors,
+	# which 'Stop' would throw (as for minisign above).
+	$ErrorActionPreference = 'Continue'
 	Push-Location $root
-	try { & go build -trimpath -ldflags "-s -w -X main.version=src-$key" -o $bin ./cmd/moodlemcp 2>&1 | ForEach-Object { [Console]::Error.WriteLine($_) } }
-	finally { Pop-Location }
-	if (-not (Test-Path $bin)) { Say "the build failed (it needs Go 1.27.4 or later; or $goHint)"; exit 1 }
+	try {
+		& go build -trimpath -ldflags "-s -w -X main.version=src-$key" -o $part ./cmd/moodlemcp 2>&1 | ForEach-Object { [Console]::Error.WriteLine("$_") }
+		$code = $LASTEXITCODE
+	} finally { Pop-Location; $ErrorActionPreference = 'Stop' }
+	if ($code -ne 0 -or -not (Test-Path $part)) {
+		Remove-Item -Force -ErrorAction SilentlyContinue $part
+		Say "the build failed (it needs Go 1.27.4 or later; or $goHint)"; exit 1
+	}
+	try { Move-Item -Force $part $bin } catch {
+		# Another start put the same build in place first and may be
+		# running it (Windows keeps a running binary in place).
+		Remove-Item -Force -ErrorAction SilentlyContinue $part
+		if (-not (Test-Path $bin)) { Say "the build failed (it needs Go 1.27.4 or later; or $goHint)"; exit 1 }
+	}
 }
 & $bin @args
 exit $LASTEXITCODE

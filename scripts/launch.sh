@@ -38,6 +38,17 @@ gohint="install Go 1.27.4 or later (https://go.dev/dl/), set MOODLEMCP_VERSION t
 say() { printf 'moodlemcp launcher: %s\n' "$*" >&2; }
 die() { say "$*"; exit 1; }
 
+# cleanup removes this run's download directory, if any. A removal that
+# fails (a sandbox that forbids it) is harmless: the directory is private
+# and the system's temp cleaning takes it later.
+tmp=
+cleanup() {
+	if [ -n "$tmp" ]; then
+		rm -rf -- "$tmp" 2>/dev/null || :
+		tmp=
+	fi
+}
+
 if [ -n "${MOODLEMCP_BIN:-}" ]; then
 	exec "$MOODLEMCP_BIN" "$@"
 fi
@@ -164,6 +175,10 @@ if [ -n "$version" ] && [ "$version" != source ]; then
 		# checked files are moved out of it, so nothing another run or
 		# another user left behind is ever used.
 		tmp=$(mktemp -d) || die "could not make a download directory in the temp directory"
+		# Removed when the run ends, also by die or a signal; exec skips
+		# the trap, so the run calls cleanup itself before it.
+		trap cleanup EXIT
+		trap 'exit 1' HUP INT TERM
 		base=$gitlab/api/v4/projects/$project/packages/generic/moodlemcp/$version
 		# A token goes to curl on stdin, never on its command line, and
 		# never follows a redirect.
@@ -199,12 +214,14 @@ if [ -n "$version" ] && [ "$version" != source ]; then
 				# leaves a mismatch, which the next start downloads again.
 				mv -f "$dir/.$name.sha256.$$" "$bin.sha256"
 				mv -f "$dir/.$name.$$" "$bin"
+				cleanup
 				exec "$bin" "$@"
 			fi
 			say "the download of $name $version does not match its SHA256SUMS; not using it"
 		else
 			say "could not download $name $version from GitLab; building from source instead (Go 1.27.4 or later; MOODLEMCP_VERSION names another release)"
 		fi
+		cleanup
 	fi
 fi
 
@@ -217,7 +234,12 @@ if [ ! -x "$bin" ]; then
 	command -v go >/dev/null 2>&1 || die "no prebuilt binary for $os/$arch and no Go toolchain to build one: $gohint"
 	say "building moodlemcp from source (once per version) into $cache"
 	mkdir -p "$cache/src-$key"
-	(cd "$root" && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=src-$key" -o "$bin.tmp" ./cmd/moodlemcp) >&2 || die "the build failed (it needs Go 1.27.4 or later; or $gohint)"
-	mv "$bin.tmp" "$bin"
+	# Each run builds under a name of its own, then renames it into place:
+	# two starts at once never write or move the other's file.
+	if ! (cd "$root" && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=src-$key" -o "$bin.$$" ./cmd/moodlemcp) >&2; then
+		rm -f -- "$bin.$$" 2>/dev/null || :
+		die "the build failed (it needs Go 1.27.4 or later; or $gohint)"
+	fi
+	mv -f "$bin.$$" "$bin"
 fi
 exec "$bin" "$@"
