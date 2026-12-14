@@ -24,3 +24,17 @@ func TestDecodeArgsRejectsTrailingData(t *testing.T) {
 		}
 	}
 }
+
+func TestDecodeArgsNamesTheField(t *testing.T) {
+	var in struct {
+		N int `json:"n"`
+	}
+	err := decodeArgs([]byte(`{"n":"MARKEDVALUE"}`), &in)
+	if err == nil || !strings.Contains(err.Error(), "n has the wrong type") || strings.Contains(err.Error(), "MARKED") {
+		t.Errorf("type: %v", err)
+	}
+	err = decodeArgs([]byte(`{"other":1}`), &in)
+	if err == nil || !strings.Contains(err.Error(), "invalid arguments") {
+		t.Errorf("unknown field: %v", err)
+	}
+}

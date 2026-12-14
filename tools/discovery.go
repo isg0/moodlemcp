@@ -93,9 +93,6 @@ func (k *kit) listFunctionsTool() *Tool {
 			if err := decodeArgs(r.Args, &in); err != nil {
 				return nil, err
 			}
-			if in.Access != "" && !slices.Contains([]string{"all", "read", "write", "denied"}, in.Access) {
-				return nil, inputError("access: all, read, write or denied")
-			}
 			c, err := k.open(ctx, s, p)
 			if err != nil {
 				return nil, err
@@ -152,9 +149,6 @@ func (k *kit) describeTool() *Tool {
 			return nil, err
 		}
 		fn := strings.TrimSpace(in.Function)
-		if !reFunction(fn) {
-			return nil, inputError("function must be a Moodle function name (letters, digits, underscores)")
-		}
 		c, err := k.open(ctx, s, p)
 		if err != nil {
 			return nil, err
@@ -180,18 +174,6 @@ func (k *kit) describeTool() *Tool {
 		return c.result(out), nil
 	}
 	return t
-}
-
-func reFunction(s string) bool {
-	if len(s) < 3 || len(s) > 100 {
-		return false
-	}
-	for _, r := range s {
-		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' {
-			return false
-		}
-	}
-	return true
 }
 
 // moodle_call_readonly

@@ -46,25 +46,25 @@ func TestArgumentsCheckedAgainstTheSchema(t *testing.T) {
 	cases := map[string]string{
 		`{"n":7}`:                          "n must be between 1 and 5",
 		`{"n":1,"pos":0}`:                  "pos must be a positive number",
-		`{"n":"SECRETVALUE"}`:              "n has the wrong type",
-		`{"n":1,"s":"SECRETVALUE"}`:        "s is too long",
-		`{"n":1,"p":"SECRET VALUE"}`:       "p has the wrong form",
-		`{"n":1,"e":"SECRETVALUE"}`:        "e must be one of: all, open",
-		`{"n":1,"list":["SECRETVALUE"]}`:   "list has a value that is not allowed",
+		`{"n":"MARKEDVALUE"}`:              "n has the wrong type",
+		`{"n":1,"s":"MARKEDVALUE"}`:        "s is too long",
+		`{"n":1,"p":"MARKED VALUE"}`:       "p has the wrong form",
+		`{"n":1,"e":"MARKEDVALUE"}`:        "e must be one of: all, open",
+		`{"n":1,"list":["MARKEDVALUE"]}`:   "list has a value that is not allowed",
 		`{}`:                               "n is required",
 		`{"n":1,"extra":1}`:                "unknown argument extra",
-		`{"n":1,"SECRET VALUE":1}`:         "an unknown argument",
+		`{"n":1,"MARKED VALUE":1}`:         "an unknown argument",
 		`[1]`:                              "must be a JSON object",
 		`{"n":1} {"n":2}`:                  "trailing data",
 		`{"n":1`:                           "must be a JSON object",
-		`{"n":1,"s":"<b>SECRETVALUE</b>"}`: "s is too long",
+		`{"n":1,"s":"<b>MARKEDVALUE</b>"}`: "s is too long",
 	}
 	for args, want := range cases {
 		a := e.call("probe", args, tools.Confirm{})
 		if !strings.Contains(a.Err, want) {
 			t.Errorf("%s: %q, want %q", args, a.Err, want)
 		}
-		if strings.Contains(a.Err, "SECRET") {
+		if strings.Contains(a.Err, "MARKED") {
 			t.Errorf("%s: the error quotes the value: %q", args, a.Err)
 		}
 	}
@@ -138,5 +138,64 @@ func TestAnswersAreNotHTMLEscaped(t *testing.T) {
 	probe(t, e, map[string]any{"type": "object"}, map[string]any{"note": "a < b && c > d"})
 	if a := e.call("probe", `{}`, tools.Confirm{}); !strings.Contains(string(a.Value), "a < b && c > d") {
 		t.Errorf("escaped: %s", a.Value)
+	}
+}
+
+func TestArgumentRulesNamed(t *testing.T) {
+	e := newEnv(t)
+	calls := probe(t, e, map[string]any{
+		"type": "object", "required": []any{"a"},
+		"properties": map[string]any{
+			"a":    map[string]any{"type": "integer", "minimum": 0},
+			"most": map[string]any{"type": "integer", "maximum": 9},
+			"num":  map[string]any{"type": "number", "exclusiveMinimum": 0},
+			"s":    map[string]any{"type": "string", "minLength": 2},
+			"few":  map[string]any{"type": "array", "minItems": 2},
+			"many": map[string]any{"type": "array", "maxItems": 1},
+			"uniq": map[string]any{"type": "array", "uniqueItems": true},
+			"ints": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
+			"objs": map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"x"}}},
+			"one":  map[string]any{"enum": []any{1, 2}},
+			"o":    map[string]any{"type": "object", "additionalProperties": false},
+			"c":    map[string]any{"const": "x"},
+			"not":  map[string]any{"not": map[string]any{"type": "string"}},
+		},
+	}, map[string]any{})
+	cases := map[string]string{
+		`{}`:                     "a is required",
+		`{"a":-1}`:               "a must be at least 0",
+		`{"a":0,"most":10}`:      "most must be at most 9",
+		`{"a":0,"num":0}`:        "num must be more than 0",
+		`{"a":0,"s":"x"}`:        "s is too short",
+		`{"a":0,"few":[1]}`:      "few has too few entries",
+		`{"a":0,"many":[1,2]}`:   "many has too many entries",
+		`{"a":0,"uniq":[1,1]}`:   "uniq has an entry twice",
+		`{"a":0,"ints":["x"]}`:   "ints has an entry of the wrong type",
+		`{"a":0,"objs":[{}]}`:    "objs has an entry with missing or unknown fields",
+		`{"a":0,"one":3}`:        "one has a value that is not allowed",
+		`{"a":0,"o":{"k":1}}`:    "o has missing or unknown fields",
+		`{"a":0,"c":"y"}`:        "c has a value that is not allowed",
+		`{"a":0,"not":"string"}`: "not is not valid",
+		`{"a":0,"free":1}`:       "",
+	}
+	for args, want := range cases {
+		a := e.call("probe", args, tools.Confirm{})
+		if (want == "" && a.Err != "") || !strings.Contains(a.Err, want) {
+			t.Errorf("%s: %q, want %q", args, a.Err, want)
+		}
+	}
+	if *calls != 1 {
+		t.Errorf("the handler ran %d times, want once", *calls)
+	}
+	for _, schema := range []map[string]any{
+		{"type": "object", "properties": map[string]any{"x": "not a schema"}},
+		{"type": "object", "properties": map[string]any{"x": map[string]any{"pattern": "("}}},
+	} {
+		if err := e.reg.Add(&tools.Tool{Name: "bad", InputSchema: schema,
+			Handler: func(context.Context, tools.Session, tools.Policy, tools.Request) (*tools.Result, error) {
+				return nil, nil
+			}}); err == nil {
+			t.Errorf("schema accepted: %v", schema)
+		}
 	}
 }

@@ -492,10 +492,10 @@ func (r *Registry) answer(value any, token string, partial bool) (json.RawMessag
 	if partial {
 		top, ok := v.(map[string]any)
 		if !ok {
-			return nil, errLate
+			return nil, context.DeadlineExceeded
 		}
 		errs, _ := top["errors"].([]any)
-		top["errors"] = append(errs, errLate.Error()+"; the answer is incomplete")
+		top["errors"] = append(errs, lateText+"; the answer is incomplete")
 		top["incomplete"] = true
 	}
 	out, ok := fitAnswer(v, r.opts.MaxOutputBytes)
@@ -728,7 +728,11 @@ func rulePhrase(prop map[string]any, err error) string {
 			return "must be one of: " + strings.Join(e, ", ")
 		}
 		return "has a value that is not allowed"
-	case "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum":
+	case "exclusiveMinimum":
+		return fmt.Sprintf("must be more than %v", prop["exclusiveMinimum"])
+	case "exclusiveMaximum":
+		return fmt.Sprintf("must be less than %v", prop["exclusiveMaximum"])
+	case "minimum", "maximum":
 		switch {
 		case hasMin && hasMax:
 			return fmt.Sprintf("must be between %v and %v", minV, maxV)

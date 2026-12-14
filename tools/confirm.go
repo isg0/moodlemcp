@@ -332,8 +332,10 @@ var (
 	errNoToken    = errors.New("no Moodle token is available for this connection")
 	errTooLarge   = errors.New("the answer is too large; narrow the request (one course, a smaller page)")
 	errNotInScope = errors.New("this Moodle course is not part of this connection's access")
-	errLate       = errors.New("Moodle did not answer in time")
 )
+
+// lateText is the public text of a timeout.
+const lateText = "Moodle did not answer in time"
 
 // PublicError reduces an error to a text that may be shown: never a URL,
 // token or Moodle answer.
@@ -359,7 +361,7 @@ func PublicError(err error) string {
 	case errors.Is(err, netguard.ErrTooLarge):
 		return "Moodle sent too much data"
 	case isTimeout(err):
-		return errLate.Error()
+		return lateText
 	case errors.Is(err, context.Canceled):
 		return "the call was canceled"
 	default:
