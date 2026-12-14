@@ -40,7 +40,8 @@ func (leaky) ClaimNonce(context.Context, string, time.Time, time.Time) (bool, er
 	return true, nil
 }
 
-// broken fails what failAll says, keeping tokens otherwise.
+// broken fails every operation, PutToken only with putFails (else it
+// keeps the token in mem).
 type broken struct {
 	putFails bool
 	mem      tools.ConfirmStore

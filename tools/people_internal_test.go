@@ -11,7 +11,8 @@ import (
 
 // A forum discussion as mod_forum_get_forum_discussions declares it (4.5;
 // 5.3 adds userinitials and usermodifiedinitials), written by user 77 and
-// last changed by user 78; the caller is user 42.
+// last changed by user 78; the caller is user 42. canfavourite is
+// Moodle's field name (British on purpose).
 const discussionShape = `{"discussions":[{"id":9,"name":"Exam dates","groupid":-1,"timemodified":1,"usermodified":78,
 "timestart":0,"timeend":0,"discussion":9,"parent":0,"userid":77,"created":1,"modified":1,"mailed":0,"subject":"Exam dates",
 "message":"See <a href=\"https://m.example.org/user/view.php?id=77&amp;course=12\">my profile</a>","messageformat":1,
