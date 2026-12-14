@@ -682,14 +682,20 @@ type Participant struct {
 // MaxParticipants caps one participants read.
 const MaxParticipants = 1000
 
-// ParticipantsReq lists a course's members with full name and roles only.
-func ParticipantsReq(courseID int64) Req {
+// ParticipantsReq lists a course's members with full name and roles only,
+// at most MaxParticipants.
+func ParticipantsReq(courseID int64) Req { return ParticipantsUpToReq(courseID, MaxParticipants) }
+
+// ParticipantsUpToReq is ParticipantsReq with another limit: a caller
+// that asks for one more than it shows (MaxParticipants+1) can tell a
+// course with more members from one with exactly that many.
+func ParticipantsUpToReq(courseID int64, limit int) Req {
 	return Req{Function: FnParticipants, Params: url.Values{
 		"courseid":          {itoa(courseID)},
 		"options[0][name]":  {"userfields"},
 		"options[0][value]": {"fullname,roles"},
 		"options[1][name]":  {"limitnumber"},
-		"options[1][value]": {strconv.Itoa(MaxParticipants)},
+		"options[1][value]": {strconv.Itoa(limit)},
 	}}
 }
 

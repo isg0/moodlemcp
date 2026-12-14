@@ -119,3 +119,25 @@ func TestQuizDueDateOn53(t *testing.T) {
 		t.Fatal("quiz 71 missing")
 	}
 }
+
+// The participants read takes its limit as Moodle's limitnumber option.
+func TestParticipantsUpTo(t *testing.T) {
+	t.Parallel()
+	f := testmoodle.New(t)
+	f.Lock(func() {
+		f.Participants[testmoodle.CourseAlgo] = []map[string]any{
+			{"fullname": "A B", "roles": []any{}}, {"fullname": "C D", "roles": []any{}}, {"fullname": "E F", "roles": []any{}},
+		}
+	})
+	ws := open(t, f)
+	for limit, want := range map[int]int{2: 2, 3: 3, 4: 3} {
+		var raw json.RawMessage
+		if err := ws.One(t.Context(), moodle.ParticipantsUpToReq(testmoodle.CourseAlgo, limit), &raw); err != nil {
+			t.Fatal(err)
+		}
+		ps, err := moodle.Participants(moodle.Res{Function: moodle.FnParticipants, Raw: raw})
+		if err != nil || len(ps) != want {
+			t.Errorf("limit %d: %d participants, want %d (%v)", limit, len(ps), want, err)
+		}
+	}
+}

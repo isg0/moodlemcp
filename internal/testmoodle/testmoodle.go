@@ -652,7 +652,16 @@ func (f *Fake) answerBase(fn string, form url.Values) any {
 		}
 		return p
 	case "core_enrol_get_enrolled_users": //nolint:misspell // British on purpose: Moodle function name
-		return nonNil(f.Participants[id("courseid")])
+		ps := nonNil(f.Participants[id("courseid")])
+		for i := 0; form.Get("options["+strconv.Itoa(i)+"][name]") != ""; i++ {
+			// Moodle's limitnumber option (0: no limit).
+			if form.Get("options["+strconv.Itoa(i)+"][name]") == "limitnumber" {
+				if n := id("options[" + strconv.Itoa(i) + "][value]"); n > 0 && int(n) < len(ps) {
+					ps = ps[:n]
+				}
+			}
+		}
+		return ps
 	case "core_course_get_updates_since":
 		return map[string]any{"instances": nonNil(f.Updates[id("courseid")]), "warnings": []any{}}
 	case "mod_quiz_get_user_quiz_attempts":
