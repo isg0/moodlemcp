@@ -99,6 +99,19 @@ func writeExec(t *testing.T, path, body string) {
 	}
 }
 
+// launch.ps1 is UTF-8 with a BOM, so Windows PowerShell 5.1 does not read
+// the author's name in its header as ANSI.
+func TestLaunchPS1HasABOM(t *testing.T) {
+	t.Parallel()
+	b, err := os.ReadFile(filepath.Join(repoRoot(t), "scripts", "launch.ps1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(b, []byte("\xEF\xBB\xBF# Copyright 2026 Alexander Butenschön\n")) {
+		t.Errorf("launch.ps1 does not start with a UTF-8 BOM and the copyright line: %q", b[:min(len(b), 48)])
+	}
+}
+
 func TestLaunchPS1PrebuiltIsChecked(t *testing.T) {
 	t.Parallel()
 	root := psRoot(t)
