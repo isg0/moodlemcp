@@ -27,12 +27,20 @@ default end date is one year after the start, which would otherwise keep
 last semester's courses. Courses hidden from the dashboard are left out.
 `term` can also be `past`, `future` or `all`. `termFrom`/`termTo` picks the
 courses that start between two dates, for an exact semester. Naming a
-`courseId` ignores the term.
+`courseId` ignores the term. The answer's `term` counts the courses it left
+out (`excluded`, with `detail: "full"` also their names), and an empty
+current term says how to reach the others in a `note`.
 
 **Detail.** `detail: "concise"` is the default. It returns counts and the
 fields needed for a follow-up call, roughly a third of the tokens.
 `detail: "full"` adds every field and list: dates, links, feedback and
-names.
+names. Every read tool takes `detail`.
+
+**Failures and caps.** A read that fails (an error answer, a function the
+site lacks) never looks like "nothing there": the answer lists it in
+`errors` and sets `incomplete`. A capped list (60 assignments or quizzes,
+60 courses, 50 timeline events) keeps what is due closest to now and sets
+`truncated` with the number `omitted`.
 
 ## Students
 
