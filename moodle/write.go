@@ -47,10 +47,12 @@ func AddPostReq(parentPostID int64, subject, message string) Req {
 	}}
 }
 
-// AddDiscussionReq starts a discussion in a forum.
+// AddDiscussionReq starts a discussion in a forum. Moodle's
+// mod_forum_add_discussion takes no messageformat (the message is HTML)
+// and refuses a call that sends one.
 func AddDiscussionReq(forumID int64, subject, message string) Req {
 	return Req{Function: FnAddDiscussion, Params: url.Values{
-		"forumid": {itoa(forumID)}, "subject": {subject}, "message": {message}, "messageformat": {"1"},
+		"forumid": {itoa(forumID)}, "subject": {subject}, "message": {message},
 	}}
 }
 
