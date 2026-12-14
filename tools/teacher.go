@@ -34,6 +34,7 @@ func teachTool[In any](k *kit, name, title, desc string, schema map[string]any, 
 type gradingQIn struct {
 	termIn
 	CourseID int64  `json:"courseId,omitempty"`
+	Course   string `json:"course,omitempty"`
 	GroupID  int64  `json:"groupId,omitempty"`
 	Group    string `json:"group,omitempty"`
 	Detail   string `json:"detail,omitempty"`
@@ -181,6 +182,7 @@ func (k *kit) gradingQueueTool() *Tool {
 			"are counted in skipped, and teaching is false when Moodle gives the user no grading data.",
 		obj(termProps(termCurrent, map[string]any{
 			"courseId": optionalCourseProp,
+			"course":   courseNameProp,
 			"groupId":  intProp("only this group's counts (with courseId; group ids from moodle_my_groups)", 1, 0),
 			"group":    groupProp,
 			"detail":   detailProp(),
@@ -188,6 +190,11 @@ func (k *kit) gradingQueueTool() *Tool {
 		[]string{moodle.FnUsersCourses, moodle.FnAssignments, moodle.FnCourseProfiles, moodle.FnSubmissionStatus, moodle.FnListParticipants,
 			moodle.FnActivityGroups},
 		func(c *call, in gradingQIn) (any, error) {
+			id, err := c.courseByName(in.CourseID, in.Course)
+			if err != nil {
+				return nil, err
+			}
+			in.CourseID = id
 			group, err := groupName(in.CourseID, in.GroupID, in.Group)
 			if err != nil {
 				return nil, err
@@ -414,7 +421,8 @@ func dueOrLast(sec int64) int64 {
 // moodle_assignment_submissions
 
 type submissionsIn struct {
-	CourseID     int64  `json:"courseId"`
+	CourseID     int64  `json:"courseId,omitempty"`
+	Course       string `json:"course,omitempty"`
 	AssignmentID int64  `json:"assignmentId,omitempty"`
 	Assignment   string `json:"assignment,omitempty"`
 	GroupID      int64  `json:"groupId,omitempty"`
@@ -468,13 +476,14 @@ func (k *kit) submissionsTool() *Tool {
 			"capability (mod/assign:viewgrades).",
 		obj(map[string]any{
 			"courseId":     courseIDProp,
+			"course":       courseNameProp,
 			"assignmentId": intProp("Moodle assignment id", 1, 0),
 			"assignment":   strProp("a part of the assignment's name (\"Sheet 5\") when the id is not known", 1, 200),
 			"groupId":      intProp("only this group (a tutor's group, ids from moodle_my_groups)", 1, 0),
 			"group":        groupProp,
 			"only":         map[string]any{"type": "string", "enum": submissionFilters, "description": "which people to list (default all)"},
 			"detail":       detailProp(),
-		}, "courseId"),
+		}),
 		[]string{moodle.FnUsersCourses, moodle.FnAssignments, moodle.FnCourseProfiles, moodle.FnListParticipants, moodle.FnActivityGroups},
 		func(c *call, in submissionsIn) (any, error) {
 			isFull := wantsFull(in.Detail)
@@ -485,7 +494,15 @@ func (k *kit) submissionsTool() *Tool {
 			if (in.AssignmentID == 0) == (strings.TrimSpace(in.Assignment) == "") {
 				return nil, inputError("give assignmentId or assignment (a part of its name), not both")
 			}
-			if in.CourseID < 1 || in.AssignmentID < 0 || in.GroupID < 0 {
+			id, err := c.courseByName(in.CourseID, in.Course)
+			if err != nil {
+				return nil, err
+			}
+			in.CourseID = id
+			if in.CourseID < 1 {
+				return nil, errNoCourse
+			}
+			if in.AssignmentID < 0 || in.GroupID < 0 {
 				return nil, inputError("ids must be positive numbers")
 			}
 			group, err := groupName(in.CourseID, in.GroupID, in.Group)

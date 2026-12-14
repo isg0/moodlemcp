@@ -192,7 +192,8 @@ func (k *kit) myCoursesTool() *Tool {
 // moodle_course_contents
 
 type contentsIn struct {
-	CourseID    int64  `json:"courseId"`
+	CourseID    int64  `json:"courseId,omitempty"`
+	Course      string `json:"course,omitempty"`
 	ModuleID    int64  `json:"moduleId,omitempty"`
 	IncludeText *bool  `json:"includeText,omitempty"`
 	Detail      string `json:"detail,omitempty"`
@@ -258,15 +259,24 @@ func (k *kit) contentsTool() *Tool {
 		"The sections and activities of a course: each activity's course module id (cmid), type, name, link, description as text, dates, completion state, restriction and files (name and link without token; with detail full also path, size, type and change date). With moduleId only that activity.",
 		obj(map[string]any{
 			"courseId":    courseIDProp,
+			"course":      courseNameProp,
 			"moduleId":    intProp("course module id (cmid) of one activity", 1, 0),
 			"includeText": boolProp("include section summaries and activity descriptions (default true)"),
 			"detail":      detailProp(),
-		}, "courseId"),
-		[]string{moodle.FnContents},
+		}),
+		[]string{moodle.FnUsersCourses, moodle.FnContents},
 		func(c *call, in contentsIn) (any, error) {
+			id, err := c.courseByName(in.CourseID, in.Course)
+			if err != nil {
+				return nil, err
+			}
+			in.CourseID = id
 			isFull := wantsFull(in.Detail)
-			if in.CourseID < 1 || in.ModuleID < 0 {
-				return nil, inputError("courseId must be a positive number")
+			if in.CourseID < 1 {
+				return nil, errNoCourse
+			}
+			if in.ModuleID < 0 {
+				return nil, inputError("moduleId must be a positive number")
 			}
 			if err := c.allowed(in.CourseID); err != nil {
 				return nil, err
@@ -335,6 +345,7 @@ func (k *kit) contentsTool() *Tool {
 type assignmentsIn struct {
 	termIn
 	CourseID   int64  `json:"courseId,omitempty"`
+	Course     string `json:"course,omitempty"`
 	WithStatus *bool  `json:"withStatus,omitempty"`
 	Detail     string `json:"detail,omitempty"`
 }
@@ -382,11 +393,16 @@ type assignmentsOut struct {
 func (k *kit) assignmentsTool() *Tool {
 	t := readTool(k, ToolAssignments, "Assignments and my submission status",
 		"The assignments of this semester's courses or of one course: id, cmid, course, name, open, due and cut-off dates, maximum grade, the instructions as text and (withStatus, default true) the user's own submission status, grading status, grade and extension; with detail full also the grading due date and whether there is a hand-in step.",
-		obj(termProps(termCurrent, map[string]any{"courseId": optionalCourseProp,
+		obj(termProps(termCurrent, map[string]any{"courseId": optionalCourseProp, "course": courseNameProp,
 			"withStatus": boolProp("read the user's submission status of each assignment (default true, at most 60, the ones due closest to now)"),
 			"detail":     detailProp()})),
 		[]string{moodle.FnUsersCourses, moodle.FnAssignments, moodle.FnSubmissionStatus},
 		func(c *call, in assignmentsIn) (any, error) {
+			id, err := c.courseByName(in.CourseID, in.Course)
+			if err != nil {
+				return nil, err
+			}
+			in.CourseID = id
 			isFull := wantsFull(in.Detail)
 			now := k.now().UTC()
 			cs, view, err := c.termCourses(in.CourseID, in.termIn, now, termCurrent, isFull)
@@ -511,6 +527,7 @@ func submissionStatus(st *moodle.SubmissionStatus, isFull bool, loc *time.Locati
 
 type calendarIn struct {
 	CourseID   int64  `json:"courseId,omitempty"`
+	Course     string `json:"course,omitempty"`
 	PastDays   int    `json:"pastDays,omitempty"`
 	FutureDays *int   `json:"futureDays,omitempty"`
 	Detail     string `json:"detail,omitempty"`
@@ -544,12 +561,18 @@ func (k *kit) calendarTool() *Tool {
 		"Course, group and activity events (lectures, exams, deadlines) of one course or every course in a window around today: name, type, module, start and duration; with detail full also the description as text and the event ids. Never the user's private events.",
 		obj(map[string]any{
 			"courseId":   optionalCourseProp,
+			"course":     courseNameProp,
 			"pastDays":   intProp("whole days back before today (default 0)", 0, maxWindowDays),
 			"futureDays": intProp("whole days ahead after today (default 60; 0: today only)", 0, maxWindowDays),
 			"detail":     detailProp(),
 		}),
 		[]string{moodle.FnUsersCourses, moodle.FnCalendarEvents},
 		func(c *call, in calendarIn) (any, error) {
+			id, err := c.courseByName(in.CourseID, in.Course)
+			if err != nil {
+				return nil, err
+			}
+			in.CourseID = id
 			isFull := wantsFull(in.Detail)
 			future := defaultFutureDays
 			if in.FutureDays != nil {
@@ -611,6 +634,7 @@ func (k *kit) calendarTool() *Tool {
 
 type courseOptIn struct {
 	CourseID int64  `json:"courseId,omitempty"`
+	Course   string `json:"course,omitempty"`
 	Detail   string `json:"detail,omitempty"`
 }
 
@@ -645,9 +669,14 @@ type quizzesOut struct {
 func (k *kit) quizzesTool() *Tool {
 	t := readTool(k, ToolQuizzes, "Quizzes and my best grades",
 		"The quizzes of one course or every course: id, cmid, name, open, due (Moodle 5.x) and close times, time limit, attempts allowed, maximum grade and the user's best grade; with detail full also the description.",
-		obj(map[string]any{"courseId": optionalCourseProp, "detail": detailProp()}),
+		obj(map[string]any{"courseId": optionalCourseProp, "course": courseNameProp, "detail": detailProp()}),
 		[]string{moodle.FnUsersCourses, moodle.FnQuizzes, moodle.FnQuizBestGrade},
 		func(c *call, in courseOptIn) (any, error) {
+			id, err := c.courseByName(in.CourseID, in.Course)
+			if err != nil {
+				return nil, err
+			}
+			in.CourseID = id
 			isFull := wantsFull(in.Detail)
 			acts, err := c.byCourses(moodle.FnQuizzes, in.CourseID)
 			if err != nil {
@@ -728,6 +757,7 @@ func activityCourses(acts []moodle.Activity) []int64 {
 
 type resourcesIn struct {
 	CourseID int64    `json:"courseId,omitempty"`
+	Course   string   `json:"course,omitempty"`
 	Kinds    []string `json:"kinds,omitempty"`
 	Detail   string   `json:"detail,omitempty"`
 }
@@ -785,12 +815,18 @@ func (k *kit) resourcesTool() *Tool {
 		"The page, file (resource), link (url) and folder activities of one course or every course: name, cmid, description, a page's content as text, a link's target; with detail full also the last change.",
 		obj(map[string]any{
 			"courseId": optionalCourseProp,
+			"course":   courseNameProp,
 			"kinds": map[string]any{"type": "array", "description": "which kinds (default all)", "uniqueItems": true,
 				"items": map[string]any{"type": "string", "enum": []string{"page", "resource", "url", "folder"}}},
 			"detail": detailProp(),
 		}),
 		[]string{moodle.FnUsersCourses, moodle.FnPages, moodle.FnResources, moodle.FnURLs, moodle.FnFolders},
 		func(c *call, in resourcesIn) (any, error) {
+			id, err := c.courseByName(in.CourseID, in.Course)
+			if err != nil {
+				return nil, err
+			}
+			in.CourseID = id
 			isFull := wantsFull(in.Detail)
 			kinds := in.Kinds
 			if len(kinds) == 0 {
@@ -890,9 +926,14 @@ type groupsOut struct {
 func (k *kit) groupsTool() *Tool {
 	t := readTool(k, ToolGroups, "My groups",
 		"The user's own groups (tutorial groups) in one course or every course: name and description. Never other people's groups or members.",
-		obj(map[string]any{"courseId": optionalCourseProp, "detail": detailProp()}),
+		obj(map[string]any{"courseId": optionalCourseProp, "course": courseNameProp, "detail": detailProp()}),
 		[]string{moodle.FnUsersCourses, moodle.FnUserGroups},
 		func(c *call, in courseOptIn) (any, error) {
+			id, err := c.courseByName(in.CourseID, in.Course)
+			if err != nil {
+				return nil, err
+			}
+			in.CourseID = id
 			// Concise and full are the same: a group is short.
 			cs, err := c.courses(in.CourseID)
 			if err != nil {
@@ -964,9 +1005,14 @@ type recordingsOut struct {
 func (k *kit) recordingsTool() *Tool {
 	t := readTool(k, ToolRecordings, "Lecture recordings",
 		"The BigBlueButton rooms of one course or every course and their recordings: name, date and playback link; with detail full also the rooms' ids.",
-		obj(map[string]any{"courseId": optionalCourseProp, "detail": detailProp()}),
+		obj(map[string]any{"courseId": optionalCourseProp, "course": courseNameProp, "detail": detailProp()}),
 		[]string{moodle.FnUsersCourses, moodle.FnBBB, moodle.FnBBBRecordings},
 		func(c *call, in courseOptIn) (any, error) {
+			id, err := c.courseByName(in.CourseID, in.Course)
+			if err != nil {
+				return nil, err
+			}
+			in.CourseID = id
 			isFull := wantsFull(in.Detail)
 			rooms, err := c.byCourses(moodle.FnBBB, in.CourseID)
 			if err != nil {

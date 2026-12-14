@@ -369,3 +369,57 @@ func (p *problems) note(text string) {
 
 // any tells whether a read failed.
 func (p problems) any() bool { return len(p) > 0 }
+
+// courseNameProp takes a course by its short name, as users name it
+// ("ALGO"), so no call to moodle_overview is needed for the id.
+var courseNameProp = strProp("course short name (ALGO) instead of courseId", 1, 100)
+
+// errNoCourse is the refusal of a course argument that is missing where
+// a tool needs one course.
+var errNoCourse = inputError("give courseId or course (the course's short name)")
+
+// courseByName resolves the course argument: a short name, matched
+// without case against the short names of the user's own courses the
+// host allows, becomes the course id (one request more than an id).
+// Without a name the id stays as given.
+func (c *call) courseByName(id int64, name string) (int64, error) {
+	name = strings.TrimSpace(name)
+	switch {
+	case name == "":
+		return id, nil
+	case id != 0:
+		return 0, inputError("give courseId or course (its short name), not both")
+	}
+	res, err := c.one(moodle.UsersCoursesReq(c.ws.Info.UserID))
+	if err != nil {
+		return 0, err
+	}
+	var all []moodle.Course
+	if err := moodle.Decode(res, &all); err != nil {
+		return 0, err
+	}
+	var hits []int64
+	short := map[int64]string{}
+	for _, co := range all {
+		if strings.EqualFold(strings.TrimSpace(co.ShortName), name) {
+			hits = append(hits, co.ID)
+			short[co.ID] = co.ShortName
+		}
+	}
+	ok, err := c.allowedCourses(hits)
+	if err != nil {
+		return 0, err
+	}
+	switch len(ok) {
+	case 0:
+		return 0, inputError("no course of the user has this short name; moodle_overview lists them")
+	case 1:
+		return ok[0], nil
+	}
+	slices.Sort(ok)
+	var names []string
+	for _, id := range ok[:min(len(ok), 10)] {
+		names = append(names, moodle.Clip(short[id], 100)+" (id "+strconv.FormatInt(id, 10)+")")
+	}
+	return 0, inputError("several courses of the user have this short name: " + strings.Join(names, ", ") + "; give courseId")
+}

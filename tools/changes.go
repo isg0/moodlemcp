@@ -18,6 +18,7 @@ import (
 type whatsNewIn struct {
 	termIn
 	CourseID int64  `json:"courseId,omitempty"`
+	Course   string `json:"course,omitempty"`
 	Since    string `json:"since,omitempty"`
 	Hours    int    `json:"hours,omitempty"`
 	Detail   string `json:"detail,omitempty"`
@@ -91,12 +92,18 @@ func (k *kit) whatsNewTool() *Tool {
 			"miss in the forum this week\".",
 		obj(termProps(termCurrent, map[string]any{
 			"courseId": optionalCourseProp,
+			"course":   courseNameProp,
 			"since":    map[string]any{"type": "string", "pattern": sincePattern, "description": "YYYY-MM-DD (from the start of that day in the user's zone) or a time with a zone (2026-12-10T08:00+01:00); overrides hours"},
 			"hours":    intProp("hours back (default 24, at most 336)", 1, maxNewHours),
 			"detail":   detailProp(),
 		})),
 		[]string{moodle.FnUsersCourses, moodle.FnUpdatesSince, moodle.FnContents, moodle.FnDiscussions},
 		func(c *call, in whatsNewIn) (any, error) {
+			id, err := c.courseByName(in.CourseID, in.Course)
+			if err != nil {
+				return nil, err
+			}
+			in.CourseID = id
 			isFull := wantsFull(in.Detail)
 			now := k.now().UTC()
 			since, date, err := sinceOf(in.Since, in.Hours, now)

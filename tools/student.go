@@ -184,6 +184,7 @@ func (c *call) gradeBatch(cs []moodle.Course, more ...moodle.Req) ([]moodle.Res,
 type gradeSumIn struct {
 	termIn
 	CourseID int64  `json:"courseId,omitempty"`
+	Course   string `json:"course,omitempty"`
 	Detail   string `json:"detail,omitempty"`
 }
 
@@ -253,9 +254,14 @@ func (k *kit) gradeSummaryTool() *Tool {
 			"every grade item: type, module, grade, range, percentage, letter, weight, average, rank, number of users, feedback "+
 			"(\"what feedback did I get\"), graded date and role (bonus or exam, by its name). "+
 			"Hidden grades are counted as hidden; a grade without a maximum, on a scale (Pass, Fail), or an exam grade on a range not starting at 0, is listed in leftOut, not added to the points.",
-		obj(termProps(termCurrent, map[string]any{"courseId": optionalCourseProp, "detail": detailProp()})),
+		obj(termProps(termCurrent, map[string]any{"courseId": optionalCourseProp, "course": courseNameProp, "detail": detailProp()})),
 		[]string{moodle.FnUsersCourses, moodle.FnGradeItems},
 		func(c *call, in gradeSumIn) (any, error) {
+			id, err := c.courseByName(in.CourseID, in.Course)
+			if err != nil {
+				return nil, err
+			}
+			in.CourseID = id
 			isFull := wantsFull(in.Detail)
 			cs, view, err := c.termCourses(in.CourseID, in.termIn, k.now().UTC(), termCurrent, isFull)
 			if err != nil {
@@ -367,6 +373,7 @@ func lineOf(g moodle.GradeItem, loc *time.Location) gradeLine {
 type admissionIn struct {
 	termIn
 	CourseID       int64           `json:"courseId,omitempty"`
+	Course         string          `json:"course,omitempty"`
 	Rule           *admission.Rule `json:"rule,omitempty"`
 	Sheets         []string        `json:"sheets,omitempty"`
 	IncludeQuizzes bool            `json:"includeQuizzes,omitempty"`
@@ -464,6 +471,7 @@ func (k *kit) admissionTool() *Tool {
 			"sheets add points only; a sheet not handed in before its cut-off is lost (closed).",
 		obj(termProps(termCurrent, map[string]any{
 			"courseId":       intProp("Moodle course id; required with rule", 1, 0),
+			"course":         courseNameProp,
 			"rule":           ruleSchema,
 			"sheets":         map[string]any{"type": "array", "maxItems": 8, "items": strProp("title keyword", 1, 40), "description": "count only sheets whose title holds one of these words (for example Blatt, Sheet)"},
 			"includeQuizzes": boolProp("count graded quizzes as sheets too (default only assignments)"),
@@ -471,10 +479,15 @@ func (k *kit) admissionTool() *Tool {
 		})),
 		[]string{moodle.FnUsersCourses, moodle.FnAssignments, moodle.FnGradeItems, moodle.FnSubmissionStatus},
 		func(c *call, in admissionIn) (any, error) {
+			id, err := c.courseByName(in.CourseID, in.Course)
+			if err != nil {
+				return nil, err
+			}
+			in.CourseID = id
 			var inRule *admission.Rule
 			if in.Rule != nil {
 				if in.CourseID == 0 {
-					return nil, inputError("a rule belongs to one course: give courseId with rule")
+					return nil, inputError("a rule belongs to one course: give courseId or course with rule")
 				}
 				r, err := in.Rule.Normalize()
 				if err != nil {

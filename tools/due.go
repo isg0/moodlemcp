@@ -621,6 +621,7 @@ func quizState(it *dueItem, atts []moodle.QuizAttempt, qz moodle.Activity, now t
 type dueIn struct {
 	termIn
 	CourseID    int64  `json:"courseId,omitempty"`
+	Course      string `json:"course,omitempty"`
 	Days        int    `json:"days,omitempty"`
 	OverdueDays *int   `json:"overdueDays,omitempty"`
 	Only        string `json:"only,omitempty"`
@@ -654,6 +655,7 @@ func (k *kit) dueTool() *Tool {
 			"status teaching with the submitted and needs-grading counts (the deadlines the user set).",
 		obj(termProps(termCurrent, map[string]any{
 			"courseId":    optionalCourseProp,
+			"course":      courseNameProp,
 			"days":        intProp("days ahead (default 7)", 1, maxDueDays),
 			"overdueDays": intProp("days back for overdue work that still needs action (default 14; 0: none)", 0, maxDueDays),
 			"only":        map[string]any{"type": "string", "enum": []string{"open", "all"}, "description": "open: only what still needs the user's action; all (default)"},
@@ -662,6 +664,11 @@ func (k *kit) dueTool() *Tool {
 		[]string{moodle.FnUsersCourses, moodle.FnAssignments, moodle.FnQuizzes, moodle.FnActionEvents, moodle.FnSubmissionStatus,
 			moodle.FnQuizAttempts, moodle.FnQuizAttemptsOld},
 		func(c *call, in dueIn) (any, error) {
+			id, err := c.courseByName(in.CourseID, in.Course)
+			if err != nil {
+				return nil, err
+			}
+			in.CourseID = id
 			isFull := wantsFull(in.Detail)
 			if in.Days < 0 || in.Days > maxDueDays || in.OverdueDays != nil && (*in.OverdueDays < 0 || *in.OverdueDays > maxDueDays) {
 				return nil, inputError("days and overdueDays: 0 to 60")
