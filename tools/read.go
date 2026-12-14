@@ -72,7 +72,7 @@ func readTool[In any](k *kit, name, title, desc string, schema map[string]any, f
 			if err := decodeArgs(r.Args, &in); err != nil {
 				return nil, err
 			}
-			c, err := k.open(ctx, s, p)
+			c, err := k.open(ctx, s, p, fns...)
 			if err != nil {
 				return nil, err
 			}

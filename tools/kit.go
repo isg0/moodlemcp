@@ -32,8 +32,12 @@ type call struct {
 	s   Session
 }
 
-// open checks the token with the site info and starts one call's session.
-func (k *kit) open(ctx context.Context, s Session, p Policy) (*call, error) {
+// open checks the token with the site info and starts one call's
+// session, limited to fns (the tool's Functions) when given: a request
+// for any other function is refused before it is sent (moodle.WS.Only).
+// Only the generic call opens without fns; the read-only allowlist and the
+// read path's write gate bound it instead.
+func (k *kit) open(ctx context.Context, s Session, p Policy, fns ...string) (*call, error) {
 	tok, err := s.Token(ctx)
 	if err != nil {
 		return nil, errNoToken
@@ -41,6 +45,9 @@ func (k *kit) open(ctx context.Context, s Session, p Policy) (*call, error) {
 	ws, err := k.client.Open(ctx, s.Site(), tok)
 	if err != nil {
 		return nil, err
+	}
+	if len(fns) > 0 {
+		ws = ws.Only(fns...)
 	}
 	return &call{ctx: ctx, ws: ws, p: p, s: s}, nil
 }
