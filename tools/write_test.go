@@ -286,7 +286,7 @@ func TestForumPostChecks(t *testing.T) {
 		t.Fatalf("discussion: %q %+v", a.Err, e.f.Writes)
 	}
 	e.fails(tools.ToolForumPost, `{"forumId":31,"courseId":12,"subject":"x","message":"y"}`, "announcements")
-	e.fails(tools.ToolForumPost, `{"forumId":33,"courseId":12,"subject":"x","message":"y"}`, "not")
+	e.fails(tools.ToolForumPost, `{"forumId":33,"courseId":12,"subject":"x","message":"y"}`, "this forum is not in that course")
 	e.fails(tools.ToolForumPost, `{"forumId":32,"courseId":12,"message":"y"}`, "subject")
 	e.fails(tools.ToolForumPost, `{"message":"y"}`, "discussionId")
 	e.fails(tools.ToolForumPost, `{"discussionId":101,"message":""}`, "message")

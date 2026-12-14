@@ -59,10 +59,14 @@ func TestSharedStoreStopsCrossReplicaReplay(t *testing.T) {
 	}
 }
 
-// Without a shared store each replica remembers only its own nonces: a
-// state used on one replica verifies once more on another. This is the
-// documented limit of Options.ConfirmStore's default.
-func TestOwnStoresRememberOnlyTheirNonces(t *testing.T) {
+// Documents the limit of the default store: an in-memory store per
+// replica cannot know the nonces another replica used, so an MRTR state
+// confirmed on one replica verifies once more on another (two writes).
+// Hosts with replicas must share one Options.ConfirmStore (see
+// TestSharedStoreStopsCrossReplicaReplay). A confirm token, by
+// contrast, lives only in the store that issued it and is refused
+// elsewhere.
+func TestPerReplicaStoresDocumentTheReplayLimit(t *testing.T) {
 	t.Parallel()
 	e := writeEnv(t)
 	a, b := replicas(t, nil)
@@ -75,14 +79,14 @@ func TestOwnStoresRememberOnlyTheirNonces(t *testing.T) {
 	e.reg = b
 	e.call(tools.ToolMarkDone, args, accept)
 	if writes(e) != 2 {
-		t.Fatalf("%d writes; the default store is per registry", writes(e))
+		t.Fatalf("%d writes; the documented per-replica limit changed (update the docs and this test)", writes(e))
 	}
 	// A token lives only in the store of the replica that issued it.
 	e.reg = a
 	p = e.preview(tools.ToolMarkDone, args, tools.Confirm{})
 	e.reg = b
-	if ans := e.call(tools.ToolMarkDone, withConfirm(args, p.Token), tools.Confirm{}); ans.Err == "" {
-		t.Error("a token of another replica's own store worked")
+	if ans := e.call(tools.ToolMarkDone, withConfirm(args, p.Token), tools.Confirm{}); !strings.Contains(ans.Err, "unknown, used or expired") || writes(e) != 2 {
+		t.Errorf("a token of another replica's own store: %q, %d writes", ans.Err, writes(e))
 	}
 }
 
