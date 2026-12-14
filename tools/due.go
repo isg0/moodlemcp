@@ -471,7 +471,7 @@ func (k *kit) dueTool() *Tool {
 			}
 			return out, nil
 		})
-	t.OutputSchema = dueSchema
+	t.OutputSchema = outSchema[dueOut](dueEnums)
 	return t
 }
 

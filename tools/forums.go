@@ -6,6 +6,7 @@ package tools
 
 import (
 	"strings"
+	"time"
 
 	"github.com/isg0/moodlemcp/moodle"
 )
@@ -13,23 +14,63 @@ import (
 // moodle_forum_discussions
 
 type discussionsIn struct {
-	CourseID int64 `json:"courseId,omitempty"`
-	ForumID  int64 `json:"forumId,omitempty"`
-	Page     int   `json:"page,omitempty"`
-	PerPage  int   `json:"perPage,omitempty"`
+	CourseID int64  `json:"courseId,omitempty"`
+	ForumID  int64  `json:"forumId,omitempty"`
+	Page     int    `json:"page,omitempty"`
+	PerPage  int    `json:"perPage,omitempty"`
+	Detail   string `json:"detail,omitempty"`
+}
+
+type forumItem struct {
+	ID          int64  `json:"id"`
+	CMID        int64  `json:"cmid"`
+	CourseID    int64  `json:"courseId"`
+	Type        string `json:"type"`
+	Name        string `json:"name"`
+	Discussions int64  `json:"discussions"`
+	// Detail full.
+	Intro string `json:"intro,omitempty"`
+}
+
+type discussionItem struct {
+	DiscussionID int64      `json:"discussionId"`
+	Subject      string     `json:"subject"`
+	Author       string     `json:"author,omitempty"`
+	Message      string     `json:"message,omitempty"`
+	Modified     *time.Time `json:"modified,omitempty"`
+	Replies      int64      `json:"replies"`
+	Pinned       bool       `json:"pinned,omitempty"`
+	// Detail full.
+	FirstPostID int64      `json:"firstPostId,omitempty"`
+	Created     *time.Time `json:"created,omitempty"`
+}
+
+type discussionsOut struct {
+	Page        int              `json:"page"`
+	PerPage     int              `json:"perPage"`
+	Forums      []forumItem      `json:"forums,omitempty"`
+	ForumID     int64            `json:"forumId,omitempty"`
+	Discussions []discussionItem `json:"discussions,omitempty"`
+	Truncated   bool             `json:"truncated,omitempty"`
+	Stored      bool             `json:"stored"`
 }
 
 func (k *kit) forumsTool() *Tool {
-	return readTool(k, ToolForums, "Forums and discussions",
-		"With courseId, the course's forums (id, type, name, intro, number of discussions); with forumId, a page of its discussions, newest first (discussion id, subject, first message as text, author, times, replies, pinned). With a course limit, a forum must belong to an allowed course.",
+	t := readTool(k, ToolForums, "Forums and discussions",
+		"With courseId, the course's forums (id, type, name, number of discussions); with forumId, a page of its discussions, newest first (discussion id, subject, first message as text, author, last change, replies, pinned). Detail full adds forum intros, first post ids and creation times. With a course limit, a forum must belong to an allowed course.",
 		obj(map[string]any{
 			"courseId": intProp("Moodle course id: list its forums", 1, 0),
 			"forumId":  intProp("Moodle forum id: read its discussions", 1, 0),
 			"page":     intProp("page of discussions, from 0", 0, 1000),
 			"perPage":  intProp("discussions per page (default 20)", 1, maxPerPage),
+			"detail":   detailProp,
 		}),
 		[]string{moodle.FnForums, moodle.FnDiscussions},
 		func(c *call, in discussionsIn) (any, error) {
+			isFull, err := full(in.Detail)
+			if err != nil {
+				return nil, err
+			}
 			if in.CourseID < 0 || in.ForumID < 0 || in.Page < 0 || in.PerPage < 0 {
 				return nil, inputError("ids, page and perPage must not be negative")
 			}
@@ -41,7 +82,7 @@ func (k *kit) forumsTool() *Tool {
 				perPage = defaultPerPage
 			}
 			perPage = min(perPage, maxPerPage)
-			out := map[string]any{"page": in.Page, "perPage": perPage, "stored": false}
+			out := discussionsOut{Page: in.Page, PerPage: perPage}
 			// The forums of the course, or (to check that a forum belongs to
 			// an allowed course) of every course the user may reach.
 			cs, err := c.courses(in.CourseID)
@@ -60,7 +101,7 @@ func (k *kit) forumsTool() *Tool {
 				return nil, err
 			}
 			found := in.ForumID == 0
-			list := []map[string]any{}
+			list := []forumItem{}
 			for _, f := range forums {
 				if !c.p.CourseAllowed(c.ctx, f.Course) {
 					continue
@@ -69,15 +110,18 @@ func (k *kit) forumsTool() *Tool {
 					found = true
 				}
 				if in.CourseID > 0 && f.Course == in.CourseID {
-					list = append(list, map[string]any{"id": f.ID, "cmid": f.CMID, "courseId": f.Course, "type": f.Type,
-						"name": f.Name, "intro": text(f.Intro, 2000), "discussions": f.NumDiscussions})
+					fi := forumItem{ID: f.ID, CMID: f.CMID, CourseID: f.Course, Type: f.Type, Name: f.Name, Discussions: f.NumDiscussions}
+					if isFull {
+						fi.Intro = text(f.Intro, 2000)
+					}
+					list = append(list, fi)
 				}
 			}
 			if !found {
 				return nil, errNotInScope
 			}
 			if in.CourseID > 0 {
-				out["forums"] = list
+				out.Forums = list
 			}
 			if in.ForumID == 0 {
 				return out, nil
@@ -90,12 +134,12 @@ func (k *kit) forumsTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
-			out["forumId"] = in.ForumID
+			out.ForumID = in.ForumID
 			budget := textBudget
-			items := []map[string]any{}
+			out.Discussions = []discussionItem{}
 			for _, d := range ds {
 				if budget <= 0 {
-					out["truncated"] = true
+					out.Truncated = true
 					break
 				}
 				subject := strings.TrimSpace(d.Subject)
@@ -104,30 +148,68 @@ func (k *kit) forumsTool() *Tool {
 				}
 				msg := text(d.Message, maxTextPerItem)
 				budget -= len([]rune(msg))
-				items = append(items, map[string]any{"discussionId": d.DiscussionID(), "firstPostId": d.ID, "subject": subject,
-					"author": d.UserFullName, "message": msg, "created": unixAt(d.Created), "modified": unixAt(d.TimeModified),
-					"replies": d.NumReplies, "pinned": d.Pinned})
-				if len(items) >= perPage {
+				di := discussionItem{DiscussionID: d.DiscussionID(), Subject: subject, Author: d.UserFullName, Message: msg,
+					Modified: unixAt(d.TimeModified), Replies: d.NumReplies, Pinned: d.Pinned}
+				if isFull {
+					di.FirstPostID, di.Created = d.ID, unixAt(d.Created)
+				}
+				out.Discussions = append(out.Discussions, di)
+				if len(out.Discussions) >= perPage {
 					break
 				}
 			}
-			out["discussions"] = items
 			return out, nil
 		})
+	t.OutputSchema = outSchema[discussionsOut]()
+	return t
 }
 
 // moodle_forum_posts
 
 type postsIn struct {
-	DiscussionID int64 `json:"discussionId"`
+	DiscussionID int64  `json:"discussionId"`
+	Detail       string `json:"detail,omitempty"`
+}
+
+type postAttachment struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
+	// Detail full.
+	Size int64  `json:"size,omitempty"`
+	MIME string `json:"mime,omitempty"`
+}
+
+type postItem struct {
+	ID          int64            `json:"id"`
+	ParentID    *int64           `json:"parentId,omitempty"`
+	Subject     string           `json:"subject"`
+	Author      string           `json:"author,omitempty"`
+	Message     string           `json:"message"`
+	Truncated   bool             `json:"truncated,omitempty"`
+	Created     *time.Time       `json:"created,omitempty"`
+	Modified    *time.Time       `json:"modified,omitempty"`
+	Attachments []postAttachment `json:"attachments"`
+}
+
+type postsOut struct {
+	DiscussionID int64      `json:"discussionId"`
+	ForumID      int64      `json:"forumId"`
+	CourseID     int64      `json:"courseId"`
+	Posts        []postItem `json:"posts"`
+	Truncated    bool       `json:"truncated,omitempty"`
+	Stored       bool       `json:"stored"`
 }
 
 func (k *kit) postsTool() *Tool {
-	return readTool(k, ToolForumPosts, "Forum posts",
-		"The posts of one forum discussion, oldest first: id, parent, subject, author, message as text, times and attachments (name, size, type, link without token), at most 200.",
-		obj(map[string]any{"discussionId": intProp("Moodle discussion id", 1, 0)}, "discussionId"),
+	t := readTool(k, ToolForumPosts, "Forum posts",
+		"The posts of one forum discussion, oldest first: id, parent, subject, author, message as text, times and attachments (name and link without token; detail full adds size and type), at most 200.",
+		obj(map[string]any{"discussionId": intProp("Moodle discussion id", 1, 0), "detail": detailProp}, "discussionId"),
 		[]string{moodle.FnPosts},
 		func(c *call, in postsIn) (any, error) {
+			isFull, err := full(in.Detail)
+			if err != nil {
+				return nil, err
+			}
 			if in.DiscussionID < 1 {
 				return nil, inputError("discussionId must be a positive number")
 			}
@@ -144,48 +226,66 @@ func (k *kit) postsTool() *Tool {
 			if err := c.allowed(dp.CourseID); err != nil {
 				return nil, err
 			}
-			out := map[string]any{"discussionId": in.DiscussionID, "forumId": dp.ForumID, "courseId": dp.CourseID, "stored": false}
+			out := postsOut{DiscussionID: in.DiscussionID, ForumID: dp.ForumID, CourseID: dp.CourseID, Posts: []postItem{}}
 			budget := textBudget
-			posts := []map[string]any{}
 			for i, p := range dp.Posts {
 				if i >= maxPostsPerCall || budget <= 0 {
-					out["truncated"] = true
+					out.Truncated = true
 					break
 				}
-				full := moodle.HTMLText(p.Message)
-				msg := moodle.Clip(full, maxTextPerItem)
+				whole := moodle.HTMLText(p.Message)
+				msg := moodle.Clip(whole, maxTextPerItem)
 				budget -= len([]rune(msg))
-				atts := []map[string]any{}
+				post := postItem{ID: p.ID, Subject: p.Subject, Author: p.Author.FullName, Message: msg, Truncated: len(msg) < len(whole),
+					Created: unixAt(p.TimeCreated), Modified: unixAt(p.TimeModified), Attachments: []postAttachment{}}
 				for _, a := range p.Attachments {
-					atts = append(atts, map[string]any{"name": a.FileName, "size": a.FileSize, "mime": a.MimeType, "url": moodle.RedactURL(a.URL)})
-				}
-				post := map[string]any{"id": p.ID, "subject": p.Subject, "author": p.Author.FullName, "message": msg,
-					"created": unixAt(p.TimeCreated), "modified": unixAt(p.TimeModified), "attachments": atts}
-				if len(msg) < len(full) {
-					post["truncated"] = true
+					pa := postAttachment{Name: a.FileName, URL: moodle.RedactURL(a.URL)}
+					if isFull {
+						pa.Size, pa.MIME = a.FileSize, a.MimeType
+					}
+					post.Attachments = append(post.Attachments, pa)
 				}
 				if p.HasParent || (p.ParentID != nil && *p.ParentID > 0) {
-					post["parentId"] = p.ParentID
+					post.ParentID = p.ParentID
 				}
-				posts = append(posts, post)
+				out.Posts = append(out.Posts, post)
 			}
-			out["posts"] = posts
 			return out, nil
 		})
+	t.OutputSchema = outSchema[postsOut]()
+	return t
 }
 
 // moodle_course_participants
 
 type participantsIn struct {
-	CourseID int64 `json:"courseId"`
+	CourseID int64  `json:"courseId"`
+	Detail   string `json:"detail,omitempty"`
+}
+
+type participantItem struct {
+	FullName string   `json:"fullName"`
+	Roles    []string `json:"roles"`
+}
+
+type participantsOut struct {
+	CourseID     int64             `json:"courseId"`
+	Participants []participantItem `json:"participants"`
+	Count        int               `json:"count"`
+	Truncated    bool              `json:"truncated,omitempty"`
+	Stored       bool              `json:"stored"`
 }
 
 func (k *kit) participantsTool() *Tool {
-	return readTool(k, ToolParticipants, "Course participants",
+	t := readTool(k, ToolParticipants, "Course participants",
 		"The participants of a course with full name and roles only (at most 1000), for questions such as who the tutors are. Never e-mail addresses or profiles.",
-		obj(map[string]any{"courseId": courseIDProp}, "courseId"),
+		obj(map[string]any{"courseId": courseIDProp, "detail": detailProp}, "courseId"),
 		[]string{moodle.FnParticipants},
 		func(c *call, in participantsIn) (any, error) {
+			// Concise and full are the same: names and roles only.
+			if _, err := full(in.Detail); err != nil {
+				return nil, err
+			}
 			if err := c.allowed(in.CourseID); err != nil {
 				return nil, err
 			}
@@ -197,11 +297,10 @@ func (k *kit) participantsTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
-			out := map[string]any{"courseId": in.CourseID, "stored": false}
-			list := []map[string]any{}
+			out := participantsOut{CourseID: in.CourseID, Participants: []participantItem{}}
 			for _, p := range ps {
-				if len(list) >= moodle.MaxParticipants {
-					out["truncated"] = true
+				if len(out.Participants) >= moodle.MaxParticipants {
+					out.Truncated = true
 					break
 				}
 				roles := []string{}
@@ -212,9 +311,11 @@ func (k *kit) participantsTool() *Tool {
 					}
 					roles = append(roles, name)
 				}
-				list = append(list, map[string]any{"fullName": moodle.Clip(p.FullName, 200), "roles": roles})
+				out.Participants = append(out.Participants, participantItem{FullName: moodle.Clip(p.FullName, 200), Roles: roles})
 			}
-			out["participants"], out["count"] = list, len(list)
+			out.Count = len(out.Participants)
 			return out, nil
 		})
+	t.OutputSchema = outSchema[participantsOut]()
+	return t
 }

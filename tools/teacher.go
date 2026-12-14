@@ -183,7 +183,7 @@ func (k *kit) gradingQueueTool() *Tool {
 			}
 			return out, nil
 		})
-	t.OutputSchema = gradingQSchema
+	t.OutputSchema = outSchema[gradingQOut]()
 	return t
 }
 
@@ -329,7 +329,7 @@ func (k *kit) submissionsTool() *Tool {
 			}
 			return out, nil
 		})
-	t.OutputSchema = submissionsSchema
+	t.OutputSchema = outSchema[submissionsOut](map[string][]string{"status": {"not_submitted", "draft", "submitted", "reopened"}, "only": submissionFilters})
 	return t
 }
 

@@ -131,7 +131,7 @@ func (k *kit) overviewTool() *Tool {
 			}
 			return out, nil
 		})
-	t.OutputSchema = overviewSchema
+	t.OutputSchema = outSchema[overviewOut](dueEnums)
 	return t
 }
 
@@ -291,7 +291,7 @@ func (k *kit) gradeSummaryTool() *Tool {
 			out.Errors, out.Incomplete = probs, probs.any()
 			return out, nil
 		})
-	t.OutputSchema = gradeSumSchema
+	t.OutputSchema = outSchema[gradeSumOut](map[string][]string{"role": {admission.RoleBonus, admission.RoleExam}})
 	return t
 }
 
@@ -505,7 +505,7 @@ func (k *kit) admissionTool() *Tool {
 			out.Errors, out.Incomplete = probs, probs.any()
 			return out, nil
 		})
-	t.OutputSchema = admissionSchema
+	t.OutputSchema = outSchema[admissionOut](admissionEnums)
 	return t
 }
 

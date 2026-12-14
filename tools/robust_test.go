@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/jsonschema-go/jsonschema"
+
 	"github.com/isg0/moodlemcp/internal/testmoodle"
 	"github.com/isg0/moodlemcp/moodle"
 	"github.com/isg0/moodlemcp/tools"
@@ -386,5 +388,69 @@ func TestGradeSummaryFullHasEveryGradeItemField(t *testing.T) {
 	c = items(e.ok(tools.ToolGradeSum, `{"courseId":12,"detail":"full"}`), "courses")[0]
 	if len(list(c["lines"])) != 2 {
 		t.Errorf("ungraded item missing: %v", c["lines"])
+	}
+}
+
+// conforms checks an answer against the tool's output schema.
+func (e *env) conforms(name, args string) {
+	e.t.Helper()
+	tl, _ := e.reg.Lookup(name)
+	if tl.OutputSchema == nil {
+		e.t.Fatalf("%s has no output schema", name)
+	}
+	raw, _ := json.Marshal(tl.OutputSchema)
+	var s jsonschema.Schema
+	if err := json.Unmarshal(raw, &s); err != nil {
+		e.t.Fatal(err)
+	}
+	rs, err := s.Resolve(nil)
+	if err != nil {
+		e.t.Fatalf("%s schema: %v", name, err)
+	}
+	a := e.call(name, args, tools.Confirm{})
+	if a.Err != "" {
+		e.t.Fatalf("%s %s: %s", name, args, a.Err)
+	}
+	var inst any
+	_ = json.Unmarshal(a.Value, &inst)
+	if err := rs.Validate(inst); err != nil {
+		e.t.Errorf("%s %s: answer does not match the output schema: %v\n%s", name, args, err, a.Value)
+	}
+}
+
+// Every read tool declares an output schema, takes detail, and answers
+// both ways as its schema says.
+func TestEveryReadToolHasAnOutputSchemaAndDetail(t *testing.T) {
+	e := newEnv(t)
+	seedSecondCourse(e.f)
+	e.f.SeedTeacher()
+	calls := map[string]string{
+		tools.ToolOverview: `{"days":30}`, tools.ToolDue: `{"days":30}`, tools.ToolGradeSum: `{}`, tools.ToolAdmission: `{}`,
+		tools.ToolWhatsNew: `{}`, tools.ToolMyCourses: `{}`, tools.ToolCourseContents: `{"courseId":12}`,
+		tools.ToolAssignments: `{}`, tools.ToolCalendar: `{}`, tools.ToolForums: `{"courseId":12,"forumId":32}`,
+		tools.ToolForumPosts: `{"discussionId":101}`, tools.ToolParticipants: `{"courseId":12}`, tools.ToolQuizzes: `{}`,
+		tools.ToolResources: `{}`, tools.ToolGroups: `{}`, tools.ToolRecordings: `{}`, tools.ToolGradingQ: `{}`,
+		tools.ToolSubmissions: `{"courseId":14,"assignmentId":81}`,
+	}
+	for _, tl := range e.reg.Tools() {
+		if tl.Group != tools.GroupRead && tl.Group != tools.GroupTeach || tl.Name == tools.ToolSiteInfo {
+			continue
+		}
+		args, ok := calls[tl.Name]
+		if !ok {
+			t.Errorf("%s: no conformance call", tl.Name)
+			continue
+		}
+		if _, ok := obj(tl.InputSchema["properties"])["detail"]; !ok {
+			t.Errorf("%s takes no detail", tl.Name)
+		}
+		e.conforms(tl.Name, args)
+		e.conforms(tl.Name, strings.TrimSuffix(args, "}")+map[bool]string{true: "", false: ","}[args == "{}"]+`"detail":"full"}`)
+	}
+	// Concise leaves out what full adds.
+	short := e.call(tools.ToolCalendar, `{}`, tools.Confirm{}).Value
+	long := e.call(tools.ToolCalendar, `{"detail":"full"}`, tools.Confirm{}).Value
+	if len(short) >= len(long) || strings.Contains(string(short), "Room 1.101</p>") {
+		t.Errorf("calendar concise %d bytes, full %d", len(short), len(long))
 	}
 }

@@ -222,7 +222,7 @@ func (k *kit) whatsNewTool() *Tool {
 			out.Errors, out.Incomplete = probs, probs.any()
 			return out, nil
 		})
-	t.OutputSchema = whatsNewSchema
+	t.OutputSchema = outSchema[whatsNewOut]()
 	return t
 }
 
