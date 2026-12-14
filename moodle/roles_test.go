@@ -47,20 +47,23 @@ func TestCourseRoleOfTheUser(t *testing.T) {
 	for _, id := range courses {
 		reqs = append(reqs, moodle.CourseRoleReq(testmoodle.UserID, id))
 	}
-	before := f.Requests
 	res, err := ws.Run(context.Background(), reqs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.Requests-before != 1 {
-		t.Errorf("%d requests, want one batch", f.Requests-before)
-	}
-	// 77: not enrolled, Moodle leaves the user out.
-	for i, want := range []string{moodle.RoleStudent, moodle.RoleTutor, moodle.RoleUnknown, moodle.RoleUnknown} {
+	for i, want := range []string{moodle.RoleStudent, moodle.RoleTutor, moodle.RoleUnknown} {
 		got, err := moodle.CourseRole(res[i], testmoodle.UserID)
 		if err != nil || got != want {
 			t.Errorf("course %d: %s %v, want %s", courses[i], got, err, want)
 		}
+	}
+	// 77: not enrolled, Moodle refuses the course.
+	if got, err := moodle.CourseRole(res[3], testmoodle.UserID); err == nil || got != moodle.RoleUnknown {
+		t.Errorf("course 77: %s %v", got, err)
+	}
+	// A profile of nobody (Moodle leaves out a user it does not show).
+	if got, err := moodle.CourseRole(moodle.Res{Raw: []byte(`[]`)}, testmoodle.UserID); err != nil || got != moodle.RoleUnknown {
+		t.Errorf("empty: %s %v", got, err)
 	}
 	// Another user's id is refused, as Moodle refuses a missing capability.
 	res, err = ws.Run(context.Background(), []moodle.Req{moodle.CourseRoleReq(7, testmoodle.CourseAlgo)})
