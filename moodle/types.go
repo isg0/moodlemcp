@@ -60,7 +60,7 @@ type Course struct {
 	Progress   *float64 `json:"progress"`
 	Completed  Bool     `json:"completed"`
 	LastAccess int64    `json:"lastaccess"`
-	Hidden     Bool     `json:"hidden"`
+	Hidden     Hidden   `json:"hidden"`
 	ShowGrades *Bool    `json:"showgrades"`
 }
 
@@ -291,7 +291,7 @@ type GradeItem struct {
 	WeightRaw       *float64 `json:"weightraw"`
 	GradeRaw        *float64 `json:"graderaw"`
 	GradeDateGraded *int64   `json:"gradedategraded"`
-	GradeIsHidden   Bool     `json:"gradeishidden"`
+	GradeIsHidden   Hidden   `json:"gradeishidden"`
 	GradeFormatted  string   `json:"gradeformatted"`
 	GradeMin        *float64 `json:"grademin"`
 	GradeMax        *float64 `json:"grademax"`

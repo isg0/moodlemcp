@@ -390,7 +390,9 @@ func (c *Client) SiteInfo(ctx context.Context, base *url.URL, token string) (Sit
 	return s, nil
 }
 
-// Bool is a Moodle boolean: true or false, 1 or 0, "1" or "0".
+// Bool is a Moodle boolean: true or false, 1 or 0, "1" or "0". Any
+// other value reads as false; flags where false would show what should
+// stay hidden use Hidden.
 type Bool bool
 
 // UnmarshalJSON reads every form Moodle sends.
@@ -400,6 +402,23 @@ func (b *Bool) UnmarshalJSON(raw []byte) error {
 		*b = true
 	default:
 		*b = false
+	}
+	return nil
+}
+
+// Hidden is a Moodle flag that hides something (a course, a grade): true
+// or false, 1 or 0, "1" or "0" as Bool, but any other value (another
+// number, an unknown text, an object) reads as hidden, the careful choice.
+// Callers see such an item as hidden, never as open.
+type Hidden bool
+
+// UnmarshalJSON reads every form Moodle sends; an unknown one is true.
+func (h *Hidden) UnmarshalJSON(raw []byte) error {
+	switch strings.Trim(string(raw), `"`) {
+	case "false", "0", "", "null":
+		*h = false
+	default:
+		*h = true
 	}
 	return nil
 }
