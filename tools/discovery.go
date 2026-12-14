@@ -4,9 +4,13 @@
 package tools
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/isg0/moodlemcp/moodle"
@@ -77,7 +81,7 @@ func (k *kit) listFunctionsTool() *Tool {
 		Name: ToolListFunctions, Title: "Functions the site offers", Group: GroupDiscovery,
 		Description: "The web service functions this Moodle site offers to the token, each marked read (the generic " +
 			"moodle_call_readonly may run it), write (a confirmed write tool may run it) or denied, with the reason. " +
-			"filter matches part of the name. " + liveNote,
+			"filter matches part of the name.",
 		InputSchema: obj(map[string]any{
 			"filter": strProp("part of the function name, such as forum or grade", 0, 100),
 			"access": map[string]any{"type": "string", "enum": []string{"all", "read", "write", "denied"}, "description": "only this access (default all)"},
@@ -130,7 +134,7 @@ func (k *kit) describeTool() *Tool {
 		Name: ToolDescribe, Title: "Describe a Moodle function", Group: GroupDiscovery,
 		Description: "What is known about one web service function: whether the site offers it to the token, its " +
 			"version, how this server treats it (read, write or denied, and why), what it returns, its main arguments " +
-			"and which tools use it. " + liveNote,
+			"and which tools use it.",
 		InputSchema: obj(map[string]any{"function": map[string]any{"type": "string", "pattern": "^[a-z0-9_]{3,100}$",
 			"description": "web service function name"}}, "function"),
 		Annotations: readAnn, Functions: []string{moodle.SiteInfoFunction},
@@ -196,8 +200,10 @@ func (k *kit) callReadOnlyTool() *Tool {
 		Description: "Call one allowlisted read-only Moodle web service function (core_*_get_*, mod_*_get_*, " +
 			"gradereport_*, core_calendar_get_*) with JSON arguments, for example gradereport_user_get_grades_table " +
 			"{courseid: 12} or core_completion_get_activities_completion_status {courseid: 12, userid: <your id>}. " +
-			"moodle_list_functions shows what is allowed. Write, administration, messaging and other people's data " +
-			"are refused before Moodle is asked. Answers above the output cap are cut, tokens removed. " + liveNote,
+			"moodle_list_functions shows what is allowed and your user id. Write, administration, messaging and " +
+			"user lookup functions are refused before Moodle is asked, and so is any user id argument other than " +
+			"your own user id. Answers lose tokens, e-mail addresses, profile pictures and other people's user ids; " +
+			"names and what else Moodle shows you stay. Answers above the output cap are cut.",
 		InputSchema: obj(map[string]any{
 			"function":  map[string]any{"type": "string", "description": "web service function name", "pattern": "^[a-z0-9_]{3,100}$"},
 			"arguments": map[string]any{"type": "object", "description": "the function's parameters as JSON (lists and objects allowed)"},
@@ -227,11 +233,17 @@ func (k *kit) callReadOnlyTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
+			if err := ownUserOnly(params, c.ws.Info.UserID); err != nil {
+				return &Result{Requests: c.ws.Requests}, err
+			}
 			res, err := c.one(moodle.Req{Function: fn, Params: params})
 			if err != nil {
 				return &Result{Requests: c.ws.Requests}, err
 			}
 			clean, err := moodle.Redact(res.Raw, c.ws.Token())
+			if err == nil {
+				clean, err = stripPeople(clean, c.ws.Info.UserID)
+			}
 			if err != nil {
 				return &Result{Requests: c.ws.Requests}, &moodle.Error{Msg: "Moodle sent an unreadable answer to " + fn}
 			}
@@ -245,6 +257,90 @@ func (k *kit) callReadOnlyTool() *Tool {
 			return c.result(out), nil
 		},
 	}
+}
+
+// ownUserOnly refuses a user id argument (userid, userids[], useridto,
+// any case, at any depth) other than the caller's own: a teacher's token
+// could read other people's data through the generic call; the curated
+// teach tools show them only as names.
+func ownUserOnly(params url.Values, own int64) error {
+	me := strconv.FormatInt(own, 10)
+	for name, values := range params {
+		if !userParam(name) {
+			continue
+		}
+		for _, v := range values {
+			if strings.TrimSpace(v) != me {
+				return inputError("arguments may name only your own user id (see moodle_list_functions); use the teach tools for other people")
+			}
+		}
+	}
+	return nil
+}
+
+// userParam tells whether a form parameter (a[0][b]) names a user id.
+func userParam(name string) bool {
+	for part := range strings.SplitSeq(strings.ReplaceAll(name, "]", ""), "[") {
+		if strings.HasPrefix(strings.ToLower(part), "userid") {
+			return true
+		}
+	}
+	return false
+}
+
+// personKeys mark an object as a person (an author, a participant).
+var personKeys = []string{"fullname", "firstname", "lastname", "username", "email", "profileimageurl", "profileimageurlsmall"}
+
+// stripPeople removes e-mail addresses and profile picture links
+// everywhere and other people's user ids (userid keys anywhere, id keys of
+// person objects) from a generic answer. Names stay: Moodle shows them to
+// the user too.
+func stripPeople(raw json.RawMessage, own int64) (json.RawMessage, error) {
+	var v any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&v); err != nil {
+		return nil, err
+	}
+	me := strconv.FormatInt(own, 10)
+	var walk func(any)
+	walk = func(x any) {
+		switch t := x.(type) {
+		case []any:
+			for _, e := range t {
+				walk(e)
+			}
+		case map[string]any:
+			person := slices.ContainsFunc(personKeys, func(k string) bool { _, ok := t[k]; return ok })
+			for k, e := range t {
+				lk := strings.ToLower(k)
+				switch {
+				case lk == "email" || strings.HasPrefix(lk, "profileimageurl"):
+					delete(t, k)
+				case lk == "userid" || (person && lk == "id"):
+					if n, ok := e.(json.Number); !ok || n.String() != me {
+						delete(t, k)
+					}
+				default:
+					walk(e)
+				}
+			}
+		}
+	}
+	walk(v)
+	return marshalPlain(v)
+}
+
+// marshalPlain marshals without escaping <, > and & (answers are JSON for
+// a model, not HTML).
+func marshalPlain(v any) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
 }
 
 // maxCallBytes caps the generic call's answer before the registry's cap.
