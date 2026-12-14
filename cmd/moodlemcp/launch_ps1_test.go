@@ -60,7 +60,7 @@ func psRoot(t *testing.T) string {
 	if err := os.MkdirAll(filepath.Join(root, "scripts"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "scripts", "launch.ps1"), b, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "scripts", "launch.ps1"), b, 0o600); err != nil { //nolint:gosec // test: a copy in the test's own temp dir
 		t.Fatal(err)
 	}
 	return root
@@ -386,7 +386,7 @@ func TestLaunchPS1KeepsTheTokenFromTheDefaultGitLab(t *testing.T) {
 		t.Fatalf("launch.ps1 no longer sets %q", line)
 	}
 	b = []byte(strings.Replace(string(b), line, "$defaultGitlab = '"+rel.srv.URL+"'\n", 1))
-	if err := os.WriteFile(script, b, 0o600); err != nil {
+	if err := os.WriteFile(script, b, 0o600); err != nil { //nolint:gosec // test: a copy in the test's own temp dir
 		t.Fatal(err)
 	}
 	env := rel.psEnv(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3", "MOODLEMCP_GITLAB_URL=", "MOODLEMCP_GITLAB_TOKEN="+tok)
@@ -454,7 +454,7 @@ func TestLaunchPS1ChecksTheSignature(t *testing.T) {
 	fake := t.TempDir()
 	writeExec(t, filepath.Join(fake, "minisign"), stub)
 	path := "PATH=" + fake + string(os.PathListSeparator) + os.Getenv("PATH")
-	try := func(sig string) (string, string, error, []string) {
+	try := func(sig string) (string, string, []string, error) {
 		rel.set("SHA256SUMS.minisig", sig)
 		data := t.TempDir()
 		out, errs, err := launchPS(t, root, rel.psEnv(root, data, "MOODLEMCP_VERSION=1.2.3", path), "s")
@@ -463,18 +463,18 @@ func TestLaunchPS1ChecksTheSignature(t *testing.T) {
 		for _, f := range files {
 			names = append(names, f.Name())
 		}
-		return out, errs, err, names
+		return out, errs, names, err
 	}
-	if _, errs, err, left := try("bad 1.2.3"); err == nil || !strings.Contains(errs, "no valid signature") || len(left) != 0 {
+	if _, errs, left, err := try("bad 1.2.3"); err == nil || !strings.Contains(errs, "no valid signature") || len(left) != 0 {
 		t.Errorf("bad signature: %v %s %v", err, errs, left)
 	}
-	if _, errs, err, left := try(""); err == nil || !strings.Contains(errs, "could not download") || len(left) != 0 {
+	if _, errs, left, err := try(""); err == nil || !strings.Contains(errs, "could not download") || len(left) != 0 {
 		t.Errorf("no signature: %v %s %v", err, errs, left)
 	}
-	if _, errs, err, left := try("good 1.2.2"); err == nil || !strings.Contains(errs, "not the one of release 1.2.3") || len(left) != 0 {
+	if _, errs, left, err := try("good 1.2.2"); err == nil || !strings.Contains(errs, "not the one of release 1.2.3") || len(left) != 0 {
 		t.Errorf("another release's signature: %v %s %v", err, errs, left)
 	}
-	if out, errs, err, _ := try("good 1.2.3"); err != nil || out != "prebuilt s\n" || strings.Contains(errs, "no signing key") {
+	if out, errs, _, err := try("good 1.2.3"); err != nil || out != "prebuilt s\n" || strings.Contains(errs, "no signing key") {
 		t.Errorf("good signature: %v %q %s", err, out, errs)
 	}
 	// A key but no minisign: no download at all.
@@ -499,7 +499,7 @@ func TestLaunchPS1AcceptsASignatureOfSignScript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "scripts", "minisign.pub"), key, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "scripts", "minisign.pub"), key, 0o600); err != nil { //nolint:gosec // test: a copy in the test's own temp dir
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
@@ -619,7 +619,7 @@ func TestLaunchPS1BuildsFromSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "scripts", "launch.ps1"), b, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "scripts", "launch.ps1"), b, 0o600); err != nil { //nolint:gosec // test: a copy in the test's own temp dir
 		t.Fatal(err)
 	}
 	data := t.TempDir()
@@ -773,7 +773,7 @@ func TestCheckScriptScriptsStepPowerShell(t *testing.T) {
 		{"analyzer warning", "\nfunction Get-Thing { Write-Host 'x' }\n", false, "PSAvoidUsingWriteHost"},
 	} {
 		root := scriptRoot(t, "check.sh", "PSScriptAnalyzerSettings.psd1")
-		if err := os.WriteFile(filepath.Join(root, "scripts", "launch.ps1"), append(slices.Clone(shipped), tc.add...), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(root, "scripts", "launch.ps1"), append(slices.Clone(shipped), tc.add...), 0o600); err != nil { //nolint:gosec // test: a copy in the test's own temp dir
 			t.Fatal(err)
 		}
 		out, errs, err := runScript(t, root, "check.sh", scriptEnv(path, "GO_COVERAGE_MIN=0"), "scripts")
