@@ -28,6 +28,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -263,11 +264,33 @@ func (l *courseList) Set(v string) error {
 		if part == "" {
 			continue
 		}
-		var id int64
-		if _, err := fmt.Sscan(part, &id); err != nil || id < 1 {
-			return errors.New("course ids are positive numbers")
+		id, err := strconv.ParseInt(part, 10, 64)
+		if err != nil || id < 1 {
+			return errCourseIDs
 		}
 		*l = append(*l, id)
+	}
+	if len(*l) == 0 {
+		return errNoCourses
+	}
+	return nil
+}
+
+var (
+	errCourseIDs = errors.New("course ids are positive whole numbers, such as --courses 12,345")
+	errNoCourses = errors.New("the course list is empty: name at least one course id, or leave the courses setting out for every course")
+)
+
+// checkCourses refuses a set but empty or invalid course restriction from
+// the config file: an empty list would otherwise mean every course.
+func checkCourses(ids []int64) error {
+	if len(ids) == 0 {
+		return errNoCourses
+	}
+	for _, id := range ids {
+		if id < 1 {
+			return errCourseIDs
+		}
 	}
 	return nil
 }

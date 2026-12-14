@@ -32,16 +32,24 @@ func readConfigFile(path string, c *config) error {
 	if err := json.Unmarshal(raw, &probe); err != nil {
 		return fmt.Errorf("config file %s is not a JSON object", path)
 	}
+	courses := false
 	for k := range probe {
 		switch strings.ToLower(k) {
 		case "token", "wstoken", "moodletoken", "httptoken", "password":
 			return fmt.Errorf("config file %s must not hold a token (%q): put the token in a file readable only by you and name it in \"tokenFile\"", path, k)
+		case "courses":
+			courses = true
 		}
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(c); err != nil {
 		return fmt.Errorf("config file %s: %s", path, strings.TrimPrefix(err.Error(), "json: "))
+	}
+	if courses {
+		if err := checkCourses(c.Courses); err != nil {
+			return fmt.Errorf("config file %s, \"courses\": %w", path, err)
+		}
 	}
 	return nil
 }
