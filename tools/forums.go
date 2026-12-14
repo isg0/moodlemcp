@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/isg0/moodlemcp/moodle"
 )
@@ -36,19 +35,20 @@ type forumItem struct {
 }
 
 type discussionItem struct {
-	DiscussionID int64      `json:"discussionId"`
-	Subject      string     `json:"subject"`
-	Author       string     `json:"author,omitempty"`
-	Message      string     `json:"message,omitempty"`
-	Modified     *time.Time `json:"modified,omitempty"`
-	Replies      int64      `json:"replies"`
-	Pinned       bool       `json:"pinned,omitempty"`
+	DiscussionID int64  `json:"discussionId"`
+	Subject      string `json:"subject"`
+	Author       string `json:"author,omitempty"`
+	Message      string `json:"message,omitempty"`
+	Modified     *stamp `json:"modified,omitempty"`
+	Replies      int64  `json:"replies"`
+	Pinned       bool   `json:"pinned,omitempty"`
 	// Detail full.
-	FirstPostID int64      `json:"firstPostId,omitempty"`
-	Created     *time.Time `json:"created,omitempty"`
+	FirstPostID int64  `json:"firstPostId,omitempty"`
+	Created     *stamp `json:"created,omitempty"`
 }
 
 type discussionsOut struct {
+	zoned
 	Page        int              `json:"page"`
 	PerPage     int              `json:"perPage"`
 	Forums      []forumItem      `json:"forums,omitempty"`
@@ -157,9 +157,9 @@ func (k *kit) forumsTool() *Tool {
 				msg := text(d.Message, maxTextPerItem)
 				budget -= len([]rune(msg))
 				di := discussionItem{DiscussionID: d.DiscussionID(), Subject: subject, Author: d.UserFullName, Message: msg,
-					Modified: unixAt(d.TimeModified), Replies: d.NumReplies, Pinned: d.Pinned}
+					Modified: c.at(d.TimeModified), Replies: d.NumReplies, Pinned: d.Pinned}
 				if isFull {
-					di.FirstPostID, di.Created = d.ID, unixAt(d.Created)
+					di.FirstPostID, di.Created = d.ID, c.at(d.Created)
 				}
 				out.Discussions = append(out.Discussions, di)
 				if len(out.Discussions) >= perPage {
@@ -193,12 +193,13 @@ type postItem struct {
 	Author      string           `json:"author,omitempty"`
 	Message     string           `json:"message"`
 	Truncated   bool             `json:"truncated,omitempty"`
-	Created     *time.Time       `json:"created,omitempty"`
-	Modified    *time.Time       `json:"modified,omitempty"`
+	Created     *stamp           `json:"created,omitempty"`
+	Modified    *stamp           `json:"modified,omitempty"`
 	Attachments []postAttachment `json:"attachments"`
 }
 
 type postsOut struct {
+	zoned
 	DiscussionID int64      `json:"discussionId"`
 	ForumID      int64      `json:"forumId"`
 	CourseID     int64      `json:"courseId"`
@@ -241,7 +242,7 @@ func (k *kit) postsTool() *Tool {
 				msg := moodle.Clip(whole, maxTextPerItem)
 				budget -= len([]rune(msg))
 				post := postItem{ID: p.ID, Subject: p.Subject, Author: p.Author.FullName, Message: msg, Truncated: len(msg) < len(whole),
-					Created: unixAt(p.TimeCreated), Modified: unixAt(p.TimeModified), Attachments: []postAttachment{}}
+					Created: c.at(p.TimeCreated), Modified: c.at(p.TimeModified), Attachments: []postAttachment{}}
 				for _, a := range p.Attachments {
 					pa := postAttachment{Name: a.FileName, URL: moodle.RedactURL(a.URL)}
 					if isFull {

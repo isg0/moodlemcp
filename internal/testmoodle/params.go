@@ -56,6 +56,7 @@ var signatures = map[string][]string{
 	"core_message_get_messages": {"useridto:int!", "useridfrom:int", "type:alpha", "read:int", "newestfirst:bool", "limitfrom:int",
 		"limitnum:int"},
 	"core_user_get_users_by_field":                               {"field:alpha!", "values[]!"},
+	"tool_mobile_get_config":                                     {"section:alphanumext"},
 	"core_completion_update_activity_completion_status_manually": {"cmid:int!", "completed:bool!"},
 	"mod_assign_save_submission": {"assignmentid:int!", "plugindata!", "plugindata[onlinetext_editor][text]!",
 		"plugindata[onlinetext_editor][format]:int!", "plugindata[onlinetext_editor][itemid]:int!", "plugindata[files_filemanager]:int"},

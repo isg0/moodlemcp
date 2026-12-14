@@ -13,8 +13,9 @@ import (
 	"github.com/isg0/moodlemcp/tools"
 )
 
-// The calendar window starts at 00:00 UTC of today (this morning's lecture
-// is in it) and ends at the end of the last day; futureDays 0 is today only.
+// The calendar window starts at 00:00 of today in the user's zone (UTC
+// here; this morning's lecture is in it) and ends at the end of the last
+// day; futureDays 0 is today only. The answer shows it to the minute.
 func TestCalendarWindowIsWholeDays(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -31,7 +32,7 @@ func TestCalendarWindowIsWholeDays(t *testing.T) {
 	}
 	for _, c := range cases {
 		v := e.ok(tools.ToolCalendar, c.args)
-		if v["from"] != c.from.Format(time.RFC3339) || v["to"] != c.to.Format(time.RFC3339) {
+		if v["from"] != c.from.Format("2006-01-02T15:04Z07:00") || v["to"] != c.to.Format("2006-01-02T15:04Z07:00") {
 			t.Errorf("%s: %v to %v, want %v to %v", c.args, v["from"], v["to"], c.from, c.to)
 		}
 		var p map[string]string

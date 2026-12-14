@@ -60,7 +60,8 @@ func (f *Fake) seed() {
 		CourseAlgo: {
 			{"id": 61, "cmid": 504, "course": CourseAlgo, "name": "Sheet 1", "duedate": DueSoon, "allowsubmissionsfromdate": LastWeek,
 				"cutoffdate": DueSoon + day, "gradingduedate": DueLater, "grade": 10, "intro": "<p>Solve <i>all</i> tasks.</p>",
-				"submissiondrafts": 1, "requiresubmissionstatement": 1, "introattachments": []any{}},
+				"submissiondrafts": 1, "requiresubmissionstatement": 1, "introattachments": []any{},
+				"submissionstatement": "<p>This submission is my own work.</p>", "submissionstatementformat": 1},
 			{"id": 62, "cmid": 506, "course": CourseAlgo, "name": "Sheet 2", "duedate": DueLater, "grade": 10, "intro": "", "submissiondrafts": 1},
 		},
 		CourseDB: {{"id": 63, "cmid": 601, "course": CourseDB, "name": "DB sheet", "duedate": DueLater, "grade": 20, "intro": ""}},
@@ -176,6 +177,9 @@ func (f *Fake) seed() {
 	f.AssignParticipants = map[int64][]map[string]any{}
 	// The user studies in every seeded course; SeedTeacher adds a course
 	// the user tutors.
+	// A user who keeps the default zone on a site set to UTC (Moodle
+	// installs with the server's zone; forcetimezone 99 forces none).
+	f.Zone = Zone{User: "99", Site: "UTC", Force: "99"}
 	f.Roles = map[int64][]string{CourseAlgo: {"student"}, CourseDB: {"student"}, 99: {"student"}}
 }
 

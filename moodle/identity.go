@@ -71,11 +71,12 @@ var signature = map[string]string{
 	FnFolders:          "folders",
 	FnQuizzes:          "quizzes",
 	FnBBB:              "bigbluebuttonbns",
+	FnMobileConfig:     "settings",
 }
 
 var listAnswer = map[string]bool{
 	FnContents: true, FnUsersCourses: true, FnParticipants: true, FnListParticipants: true, FnForums: true,
-	FnCourseProfiles: true,
+	FnCourseProfiles: true, FnUserByField: true,
 }
 
 // foreign tells whether an object answer holds the signature of another
@@ -125,6 +126,12 @@ func checkAnswer(r Req, raw json.RawMessage, userID int64) verdict {
 			in := idSet(p, "courseids")
 			for _, f := range list {
 				c.member(in, f.Course)
+			}
+		case FnUserByField:
+			// The tools ask only for the user's own profile by id.
+			want := param(p, "values[0]")
+			for _, u := range list {
+				c.same(want, u.ID)
 			}
 		case FnCourseProfiles:
 			// The profile names the user, not the course: another user is
@@ -308,7 +315,7 @@ func comparesIDs(r Req) bool {
 	switch r.Function {
 	case FnSubmissionStatus, FnGradeItems, FnCourseModule, FnModuleByInstance, FnAssignments, FnForums,
 		FnPages, FnResources, FnURLs, FnFolders, FnQuizzes, FnBBB, FnQuizAttempts, FnQuizAttemptsOld, FnPosts,
-		FnUserGroups, FnCourseProfiles:
+		FnUserGroups, FnCourseProfiles, FnUserByField:
 		return true
 	case FnContents:
 		return optionValue(r.Params, "cmid") > 0

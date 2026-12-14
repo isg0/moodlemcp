@@ -35,7 +35,8 @@ var declared = map[string][]string{
 	FnAssignments: {"courses", "courses.id", "courses.assignments", "courses.assignments.id", "courses.assignments.cmid",
 		"courses.assignments.course", "courses.assignments.name", "courses.assignments.duedate", "courses.assignments.grade",
 		"courses.assignments.allowsubmissionsfromdate", "courses.assignments.cutoffdate", "courses.assignments.gradingduedate",
-		"courses.assignments.intro", "courses.assignments.submissiondrafts", "courses.assignments.requiresubmissionstatement"},
+		"courses.assignments.intro", "courses.assignments.submissiondrafts", "courses.assignments.requiresubmissionstatement",
+		"courses.assignments.submissionstatement"},
 	FnSubmissionStatus: {"lastattempt", "lastattempt.submission", "lastattempt.submission.status",
 		"lastattempt.submission.timemodified", "lastattempt.submission.assignment", "lastattempt.submission.userid",
 		"lastattempt.teamsubmission", "lastattempt.teamsubmission.status", "lastattempt.teamsubmission.timemodified",
@@ -83,6 +84,10 @@ var declared = map[string][]string{
 	FnFolders:   {"folders", "folders.id", "folders.coursemodule", "folders.course", "folders.name", "folders.intro", "folders.timemodified"},
 	FnQuizzes: {"quizzes", "quizzes.id", "quizzes.coursemodule", "quizzes.course", "quizzes.name", "quizzes.intro",
 		"quizzes.timeopen", "quizzes.timeclose", "quizzes.timelimit", "quizzes.attempts", "quizzes.grade"},
+	// user_description (user/externallib.php); the setting list of
+	// tool_mobile\external::get_config_returns.
+	FnUserByField:  {"id", "timezone"},
+	FnMobileConfig: {"settings", "settings.name", "settings.value"},
 	// No opening or closing time: get_bigbluebuttonbns_by_courses declares none.
 	FnBBB: {"bigbluebuttonbns", "bigbluebuttonbns.id", "bigbluebuttonbns.coursemodule", "bigbluebuttonbns.course",
 		"bigbluebuttonbns.name", "bigbluebuttonbns.intro"},
@@ -197,6 +202,7 @@ func TestCheckedFieldsAreDeclared(t *testing.T) {
 		FnPosts:            {"posts.discussionid"},
 		FnUserGroups:       {"groups.courseid"},
 		FnCourseProfiles:   {"id"},
+		FnUserByField:      {"id"},
 		FnBBBRecordings:    {"tabledata.data"},
 		FnQuizBestGrade:    {"hasgrade", "grade"},
 	}

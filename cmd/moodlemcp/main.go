@@ -371,6 +371,15 @@ func (a *app) check(ctx context.Context, stdout, stderr io.Writer) int {
 		}
 	}
 	for _, f := range slices.Sorted(maps.Keys(missing)) {
+		// The zone reads: every tool with times still answers.
+		switch f {
+		case moodle.FnUserByField:
+			_, _ = fmt.Fprintf(stdout, "Missing:   %s (the token cannot call it; times are in the site's time zone or UTC, not the user's own)\n", f)
+			continue
+		case moodle.FnMobileConfig:
+			_, _ = fmt.Fprintf(stdout, "Missing:   %s (the token cannot call it; times are in the profile's time zone, or UTC; a zone the site forces is not seen)\n", f)
+			continue
+		}
 		_, _ = fmt.Fprintf(stdout, "Missing:   %s (the token cannot call it; %s answer with less or not at all)\n", f, strings.Join(missing[f], ", "))
 	}
 	return 0

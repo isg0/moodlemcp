@@ -68,7 +68,7 @@ declared in both.
 | --- | --- | --- | --- |
 | `mod_quiz_get_user_quiz_attempts` | does not exist | exists (since 5.0); reports the states `submitted` (handed in, waiting for grading) and `notstarted` (created in advance) | uses it where the site has it, else `mod_quiz_get_user_attempts`; counts `submitted` as an attempt made and `notstarted` as none; `check` does not report it missing when the older function is there |
 | `mod_quiz_get_user_attempts` | the attempts function | deprecated; reads `submitted` as `finished` and `notstarted` as `inprogress` | the fallback for 4.5 |
-| `mod_quiz_get_quizzes_by_courses` | no due date | adds `duedate` (0: none): after it the quiz is late, though it may stay open until its close time | `moodle_due` takes the due date as the quiz's deadline (window, sorting, `due`) and marks a quiz past it but still open as overdue and still to do; without one it keeps the close time |
+| `mod_quiz_get_quizzes_by_courses` | no due date | adds `duedate` (0: none): after it the quiz is late, though it may stay open until its close time | `moodle_due` takes the due date as the quiz's deadline (window, sorting, `due`) and marks a quiz past it but still open as overdue and still to do; without one it keeps the close time; `moodle_quizzes` shows it as `due` |
 | `mod_assign_list_participants` | parameters up to `tablesort` | adds the optional `marking` | does not send it |
 | `mod_chat_get_chats_by_courses`, `mod_survey_get_surveys_by_courses` | in core | not in core (the activities left core in 5.0) | only the generic call names them; a 5.x site offers them only with the plugin installed |
 
@@ -79,6 +79,49 @@ module fields of forums), and builds
 `core_course_get_course_module`'s answer from the standard course module
 fields, where `section` becomes an optional section id; moodlemcp reads
 neither.
+
+## The user's time zone
+
+Read in both lines' source (the same in 4.5.17 and 5.3.2; 5.3 paths under
+`public/`):
+
+- `core_webservice_get_site_info` names no time zone
+  (`webservice/externallib.php`).
+- Moodle's own rule is `core_date::get_user_timezone`
+  (`lib/classes/date.php`): `$CFG->forcetimezone` when it is not 99, else
+  the user's `timezone`, else for 99 `core_date::get_server_timezone`: the
+  site's `$CFG->timezone`, or for 99 or empty the server's PHP default.
+- `core_user_get_users_by_field` (mobile service, `lib/db/services.php`)
+  returns the profile's `timezone` ("Timezone code such as
+  Australia/Perth, or 99 for default", `user_description` in
+  `user/externallib.php`). The details come from `user_get_user_details`
+  (4.5: `user/lib.php`; 5.3: `\core\user::get_user_details`,
+  `lib/classes/user.php`), which leaves `timezone` out when it is empty or
+  in `$CFG->hiddenuserfields` for a user without
+  `moodle/user:viewhiddendetails`, the own profile included.
+- `tool_mobile_get_config` (mobile service,
+  `admin/tool/mobile/db/services.php`) with section `locationsettings`
+  returns the settings `timezone` and `forcetimezone`
+  (`admin/tool/mobile/classes/api.php`), as name and value (`PARAM_RAW`).
+
+moodlemcp asks both with the tool's first requests (its own user id only)
+and applies Moodle's rule; see docs/use-cases.md for the fallbacks.
+
+## Other checked fields
+
+- `mod_assign_get_assignments` declares `submissionstatement`
+  (`VALUE_OPTIONAL`, formatted HTML) and sends it only when the assignment
+  requires a statement (`mod/assign/externallib.php`); the hand-in preview
+  shows it.
+- `gradereport_user_get_grade_items` declares `scaleid` as required but
+  fills it with the grade item's outcome id
+  (`grade/report/user/classes/report/user.php`, `$gradeitemdata['scaleid']
+  = $gradeobject->outcomeid`), and declares no grade type. moodlemcp cannot
+  tell a scale item from it and does not read it.
+- The default course end date is the start plus `moodlecourse/courseduration`
+  (`admin/settings/courses.php`, default `YEARSECS` = 31 536 000 seconds,
+  `lib/moodlelib.php`; used as `usergetmidnight(time()) + courseduration` in
+  `course/lib.php`); the term rule ignores an end date within a day of it.
 
 ## Fields Moodle does not send
 

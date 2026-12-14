@@ -260,8 +260,10 @@ overview above 20 courses in the term).
   with `github.com/google/jsonschema-go`, which the SDK already depends
   on, so it is no new module.
 - **Term.** "This semester" means started, not ended, and started at most
-  210 days ago. The age check exists because Moodle's default end date is
-  a year after the start. Hidden courses are left out. `term` can be
+  210 days ago unless the course has an end date of its own. The age
+  check exists because Moodle's default end date is a year after the
+  start (the addendum of 2026-12-14, time zone and term, refines it).
+  Hidden courses are left out. `term` can be
   `past`, `future` or `all`; `termFrom`/`termTo` set exact dates; a
   `courseId` bypasses the term.
 - **States, not raw codes.**
@@ -526,3 +528,60 @@ taken while fixing them:
   the server is stateless and stores nothing.
 - **The `teach` group stays on** in `StaticPolicy`. Tutors and teachers keep
   every tool; a host can still hide the group.
+
+## Addendum 2026-12-14: times in the user's time zone, term refined
+
+Decided by the user: "read the zone from moodle profile, e.g. when living
+abroad or online studying, edge cases may be different times for
+submissions, so its nice to have them in their correct time, then the
+agent can act on local times naturally".
+
+- **Times are in the user's Moodle time zone**, to the minute with their
+  offset (`2026-12-15T00:00+01:00`; UTC ends in `Z`), and every answer
+  with times names the zone (`timezone`, an IANA name). The server
+  instructions say "Times are in the user's Moodle time zone (`timezone`
+  in the answer, offset in each time); use them as they are." instead of
+  asking the model to convert UTC.
+- **The zone is Moodle's own choice** (`core_date::get_user_timezone`,
+  `lib/classes/date.php`, the same in 4.5.17 and 5.3.2): the site's
+  `forcetimezone` when it is not 99, else the profile's `timezone`, else
+  for 99 the site's `timezone`. The site info names none of them. The
+  user's own profile by `core_user_get_users_by_field` (field `id`, the
+  token's user only; `user_description` in `user/externallib.php`) and the
+  site's settings by `tool_mobile_get_config` (section `locationsettings`,
+  `admin/tool/mobile/classes/api.php`) do; both are in the mobile service
+  on both lines. The generic call still refuses `core_user_get_users_by_field`
+  (other people's profiles).
+- **No extra round trip.** The two reads ride in the tool's first batch,
+  marked risky so a refusal never cuts the tool's own requests short.
+  A host that knows the zone implements `tools.ZoneSession`; then nothing
+  is read.
+- **Fallbacks are Moodle's, with a note.** A profile zone that is hidden
+  (`hiddenuserfields`), unreadable, `Local` or no zone name gives the
+  site's zone; a site zone of 99 (the server's PHP default, which no web
+  service shows) or an unreadable one gives UTC. `timezoneNote` says so in
+  a fixed text that never quotes the value.
+- **Windows are calendar days of that zone**: the calendar's today, the
+  `days` windows of `moodle_due` and `moodle_overview` (start of the day
+  `overdueDays` back to the end of the day `days` ahead) and a `since`
+  date of `moodle_whats_new`. Term dates (`termFrom`/`termTo`) still count
+  in every zone: a course starts at midnight of the course's zone, which
+  need not be the user's.
+- **`time/tzdata` is embedded** (about 420 KB, 4% of the stripped binary)
+  so zones resolve on Windows and minimal systems. No new module.
+- **Term refined.** A course is current when it has started and not ended
+  and either started at most 210 days ago or has an end date of its own.
+  Moodle gives a new course the end date start + `moodlecourse/courseduration`
+  (default `YEARSECS`, 365 days; `admin/settings/courses.php`), so an end
+  date within a day of start + 365 days is the default and does not keep a
+  summer course current in winter. A site with another course duration
+  keeps the 210-day rule only for courses without an end date.
+- **A function the site does not offer is a note**, a read that was tried
+  and failed makes the answer incomplete. The exception is a function the
+  site's line has in its mobile service: both supported lines have a quiz
+  attempts function, so a site that lists none answers incomplete.
+- **The hand-in preview shows the submission statement** the write
+  accepts (`submissionstatement` of `mod_assign_get_assignments`, sent
+  only when the assignment requires one). Scale grade items stay where
+  they are: `gradereport_user_get_grade_items` fills `scaleid` with the
+  outcome id and declares no grade type, so it cannot tell them.

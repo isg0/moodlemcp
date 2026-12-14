@@ -24,10 +24,10 @@ type whatsNewIn struct {
 }
 
 type newDiscussion struct {
-	Subject  string     `json:"subject"`
-	Author   string     `json:"author,omitempty"`
-	Replies  int64      `json:"replies"`
-	Modified *time.Time `json:"modified,omitempty"`
+	Subject  string `json:"subject"`
+	Author   string `json:"author,omitempty"`
+	Replies  int64  `json:"replies"`
+	Modified *stamp `json:"modified,omitempty"`
 }
 
 type changedActivity struct {
@@ -37,13 +37,14 @@ type changedActivity struct {
 	Name        string          `json:"name"`
 	Type        string          `json:"type"`
 	Changes     []string        `json:"changes"`
-	At          *time.Time      `json:"at,omitempty"`
+	At          *stamp          `json:"at,omitempty"`
 	Discussions []newDiscussion `json:"discussions,omitempty"`
 }
 
 type whatsNewOut struct {
+	zoned
 	answerMeta
-	Since      time.Time         `json:"since"`
+	Since      stamp             `json:"since"`
 	Term       termView          `json:"term"`
 	Counts     map[string]int    `json:"counts"`
 	Activities []changedActivity `json:"activities"`
@@ -90,7 +91,7 @@ func (k *kit) whatsNewTool() *Tool {
 			"miss in the forum this week\".",
 		obj(termProps(termCurrent, map[string]any{
 			"courseId": optionalCourseProp,
-			"since":    map[string]any{"type": "string", "pattern": sincePattern, "description": "start time, RFC 3339 (2026-12-10T08:00:00+01:00) or a date YYYY-MM-DD (from the start of that day in any time zone); overrides hours"},
+			"since":    map[string]any{"type": "string", "pattern": sincePattern, "description": "start time, RFC 3339 (2026-12-10T08:00:00+01:00) or a date YYYY-MM-DD (from the start of that day in the user's time zone); overrides hours"},
 			"hours":    intProp("hours back (default 24, at most 336)", 1, maxNewHours),
 			"detail":   detailProp(),
 		})),
@@ -98,7 +99,7 @@ func (k *kit) whatsNewTool() *Tool {
 		func(c *call, in whatsNewIn) (any, error) {
 			isFull := wantsFull(in.Detail)
 			now := k.now().UTC()
-			since, err := sinceOf(in.Since, in.Hours, now)
+			since, date, err := sinceOf(in.Since, in.Hours, now)
 			if err != nil {
 				return nil, err
 			}
@@ -106,7 +107,11 @@ func (k *kit) whatsNewTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
-			out := whatsNewOut{Since: since, Term: view, Counts: map[string]int{}, Activities: []changedActivity{}}
+			if date {
+				// A date: from the start of that day in the user's zone.
+				since = time.Date(since.Year(), since.Month(), since.Day(), 0, 0, 0, 0, c.location())
+			}
+			out := whatsNewOut{Since: c.in(since), Term: view, Counts: map[string]int{}, Activities: []changedActivity{}}
 			reqs := make([]moodle.Req, 0, len(cs))
 			for _, co := range cs {
 				reqs = append(reqs, moodle.UpdatesSinceReq(co.ID, since))
@@ -189,7 +194,7 @@ func (k *kit) whatsNewTool() *Tool {
 							forums = append(forums, forumAt{act: int64(len(out.Activities)), forum: m.Instance})
 						}
 					}
-					a.At = unixAt(latest)
+					a.At = c.at(latest)
 					out.Activities = append(out.Activities, a)
 				}
 			}
@@ -223,7 +228,7 @@ func (k *kit) whatsNewTool() *Tool {
 						}
 						subject := cmp.Or(strings.TrimSpace(d.Subject), strings.TrimSpace(d.Name))
 						list = append(list, newDiscussion{Subject: moodle.Clip(subject, 200), Author: moodle.Clip(d.UserFullName, 200),
-							Replies: d.NumReplies, Modified: unixAt(max(d.TimeModified, d.Created))})
+							Replies: d.NumReplies, Modified: c.at(max(d.TimeModified, d.Created))})
 					}
 					out.Activities[f.act].Discussions = list
 				}
@@ -238,32 +243,33 @@ func (k *kit) whatsNewTool() *Tool {
 	return t
 }
 
-// sinceOf reads the start of a "what changed" window.
-func sinceOf(since string, hours int, now time.Time) (time.Time, error) {
+// sinceOf reads the start of a "what changed" window; date tells that
+// since was a date (YYYY-MM-DD, returned as UTC midnight), which means
+// the start of that day in the user's zone, known only after the first
+// request. The range check takes the day in any zone.
+func sinceOf(since string, hours int, now time.Time) (t time.Time, date bool, err error) {
 	if hours < 0 || hours > maxNewHours {
-		return time.Time{}, inputError("hours: 1 to 336")
+		return time.Time{}, false, inputError("hours: 1 to 336")
 	}
 	if since == "" {
-		return now.Add(-time.Duration(cmp.Or(hours, defaultNewHours)) * time.Hour), nil
+		return now.Add(-time.Duration(cmp.Or(hours, defaultNewHours)) * time.Hour), false, nil
 	}
-	t, err := time.Parse(time.RFC3339, since)
+	t, err = time.Parse(time.RFC3339, since)
 	early := t
 	if err != nil {
-		// A date: from the start of that day in any time zone.
 		t, err = time.Parse(time.DateOnly, since)
-		early = dayFrom(t)
+		early, date = dayFrom(t), true
 	}
 	if err != nil {
-		return time.Time{}, inputError("since: RFC 3339 time or YYYY-MM-DD")
+		return time.Time{}, false, inputError("since: RFC 3339 time or YYYY-MM-DD")
 	}
-	t, early = t.UTC(), early.UTC()
 	if early.After(now) || now.Sub(t) > 90*24*time.Hour {
-		return time.Time{}, inputError("since: within the last 90 days")
+		return time.Time{}, false, inputError("since: within the last 90 days")
 	}
-	return early, nil
+	return t, date, nil
 }
 
-func timeSec(t *time.Time) int64 {
+func timeSec(t *stamp) int64 {
 	if t == nil {
 		return 0
 	}
