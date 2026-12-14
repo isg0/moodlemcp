@@ -52,7 +52,13 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	f := testmoodle.New(t)
+	return newEnvLine(t, testmoodle.DefaultLine())
+}
+
+// newEnvLine is newEnv with a fake of a given Moodle line.
+func newEnvLine(t *testing.T, line testmoodle.Line) *env {
+	t.Helper()
+	f := testmoodle.NewLine(t, line)
 	site, err := moodle.ParseSite(f.URL(), true)
 	if err != nil {
 		t.Fatal(err)
@@ -177,7 +183,7 @@ func TestSiteHeaderAndCourses(t *testing.T) {
 	for _, args := range []string{`{}`, `{"filter":"nothing_matches_this"}`} {
 		v := e.ok(tools.ToolListFunctions, args)
 		u := obj(v["user"])
-		if v["site"] != "Fake Moodle" || v["siteUrl"] == nil || v["release"] != "4.5.2+ (Build: 20250221)" || v["version"] == nil ||
+		if v["site"] != "Fake Moodle" || v["siteUrl"] == nil || v["release"] != e.f.Line.Release || v["version"] == nil ||
 			v["lang"] != "en" || u["id"] != float64(42) || u["fullName"] == nil || u["username"] == nil ||
 			v["callable"] != float64(len(testmoodle.AllFunctions())) || v["batching"] != true {
 			t.Errorf("site header %s: %v", args, v)

@@ -4,13 +4,14 @@
 // reduced to the web service functions of moodlemcp.
 
 // Package testmoodle is a fake Moodle site on httptest for tests: the
-// mobile web service functions the tools call, in Moodle 4.5's answer
-// shapes, batching through tool_mobile_call_external_functions (answered
+// mobile web service functions the tools call, in the answer shapes of
+// a supported Moodle line (4.5 by default, 5.3 with Line53 or
+// MOODLEMCP_TEST_MOODLE=5.3; docs/moodle-versions.md), batching through tool_mobile_call_external_functions (answered
 // in body order, as PHP does) and the write functions, which it records.
 // All data is synthetic; no test contacts a real Moodle.
 //
 // The fake is strict where Moodle is: each function takes the parameters
-// Moodle 4.5 declares (signatures) and refuses unknown or missing
+// its line declares (signatures) and refuses unknown or missing
 // required ones with Moodle's invalid_parameter_exception. A test fails
 // when the code under test sent such a call, unless it sets
 // AllowInvalid. Modes make the site fail as real ones do: an HTML page
@@ -26,6 +27,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -51,10 +53,60 @@ type Write struct {
 	Params   url.Values
 }
 
+// Line is a Moodle line the fake answers as: its release and version
+// (as the site info names them) and what differs from 4.5.
+type Line struct {
+	Name    string // major.minor, as moodle.SupportedLines names it
+	Release string
+	Version string
+}
+
+// The lines the fake models, read in Moodle's source at the tags v4.5.17
+// and v5.3.2 (docs/moodle-versions.md lists their differences).
+var (
+	Line45 = Line{Name: "4.5", Release: "4.5.17 (Build: 20261207)", Version: "2024100717.00"}
+	Line53 = Line{Name: "5.3", Release: "5.3.2 (Build: 20261207)", Version: "2026100502.00"}
+)
+
+// Lines are the lines the fake models, oldest first.
+func Lines() []Line { return []Line{Line45, Line53} }
+
+// LineEnv names the environment variable that picks the line of New
+// ("4.5", the default, or "5.3"): scripts/check.sh runs the tests once
+// for each line.
+const LineEnv = "MOODLEMCP_TEST_MOODLE"
+
+// DefaultLine is the line New answers as.
+func DefaultLine() Line {
+	v := os.Getenv(LineEnv)
+	for _, l := range Lines() {
+		if l.Name == v {
+			return l
+		}
+	}
+	if v != "" {
+		panic("testmoodle: " + LineEnv + " must be 4.5 or 5.3")
+	}
+	return Line45
+}
+
+// only53 are the functions 5.x has and 4.5 does not.
+var only53 = []string{"mod_quiz_get_user_quiz_attempts"}
+
+// Knows tells whether the line has a function at all.
+func (l Line) Knows(fn string) bool { return l.Name != Line45.Name || !slices.Contains(only53, fn) }
+
+// Functions are the functions of the fake that the line has.
+func (l Line) Functions() []string {
+	return slices.DeleteFunc(allFunctions(), func(fn string) bool { return !l.Knows(fn) })
+}
+
 // Fake is a Moodle site with one user.
 type Fake struct {
 	Server *httptest.Server
 	mu     sync.Mutex
+	// Line is the Moodle line the fake answers as.
+	Line Line
 	// Functions are listed by the site info (AllFunctions by default);
 	// Missing answer as unknown to the site even when listed.
 	Functions []string
@@ -151,8 +203,11 @@ func ProxyError() *Outage {
 // DebugSecret is planted in every debuginfo (Debug): no output may carry it.
 const DebugSecret = "debuginfo-should-not-leak SELECT * FROM mdl_user WHERE id = 42"
 
-// AllFunctions lists every function the fake knows, batching included.
-func AllFunctions() []string {
+// AllFunctions lists every function the fake offers on its default
+// line (DefaultLine), batching included.
+func AllFunctions() []string { return DefaultLine().Functions() }
+
+func allFunctions() []string {
 	return []string{
 		"core_webservice_get_site_info", "tool_mobile_call_external_functions",
 		"core_enrol_get_users_courses", "core_course_get_contents", "core_course_get_course_module", //nolint:misspell // British on purpose: Moodle function name
@@ -171,9 +226,13 @@ func AllFunctions() []string {
 	}
 }
 
-// New starts a fake site with the seeded data; it stops with the test.
-func New(t testing.TB) *Fake {
-	f := &Fake{Functions: AllFunctions(), Missing: map[string]bool{}, Calls: map[string]int{}, Extra: map[string]any{},
+// New starts a fake site of the default line (DefaultLine) with the
+// seeded data; it stops with the test.
+func New(t testing.TB) *Fake { return NewLine(t, DefaultLine()) }
+
+// NewLine starts a fake site of a Moodle line with the seeded data.
+func NewLine(t testing.TB, line Line) *Fake {
+	f := &Fake{Line: line, Functions: line.Functions(), Missing: map[string]bool{}, Calls: map[string]int{}, Extra: map[string]any{},
 		Params: map[string]url.Values{}}
 	f.seed()
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
@@ -300,7 +359,7 @@ func (f *Fake) stalled(fn string, form url.Values) bool {
 // Moodle's exception for parameters Moodle refuses (and records them),
 // nil for good ones.
 func (f *Fake) invalid(fn string, params url.Values) map[string]any {
-	why := checkParams(fn, params)
+	why := checkParams(f.Line, fn, params)
 	if why == "" {
 		return nil
 	}
@@ -468,7 +527,7 @@ func nonNil(v []map[string]any) []map[string]any {
 func (f *Fake) answer(fn string, form url.Values) any {
 	f.Calls[fn]++
 	f.Params[fn] = form
-	if f.Missing[fn] {
+	if f.Missing[fn] || !f.Line.Knows(fn) {
 		return missing()
 	}
 	if !slices.Contains(f.Functions, fn) {
@@ -496,10 +555,10 @@ func (f *Fake) answer(fn string, form url.Values) any {
 	case "core_webservice_get_site_info":
 		functions := []map[string]any{}
 		for _, name := range f.Functions {
-			functions = append(functions, map[string]any{"name": name, "version": "2024100700"})
+			functions = append(functions, map[string]any{"name": name, "version": f.Line.Version})
 		}
 		return map[string]any{"sitename": "Fake Moodle", "siteurl": f.URL(), "username": "student", "fullname": "Sam Student",
-			"lang": "en", "userid": UserID, "functions": functions, "release": "4.5.2+ (Build: 20250221)", "version": "2024100702.05",
+			"lang": "en", "userid": UserID, "functions": functions, "release": f.Line.Release, "version": f.Line.Version,
 			"userprivateaccesskey": "privkey-should-not-leak"}
 	case "core_enrol_get_users_courses": //nolint:misspell // British on purpose: Moodle function name
 		if id("userid") != UserID {
@@ -590,8 +649,11 @@ func (f *Fake) answer(fn string, form url.Values) any {
 		return nonNil(f.Participants[id("courseid")])
 	case "core_course_get_updates_since":
 		return map[string]any{"instances": nonNil(f.Updates[id("courseid")]), "warnings": []any{}}
-	case "mod_quiz_get_user_quiz_attempts", "mod_quiz_get_user_attempts":
+	case "mod_quiz_get_user_quiz_attempts":
 		return map[string]any{"attempts": withIDs(f.QuizAttempts[id("quizid")], "quiz", id("quizid"), "userid", UserID), "warnings": []any{}}
+	case "mod_quiz_get_user_attempts":
+		return map[string]any{"attempts": oldAttemptStates(withIDs(f.QuizAttempts[id("quizid")], "quiz", id("quizid"), "userid", UserID)),
+			"warnings": []any{}}
 	case "mod_assign_list_participants":
 		ps, ok := f.AssignParticipants[id("assignid")]
 		if !ok {
@@ -711,6 +773,22 @@ func (f *Fake) profiles(form url.Values) any {
 			"enrolledcourses": []map[string]any{}, "roles": roles})
 	}
 	return out
+}
+
+// oldAttemptStates is what the deprecated mod_quiz_get_user_attempts
+// makes of the states 5.0 added, for backward compatibility: a submitted
+// attempt (waiting for grading) reads finished and a pre-created one
+// (not started) in progress. 4.5 has neither state.
+func oldAttemptStates(rows []map[string]any) []map[string]any {
+	for _, r := range rows {
+		switch r["state"] {
+		case "submitted":
+			r["state"] = "finished"
+		case "notstarted":
+			r["state"] = "inprogress"
+		}
+	}
+	return rows
 }
 
 // oneModule is get_contents with the cmid option.

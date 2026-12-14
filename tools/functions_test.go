@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/isg0/moodlemcp/internal/testmoodle"
 	"github.com/isg0/moodlemcp/moodle"
 	"github.com/isg0/moodlemcp/tools"
 )
@@ -43,9 +44,15 @@ var toolRuns = map[string][]string{
 	tools.ToolForumPost:      {`{"discussionId":101,"message":"Thanks"}`, `{"forumId":32,"courseId":12,"subject":"Group","message":"Who joins?"}`},
 }
 
-// unused are declared functions the runs above need not reach: fallbacks
-// for older sites.
-var unused = map[string]bool{moodle.FnQuizAttemptsOld: true}
+// unusedOn are declared functions the runs above need not reach on a
+// line: the older quiz attempts function where the newer one exists
+// (5.x), else the newer one (4.5 has only the older).
+func unusedOn(l testmoodle.Line) map[string]bool {
+	if l.Knows(moodle.FnQuizAttempts) {
+		return map[string]bool{moodle.FnQuizAttemptsOld: true}
+	}
+	return map[string]bool{moodle.FnQuizAttempts: true}
+}
 
 // Every tool reaches Moodle only through the functions it declares (plus
 // the site info, the batch function and the batch's canary, an action
@@ -98,7 +105,7 @@ func TestToolsCallOnlyTheirFunctions(t *testing.T) {
 			continue // any allowlisted function; it declares none
 		}
 		for _, fn := range tl.Functions {
-			if !seen[fn] && !unused[fn] {
+			if !seen[fn] && !unusedOn(e.f.Line)[fn] {
 				t.Errorf("%s declares %s but never calls it", tl.Name, fn)
 			}
 		}
