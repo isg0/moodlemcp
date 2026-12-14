@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -109,6 +110,12 @@ func TestOneHelpScreen(t *testing.T) {
 	if code != 2 || !strings.Contains(errs, "moodlemcp help") {
 		t.Errorf("unknown flag: %d %q", code, errs)
 	}
+	if code, out, _ := runCmd(t, []string{"version"}, nil, ""); code != 0 || !strings.HasPrefix(out, "moodlemcp ") {
+		t.Errorf("version: %d %q", code, out)
+	}
+	if code, _, errs := runCmd(t, []string{"bogus"}, nil, ""); code != 2 || !strings.Contains(errs, "unknown command") {
+		t.Errorf("bogus: %d %q", code, errs)
+	}
 }
 
 //nolint:paralleltest // isolate sets environment variables (t.Setenv)
@@ -119,6 +126,24 @@ func TestCheckReport(t *testing.T) {
 	code, out, errs := runCmd(t, []string{"check", "--allow-private-site"}, e, "")
 	if code != 0 || !strings.Contains(out, "Batching:  on\n") || strings.Contains(out, "Missing") {
 		t.Errorf("check: %d %s %s", code, out, errs)
+	}
+	for _, want := range []string{"Fake Moodle", "Sam Student", strconv.Itoa(len(testmoodle.AllFunctions())) + " available", "Writes:    off"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("check output lacks %q:\n%s", want, out)
+		}
+	}
+	bad := map[string]string{"MOODLE_URL": f.URL(), "MOODLE_TOKEN": "wrong-token-000"}
+	if code, _, errs := runCmd(t, []string{"check", "--allow-private-site"}, bad, ""); code != 1 || !strings.Contains(errs, "refused the token") {
+		t.Errorf("bad token: %d %s", code, errs)
+	}
+	// Without --allow-private-site plain http is refused, and so is the
+	// fake's loopback address over https, each with its reason.
+	if code, _, errs := runCmd(t, []string{"check"}, e, ""); code != 2 || !strings.Contains(errs, "must use https://") {
+		t.Errorf("http site: %d %s", code, errs)
+	}
+	loop := map[string]string{"MOODLE_URL": strings.Replace(f.URL(), "http://", "https://", 1), "MOODLE_TOKEN": testmoodle.Token}
+	if code, _, errs := runCmd(t, []string{"check"}, loop, ""); code != 1 || !strings.Contains(errs, "private or reserved") {
+		t.Errorf("private site: %d %s", code, errs)
 	}
 	if !strings.Contains(out, "Allow writes") {
 		t.Errorf("no plugin write hint: %s", out)

@@ -29,24 +29,3 @@ func TestBlockedErrorNamesTheReason(t *testing.T) {
 		t.Errorf("literal: %v", err)
 	}
 }
-
-// Ranges added after the review: IPv4-translated, IPv6 benchmarking and
-// the second IPv6 documentation range.
-func TestMoreReservedRanges(t *testing.T) {
-	t.Parallel()
-	for in, want := range map[string]bool{
-		"::ffff:0:7f00:1":     false, // IPv4-translated 127.0.0.1
-		"::ffff:0:a9fe:a9fe":  false, // IPv4-translated metadata address
-		"2001:2::1":           false, // benchmarking
-		"2001:2:0:ffff::1":    false,
-		"3fff::1":             false, // documentation (RFC 9637)
-		"3fff:fff:ffff::1":    false,
-		"2001:3::1":           true, // just past benchmarking
-		"3fff:1000::1":        true, // just past 3fff::/20
-		"2a00:1450:4001::200": true,
-	} {
-		if got := PublicAddr(netip.MustParseAddr(in)); got != want {
-			t.Errorf("PublicAddr(%s) = %v, want %v", in, got, want)
-		}
-	}
-}

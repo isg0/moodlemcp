@@ -4,6 +4,7 @@
 package tools_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -54,10 +55,25 @@ func TestToolsWithAWebPageForTheBatch(t *testing.T) {
 		e.f.Outage = &testmoodle.Outage{Status: 200, Body: "<!DOCTYPE html><html><body>Single sign-on portal</body></html>",
 			Functions: []string{moodle.BatchFunction}}
 	})
+	// These two read only the site info, which still answers.
+	noBatch := map[string]bool{tools.ToolListFunctions: true, tools.ToolDescribe: true}
 	eachReadCall(t, e, func(tool, args string, a *tools.Answer) {
 		all := a.Err + string(a.Value)
 		if strings.Contains(all, "portal") || strings.Contains(all, "<!DOCTYPE") || strings.Contains(all, "unreadable answer to tool_mobile") {
 			t.Errorf("%s %s: %q %s", tool, args, a.Err, a.Value)
+		}
+		if noBatch[tool] {
+			if a.Err != "" {
+				t.Errorf("%s %s: %q", tool, args, a.Err)
+			}
+			return
+		}
+		// Never "nothing there": the tool fails, or marks its answer
+		// incomplete, and names the cause.
+		var v map[string]any
+		_ = json.Unmarshal(a.Value, &v)
+		if (a.Err == "" && v["incomplete"] != true) || !strings.Contains(all, "does not look like the Moodle base address") {
+			t.Errorf("%s %s: %q %.200s", tool, args, a.Err, a.Value)
 		}
 	})
 }
@@ -75,9 +91,18 @@ func TestToolsNeverPassOnDebugInfo(t *testing.T) {
 		e.f.Missing[moodle.FnUserGroups] = true
 		e.f.Posts = map[int64]map[string]any{}
 	})
+	refused := 0
 	eachReadCall(t, e, func(tool, args string, a *tools.Answer) {
-		if all := a.Err + string(a.Value); strings.Contains(all, "mdl_user") || strings.Contains(all, "debuginfo") {
+		all := a.Err + string(a.Value)
+		if strings.Contains(all, "mdl_user") || strings.Contains(all, "debuginfo") {
 			t.Errorf("%s %s leaks debuginfo: %s", tool, args, all)
 		}
+		if a.Err != "" || strings.Contains(all, `"error"`) || strings.Contains(all, `"errors"`) {
+			refused++
+		}
 	})
+	// Not vacuous: some calls met an exception that carried debuginfo.
+	if refused == 0 {
+		t.Error("no call met a Moodle exception")
+	}
 }

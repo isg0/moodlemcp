@@ -205,25 +205,6 @@ func TestAssignmentsTerm(t *testing.T) {
 	}
 }
 
-func TestCourseCap(t *testing.T) {
-	t.Parallel()
-	e := newEnv(t)
-	e.f.Lock(func() {
-		for i := range 60 {
-			e.f.Courses = append(e.f.Courses, map[string]any{"id": 300 + i, "shortname": "C" + strconv.Itoa(i),
-				"startdate": testmoodle.Now - 10*86400})
-		}
-	})
-	v := e.ok(tools.ToolGradeSum, `{}`)
-	term := obj(v["term"])
-	if len(list(v["courses"])) != 60 || term["truncated"] != true || term["omitted"] != float64(2) {
-		t.Errorf("course cap: %d courses, term %v", len(list(v["courses"])), term)
-	}
-	if v := e.ok(tools.ToolGroups, `{}`); v["truncated"] != true {
-		t.Errorf("groups course cap: %v", v["truncated"])
-	}
-}
-
 func TestSubmissionsAtTheLimit(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)

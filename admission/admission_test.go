@@ -8,28 +8,47 @@ import "testing"
 func f(v float64) *float64 { return &v }
 func n(v int) *int         { return &v }
 
+// validGroups returns n groups that are valid on their own.
+func validGroups(n int) []Group {
+	gs := make([]Group, n)
+	for i := range gs {
+		gs[i] = Group{Name: "Group " + string(rune('A'+i)), Match: []string{"kw" + string(rune('a'+i))}, Min: Min{Value: 1, Unit: Points}}
+	}
+	return gs
+}
+
 func TestNormalize(t *testing.T) {
 	t.Parallel()
-	bad := map[string]Rule{
-		"empty":         {},
-		"unit":          {Combined: &Min{Value: 40, Unit: "half"}},
-		"zero":          {Combined: &Min{Value: 0, Unit: Percent}},
-		"over 100":      {PerSheet: &Min{Value: 101, Unit: Percent}},
-		"many points":   {Combined: &Min{Value: 10000, Unit: Points}},
-		"fails":         {AllowedFails: n(-1)},
-		"sheets":        {Combined: &Min{Value: 1, Unit: Points}, ExpectedSheets: n(0)},
-		"no group name": {Groups: []Group{{Name: " ", Match: []string{"a"}, Min: Min{Value: 1, Unit: Points}}}},
-		"no keywords":   {Groups: []Group{{Name: "A", Min: Min{Value: 1, Unit: Points}}}},
-		"bad keyword":   {Groups: []Group{{Name: "A", Match: []string{"a\x00"}, Min: Min{Value: 1, Unit: Points}}}},
-		"group min":     {Groups: []Group{{Name: "A", Match: []string{"a"}}}},
-		"same groups": {Groups: []Group{{Name: "A", Match: []string{"a"}, Min: Min{Value: 1, Unit: Points}},
-			{Name: "a", Match: []string{"b"}, Min: Min{Value: 1, Unit: Points}}}},
-		"seven groups": {Groups: make([]Group, 7)},
+	one := func(g Group) []Group { return []Group{g} }
+	pts := Min{Value: 1, Unit: Points}
+	bad := []struct {
+		name string
+		rule Rule
+		want string
+	}{
+		{"empty", Rule{}, "a rule needs at least one minimum"},
+		{"unit", Rule{Combined: &Min{Value: 40, Unit: "half"}}, "combined: unit must be percent or points"},
+		{"zero", Rule{Combined: &Min{Value: 0, Unit: Percent}}, "combined: the minimum must be above 0"},
+		{"over 100", Rule{PerSheet: &Min{Value: 101, Unit: Percent}}, "per sheet: a percentage must be at most 100"},
+		{"many points", Rule{Combined: &Min{Value: 10000, Unit: Points}}, "combined: at most 9999 points"},
+		{"fails", Rule{AllowedFails: n(-1)}, "allowed fails: 0 to 60"},
+		{"sheets", Rule{Combined: &pts, ExpectedSheets: n(0)}, "expected sheets: 1 to 60"},
+		{"no group name", Rule{Groups: one(Group{Name: " ", Match: []string{"a"}, Min: pts})}, "group 1: a name of 1 to 60 characters"},
+		{"no keywords", Rule{Groups: one(Group{Name: "A", Min: pts})}, `group "A": 1 to 8 keywords`},
+		{"bad keyword", Rule{Groups: one(Group{Name: "A", Match: []string{"a\x00"}, Min: pts})}, `group "A": keywords of 1 to 40 characters`},
+		{"group min", Rule{Groups: one(Group{Name: "A", Match: []string{"a"}})}, "group A: unit must be percent or points"},
+		{"same groups", Rule{Groups: []Group{{Name: "A", Match: []string{"a"}, Min: pts}, {Name: "a", Match: []string{"b"}, Min: pts}}},
+			`group "a": names must differ`},
+		// Seven groups that are each valid: only the count is wrong.
+		{"seven groups", Rule{Groups: validGroups(7)}, "at most 6 groups"},
 	}
-	for name, r := range bad {
-		if _, err := r.Normalize(); err == nil {
-			t.Errorf("%s: no error", name)
+	for _, c := range bad {
+		if _, err := c.rule.Normalize(); err == nil || err.Error() != c.want {
+			t.Errorf("%s: %v, want %q", c.name, err, c.want)
 		}
+	}
+	if r, err := (Rule{Groups: validGroups(6)}).Normalize(); err != nil || len(r.Groups) != 6 {
+		t.Errorf("six groups: %+v %v", r, err)
 	}
 	r, err := Parse([]byte(`{"combined":{"value":50,"unit":"percent"},"groups":[{"name":" Theory ","match":[" theo "],"min":{"value":5,"unit":"points"}}]}`))
 	if err != nil || r.Groups[0].Name != "Theory" || r.Groups[0].Match[0] != "theo" {
@@ -127,9 +146,6 @@ func TestComputePerSheetAndGroups(t *testing.T) {
 	if st.State != Reachable {
 		t.Fatalf("term open: %v", st.State)
 	}
-	if !IsTracker("Übungsschein erreicht") || IsTracker("Sheet 1") || !IsBonus("Bonus: extra") || IsBonus("Sheet") {
-		t.Error("tracker or bonus")
-	}
 	if st := Compute(&Rule{Combined: &Min{Value: 1, Unit: Points}}, nil); st.State != Unknown {
 		t.Errorf("no sheets, more can come: %v", st.State)
 	}
@@ -160,6 +176,7 @@ func TestIsTrackerAndBonus(t *testing.T) {
 	}
 	for title, want := range map[string]bool{
 		"Bonusblatt":                         true,
+		"Bonus: extra":                       true,
 		"Blatt 13 (Bonus)":                   true,
 		"Bonus exercise sheet":               true,
 		"Zusatzblatt - Bonus":                true,

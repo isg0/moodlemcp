@@ -78,10 +78,44 @@ func HTTPHandler(reg *tools.Registry, resolve Resolver, o Options) http.Handler 
 			return
 		}
 		ctx := context.WithValue(r.Context(), serverKey{}, NewServer(reg, s, p, o))
-		mcpHandler.ServeHTTP(w, r.WithContext(ctx))
+		mcpHandler.ServeHTTP(&noStore{ResponseWriter: w}, r.WithContext(ctx))
 	})
 	return protect.Handler(inner)
 }
+
+// noStore keeps "Cache-Control: no-store" on an answer: the SDK sets its
+// own Cache-Control ("no-cache", which lets a cache store the answer) just
+// before it writes, and tool answers hold the user's Moodle data.
+type noStore struct {
+	http.ResponseWriter
+	wrote bool
+}
+
+func (w *noStore) WriteHeader(code int) {
+	if !w.wrote {
+		w.wrote = true
+		w.Header().Set("Cache-Control", "no-store")
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *noStore) Write(b []byte) (int, error) {
+	if !w.wrote {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+// Flush sends the header (with no-store) before it flushes.
+func (w *noStore) Flush() {
+	if !w.wrote {
+		w.WriteHeader(http.StatusOK)
+	}
+	_ = http.NewResponseController(w.ResponseWriter).Flush()
+}
+
+// Unwrap lets http.ResponseController reach the underlying writer.
+func (w *noStore) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // hostName is the lower-case host of a Host header, without port or
 // IPv6 brackets.

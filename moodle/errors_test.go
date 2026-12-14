@@ -85,15 +85,21 @@ func TestNotTheMoodleBase(t *testing.T) {
 			t.Errorf("%d: %v", c.status, err)
 		}
 	}
+	// A server error is an outage, not a wrong address.
 	ts := answer(t, http.StatusInternalServerError, "")
-	if _, err := client().Open(t.Context(), siteOf(t, ts), "tok-0123456789"); errors.Is(err, moodle.ErrNotMoodle) || err == nil {
+	_, err := client().Open(t.Context(), siteOf(t, ts), "tok-0123456789")
+	var me *moodle.Error
+	if errors.Is(err, moodle.ErrNotMoodle) || !errors.As(err, &me) || me.Code != "unavailable" {
 		t.Errorf("500: %v", err)
 	}
 }
 
 func TestParseSiteStripsPagesAndExplainsHTTPS(t *testing.T) {
 	t.Parallel()
+	//nolint:gocritic // mapKey: the leading space tests that ParseSite trims it.
 	for raw, want := range map[string]string{
+		"moodle.example.org":                         "https://moodle.example.org",
+		" https://m.example.org/lms/":                "https://m.example.org/lms",
 		"https://m.example.org/my/":                  "https://m.example.org",
 		"https://m.example.org/my":                   "https://m.example.org",
 		"https://m.example.org/lms/login/index.php":  "https://m.example.org/lms",
@@ -110,8 +116,14 @@ func TestParseSiteStripsPagesAndExplainsHTTPS(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "must use https://") || !strings.Contains(err.Error(), "--allow-private-site") {
 		t.Errorf("http: %v", err)
 	}
-	if _, err := moodle.ParseSite("https://m.example.org/lms?x=1", false); err == nil {
-		t.Error("a query on a base address accepted")
+	for _, raw := range []string{"", "https://u:p@m.example.org", "https://m.example.org/?x=1",
+		"https://m.example.org/lms?x=1", "https://m.example.org/#f", "ftp://x"} {
+		if _, err := moodle.ParseSite(raw, false); err == nil {
+			t.Errorf("ParseSite(%q) accepted", raw)
+		}
+	}
+	if u, err := moodle.ParseSite("http://127.0.0.1:8080", true); err != nil || u.String() != "http://127.0.0.1:8080" {
+		t.Errorf("allowHTTP: %v %v", u, err)
 	}
 }
 

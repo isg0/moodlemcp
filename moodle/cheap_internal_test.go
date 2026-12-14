@@ -49,18 +49,20 @@ func TestShapeCheckDoesNotDecodeTheAnswer(t *testing.T) {
 	}
 }
 
-//nolint:paralleltest // testing.AllocsPerRun panics in a parallel test
-func TestSiteInfoHasIsASetLookup(t *testing.T) {
+// BenchmarkHas measures WS.Has on a site with 500 functions; a set lookup
+// stays flat as the list grows, a linear scan does not (a test cannot
+// tell them apart: neither allocates). Run it with go test -bench Has.
+func BenchmarkHas(b *testing.B) {
 	info := SiteInfo{}
 	for i := range 500 {
 		info.Functions = append(info.Functions, SiteFunction{Name: "mod_x_get_" + strconv.Itoa(i)})
 	}
 	ws := (&Client{}).NewWS(nil, "", info)
 	if !ws.Has("mod_x_get_499") || ws.Has("mod_x_get_500") {
-		t.Fatal("Has")
+		b.Fatal("Has")
 	}
-	if n := testing.AllocsPerRun(10, func() { ws.Has("mod_x_get_499") }); n != 0 {
-		t.Errorf("Has allocates %.0f", n)
+	for b.Loop() {
+		ws.Has("mod_x_get_499")
 	}
 }
 
