@@ -447,8 +447,16 @@ func TestGradingQueue(t *testing.T) {
 
 func TestAssignmentSubmissions(t *testing.T) {
 	e := newEnv(t)
-	// A student asking about their own course: Moodle refuses.
+	// A student asking about their own course: a note, and Moodle is not
+	// asked for the participants.
+	if v := e.use(tools.ToolSubmissions, `{"courseId":12,"assignment":"Sheet 1"}`, 3); v["note"] == nil || len(list(v["people"])) != 0 ||
+		e.f.Count(moodle.FnListParticipants) != 0 {
+		t.Errorf("student: %v", v)
+	}
+	// Without a readable role Moodle decides, and refuses.
+	e.f.Offer(moodle.FnCourseProfiles, false)
 	e.fails(tools.ToolSubmissions, `{"courseId":12,"assignment":"Sheet 1"}`, "teacher or tutor role")
+	e.f.Offer(moodle.FnCourseProfiles, true)
 	e.f.SeedTeacher()
 	v := e.use(tools.ToolSubmissions, `{"courseId":14,"assignment":"5","only":"not_submitted"}`, 4)
 	c := obj(v["counts"])

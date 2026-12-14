@@ -94,8 +94,12 @@ type gradingQOut struct {
 	Courses   []queueCourse `json:"courses"`
 	Truncated bool          `json:"truncated,omitempty"`
 	Omitted   int           `json:"omitted,omitempty"`
-	Note      string        `json:"note,omitempty"`
-	Stored    bool          `json:"stored"`
+	// Skipped counts the courses left out because the user is a student
+	// there; SkippedCourses (detail full) names them with a note.
+	Skipped        int             `json:"skipped,omitempty"`
+	SkippedCourses []skippedCourse `json:"skippedCourses,omitempty"`
+	Note           string          `json:"note,omitempty"`
+	Stored         bool            `json:"stored"`
 }
 
 func (k *kit) gradingQueueTool() *Tool {
@@ -103,14 +107,15 @@ func (k *kit) gradingQueueTool() *Tool {
 		"For teachers and tutors: the assignments of this semester's courses (or one course) that the user may grade, with "+
 			"participants, submitted, drafts, not submitted and needs-grading counts, most urgent first. Concise lists only what "+
 			"needs grading; detail full lists every assignment (a participation overview of the course). Counts only, no names. "+
-			"Works only where Moodle gives the user the grading capability; elsewhere teaching is false.",
+			"Courses where the user is a student are skipped (counted in skipped); elsewhere only where Moodle gives the user "+
+			"the grading capability, else teaching is false.",
 		obj(termProps(termCurrent, map[string]any{
 			"courseId": optionalCourseProp,
 			"groupId":  intProp("only this group's counts (with courseId; group ids from moodle_my_groups)", 1, 0),
 			"group":    groupProp,
 			"detail":   detailProp,
 		})),
-		[]string{moodle.FnUsersCourses, moodle.FnAssignments, moodle.FnSubmissionStatus, moodle.FnListParticipants},
+		[]string{moodle.FnUsersCourses, moodle.FnAssignments, moodle.FnCourseProfiles, moodle.FnSubmissionStatus, moodle.FnListParticipants},
 		func(c *call, in gradingQIn) (any, error) {
 			isFull, err := full(in.Detail)
 			if err != nil {
@@ -130,7 +135,8 @@ func (k *kit) gradingQueueTool() *Tool {
 				out.Note = "no courses in this term"
 				return out, nil
 			}
-			res, err := c.batch([]moodle.Req{moodle.GradableAssignmentsReq(courseIDs(cs))})
+			// The roles ride in the batch of the assignments.
+			res, err := c.batch(append([]moodle.Req{moodle.GradableAssignmentsReq(courseIDs(cs))}, c.roleReqs(cs)...))
 			if err != nil {
 				return nil, err
 			}
@@ -138,11 +144,25 @@ func (k *kit) gradingQueueTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
+			roles := c.roles(cs, res[1:])
 			var list []moodle.Assignment
-			for _, id := range courseIDs(cs) {
-				list = append(list, byCourse[id]...)
+			for _, co := range cs {
+				if roles[co.ID] == moodle.RoleStudent {
+					// Not asked about: Moodle shows a student no grading data.
+					out.Skipped++
+					if isFull {
+						out.SkippedCourses = append(out.SkippedCourses, skippedCourse{CourseID: co.ID, Course: co.ShortName, Note: studentNote})
+					}
+					continue
+				}
+				list = append(list, byCourse[co.ID]...)
 			}
-			if len(list) == 0 {
+			slices.SortStableFunc(list, func(a, b moodle.Assignment) int { return cmp.Compare(a.Course, b.Course) })
+			switch {
+			case len(list) == 0 && out.Skipped == len(cs):
+				out.Note = "the user is a student in every course asked about; the grading queue is for tutors and teachers"
+				return out, nil
+			case len(list) == 0:
 				out.Note = "Moodle lists no assignment the user may grade in these courses (no teacher or tutor role, or no assignments)"
 				return out, nil
 			}
@@ -291,7 +311,10 @@ type submissionsOut struct {
 	Counts       submissionCounts   `json:"counts"`
 	People       []submissionPerson `json:"people"`
 	Truncated    bool               `json:"truncated,omitempty"`
-	Stored       bool               `json:"stored"`
+	// Note says why nobody is listed when the user is a student in the
+	// course (Moodle is not asked).
+	Note   string `json:"note,omitempty"`
+	Stored bool   `json:"stored"`
 }
 
 var submissionFilters = []string{"not_submitted", "draft", "submitted", "needs_grading", "all"}
@@ -301,7 +324,8 @@ func (k *kit) submissionsTool() *Tool {
 		"For teachers and tutors: the participants of one assignment with their submission state (not_submitted, draft, "+
 			"submitted, reopened), whether it needs grading and has an extension, filtered by only (\"who has not submitted "+
 			"sheet 5\": only not_submitted). The assignment by id or by a part of its name. Full names only, read live and never "+
-			"stored. Moodle refuses it without the teacher's capability (mod/assign:viewgrades).",
+			"stored. In a course where the user is a student it answers with a note; Moodle refuses it without the teacher's "+
+			"capability (mod/assign:viewgrades).",
 		obj(map[string]any{
 			"courseId":     courseIDProp,
 			"assignmentId": intProp("Moodle assignment id", 1, 0),
@@ -311,7 +335,7 @@ func (k *kit) submissionsTool() *Tool {
 			"only":         map[string]any{"type": "string", "enum": submissionFilters, "description": "which people to list (default all)"},
 			"detail":       detailProp,
 		}, "courseId"),
-		[]string{moodle.FnUsersCourses, moodle.FnAssignments, moodle.FnListParticipants},
+		[]string{moodle.FnUsersCourses, moodle.FnAssignments, moodle.FnCourseProfiles, moodle.FnListParticipants},
 		func(c *call, in submissionsIn) (any, error) {
 			isFull, err := full(in.Detail)
 			if err != nil {
@@ -331,13 +355,16 @@ func (k *kit) submissionsTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
-			if _, err := c.courses(in.CourseID); err != nil {
-				return nil, err
-			}
-			res, err := c.batch([]moodle.Req{moodle.AssignmentsReq([]int64{in.CourseID})})
+			cs, err := c.courses(in.CourseID)
 			if err != nil {
 				return nil, err
 			}
+			// The role rides in the batch of the assignments.
+			res, err := c.batch(append([]moodle.Req{moodle.AssignmentsReq([]int64{in.CourseID})}, c.roleReqs(cs)...))
+			if err != nil {
+				return nil, err
+			}
+			roles := c.roles(cs, res[1:])
 			byCourse, err := moodle.AssignmentsByCourse(res[0])
 			if err != nil {
 				return nil, err
@@ -345,6 +372,10 @@ func (k *kit) submissionsTool() *Tool {
 			a, err := pickAssignment(byCourse[in.CourseID], in.AssignmentID, in.Assignment)
 			if err != nil {
 				return nil, err
+			}
+			if roles[in.CourseID] == moodle.RoleStudent {
+				return submissionsOut{CourseID: in.CourseID, AssignmentID: a.ID, Assignment: a.Name, Due: unixAt(a.DueDate), Only: only,
+					People: []submissionPerson{}, Note: studentNote}, nil
 			}
 			res, err = c.batch([]moodle.Req{moodle.ListParticipantsReq(a.ID, in.GroupID)})
 			if err != nil {
