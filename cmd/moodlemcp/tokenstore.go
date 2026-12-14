@@ -120,34 +120,17 @@ func writeTokenFile(path, tok string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fail
 	}
+	// CreateTemp makes the file with mode 600.
 	f, err := os.CreateTemp(dir, ".token-*")
 	if err != nil {
 		return fail
 	}
-	tmp := f.Name()
-	ok := false
-	defer func() {
-		if !ok {
-			_ = f.Close()
-			_ = os.Remove(tmp)
-		}
-	}()
-	if err := f.Chmod(0o600); err != nil && runtime.GOOS != "windows" {
+	_, werr := f.WriteString(tok + "\n")
+	// The new file takes the old one's place only when it is whole.
+	if errors.Join(werr, f.Sync(), f.Close()) != nil || os.Rename(f.Name(), path) != nil {
+		_ = os.Remove(f.Name())
 		return fail
 	}
-	if _, err := f.WriteString(tok + "\n"); err != nil {
-		return fail
-	}
-	if err := f.Sync(); err != nil {
-		return fail
-	}
-	if err := f.Close(); err != nil {
-		return fail
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		return fail
-	}
-	ok = true
 	return nil
 }
 

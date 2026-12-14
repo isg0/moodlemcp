@@ -109,6 +109,18 @@ func TestLoginErrorsAreFixedTexts(t *testing.T) {
 	if code, _, errs := runCmd(t, []string{"login"}, e, loginUser+"\n"+loginPassword+"\n"); code != 2 || !strings.Contains(errs, "https://") {
 		t.Errorf("http site: %d %s", code, errs)
 	}
+	// A loopback site over https without --allow-private-site is blocked;
+	// a site that does not answer is unreachable.
+	loop := map[string]string{"MOODLE_URL": strings.Replace(srv.URL, "http://", "https://", 1), "PATH": k.dir}
+	if code, _, errs := runCmd(t, []string{"login"}, loop, loginUser+"\n"+loginPassword+"\n"); code != 1 || !strings.Contains(errs, "does not reach") {
+		t.Errorf("blocked site: %d %s", code, errs)
+	}
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	down := map[string]string{"MOODLE_URL": gone.URL, "PATH": k.dir}
+	if code, _, errs := runCmd(t, []string{"login", "--allow-private-site"}, down, loginUser+"\n"+loginPassword+"\n"); code != 1 || !strings.Contains(errs, "could not be reached") {
+		t.Errorf("site down: %d %s", code, errs)
+	}
 	for name, h := range map[string]http.HandlerFunc{
 		"redirect": func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "https://elsewhere.example/login/token.php", http.StatusFound)
@@ -118,6 +130,9 @@ func TestLoginErrorsAreFixedTexts(t *testing.T) {
 			_, _ = w.Write([]byte(`{"error":"UPSTREAM-TEXT","errorcode":"somethingnew"}`))
 		},
 		"bad token": func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"token":"x y"}`)) },
+		"too long": func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"token":"` + strings.Repeat("a", 70<<10) + `"}`))
+		},
 		"maintenance": func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte(`{"error":"UPSTREAM-TEXT","errorcode":"sitemaintenance"}`))
 		},
@@ -130,7 +145,7 @@ func TestLoginErrorsAreFixedTexts(t *testing.T) {
 			t.Errorf("%s: %d %s %s", name, code, out, errs)
 		}
 		want := map[string]string{"redirect": "the address redirects", "not moodle": "did not answer like a Moodle site",
-			"unknown code": "Moodle refused the login", "bad token": "did not answer like a Moodle site", "maintenance": "maintenance mode"}[name]
+			"unknown code": "Moodle refused the login", "bad token": "did not answer like a Moodle site", "too long": "did not answer like a Moodle site", "maintenance": "maintenance mode"}[name]
 		if !strings.Contains(errs, want) {
 			t.Errorf("%s: %s, want %q", name, errs, want)
 		}

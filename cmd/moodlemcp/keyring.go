@@ -147,15 +147,20 @@ func (k *keyring) run(ctx context.Context, stdin string, args ...string) ([]byte
 	return out.Bytes(), 0, nil
 }
 
-// capped is a buffer that keeps the first maxKeyringOut bytes.
-type capped struct{ bytes.Buffer }
+// capped keeps the first maxKeyringOut+1 bytes written to it. The buffer
+// is a field, not embedded: an embedded bytes.Buffer's ReadFrom would let
+// io.Copy pass the cap by.
+type capped struct{ buf bytes.Buffer }
 
 func (c *capped) Write(p []byte) (int, error) {
-	if room := maxKeyringOut + 1 - c.Len(); room > 0 {
-		_, _ = c.Buffer.Write(p[:min(len(p), room)])
+	if room := maxKeyringOut + 1 - c.buf.Len(); room > 0 {
+		_, _ = c.buf.Write(p[:min(len(p), room)])
 	}
 	return len(p), nil
 }
+
+// Bytes is what was kept.
+func (c *capped) Bytes() []byte { return c.buf.Bytes() }
 
 // macNotFound is the exit code of security when no entry matches.
 const macNotFound = 44
