@@ -41,11 +41,22 @@ type call struct {
 var partialTools = map[string]bool{ToolDue: true, ToolOverview: true, ToolGradeSum: true, ToolAdmission: true, ToolWhatsNew: true}
 
 // open checks the token with the site info and starts one call's
-// session, limited to fns (the tool's Functions) when given: a request
-// for any other function is refused before it is sent (moodle.WS.Only).
-// Only the generic call opens without fns; the read-only allowlist and the
-// read path's write gate bound it instead.
+// session, limited to fns (the tool's Functions): a request for any other
+// function is refused before it is sent (moodle.WS.Only). No fns means
+// no Moodle function beyond the site info.
 func (k *kit) open(ctx context.Context, s Session, p Policy, fns ...string) (*call, error) {
+	c, err := k.openUnrestricted(ctx, s, p)
+	if err != nil {
+		return nil, err
+	}
+	c.ws = c.ws.Only(fns...)
+	return c, nil
+}
+
+// openUnrestricted starts a session that may run any function: only the
+// generic call uses it, bounded by the read-only allowlist and the read
+// path's write gate instead.
+func (k *kit) openUnrestricted(ctx context.Context, s Session, p Policy) (*call, error) {
 	tok, err := s.Token(ctx)
 	if err != nil {
 		return nil, errNoToken
@@ -53,9 +64,6 @@ func (k *kit) open(ctx context.Context, s Session, p Policy, fns ...string) (*ca
 	ws, err := k.client.Open(ctx, s.Site(), tok)
 	if err != nil {
 		return nil, err
-	}
-	if len(fns) > 0 {
-		ws = ws.Only(fns...)
 	}
 	return &call{ctx: ctx, ws: ws, p: p, s: s}, nil
 }
@@ -93,10 +101,37 @@ func (c *call) run(reqs []moodle.Req) ([]moodle.Res, error) {
 
 // allowed checks a course against the policy.
 func (c *call) allowed(courseID int64) error {
-	if courseID <= 0 || !c.p.CourseAllowed(c.ctx, courseID) {
+	if courseID <= 0 {
+		return errNotInScope
+	}
+	ok, err := c.allowedCourses([]int64{courseID})
+	if err != nil {
+		return err
+	}
+	if len(ok) == 0 {
 		return errNotInScope
 	}
 	return nil
+}
+
+// allowedCourses returns the ids the policy allows, in their order: one
+// CourseFilter call when the policy has one (CourseFilterPolicy), else
+// CourseAllowed per id. A failing filter is errCourseCheck.
+func (c *call) allowedCourses(ids []int64) ([]int64, error) {
+	if f, ok := c.p.(CourseFilterPolicy); ok {
+		got, err := f.CourseFilter(c.ctx, slices.Clone(ids))
+		if err != nil {
+			return nil, errCourseCheck
+		}
+		return slices.DeleteFunc(slices.Clone(ids), func(id int64) bool { return !slices.Contains(got, id) }), nil
+	}
+	var out []int64
+	for _, id := range ids {
+		if c.p.CourseAllowed(c.ctx, id) {
+			out = append(out, id)
+		}
+	}
+	return out, nil
 }
 
 // courses returns the given course (checked) or, for 0, every course of
@@ -118,9 +153,19 @@ func (c *call) courses(courseID int64) ([]moodle.Course, error) {
 	if err := moodle.Decode(res, &all); err != nil {
 		return nil, err
 	}
+	var ids []int64
+	for _, co := range all {
+		if courseID == 0 || co.ID == courseID {
+			ids = append(ids, co.ID)
+		}
+	}
+	ok, err := c.allowedCourses(ids)
+	if err != nil {
+		return nil, err
+	}
 	var out []moodle.Course
 	for _, co := range all {
-		if (courseID == 0 || co.ID == courseID) && c.p.CourseAllowed(c.ctx, co.ID) {
+		if slices.Contains(ok, co.ID) {
 			out = append(out, co)
 		}
 	}
@@ -156,19 +201,20 @@ func decodeArgs(raw json.RawMessage, v any) error {
 	return nil
 }
 
-// argProblem names what is wrong without quoting the input.
+// argProblem names what is wrong without quoting the input: the field
+// of a type error (a name of the tool's own argument struct), else a
+// fixed text.
 func argProblem(err error) string {
-	var te *json.UnmarshalTypeError
-	if e, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
-		te = e
+	if te, ok := errors.AsType[*json.UnmarshalTypeError](err); ok && te.Field != "" {
 		return te.Field + " has the wrong type"
 	}
-	msg := err.Error()
-	if len(msg) > 120 {
-		msg = msg[:120]
-	}
-	return msg
+	return "unknown or malformed argument"
 }
+
+// wantsFull tells whether a detail argument asks for the full answer.
+// The input schema's enum (concise, full) has checked the value before a
+// handler runs, so it needs no error.
+func wantsFull(detail string) bool { return detail == detailFull }
 
 // unixAt is a Unix time as a UTC time, nil for none.
 func unixAt(sec int64) *time.Time {

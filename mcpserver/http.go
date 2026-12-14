@@ -11,8 +11,10 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -58,6 +60,11 @@ func HTTPHandler(reg *tools.Registry, resolve Resolver, o Options) http.Handler 
 	mcpHandler := mcp.NewStreamableHTTPHandler(serverFromContext,
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, Logger: o.Log, MaxRequestBodyBytes: maxBody})
 	protect := http.NewCrossOriginProtection()
+	servers := &serverCache{fixed: o.FixedCaller}
+	hostRefusal := "this server does not answer to that host name"
+	if o.HostHint != "" {
+		hostRefusal += "; " + o.HostHint
+	}
 	hosts := map[string]bool{}
 	for _, h := range o.AllowedHosts {
 		hosts[strings.ToLower(strings.Trim(h, "[]"))] = true
@@ -65,7 +72,7 @@ func HTTPHandler(reg *tools.Registry, resolve Resolver, o Options) http.Handler 
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if len(hosts) > 0 && !hosts[hostName(r.Host)] {
-			httpError(w, http.StatusForbidden, "this server does not answer to that host name")
+			httpError(w, http.StatusForbidden, hostRefusal)
 			return
 		}
 		if tokenInURL(r) {
@@ -77,10 +84,40 @@ func HTTPHandler(reg *tools.Registry, resolve Resolver, o Options) http.Handler 
 			refuse(w, err)
 			return
 		}
-		ctx := context.WithValue(r.Context(), serverKey{}, NewServer(reg, s, p, o))
+		ctx := context.WithValue(r.Context(), serverKey{}, servers.get(reg, s, p, o))
 		mcpHandler.ServeHTTP(&noStore{ResponseWriter: w}, r.WithContext(ctx))
 	})
 	return protect.Handler(inner)
+}
+
+// serverCache hands out the caller's mcp.Server: built per request, or,
+// with Options.FixedCaller, once for the one Session and Policy the
+// resolver returns (rebuilt should the pair ever change).
+type serverCache struct {
+	fixed bool
+	mu    sync.Mutex
+	s     tools.Session
+	p     tools.Policy
+	srv   *mcp.Server
+}
+
+func (c *serverCache) get(reg *tools.Registry, s tools.Session, p tools.Policy, o Options) *mcp.Server {
+	if !c.fixed {
+		return NewServer(reg, s, p, o)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.srv == nil || !same(c.s, s) || !same(c.p, p) {
+		c.s, c.p, c.srv = s, p, NewServer(reg, s, p, o)
+	}
+	return c.srv
+}
+
+// same compares two interface values without panicking on a type that
+// is not comparable (such a pair is never taken as the same).
+func same(a, b any) bool {
+	ta, tb := reflect.TypeOf(a), reflect.TypeOf(b)
+	return ta == tb && ta != nil && ta.Comparable() && a == b
 }
 
 // noStore keeps "Cache-Control: no-store" on an answer: the SDK sets its
@@ -148,7 +185,8 @@ func refuse(w http.ResponseWriter, err error) {
 func BearerResolver(token string, s tools.Session, p tools.Policy) Resolver {
 	want := sha256.Sum256([]byte(token))
 	return func(r *http.Request) (tools.Session, tools.Policy, error) {
-		got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		scheme, got, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+		ok = ok && strings.EqualFold(scheme, "Bearer")
 		sum := sha256.Sum256([]byte(got))
 		if !ok || len(token) < MinBearerLength || subtle.ConstantTimeCompare(sum[:], want[:]) != 1 {
 			return nil, nil, errUnauthorized

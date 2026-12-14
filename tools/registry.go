@@ -32,6 +32,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -91,6 +92,29 @@ type Policy interface {
 	AfterCall(ctx context.Context, e Event)
 }
 
+// UnscopedPolicy is an optional extension of a Policy: a policy that
+// lets the caller read without a course scope. The generic read-only call
+// (moodle_call_readonly) takes free-form arguments that cannot be checked
+// against CourseAllowed, so the registry offers and runs it only for a
+// Policy that implements UnscopedPolicy and returns true; any other
+// policy never sees it (not listed, answered as unknown), whatever its
+// ToolAllowed says. StaticPolicy opts in only without a course limit.
+type UnscopedPolicy interface {
+	AllowsUnscopedReads() bool
+}
+
+// toolAllowed is the policy's ToolAllowed plus the registry's own rule:
+// the generic call needs the UnscopedPolicy opt-in.
+func toolAllowed(p Policy, t *Tool) bool {
+	if t.Name == ToolCallReadOnly {
+		u, ok := p.(UnscopedPolicy)
+		if !ok || !u.AllowsUnscopedReads() {
+			return false
+		}
+	}
+	return p.ToolAllowed(t)
+}
+
 // Event is one finished tool call, for the audit log.
 type Event struct {
 	Tool     string
@@ -101,6 +125,13 @@ type Event struct {
 	Duration time.Duration
 	// Requests counts the Moodle web service requests of the call.
 	Requests int
+	// CourseID is the Moodle course a write acts on, when known (from its
+	// preview); 0 otherwise.
+	CourseID int64
+	// Preview is the hash of a write's preview (the one shown, or the
+	// one confirmed): it ties a written event to its pending one without
+	// carrying the content.
+	Preview string
 }
 
 // Outcome is how a call ended.
@@ -198,7 +229,9 @@ type Tool struct {
 type Options struct {
 	// Timeout bounds one tool call (default 25 s).
 	Timeout time.Duration
-	// MaxOutputBytes caps one answer (default 200 000).
+	// MaxOutputBytes caps one answer (default 80 000 bytes: below
+	// Claude Code's default limit for one tool answer, so the registry's
+	// own trimming, with truncated: true, runs first).
 	MaxOutputBytes int
 	// ConfirmTTL is how long a write confirmation stays valid (default
 	// 10 minutes).
@@ -230,7 +263,7 @@ type Registry struct {
 // Defaults of Options.
 const (
 	DefaultTimeout        = 25 * time.Second
-	DefaultMaxOutputBytes = 200_000
+	DefaultMaxOutputBytes = 80_000
 	DefaultConfirmTTL     = 10 * time.Minute
 )
 
@@ -252,7 +285,7 @@ func New(client *moodle.Client, opts Options) (*Registry, error) {
 	if opts.Log == nil {
 		opts.Log = slog.New(slog.DiscardHandler)
 	}
-	c, err := newConfirmer(opts.ConfirmKey, opts.ConfirmTTL, opts.Now, opts.ConfirmStore)
+	c, err := newConfirmer(opts.ConfirmKey, opts.ConfirmTTL, opts.Now, opts.ConfirmStore, opts.Log)
 	if err != nil {
 		return nil, err
 	}
@@ -274,10 +307,13 @@ func (r *Registry) Add(t *Tool) error {
 	if _, dup := r.byName[t.Name]; dup {
 		return fmt.Errorf("tools: duplicate tool %s", t.Name)
 	}
+	if t.Group == GroupWrite && (t.Annotations.ReadOnly || !t.Annotations.Destructive) {
+		return fmt.Errorf("tools: write tool %s must be destructive and not read-only", t.Name)
+	}
+	// The registry keeps its own copy: schema maps shared between tools
+	// or registries, or changed by the caller later, never change it.
+	t = t.clone()
 	if t.Group == GroupWrite {
-		if t.Annotations.ReadOnly || !t.Annotations.Destructive {
-			return fmt.Errorf("tools: write tool %s must be destructive and not read-only", t.Name)
-		}
 		t.InputSchema = withConfirmProperty(t.InputSchema)
 	}
 	args, err := compileArgs(t.InputSchema)
@@ -290,24 +326,69 @@ func (r *Registry) Add(t *Tool) error {
 	return nil
 }
 
-// Tools lists every registered tool in a fixed order.
-func (r *Registry) Tools() []*Tool { return slices.Clone(r.tools) }
+// Tools lists every registered tool in a fixed order (copies: changing
+// them changes nothing in the registry).
+func (r *Registry) Tools() []*Tool {
+	out := make([]*Tool, 0, len(r.tools))
+	for _, t := range r.tools {
+		out = append(out, t.clone())
+	}
+	return out
+}
 
-// Allowed lists the tools a policy allows, in a fixed order.
+// Allowed lists the tools a policy allows, in a fixed order (copies).
 func (r *Registry) Allowed(p Policy) []*Tool {
 	var out []*Tool
 	for _, t := range r.tools {
-		if p.ToolAllowed(t) {
-			out = append(out, t)
+		if toolAllowed(p, t) {
+			out = append(out, t.clone())
 		}
 	}
 	return out
 }
 
-// Lookup returns a tool by name.
+// Lookup returns a copy of a tool by name.
 func (r *Registry) Lookup(name string) (*Tool, bool) {
 	t, ok := r.byName[name]
-	return t, ok
+	if !ok {
+		return nil, false
+	}
+	return t.clone(), true
+}
+
+// clone copies a tool with its schemas and functions; the handler and
+// the compiled argument schema (never changed) are shared.
+func (t *Tool) clone() *Tool {
+	c := *t
+	c.InputSchema, _ = deepCopy(t.InputSchema).(map[string]any)
+	c.OutputSchema, _ = deepCopy(t.OutputSchema).(map[string]any)
+	c.Functions = slices.Clone(t.Functions)
+	return &c
+}
+
+// deepCopy copies a JSON-like value (maps, lists and the []string of
+// enums and required lists); scalars are returned as they are.
+func deepCopy(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		if t == nil {
+			return t
+		}
+		out := make(map[string]any, len(t))
+		for k, e := range t {
+			out[k] = deepCopy(e)
+		}
+		return out
+	case []any:
+		out := slices.Clone(t)
+		for i, e := range out {
+			out[i] = deepCopy(e)
+		}
+		return out
+	case []string:
+		return slices.Clone(t)
+	}
+	return v
 }
 
 // ErrUnknownTool answers a tool that is not registered or not allowed.
@@ -366,7 +447,7 @@ type Pending struct {
 // Answer.Err.
 func (r *Registry) Call(ctx context.Context, s Session, p Policy, name string, args json.RawMessage, c Confirm) (*Answer, error) {
 	t, ok := r.byName[name]
-	if !ok || !p.ToolAllowed(t) {
+	if !ok || !toolAllowed(p, t) {
 		return nil, ErrUnknownTool
 	}
 	start := r.opts.Now()
@@ -432,6 +513,12 @@ func (r *Registry) Call(ctx context.Context, s Session, p Policy, name string, a
 	requests := 0
 	if res != nil {
 		requests = res.Requests
+		if res.Preview != nil {
+			ev.CourseID = previewCourse(*res.Preview)
+		}
+	}
+	if req.Confirmed {
+		ev.Preview = req.preview
 	}
 	partial := false
 	if err != nil {
@@ -453,6 +540,7 @@ func (r *Registry) Call(ctx context.Context, s Session, p Policy, name string, a
 		pv := redactPreview(*res.Preview, token)
 		pend := &Pending{Preview: pv, Expires: r.opts.Now().Add(r.opts.ConfirmTTL)}
 		ph := previewHash(*res.Preview)
+		ev.Preview = ph
 		if c.Mode == ModeMRTR {
 			pend.State, err = r.confirm.newState(bind, ph)
 		} else {
@@ -474,8 +562,10 @@ func (r *Registry) Call(ctx context.Context, s Session, p Policy, name string, a
 	return finish(&Answer{Value: clean}, outcome, requests)
 }
 
-// answer redacts a handler's value and fits it into the output cap: lists
-// are trimmed (truncated: true) before the call fails as too large. It is
+// answer fits a handler's value into the output cap and redacts it: a
+// value far above the cap is trimmed to about 1.2 times the cap first, so
+// redaction never walks megabytes only to drop them; after redaction it
+// is trimmed to the cap (truncated: true) or fails as too large. It is
 // marshaled without HTML escaping.
 func (r *Registry) answer(value any, token string, partial bool) (json.RawMessage, error) {
 	raw, err := marshalPlain(value)
@@ -488,6 +578,11 @@ func (r *Registry) answer(value any, token string, partial bool) (json.RawMessag
 	if err := dec.Decode(&v); err != nil {
 		return nil, errInternal
 	}
+	limit := r.opts.MaxOutputBytes
+	if pre := limit + limit/5; len(raw) > pre {
+		// Trimmed above the cap: redaction may change the size a little.
+		trimLists(v, len(raw), pre)
+	}
 	v = moodle.RedactValue(v, token)
 	if partial {
 		top, ok := v.(map[string]any)
@@ -498,11 +593,28 @@ func (r *Registry) answer(value any, token string, partial bool) (json.RawMessag
 		top["errors"] = append(errs, lateText+"; the answer is incomplete")
 		top["incomplete"] = true
 	}
-	out, ok := fitAnswer(v, r.opts.MaxOutputBytes)
+	out, ok := fitAnswer(v, limit)
 	if !ok {
 		return nil, errTooLarge
 	}
 	return out, nil
+}
+
+// previewCourse is the courseId of a preview's details, 0 when it has
+// none.
+func previewCourse(p Preview) int64 {
+	switch v := p.Details["courseId"].(type) {
+	case int64:
+		return v
+	case int:
+		return int64(v)
+	case json.Number:
+		n, _ := v.Int64()
+		return n
+	case float64:
+		return int64(v)
+	}
+	return 0
 }
 
 // redactPreview cleans a preview's texts of tokens.
@@ -687,7 +799,7 @@ func (a *argSchema) check(raw json.RawMessage) error {
 			return inputError("invalid arguments: an unknown argument")
 		}
 		if err := rs.Validate(m[name]); err != nil {
-			return inputError("invalid arguments: " + name + " " + rulePhrase(a.raw[name], err))
+			return inputError("invalid arguments: " + rulePhrase(name, a.raw[name], err))
 		}
 	}
 	return nil
@@ -697,10 +809,12 @@ func (a *argSchema) check(raw json.RawMessage) error {
 var ruleWords = []string{"type", "enum", "const", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
 	"minLength", "maxLength", "pattern", "minItems", "maxItems", "uniqueItems", "required", "unexpected additional properties"}
 
-// rulePhrase turns a validation error into a fixed phrase from the
-// property's schema. The error text quotes the value, so only the keyword
-// is taken from it.
-func rulePhrase(prop map[string]any, err error) string {
+// rulePhrase turns a validation error of argument name into a fixed
+// phrase from the argument's schema: the JSON path of the failed rule
+// (roles[], rows[].kind) and what the rule wants, such as the allowed
+// values of an enum. The error text quotes the value, so only the
+// keyword and the schema path are taken from it.
+func rulePhrase(name string, prop map[string]any, err error) string {
 	msg := err.Error()
 	kw, at := "", len(msg)
 	for _, w := range ruleWords {
@@ -708,30 +822,97 @@ func rulePhrase(prop map[string]any, err error) string {
 			kw, at = w, i
 		}
 	}
-	nested := strings.Contains(msg[:at], "/")
-	if nested {
-		switch kw {
-		case "type":
-			return "has an entry of the wrong type"
-		case "required", "unexpected additional properties":
-			return "has an entry with missing or unknown fields"
-		}
-		return "has a value that is not allowed"
+	node, suffix := schemaAt(prop, schemaPath(msg[:at]))
+	return name + suffix + " " + rule(node, kw)
+}
+
+// schemaPath is the schema location of the failed rule in a validation
+// error text ("validating root: validating /items/properties/kind").
+func schemaPath(msg string) string {
+	i := strings.LastIndex(msg, "validating ")
+	if i < 0 {
+		return ""
 	}
-	minV, hasMin := prop["minimum"]
-	maxV, hasMax := prop["maximum"]
+	p := msg[i+len("validating "):]
+	p, _, _ = strings.Cut(p, ":")
+	if p == "root" {
+		return ""
+	}
+	return p
+}
+
+// schemaAt walks a schema along a schema path (items, properties/<name>)
+// and returns the schema there with the JSON path it stands for ([] for
+// list entries, .name for fields). A part it does not know (anyOf and
+// the like) ends the walk there.
+func schemaAt(s map[string]any, path string) (map[string]any, string) {
+	var suffix strings.Builder
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	for i := 0; i < len(parts) && parts[i] != ""; i++ {
+		switch parts[i] {
+		case "items":
+			next, ok := s["items"].(map[string]any)
+			if !ok {
+				return nil, suffix.String()
+			}
+			s = next
+			suffix.WriteString("[]")
+		case "properties":
+			props, _ := s["properties"].(map[string]any)
+			if i+1 >= len(parts) {
+				return nil, suffix.String()
+			}
+			next, ok := props[parts[i+1]].(map[string]any)
+			if !ok {
+				return nil, suffix.String()
+			}
+			suffix.WriteString("." + parts[i+1])
+			s = next
+			i++
+		default:
+			return nil, suffix.String()
+		}
+	}
+	return s, suffix.String()
+}
+
+// listText joins the values of a schema list ([]string or []any).
+func listText(v any) (string, bool) {
+	switch l := v.(type) {
+	case []string:
+		return strings.Join(l, ", "), len(l) > 0
+	case []any:
+		parts := make([]string, 0, len(l))
+		for _, e := range l {
+			parts = append(parts, fmt.Sprint(e))
+		}
+		return strings.Join(parts, ", "), len(l) > 0
+	}
+	return "", false
+}
+
+// rule is the phrase of a failed keyword, with the numbers and values of
+// the schema node (nil: unknown).
+func rule(node map[string]any, kw string) string {
+	minV, hasMin := node["minimum"]
+	maxV, hasMax := node["maximum"]
 	switch kw {
 	case "type":
 		return "has the wrong type"
 	case "enum", "const":
-		if e, ok := prop["enum"].([]string); ok {
-			return "must be one of: " + strings.Join(e, ", ")
+		if vals, ok := listText(node["enum"]); ok {
+			return "must be one of: " + vals
 		}
 		return "has a value that is not allowed"
-	case "exclusiveMinimum":
-		return fmt.Sprintf("must be more than %v", prop["exclusiveMinimum"])
-	case "exclusiveMaximum":
-		return fmt.Sprintf("must be less than %v", prop["exclusiveMaximum"])
+	case "exclusiveMinimum", "exclusiveMaximum":
+		v, ok := node[kw]
+		switch {
+		case !ok:
+			return "is out of range"
+		case kw == "exclusiveMinimum":
+			return fmt.Sprintf("must be more than %v", v)
+		}
+		return fmt.Sprintf("must be less than %v", v)
 	case "minimum", "maximum":
 		switch {
 		case hasMin && hasMax:
@@ -756,68 +937,86 @@ func rulePhrase(prop map[string]any, err error) string {
 		return "has too many entries"
 	case "uniqueItems":
 		return "has an entry twice"
-	case "required", "unexpected additional properties":
-		return "has missing or unknown fields"
+	case "required":
+		if req, ok := listText(node["required"]); ok {
+			return "needs " + req
+		}
+		return "has missing fields"
+	case "unexpected additional properties":
+		return "has an unknown field"
 	}
 	return "is not valid"
 }
 
-// fitAnswer trims the lists of an answer (entries from the end, the list
-// with the most bytes first) until it fits limit bytes, and marks it
-// truncated. ok is false when it does not fit even then.
+// fitAnswer marshals v and, when it is above limit bytes, trims its
+// top-level lists (trimLists) until it fits. ok is false when it does not
+// fit even then.
 func fitAnswer(v any, limit int) ([]byte, bool) {
 	out, err := marshalPlain(v)
 	if err != nil {
 		return nil, false
 	}
-	top, isObj := v.(map[string]any)
-	for len(out) > limit && isObj {
-		l, size, set := largestList(v)
-		if set == nil {
+	for len(out) > limit {
+		if !trimLists(v, len(out), limit) {
 			return nil, false
 		}
-		n := len(l)
-		// Drop about as many entries as the excess takes, at least one.
-		drop := min(n, max(1, (len(out)-limit)*n/max(size, 1)+1))
-		set(l[:n-drop])
-		top["truncated"] = true
 		if out, err = marshalPlain(v); err != nil {
 			return nil, false
 		}
 	}
-	return out, len(out) <= limit
+	return out, true
 }
 
-// largestList finds the non-empty list with the most bytes in v and a
-// function that replaces it.
-func largestList(v any) (best []any, size int, set func([]any)) {
-	consider := func(l []any, put func([]any)) {
-		if len(l) == 0 {
-			return
+// trimLists shortens the top-level lists of an answer object (entries
+// from the end) until its JSON, size bytes now, fits limit bytes. Only
+// top-level lists are trimmed, never errors, the largest list first and,
+// on a tie, by key name, so the same answer is always trimmed alike. It
+// sets truncated: true and adds the dropped entries to a top-level
+// omitted count when the answer has one. It returns false when nothing
+// could be trimmed.
+func trimLists(v any, size, limit int) bool {
+	top, ok := v.(map[string]any)
+	if !ok {
+		return false
+	}
+	type entry struct {
+		key   string
+		list  []any
+		bytes int
+	}
+	var lists []entry
+	for _, k := range slices.Sorted(maps.Keys(top)) {
+		l, isList := top[k].([]any)
+		if !isList || k == "errors" || len(l) == 0 {
+			continue
 		}
-		if raw, err := json.Marshal(l); err == nil && len(raw) > size {
-			best, size, set = l, len(raw), put
+		raw, err := marshalPlain(l)
+		if err != nil {
+			return false
+		}
+		lists = append(lists, entry{k, l, len(raw)})
+	}
+	// Largest first; the sort is stable, so ties keep the key order.
+	slices.SortStableFunc(lists, func(a, b entry) int { return b.bytes - a.bytes })
+	dropped := 0
+	for i := 0; size > limit && i < len(lists); i++ {
+		e := &lists[i]
+		n := len(e.list)
+		per := max(e.bytes/n, 1)
+		// Drop about as many entries as the excess takes, at least one.
+		drop := min(n, (size-limit)/per+1)
+		size -= drop * per
+		dropped += drop
+		top[e.key] = e.list[:n-drop]
+	}
+	if dropped == 0 {
+		return false
+	}
+	top["truncated"] = true
+	if n, ok := top["omitted"].(json.Number); ok {
+		if c, err := n.Int64(); err == nil {
+			top["omitted"] = json.Number(strconv.FormatInt(c+int64(dropped), 10))
 		}
 	}
-	var walk func(x any)
-	walk = func(x any) {
-		switch t := x.(type) {
-		case map[string]any:
-			for k, e := range t {
-				if l, ok := e.([]any); ok {
-					consider(l, func(n []any) { t[k] = n })
-				}
-				walk(e)
-			}
-		case []any:
-			for i, e := range t {
-				if l, ok := e.([]any); ok {
-					consider(l, func(n []any) { t[i] = n })
-				}
-				walk(e)
-			}
-		}
-	}
-	walk(v)
-	return best, size, set
+	return true
 }

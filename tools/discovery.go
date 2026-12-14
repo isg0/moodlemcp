@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -222,7 +223,7 @@ func (k *kit) callReadOnlyTool() *Tool {
 			}
 			// The generic call opens without Only: it runs any function
 			// the read-only allowlist passes (checked above).
-			c, err := k.open(ctx, s, p)
+			c, err := k.openUnrestricted(ctx, s, p)
 			if err != nil {
 				return nil, err
 			}
@@ -232,6 +233,12 @@ func (k *kit) callReadOnlyTool() *Tool {
 			res, err := c.one(moodle.Req{Function: fn, Params: params})
 			if err != nil {
 				return &Result{Requests: c.ws.Requests}, err
+			}
+			// A huge answer is refused before it is decoded and
+			// redacted: cleaning megabytes to show a few kilobytes costs
+			// more than the call is worth.
+			if len(res.Raw) > maxCallRawBytes {
+				return &Result{Requests: c.ws.Requests}, errCallTooLarge
 			}
 			clean, err := moodle.Redact(res.Raw, c.ws.Token())
 			if err == nil {
@@ -284,10 +291,27 @@ func userParam(name string) bool {
 // personKeys mark an object as a person (an author, a participant).
 var personKeys = []string{"fullname", "firstname", "lastname", "username", "email", "profileimageurl", "profileimageurlsmall"}
 
-// stripPeople removes e-mail addresses and profile picture links
-// everywhere and other people's user ids (userid keys anywhere, id keys of
-// person objects) from a generic answer. Names stay: Moodle shows them to
-// the user too.
+// reProfileLink finds a link to a user's profile page and its user id
+// (user/view.php?id=7, user/profile.php?course=2&amp;id=7).
+var reProfileLink = regexp.MustCompile(`user/(?:view|profile)\.php\?(?:[^\s"'<>]*?(?:&|&amp;))?id=(\d+)`)
+
+// otherProfile tells whether s links the profile of a user other than me.
+func otherProfile(s, me string) bool {
+	for _, m := range reProfileLink.FindAllStringSubmatch(s, -1) {
+		if m[1] != me {
+			return true
+		}
+	}
+	return false
+}
+
+// stripPeople removes from a generic answer: e-mail addresses and
+// profile pictures everywhere (keys with email, profileimage or
+// pictureurl, such as userpictureurl), other people's user ids (userid*
+// and usermodified keys anywhere, id keys of person objects), the urls
+// object of a person (profile page and picture), and any field whose key
+// or text links another user's profile page (user/view.php?id=N,
+// user/profile.php?id=N). Names stay: Moodle shows them to the user too.
 func stripPeople(raw json.RawMessage, own int64) (json.RawMessage, error) {
 	var v any
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -296,31 +320,43 @@ func stripPeople(raw json.RawMessage, own int64) (json.RawMessage, error) {
 		return nil, err
 	}
 	me := strconv.FormatInt(own, 10)
-	var walk func(any)
-	walk = func(x any) {
+	notMe := func(e any) bool { n, ok := e.(json.Number); return !ok || n.String() != me }
+	var walk func(any) any
+	walk = func(x any) any {
 		switch t := x.(type) {
 		case []any:
+			out := t[:0]
 			for _, e := range t {
-				walk(e)
+				if s, ok := e.(string); ok && otherProfile(s, me) {
+					continue
+				}
+				out = append(out, walk(e))
 			}
+			return out
 		case map[string]any:
 			person := slices.ContainsFunc(personKeys, func(k string) bool { _, ok := t[k]; return ok })
 			for k, e := range t {
 				lk := strings.ToLower(k)
 				switch {
-				case lk == "email" || strings.HasPrefix(lk, "profileimageurl"):
+				case lk == "email" || strings.Contains(lk, "profileimage") || strings.Contains(lk, "pictureurl"),
+					person && lk == "urls", otherProfile(k, me):
 					delete(t, k)
-				case lk == "userid" || (person && lk == "id"):
-					if n, ok := e.(json.Number); !ok || n.String() != me {
+				case strings.HasPrefix(lk, "userid") || lk == "usermodified" || (person && lk == "id"):
+					if notMe(e) {
 						delete(t, k)
 					}
 				default:
-					walk(e)
+					if s, ok := e.(string); ok && otherProfile(s, me) {
+						delete(t, k)
+						continue
+					}
+					t[k] = walk(e)
 				}
 			}
 		}
+		return x
 	}
-	walk(v)
+	v = walk(v)
 	return marshalPlain(v)
 }
 
@@ -349,3 +385,10 @@ func refusal(fn string, err error) string {
 
 // maxCallBytes caps the generic call's answer before the registry's cap.
 const maxCallBytes = 150_000
+
+// maxCallRawBytes caps Moodle's raw answer to the generic call; a larger
+// one is refused before it is decoded.
+const maxCallRawBytes = 4 * maxCallBytes
+
+// errCallTooLarge refuses a generic answer above maxCallRawBytes.
+var errCallTooLarge = inputError("Moodle's answer is too large for the generic call; narrow the arguments (one course, fewer ids, a smaller page)")

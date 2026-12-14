@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"maps"
 	"net"
 	"strings"
@@ -34,9 +35,17 @@ const ConfirmArg = "confirm"
 var (
 	errConfirmUnknown = errors.New("this confirmation is unknown, used or expired; call the tool again without confirm to get a new one")
 	errConfirmOther   = errors.New("this confirmation belongs to another call: the arguments must be exactly those of the preview")
-	errConfirmFull    = errors.New("too many pending confirmations; try again later")
 	errPreviewChanged = errors.New("the preview changed since the confirmation (Moodle's data changed); call the tool again without confirm to get a new preview")
 )
+
+// ErrConfirmFull is what a ConfirmStore returns when it is full: it
+// refuses new entries rather than forget used ones. Its text is shown to
+// the caller. Any other store error is shown as errConfirmStore's fixed
+// text and logged without its content.
+var ErrConfirmFull = errors.New("too many pending confirmations; try again later")
+
+// errConfirmStore is the public text of a failing ConfirmStore.
+var errConfirmStore = errors.New("confirmation storage is unavailable; try again")
 
 // ConfirmStore keeps what makes a write confirmation single-use: the
 // pending one-time tokens of the token flow and the MRTR nonces already
@@ -62,6 +71,10 @@ type ConfirmStore interface {
 	// under concurrent calls.
 	ClaimNonce(ctx context.Context, nonce string, expires, now time.Time) (bool, error)
 }
+
+// A ConfirmStore's behavior is checked by the conformance suite in
+// package github.com/isg0/moodlemcp/tools/confirmtest; run it against a
+// host's own store.
 
 // MaxPendingConfirmations caps the entries of the in-memory store (tokens
 // and nonces each); a full store refuses new confirmations rather than
@@ -99,12 +112,17 @@ func (m *memoryStore) sweep(now time.Time) {
 	}
 }
 
+// The store sweeps only when it is full, so a call costs O(1) until
+// then; lookups check the expiry themselves.
+
 func (m *memoryStore) PutToken(_ context.Context, key, bind string, expires, now time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.sweep(now)
 	if len(m.open) >= MaxPendingConfirmations {
-		return errConfirmFull
+		m.sweep(now)
+	}
+	if len(m.open) >= MaxPendingConfirmations {
+		return ErrConfirmFull
 	}
 	m.open[key] = pendingToken{bind: bind, expires: expires}
 	return nil
@@ -113,24 +131,31 @@ func (m *memoryStore) PutToken(_ context.Context, key, bind string, expires, now
 func (m *memoryStore) TakeToken(_ context.Context, key string, now time.Time) (string, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.sweep(now)
 	p, ok := m.open[key]
 	if !ok {
 		return "", false, nil
 	}
 	delete(m.open, key)
+	if now.After(p.expires) {
+		return "", false, nil
+	}
 	return p.bind, true, nil
 }
 
 func (m *memoryStore) ClaimNonce(_ context.Context, nonce string, expires, now time.Time) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.sweep(now)
-	if _, seen := m.used[nonce]; seen {
-		return false, nil
+	if exp, seen := m.used[nonce]; seen {
+		if !now.After(exp) {
+			return false, nil
+		}
+		delete(m.used, nonce)
 	}
 	if len(m.used) >= MaxPendingConfirmations {
-		return false, errConfirmFull
+		m.sweep(now)
+	}
+	if len(m.used) >= MaxPendingConfirmations {
+		return false, ErrConfirmFull
 	}
 	m.used[nonce] = expires
 	return true, nil
@@ -141,9 +166,10 @@ type confirmer struct {
 	ttl   time.Duration
 	now   func() time.Time
 	store ConfirmStore
+	log   *slog.Logger
 }
 
-func newConfirmer(key []byte, ttl time.Duration, now func() time.Time, store ConfirmStore) (*confirmer, error) {
+func newConfirmer(key []byte, ttl time.Duration, now func() time.Time, store ConfirmStore, log *slog.Logger) (*confirmer, error) {
 	if len(key) == 0 {
 		key = make([]byte, 32)
 		if _, err := rand.Read(key); err != nil {
@@ -156,7 +182,19 @@ func newConfirmer(key []byte, ttl time.Duration, now func() time.Time, store Con
 	if store == nil {
 		store = NewMemoryConfirmStore()
 	}
-	return &confirmer{key: bytes.Clone(key), ttl: ttl, now: now, store: store}, nil
+	return &confirmer{key: bytes.Clone(key), ttl: ttl, now: now, store: store, log: log}, nil
+}
+
+// storeError is the public error of a failed store operation: the store's
+// own ErrConfirmFull, else errConfirmStore. The failure is logged with
+// the operation only, never the store's error text (it may name hosts or
+// keys).
+func (c *confirmer) storeError(ctx context.Context, op string, err error) error {
+	if errors.Is(err, ErrConfirmFull) {
+		return ErrConfirmFull
+	}
+	c.log.WarnContext(ctx, "the confirmation store failed", "operation", op)
+	return errConfirmStore
 }
 
 // binding is the hash of what a confirmation confirms.
@@ -203,7 +241,7 @@ func (c *confirmer) issue(ctx context.Context, bind, preview string) (string, er
 	tok = "mc_" + tok
 	now := c.now()
 	if err := c.store.PutToken(ctx, hashToken(tok), bind+"."+preview, now.Add(c.ttl), now); err != nil {
-		return "", errConfirmFull
+		return "", c.storeError(ctx, "put token", err)
 	}
 	return tok, nil
 }
@@ -213,7 +251,10 @@ func (c *confirmer) issue(ctx context.Context, bind, preview string) (string, er
 // too: it was seen.
 func (c *confirmer) redeem(ctx context.Context, tok, bind string) (string, error) {
 	stored, ok, err := c.store.TakeToken(ctx, hashToken(tok), c.now())
-	if err != nil || !ok {
+	if err != nil {
+		return "", c.storeError(ctx, "take token", err)
+	}
+	if !ok {
 		return "", errConfirmUnknown
 	}
 	b, preview, _ := strings.Cut(stored, ".")
@@ -270,7 +311,11 @@ func (c *confirmer) verifyState(ctx context.Context, state, bind string) (string
 	if now.After(exp) {
 		return "", errConfirmUnknown
 	}
-	if fresh, err := c.store.ClaimNonce(ctx, body.Nonce, exp, now); err != nil || !fresh {
+	fresh, err := c.store.ClaimNonce(ctx, body.Nonce, exp, now)
+	if err != nil {
+		return "", c.storeError(ctx, "claim nonce", err)
+	}
+	if !fresh {
 		return "", errConfirmUnknown
 	}
 	if !hmac.Equal([]byte(body.Bind), []byte(bind)) {
@@ -332,6 +377,8 @@ var (
 	errNoToken    = errors.New("no Moodle token is available for this connection")
 	errTooLarge   = errors.New("the answer is too large; narrow the request (one course, a smaller page)")
 	errNotInScope = errors.New("this Moodle course is not part of this connection's access")
+	// errCourseCheck is a failing CourseFilterPolicy.
+	errCourseCheck = errors.New("the course access check failed; try again later")
 )
 
 // lateText is the public text of a timeout.
@@ -353,9 +400,9 @@ func PublicError(err error) string {
 	case errors.Is(err, moodle.ErrAuth):
 		return moodle.ErrAuth.Error()
 	case errors.Is(err, moodle.ErrNotReadOnly), errors.Is(err, moodle.ErrNotWritable),
-		errors.Is(err, errConfirmUnknown), errors.Is(err, errConfirmOther), errors.Is(err, errConfirmFull), errors.Is(err, errNoToken),
+		errors.Is(err, errConfirmUnknown), errors.Is(err, errConfirmOther), errors.Is(err, ErrConfirmFull), errors.Is(err, errConfirmStore), errors.Is(err, errNoToken),
 		errors.Is(err, errPreviewChanged), errors.Is(err, errMaybeWritten),
-		errors.Is(err, errTooLarge), errors.Is(err, errNotInScope), errors.Is(err, errInternal):
+		errors.Is(err, errTooLarge), errors.Is(err, errNotInScope), errors.Is(err, errCourseCheck), errors.Is(err, errInternal):
 		return err.Error()
 	case errors.Is(err, netguard.ErrBlocked):
 		return "the Moodle address is not allowed"

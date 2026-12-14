@@ -38,6 +38,18 @@ func hostRules(p Policy, s Session) AdmissionRules {
 	return nil
 }
 
+// CourseFilterPolicy is an optional extension of a Policy: a host that
+// answers the course question for many courses at once (one database
+// query) implements CourseFilter, and the tools ask it instead of
+// CourseAllowed per course. It returns the ids of courseIDs the caller
+// may use (any order); an error fails the tool call with a fixed text
+// ("the course access check failed; try again later"), never the error's
+// own. CourseAllowed must still answer alike: parts of the tools ask it
+// for a single course.
+type CourseFilterPolicy interface {
+	CourseFilter(ctx context.Context, courseIDs []int64) ([]int64, error)
+}
+
 // StaticPolicy is a fixed policy for a single user (the standalone
 // binary): read and discovery tools on, write tools only with Write, every
 // course or only Courses, an optional rate limit and an audit log line per
@@ -47,7 +59,7 @@ type StaticPolicy struct {
 	Write bool
 	// Courses limits the courses (Moodle ids); nil allows every course.
 	// With a course limit the generic read-only call is off, since its
-	// arguments cannot be scoped reliably.
+	// arguments cannot be scoped reliably (see UnscopedPolicy).
 	Courses []int64
 	// Limit counts calls (nil: no limit).
 	Limit *Limiter
@@ -65,6 +77,10 @@ func (p *StaticPolicy) ToolAllowed(t *Tool) bool {
 	}
 	return true
 }
+
+// AllowsUnscopedReads implements UnscopedPolicy: the generic read-only
+// call runs only without a course limit.
+func (p *StaticPolicy) AllowsUnscopedReads() bool { return p.Courses == nil }
 
 // BeforeCall implements Policy.
 func (p *StaticPolicy) BeforeCall(_ context.Context, _ *Tool) error {
@@ -95,13 +111,21 @@ func (p *StaticPolicy) AfterCall(ctx context.Context, e Event) {
 	if p.Log == nil {
 		return
 	}
-	p.Log.LogAttrs(ctx, slog.LevelInfo, "moodle tool call", slog.String("tool", e.Tool), slog.String("group", string(e.Group)),
+	attrs := []slog.Attr{slog.String("tool", e.Tool), slog.String("group", string(e.Group)),
 		slog.String("outcome", string(e.Outcome)), slog.String("error", e.Error), slog.Int("requests", e.Requests),
-		slog.Duration("duration", e.Duration))
+		slog.Duration("duration", e.Duration)}
+	if e.CourseID > 0 {
+		attrs = append(attrs, slog.Int64("course", e.CourseID))
+	}
+	if e.Preview != "" {
+		attrs = append(attrs, slog.String("preview", e.Preview))
+	}
+	p.Log.LogAttrs(ctx, slog.LevelInfo, "moodle tool call", attrs...)
 }
 
 // StaticSession is a session with a fixed site and token (the standalone
-// binary). String and GoString never print the token.
+// binary). String, GoString and LogValue never print the token, also for
+// a copy of the value.
 type StaticSession struct {
 	SiteURL *url.URL
 	// TokenValue is the user's token; never logged.
@@ -109,20 +133,23 @@ type StaticSession struct {
 }
 
 // ID implements Session.
-func (s *StaticSession) ID() string {
-	if s == nil || s.SiteURL == nil {
+func (s StaticSession) ID() string {
+	if s.SiteURL == nil {
 		return "moodle"
 	}
 	return s.SiteURL.Host
 }
 
 // Site implements Session.
-func (s *StaticSession) Site() *url.URL { return s.SiteURL }
+func (s StaticSession) Site() *url.URL { return s.SiteURL }
 
 // Token implements Session.
-func (s *StaticSession) Token(context.Context) (string, error) { return s.TokenValue, nil }
+func (s StaticSession) Token(context.Context) (string, error) { return s.TokenValue, nil }
 
-func (s *StaticSession) String() string { return "tools.StaticSession{" + s.ID() + "}" }
+func (s StaticSession) String() string { return "tools.StaticSession{" + s.ID() + "}" }
 
 // GoString keeps the token out of %#v.
-func (s *StaticSession) GoString() string { return s.String() }
+func (s StaticSession) GoString() string { return s.String() }
+
+// LogValue keeps the token out of structured logs.
+func (s StaticSession) LogValue() slog.Value { return slog.StringValue(s.String()) }
