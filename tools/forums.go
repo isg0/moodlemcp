@@ -307,9 +307,67 @@ var participantRoles = map[string]string{
 	"editingteacher": moodle.RoleTeacher, "manager": moodle.RoleTeacher, "coursecreator": moodle.RoleTeacher,
 }
 
-// participantsNote says a course has more participants than one call reads.
-var participantsNote = "The course has more than " + strconv.Itoa(moodle.MaxParticipants) +
-	" participants; only the first were read. Filter with roles to find the tutors and teachers."
+// maxFilteredParticipants caps a participants read with a roles filter:
+// Moodle filters no roles itself, so the pages are read and filtered here.
+const maxFilteredParticipants = 5 * moodle.MaxParticipants
+
+// participantsNote says a course has more participants than one call
+// reads; participantsFilteredNote the same with a roles filter.
+var (
+	participantsNote = "The course has more than " + strconv.Itoa(moodle.MaxParticipants) +
+		" participants; only the first were read (in Moodle's order, not by role). Give roles (for example tutor, teacher) to read up to " +
+		strconv.Itoa(maxFilteredParticipants) + " and keep only those."
+	participantsFilteredNote = "The course has more than " + strconv.Itoa(maxFilteredParticipants) +
+		" participants; only the first were read and filtered."
+)
+
+// participantPages reads a course's members: one page, or with a roles
+// filter up to maxFilteredParticipants in pages (the first alone, the
+// rest in one batch when the first was full). truncated: there are more.
+func (c *call) participantPages(courseID int64, filtered bool) ([]moodle.Participant, bool, error) {
+	// One more than the cap: a course with more says truncated.
+	res, err := c.one(moodle.ParticipantsUpToReq(courseID, moodle.MaxParticipants+1))
+	if err != nil {
+		return nil, false, err
+	}
+	ps, err := moodle.Participants(res)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(ps) <= moodle.MaxParticipants {
+		return ps, false, nil
+	}
+	ps = ps[:moodle.MaxParticipants]
+	if !filtered {
+		return ps, true, nil
+	}
+	var reqs []moodle.Req
+	for from := moodle.MaxParticipants; from < maxFilteredParticipants; from += moodle.MaxParticipants {
+		limit := moodle.MaxParticipants
+		if from+limit >= maxFilteredParticipants {
+			limit++ // the last page tells a course with more
+		}
+		reqs = append(reqs, moodle.ParticipantsPageReq(courseID, from, limit))
+	}
+	pages, err := c.batch(reqs)
+	if err != nil {
+		return nil, false, err
+	}
+	for _, r := range pages {
+		page, err := moodle.Participants(r)
+		if err != nil {
+			return nil, false, err
+		}
+		ps = append(ps, page...)
+		if len(page) < moodle.MaxParticipants {
+			break
+		}
+	}
+	if len(ps) > maxFilteredParticipants {
+		return ps[:maxFilteredParticipants], true, nil
+	}
+	return ps, false, nil
+}
 
 func (k *kit) participantsTool() *Tool {
 	t := readTool(k, ToolParticipants, "Course participants",
@@ -341,19 +399,16 @@ func (k *kit) participantsTool() *Tool {
 			for _, r := range in.Roles {
 				want[strings.ToLower(strings.TrimSpace(r))] = true
 			}
-			// One more than the cap: a course with more says truncated.
-			res, err := c.one(moodle.ParticipantsUpToReq(in.CourseID, moodle.MaxParticipants+1))
+			ps, truncated, err := c.participantPages(in.CourseID, len(want) > 0)
 			if err != nil {
 				return nil, err
 			}
-			ps, err := moodle.Participants(res)
-			if err != nil {
-				return nil, err
-			}
-			out := participantsOut{CourseID: in.CourseID, Participants: []participantItem{}}
-			if len(ps) > moodle.MaxParticipants {
-				ps = ps[:moodle.MaxParticipants]
-				out.Truncated, out.Note = true, participantsNote
+			out := participantsOut{CourseID: in.CourseID, Participants: []participantItem{}, Truncated: truncated}
+			switch {
+			case truncated && len(want) > 0:
+				out.Note = participantsFilteredNote
+			case truncated:
+				out.Note = participantsNote
 			}
 			for _, p := range ps {
 				roles := []string{}

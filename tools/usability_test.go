@@ -95,3 +95,34 @@ func TestGroupsCapNoteNamesACourse(t *testing.T) {
 		t.Errorf("note %q", note)
 	}
 }
+
+// With a roles filter a large course is read in pages (up to 5000) and
+// filtered; without one the note says what was read and how to filter.
+func TestParticipantsPagesWithRoles(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.f.Lock(func() {
+		var many []map[string]any
+		for i := range 2499 {
+			many = append(many, member("Student "+strconv.Itoa(i), "student"))
+		}
+		e.f.Participants[testmoodle.CourseAlgo] = append(many, member("Late Tutor", "teacher"))
+	})
+	v := e.ok(tools.ToolParticipants, `{"courseId":12,"roles":["tutor"]}`)
+	if ps := items(v, "participants"); len(ps) != 1 || ps[0]["fullName"] != "Late Tutor" || v["truncated"] != nil {
+		t.Errorf("filtered: %v", v)
+	}
+	v = e.ok(tools.ToolParticipants, `{"courseId":12}`)
+	if note, _ := v["note"].(string); v["truncated"] != true || !strings.Contains(note, "Give roles") {
+		t.Errorf("unfiltered: %v %v", v["truncated"], v["note"])
+	}
+	e.f.Lock(func() {
+		for i := range 2600 {
+			e.f.Participants[testmoodle.CourseAlgo] = append(e.f.Participants[testmoodle.CourseAlgo], member("More "+strconv.Itoa(i), "student"))
+		}
+	})
+	v = e.ok(tools.ToolParticipants, `{"courseId":12,"roles":["tutor"]}`)
+	if note, _ := v["note"].(string); v["truncated"] != true || !strings.Contains(note, "5000") || len(items(v, "participants")) != 1 {
+		t.Errorf("over 5000: %v %v", v["truncated"], v["note"])
+	}
+}
