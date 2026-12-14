@@ -9,6 +9,20 @@ import (
 	"testing"
 )
 
+// Every normal answer is marked no-store: tool answers hold the user's
+// Moodle data.
+func TestAnswersAreNotCached(t *testing.T) {
+	t.Parallel()
+	fx := newFixture(t, false)
+	r := fx.post(v2("tools/list", ""), "tools/list", 1, map[string]any{"_meta": meta(false)})
+	if r.Status != http.StatusOK || r.Result["tools"] == nil {
+		t.Fatalf("tools/list: %d %s", r.Status, r.Raw)
+	}
+	if r.Header.Get("Cache-Control") != "no-store" {
+		t.Errorf("Cache-Control %q", r.Header.Get("Cache-Control"))
+	}
+}
+
 // A request body above 1 MiB is refused before it is read as JSON-RPC;
 // one just below the cap is answered.
 func TestRequestBodyCap(t *testing.T) {
