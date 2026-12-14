@@ -127,8 +127,8 @@ Environment (flags win over the environment, the environment over the config fil
   MOODLEMCP_HTTP_TOKEN   the bearer token clients must send in HTTP mode (at least %d characters)
 
 Config file: %s
-  JSON with the keys site, tokenFile, allowWrite, courses, http, ratePerMinute,
-  allowPrivateSite and logLevel. It never holds a token.
+  JSON with the keys site, tokenFile, allowWrite, courses, http, allowRemote,
+  ratePerMinute, allowPrivateSite and logLevel. It never holds a token.
 `, minBearer, configPathText())
 }
 
@@ -214,11 +214,17 @@ func (a *app) serveHTTP(ctx context.Context, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "moodlemcp: --http must be host:port, such as 127.0.0.1:8765")
 		return 2
 	}
-	if ip, err := netip.ParseAddr(host); host != "localhost" && (err != nil || !ip.IsLoopback()) {
+	if !loopbackHost(host) {
+		if !a.cfg.AllowRemote {
+			_, _ = fmt.Fprintln(stderr, "moodlemcp: --http on an address other computers can reach needs --allow-remote; use 127.0.0.1:port to stay on this computer")
+			return 2
+		}
 		a.log.Warn("listening beyond this computer: anyone who reaches the port and has the bearer token can use your Moodle", "addr", a.cfg.HTTP)
 	}
+	opts := a.options()
+	opts.AllowedHosts = allowedHosts(a.cfg.HTTP)
 	mux := http.NewServeMux()
-	mux.Handle("/mcp", mcpserver.HTTPHandler(a.reg, mcpserver.BearerResolver(bearer, a.sess, a.pol), a.options()))
+	mux.Handle("/mcp", mcpserver.HTTPHandler(a.reg, mcpserver.BearerResolver(bearer, a.sess, a.pol), opts))
 	srv := &http.Server{Addr: a.cfg.HTTP, Handler: mux, ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 2 * time.Minute}
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", a.cfg.HTTP)
@@ -242,6 +248,35 @@ func (a *app) serveHTTP(ctx context.Context, stderr io.Writer) int {
 		a.log.Error("HTTP server stopped", "err", err)
 		return 1
 	}
+}
+
+// loopbackHost tells a host that only this computer reaches.
+func loopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.IsLoopback()
+}
+
+// allowedHosts are the Host headers the HTTP server answers to: the bind
+// host and the loopback names, against DNS rebinding. A wildcard bind
+// (only with --allow-remote) has no fixed name, so no list.
+func allowedHosts(addr string) []string {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil || host == "" {
+		return nil
+	}
+	if ip, err := netip.ParseAddr(host); err == nil && ip.IsUnspecified() {
+		return nil
+	}
+	out := []string{strings.ToLower(host)}
+	for _, h := range []string{"localhost", "127.0.0.1", "::1"} {
+		if !slices.Contains(out, h) {
+			out = append(out, h)
+		}
+	}
+	return out
 }
 
 func (a *app) check(ctx context.Context, stdout, stderr io.Writer) int {
@@ -292,6 +327,7 @@ type config struct {
 	HTTP             string  `json:"http"`
 	RatePerMinute    int     `json:"ratePerMinute"`
 	AllowPrivateSite bool    `json:"allowPrivateSite"`
+	AllowRemote      bool    `json:"allowRemote"`
 	LogLevel         string  `json:"logLevel"`
 
 	tokenValue string // from MOODLE_TOKEN; never from a file setting
@@ -319,7 +355,7 @@ func parseLevel(s string) (slog.Level, bool) {
 }
 
 // minBearer is the shortest bearer token HTTP mode accepts.
-const minBearer = 24
+const minBearer = mcpserver.MinBearerLength
 
 // The plugin settings named in startup errors.
 const (
@@ -385,7 +421,7 @@ func checkCourses(ids []int64) error {
 // flagValues are the command-line flags.
 type flagValues struct {
 	site, tokenFile, httpAddr, cfgPath, logLevel *string
-	allowWrite, private                          *bool
+	allowWrite, private, remote                  *bool
 	rate                                         *int
 	courses                                      courseList
 }
@@ -398,6 +434,7 @@ func defineFlags(fs *flag.FlagSet) *flagValues {
 		httpAddr:   fs.String("http", "", "serve Streamable HTTP on this address, such as 127.0.0.1:8765, instead of stdio (needs MOODLEMCP_HTTP_TOKEN)"),
 		rate:       fs.Int("rate", 0, "most tool calls per minute, at least 1 (default 60; config ratePerMinute)"),
 		private:    fs.Bool("allow-private-site", false, "allow a Moodle on plain http or a private address (a local test site only)"),
+		remote:     fs.Bool("allow-remote", false, "let --http listen on an address other computers can reach (config allowRemote)"),
 		cfgPath:    fs.String("config", "", "config file (default: "+configPathText()+")"),
 		logLevel:   fs.String("log-level", "", "debug, info, warn or error (stderr; default info)"),
 	}
@@ -481,6 +518,9 @@ func loadConfig(args []string, getenv env, _ io.Writer) (*config, error) {
 	}
 	if set["allow-private-site"] {
 		c.AllowPrivateSite = *private
+	}
+	if set["allow-remote"] {
+		c.AllowRemote = *v.remote
 	}
 	if set["log-level"] {
 		c.LogLevel = *logLevel

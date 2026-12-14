@@ -88,7 +88,7 @@ func TestOneHelpScreen(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("help: %d", code)
 	}
-	for _, want := range []string{"serve", "check", "version", "-site", "-courses", "-allow-write", "MOODLE_URL", "MOODLE_TOKEN",
+	for _, want := range []string{"serve", "check", "version", "-site", "-courses", "-allow-write", "-allow-remote", "MOODLE_URL", "MOODLE_TOKEN",
 		"MOODLE_TOKEN_FILE", "MOODLEMCP_ALLOW_WRITE", "MOODLEMCP_HTTP_TOKEN", "config.json"} {
 		if !strings.Contains(help, want) {
 			t.Errorf("help lacks %q", want)
@@ -123,5 +123,39 @@ func TestCheckReport(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "Batching:  off (slower)") ||
 		!strings.Contains(out, "core_calendar_get_calendar_events") {
 		t.Errorf("check without batching: %d %s", code, out)
+	}
+}
+
+func TestHTTPBindIsLocalUnlessAllowed(t *testing.T) {
+	isolate(t)
+	f := testmoodle.New(t)
+	e := map[string]string{"MOODLE_URL": f.URL(), "MOODLE_TOKEN": testmoodle.Token,
+		"MOODLEMCP_HTTP_TOKEN": strings.Repeat("b", 32)}
+	for _, addr := range []string{"0.0.0.0:0", "[::]:0", ":0", "192.0.2.1:0", "example.org:0"} {
+		code, _, errs := runCmd(t, []string{"--allow-private-site", "--http", addr}, e, "")
+		if code != 2 || !strings.Contains(errs, "--allow-remote") {
+			t.Errorf("%s: %d %s", addr, code, errs)
+		}
+	}
+	e["MOODLEMCP_HTTP_TOKEN"] = strings.Repeat("b", 31)
+	if code, _, errs := runCmd(t, []string{"--allow-private-site", "--http", "127.0.0.1:0"}, e, ""); code != 2 || !strings.Contains(errs, "at least 32 characters") {
+		t.Errorf("short bearer: %d %s", code, errs)
+	}
+}
+
+func TestAllowedHosts(t *testing.T) {
+	for addr, want := range map[string][]string{
+		"127.0.0.1:8765": {"127.0.0.1", "localhost", "::1"},
+		"localhost:8765": {"localhost", "127.0.0.1", "::1"},
+		"[::1]:8765":     {"::1", "localhost", "127.0.0.1"},
+		"192.0.2.1:8765": {"192.0.2.1", "localhost", "127.0.0.1", "::1"},
+		"0.0.0.0:8765":   nil,
+		":8765":          nil,
+		"[::]:8765":      nil,
+	} {
+		got := allowedHosts(addr)
+		if strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Errorf("%s: %v, want %v", addr, got, want)
+		}
 	}
 }

@@ -55,6 +55,11 @@ type Options struct {
 	Log *slog.Logger
 	// Schemas caches tool schemas across the per-request servers.
 	Schemas *mcp.SchemaCache
+	// AllowedHosts are the host names (no port) HTTPHandler answers to,
+	// compared without case; a request with another Host header gets 403.
+	// Set it for a server on a loopback address: a web page that rebinds its
+	// own DNS name to 127.0.0.1 then cannot reach it. Empty: any host.
+	AllowedHosts []string
 }
 
 func (o *Options) defaults() {
