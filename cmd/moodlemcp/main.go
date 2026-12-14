@@ -223,6 +223,7 @@ func (a *app) serveHTTP(ctx context.Context, stderr io.Writer) int {
 	}
 	opts := a.options()
 	opts.AllowedHosts = allowedHosts(a.cfg.HTTP)
+	opts.FixedCaller = true // one bearer token, one session, a StaticPolicy
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", mcpserver.HTTPHandler(a.reg, mcpserver.BearerResolver(bearer, a.sess, a.pol), opts))
 	srv := &http.Server{Addr: a.cfg.HTTP, Handler: mux, ReadHeaderTimeout: 10 * time.Second,
