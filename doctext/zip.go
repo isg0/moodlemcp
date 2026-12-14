@@ -528,94 +528,115 @@ func (b *builder) sheet(name string, g grid) {
 
 // xlsxGrid reads the cells of a sheet part.
 func xlsxGrid(data []byte, shared []string, stop func() bool) (grid, error) {
-	var g grid
-	var row []string
-	var cur, f strings.Builder
-	typ, ref, inV, inF, rowN := "", "", false, false, 0
-	// A shared formula's followers have no text: they name the cell
-	// that holds it (by its si).
-	shareOf, masters := "", map[string]string{}
-	var rowFormulas map[int]string
+	r := &xlsxReader{shared: shared, masters: map[string]string{}}
 	err := xmlWalk(data, stop, func(t xml.Token) {
 		switch e := t.(type) {
 		case xml.StartElement:
-			switch e.Name.Local {
-			case "row":
-				row, rowFormulas = nil, nil
-				rowN, _ = strconv.Atoi(attr(e, "r"))
-				if rowN <= 0 {
-					rowN = len(g.rows) + 1
-				}
-			case "c":
-				typ, ref = attr(e, "t"), attr(e, "r")
-				cur.Reset()
-				f.Reset()
-				shareOf = ""
-			case "v", "t":
-				inV = true
-			case "f":
-				inF = true
-				if attr(e, "t") == "shared" {
-					shareOf = attr(e, "si")
-				}
-			}
+			r.start(e)
 		case xml.EndElement:
-			switch e.Name.Local {
-			case "v", "t":
-				inV = false
-			case "f":
-				inF = false
-			case "c":
-				v := cur.String()
-				if typ == "s" {
-					if i, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && i >= 0 && i < len(shared) {
-						v = shared[i]
-					}
-				}
-				col := len(row) + 1
-				if c, _, ok := parseCell(ref); ok && c >= col && c-col < 1000 {
-					col = c
-				}
-				for len(row) < col-1 {
-					row = append(row, "")
-				}
-				row = append(row, strings.Join(strings.Fields(v), " "))
-				ft := strings.TrimSpace(f.String())
-				switch {
-				case ft != "" && shareOf != "":
-					masters[shareOf] = ref
-				case ft == "" && shareOf != "" && masters[shareOf] != "":
-					ft = "(shared formula of " + masters[shareOf] + ")"
-				}
-				if ft != "" {
-					if rowFormulas == nil {
-						rowFormulas = map[int]string{}
-					}
-					rowFormulas[col] = "=" + ft
-				}
-			case "row":
-				for len(row) > 0 && row[len(row)-1] == "" {
-					row = row[:len(row)-1]
-				}
-				if len(row) > 0 {
-					for col, ft := range rowFormulas {
-						g.formula(len(g.rows), col, ft)
-					}
-					g.rows = append(g.rows, rowN)
-					g.cells = append(g.cells, row)
-					g.cols = max(g.cols, len(row))
-				}
-			}
+			r.end(e.Name.Local)
 		case xml.CharData:
 			switch {
-			case inF:
-				f.Write(e)
-			case inV:
-				cur.Write(e)
+			case r.inF:
+				r.f.Write(e)
+			case r.inV:
+				r.cur.Write(e)
 			}
 		}
 	})
-	return g, err
+	return r.g, err
+}
+
+// xlsxReader is the state of reading a sheet part.
+type xlsxReader struct {
+	shared   []string
+	g        grid
+	row      []string
+	cur, f   strings.Builder
+	typ, ref string
+	inV, inF bool
+	rowN     int
+	// A shared formula's followers have no text: they name the cell
+	// that holds it (by its si).
+	shareOf     string
+	masters     map[string]string
+	rowFormulas map[int]string
+}
+
+func (r *xlsxReader) start(e xml.StartElement) {
+	switch e.Name.Local {
+	case "row":
+		r.row, r.rowFormulas = nil, nil
+		r.rowN, _ = strconv.Atoi(attr(e, "r"))
+		if r.rowN <= 0 {
+			r.rowN = len(r.g.rows) + 1
+		}
+	case "c":
+		r.typ, r.ref, r.shareOf = attr(e, "t"), attr(e, "r"), ""
+		r.cur.Reset()
+		r.f.Reset()
+	case "v", "t":
+		r.inV = true
+	case "f":
+		r.inF = true
+		if attr(e, "t") == "shared" {
+			r.shareOf = attr(e, "si")
+		}
+	}
+}
+
+func (r *xlsxReader) end(name string) {
+	switch name {
+	case "v", "t":
+		r.inV = false
+	case "f":
+		r.inF = false
+	case "c":
+		r.cell()
+	case "row":
+		for len(r.row) > 0 && r.row[len(r.row)-1] == "" {
+			r.row = r.row[:len(r.row)-1]
+		}
+		if len(r.row) > 0 {
+			for col, ft := range r.rowFormulas {
+				r.g.formula(len(r.g.rows), col, ft)
+			}
+			r.g.rows = append(r.g.rows, r.rowN)
+			r.g.cells = append(r.g.cells, r.row)
+			r.g.cols = max(r.g.cols, len(r.row))
+		}
+	}
+}
+
+// cell places a finished cell (its cached value, its formula) in the row.
+func (r *xlsxReader) cell() {
+	v := r.cur.String()
+	if r.typ == "s" {
+		if i, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && i >= 0 && i < len(r.shared) {
+			v = r.shared[i]
+		}
+	}
+	col := len(r.row) + 1
+	if c, _, ok := parseCell(r.ref); ok && c >= col && c-col < 1000 {
+		col = c
+	}
+	for len(r.row) < col-1 {
+		r.row = append(r.row, "")
+	}
+	r.row = append(r.row, strings.Join(strings.Fields(v), " "))
+	ft := strings.TrimSpace(r.f.String())
+	switch {
+	case ft != "" && r.shareOf != "":
+		r.masters[r.shareOf] = r.ref
+	case ft == "" && r.shareOf != "" && r.masters[r.shareOf] != "":
+		ft = "(shared formula of " + r.masters[r.shareOf] + ")"
+	}
+	if ft != "" {
+		if r.rowFormulas == nil {
+			r.rowFormulas = map[int]string{}
+		}
+		r.rowFormulas[col] = "=" + ft
+	}
 }
 
 // parseCell reads a cell name ("C12": column 3, row 12).

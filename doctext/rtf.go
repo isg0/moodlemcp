@@ -223,6 +223,9 @@ func (r *rtfReader) unicode(n int) {
 	if n < 0 {
 		n += 65536
 	}
+	if n < 0 || n > 0xffff {
+		return
+	}
 	rn := rune(n)
 	switch {
 	case utf16.IsSurrogate(rn) && rn < 0xdc00:
