@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/isg0/moodlemcp/moodle"
 )
@@ -61,17 +60,17 @@ func groupFilter(courseID, groupID int64, group string) (func(string) bool, erro
 }
 
 type queueAssign struct {
-	ID           int64      `json:"id"`
-	CMID         int64      `json:"cmid"`
-	Name         string     `json:"name"`
-	Due          *time.Time `json:"due,omitempty"`
-	GradingDue   *time.Time `json:"gradingDue,omitempty"`
-	Participants int64      `json:"participants"`
-	Submitted    int64      `json:"submitted"`
-	Drafts       int64      `json:"drafts"`
-	NotSubmitted int64      `json:"notSubmitted"`
-	NeedsGrading int64      `json:"needsGrading"`
-	Error        string     `json:"error,omitempty"`
+	ID           int64  `json:"id"`
+	CMID         int64  `json:"cmid"`
+	Name         string `json:"name"`
+	Due          *stamp `json:"due,omitempty"`
+	GradingDue   *stamp `json:"gradingDue,omitempty"`
+	Participants int64  `json:"participants"`
+	Submitted    int64  `json:"submitted"`
+	Drafts       int64  `json:"drafts"`
+	NotSubmitted int64  `json:"notSubmitted"`
+	NeedsGrading int64  `json:"needsGrading"`
+	Error        string `json:"error,omitempty"`
 }
 
 type queueCourse struct {
@@ -88,6 +87,7 @@ type queueCounts struct {
 }
 
 type gradingQOut struct {
+	zoned
 	readErrors
 	Term      termView      `json:"term"`
 	Teaching  bool          `json:"teaching"`
@@ -200,7 +200,7 @@ func (k *kit) gradingQueueTool() *Tool {
 			idx := map[int64]int{}
 			var probs problems
 			for i, a := range list {
-				qa := queueAssign{ID: a.ID, CMID: a.CMID, Name: a.Name, Due: unixAt(a.DueDate), GradingDue: unixAt(a.GradingDueDate)}
+				qa := queueAssign{ID: a.ID, CMID: a.CMID, Name: a.Name, Due: c.at(a.DueDate), GradingDue: c.at(a.GradingDueDate)}
 				var st moodle.StatusWithSummary
 				if inGroup != nil {
 					ps, err := moodle.AssignParticipants(answers[i])
@@ -305,10 +305,11 @@ type submissionCounts struct {
 }
 
 type submissionsOut struct {
+	zoned
 	CourseID     int64              `json:"courseId"`
 	AssignmentID int64              `json:"assignmentId"`
 	Assignment   string             `json:"assignment"`
-	Due          *time.Time         `json:"due,omitempty"`
+	Due          *stamp             `json:"due,omitempty"`
 	Only         string             `json:"only"`
 	Counts       submissionCounts   `json:"counts"`
 	People       []submissionPerson `json:"people"`
@@ -373,7 +374,7 @@ func (k *kit) submissionsTool() *Tool {
 				return nil, err
 			}
 			if roles[in.CourseID] == moodle.RoleStudent {
-				return submissionsOut{CourseID: in.CourseID, AssignmentID: a.ID, Assignment: a.Name, Due: unixAt(a.DueDate), Only: only,
+				return submissionsOut{CourseID: in.CourseID, AssignmentID: a.ID, Assignment: a.Name, Due: c.at(a.DueDate), Only: only,
 					People: []submissionPerson{}, Note: studentNote}, nil
 			}
 			res, err = c.batch([]moodle.Req{moodle.ListParticipantsReq(a.ID, in.GroupID)})
@@ -384,7 +385,7 @@ func (k *kit) submissionsTool() *Tool {
 			if err != nil {
 				return nil, teacherRefusal(err)
 			}
-			out := submissionsOut{CourseID: in.CourseID, AssignmentID: a.ID, Assignment: a.Name, Due: unixAt(a.DueDate), Only: only,
+			out := submissionsOut{CourseID: in.CourseID, AssignmentID: a.ID, Assignment: a.Name, Due: c.at(a.DueDate), Only: only,
 				People: []submissionPerson{}}
 			// Moodle answers at most MaxListedParticipants: there may be more.
 			out.Truncated = len(ps) >= moodle.MaxListedParticipants

@@ -223,6 +223,9 @@ type Tool struct {
 	// args is InputSchema compiled by Add; Call checks the arguments
 	// against it before the handler runs.
 	args *argSchema
+	// zoned: the tool's answers carry times in the user's zone; it reads
+	// the zone with its first requests (zone.go, builtins).
+	zoned bool
 }
 
 // Options configure a Registry.

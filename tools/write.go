@@ -31,42 +31,47 @@ const writeNote = "Needs the user's confirmation; shows a preview first."
 func writeTool[In any](k *kit, name, title, desc string, schema map[string]any, fns []string,
 	plan func(c *call, in In) (*Preview, moodle.Req, error),
 ) *Tool {
-	return &Tool{
+	t := &Tool{
 		Name: name, Title: title, Description: desc + " " + writeNote, Group: GroupWrite,
 		InputSchema: schema, Annotations: writeAnn, Functions: fns,
-		Handler: func(ctx context.Context, s Session, p Policy, r Request) (*Result, error) {
-			var in In
-			if err := decodeArgs(r.Args, &in); err != nil {
-				return nil, err
-			}
-			c, err := k.open(ctx, s, p, fns...)
-			if err != nil {
-				return nil, err
-			}
-			pv, req, err := plan(c, in)
-			if err != nil {
-				return &Result{Requests: c.ws.Requests}, err
-			}
-			if err := c.ws.Need(req.Function); err != nil {
-				return &Result{Requests: c.ws.Requests}, err
-			}
-			if !r.Confirmed {
-				return &Result{Preview: pv, Requests: c.ws.Requests}, nil
-			}
-			// A confirmed call hands back its preview too, so the
-			// event names the write's course whatever the outcome.
-			if !r.Matches(pv) {
-				return &Result{Preview: pv, Requests: c.ws.Requests}, errPreviewChanged
-			}
-			raw, err := c.ws.Write(ctx, req)
-			if err != nil {
-				return &Result{Preview: pv, Requests: c.ws.Requests}, afterSend(err)
-			}
-			res := c.result(writeAnswer(req.Function, pv.Summary, raw))
-			res.Preview = pv
-			return res, nil
-		},
 	}
+	t.Handler = func(ctx context.Context, s Session, p Policy, r Request) (*Result, error) {
+		var in In
+		if err := decodeArgs(r.Args, &in); err != nil {
+			return nil, err
+		}
+		c, err := k.open(ctx, s, p, t.Functions...)
+		if err != nil {
+			return nil, err
+		}
+		c.wantZone = t.zoned
+		if t.zoned {
+			c.hostZone()
+		}
+		pv, req, err := plan(c, in)
+		if err != nil {
+			return &Result{Requests: c.ws.Requests}, err
+		}
+		if err := c.ws.Need(req.Function); err != nil {
+			return &Result{Requests: c.ws.Requests}, err
+		}
+		if !r.Confirmed {
+			return &Result{Preview: pv, Requests: c.ws.Requests}, nil
+		}
+		// A confirmed call hands back its preview too, so the
+		// event names the write's course whatever the outcome.
+		if !r.Matches(pv) {
+			return &Result{Preview: pv, Requests: c.ws.Requests}, errPreviewChanged
+		}
+		raw, err := c.ws.Write(ctx, req)
+		if err != nil {
+			return &Result{Preview: pv, Requests: c.ws.Requests}, afterSend(err)
+		}
+		res := c.result(writeAnswer(req.Function, pv.Summary, raw))
+		res.Preview = pv
+		return res, nil
+	}
+	return t
 }
 
 // errMaybeWritten answers a write whose request left but whose answer did
@@ -239,7 +244,7 @@ func (k *kit) saveSubmissionTool() *Tool {
 				"text": body, "characters": utf8.RuneCountInString(body)}
 			warn := "Replaces the online text of your current submission."
 			if st != nil {
-				details["currentStatus"] = statusOf(st)
+				details["currentStatus"] = statusOf(st, c.location())
 				if la := st.LastAttempt; la != nil && (bool(la.Locked) || (st.Own() != nil && st.Own().Status == "submitted" && !bool(la.CanEdit))) {
 					return nil, moodle.Req{}, inputError("this submission is locked or already handed in; Moodle does not allow editing it")
 				}
@@ -302,7 +307,7 @@ func (k *kit) submitTool() *Tool {
 				if sub.Status == "submitted" {
 					return nil, moodle.Req{}, inputError("this submission is already handed in")
 				}
-				details["currentStatus"] = statusOf(st)
+				details["currentStatus"] = statusOf(st, c.location())
 			}
 			return &Preview{
 				Summary: "Hand in your submission to \"" + cm.Name + "\" in course " + itoa(cm.Course) + " for grading, accepting the submission statement.",

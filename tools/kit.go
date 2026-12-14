@@ -33,6 +33,10 @@ type call struct {
 	// run); late is then the timeout that cut a run short.
 	partial bool
 	late    error
+	// wantZone: the tool's answer carries times, in the user's zone
+	// (zone.go); zone is that zone once read.
+	wantZone bool
+	zone     zoneState
 }
 
 // partialTools answer what they read before the tool budget ran out:
@@ -76,7 +80,7 @@ func (c *call) one(r moodle.Req) (moodle.Res, error) {
 	if err := c.ws.Need(r.Function); err != nil {
 		return moodle.Res{}, err
 	}
-	res, err := c.ws.Run(c.ctx, []moodle.Req{r})
+	res, err := c.send([]moodle.Req{r})
 	if err != nil {
 		return moodle.Res{}, err
 	}
@@ -91,7 +95,7 @@ func (c *call) run(reqs []moodle.Req) ([]moodle.Res, error) {
 	if len(reqs) == 0 {
 		return nil, nil
 	}
-	res, err := c.ws.Run(c.ctx, reqs)
+	res, err := c.send(reqs)
 	if err != nil && c.partial && isTimeout(err) && len(res) == len(reqs) {
 		c.late = err
 		return res, nil
@@ -238,15 +242,6 @@ func argProblem(err error) string {
 // The input schema's enum (concise, full) has checked the value before a
 // handler runs, so it needs no error.
 func wantsFull(detail string) bool { return detail == detailFull }
-
-// unixAt is a Unix time as a UTC time, nil for none.
-func unixAt(sec int64) *time.Time {
-	if sec <= 0 {
-		return nil
-	}
-	t := time.Unix(sec, 0).UTC()
-	return &t
-}
 
 // text turns Moodle HTML into capped plain text.
 func text(html string, n int) string { return moodle.Clip(moodle.HTMLText(html), n) }

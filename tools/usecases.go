@@ -94,9 +94,11 @@ func termProps(def string, props map[string]any) map[string]any {
 
 // termView is how the answer names the filter it used.
 type termView struct {
-	Name string     `json:"name"`
-	From *time.Time `json:"from,omitempty"`
-	To   *time.Time `json:"to,omitempty"`
+	Name string `json:"name"`
+	// From and To are the dates of termFrom and termTo: courses that
+	// start on those days anywhere (dayFrom, dayTo) count.
+	From string `json:"from,omitempty"`
+	To   string `json:"to,omitempty"`
 	// Truncated: more courses matched than one call reads
 	// (maxCourseFanout); Omitted counts those left out, the ones that
 	// started longest ago.
@@ -123,10 +125,11 @@ func (t termIn) filter(now time.Time, def string) (func(moodle.Course) bool, ter
 		if err1 != nil || err2 != nil || to.Before(from) {
 			return nil, termView{}, inputError("termFrom and termTo: two dates YYYY-MM-DD, termTo not before termFrom")
 		}
+		view := termView{Name: "dates", From: from.Format(time.DateOnly), To: to.Format(time.DateOnly)}
 		from, to = dayFrom(from), dayTo(to)
 		return func(c moodle.Course) bool {
 			return c.StartDate >= from.Unix() && c.StartDate <= to.Unix()
-		}, termView{Name: "dates", From: &from, To: &to}, nil
+		}, view, nil
 	}
 	name := t.Term
 	if name == "" {
@@ -155,11 +158,13 @@ func (t termIn) filter(now time.Time, def string) (func(moodle.Course) bool, ter
 	return nil, termView{}, inputError("term: current, past, future or all")
 }
 
-// A date the user gives (YYYY-MM-DD) means that calendar day where the
-// user is, and moodlemcp does not know the user's time zone. Moodle keeps
-// a course's start at local midnight: 12 October in Berlin is 11 October
-// 22:00 UTC, which a UTC day would miss. So a date covers its day in every
-// time zone, from UTC+14 to UTC-12.
+// A term date (termFrom, termTo: YYYY-MM-DD) is matched against course
+// start dates, and Moodle keeps a course's start at midnight of the
+// course's own zone, which need not be the user's (a user abroad, an
+// online course of another site): 12 October in Berlin is 11 October
+// 22:00 UTC. So a term date covers its day in every time zone, from
+// UTC+14 to UTC-12. (A since date of moodle_whats_new is the user's own
+// day: it starts at midnight of the user's zone.)
 const (
 	zoneAhead  = 14 * time.Hour
 	zoneBehind = 12 * time.Hour
@@ -286,16 +291,18 @@ func teacherRefusal(err error) error {
 	return err
 }
 
-// stamp is a time to the minute, in UTC ("2026-12-14T14:40Z"):
-// deadlines need no seconds, and every character of an answer costs.
+// stamp is a time to the minute in the user's zone, with its offset
+// ("2026-12-15T00:00+01:00"; UTC ends in Z): deadlines need no seconds,
+// and every character of an answer costs. The zone is the time's own
+// location (zone.go).
 type stamp time.Time
 
-// minuteAt is a Unix time as a stamp, nil for none.
-func minuteAt(sec int64) *stamp {
+// minuteAt is a Unix time as a stamp in loc, nil for none.
+func minuteAt(sec int64, loc *time.Location) *stamp {
 	if sec <= 0 {
 		return nil
 	}
-	s := stamp(time.Unix(sec, 0))
+	s := stamp(time.Unix(sec, 0).In(loc))
 	return &s
 }
 
@@ -304,7 +311,7 @@ func (s stamp) Unix() int64 { return time.Time(s).Unix() }
 
 // MarshalJSON writes the stamp to the minute.
 func (s stamp) MarshalJSON() ([]byte, error) {
-	return []byte(`"` + time.Time(s).UTC().Format("2006-01-02T15:04Z") + `"`), nil
+	return []byte(`"` + time.Time(s).Format("2006-01-02T15:04Z07:00") + `"`), nil
 }
 
 // ptr returns a pointer to v.

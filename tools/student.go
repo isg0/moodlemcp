@@ -29,13 +29,13 @@ type overviewCourse struct {
 	FullName  string `json:"fullName"`
 	// Role is the user's role in the course: student, tutor (non-editing
 	// teacher), teacher (editing teacher or manager) or unknown.
-	Role        string     `json:"role"`
-	Due         int        `json:"due"`
-	NeedsAction int        `json:"needsAction"`
-	Grade       string     `json:"grade,omitempty"`
-	Progress    *float64   `json:"progress,omitempty"`
-	Start       *time.Time `json:"start,omitempty"`
-	End         *time.Time `json:"end,omitempty"`
+	Role        string   `json:"role"`
+	Due         int      `json:"due"`
+	NeedsAction int      `json:"needsAction"`
+	Grade       string   `json:"grade,omitempty"`
+	Progress    *float64 `json:"progress,omitempty"`
+	Start       *stamp   `json:"start,omitempty"`
+	End         *stamp   `json:"end,omitempty"`
 }
 
 type overviewCounts struct {
@@ -47,6 +47,7 @@ type overviewCounts struct {
 }
 
 type overviewOut struct {
+	zoned
 	Term      termView         `json:"term"`
 	Window    dueWindow        `json:"window"`
 	Counts    overviewCounts   `json:"counts"`
@@ -84,7 +85,7 @@ func (k *kit) overviewTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
-			from, to := now.AddDate(0, 0, -defaultOverdueDays), now.AddDate(0, 0, cmp.Or(in.Days, defaultDueDays))
+			from, to := dayWindow(now, c.location(), defaultOverdueDays, cmp.Or(in.Days, defaultDueDays))
 			var extra []moodle.Req
 			if len(cs) > 0 {
 				// The roles ride in the first batch: no extra round trip.
@@ -123,7 +124,7 @@ func (k *kit) overviewTool() *Tool {
 					oc.Grade = ""
 				}
 				if isFull {
-					oc.Progress, oc.Start, oc.End = co.Progress, unixAt(co.StartDate), unixAt(co.EndDate)
+					oc.Progress, oc.Start, oc.End = co.Progress, c.at(co.StartDate), c.at(co.EndDate)
 				}
 				for _, it := range items {
 					if it.CourseID == co.ID {
@@ -208,8 +209,8 @@ type gradeLine struct {
 	Users      *int     `json:"users,omitempty"`
 	Feedback   string   `json:"feedback,omitempty"`
 	// FeedbackTruncated: the feedback was cut to fit.
-	FeedbackTruncated bool       `json:"feedbackTruncated,omitempty"`
-	GradedAt          *time.Time `json:"gradedAt,omitempty"`
+	FeedbackTruncated bool   `json:"feedbackTruncated,omitempty"`
+	GradedAt          *stamp `json:"gradedAt,omitempty"`
 	// Role is what the item counts for by its name: bonus or exam.
 	Role string `json:"role,omitempty"`
 }
@@ -238,6 +239,7 @@ type gradeCourse struct {
 }
 
 type gradeSumOut struct {
+	zoned
 	answerMeta
 	Term       termView      `json:"term"`
 	Courses    []gradeCourse `json:"courses"`
@@ -288,7 +290,7 @@ func (k *kit) gradeSummaryTool() *Tool {
 						continue
 					}
 					if isFull {
-						gc.Lines = append(gc.Lines, lineOf(g))
+						gc.Lines = append(gc.Lines, lineOf(g, c.location()))
 					}
 					if g.ItemType == "category" {
 						continue
@@ -350,13 +352,13 @@ func ptrVal(p *float64) float64 {
 }
 
 // lineOf is a grade item as a line of the full grade summary.
-func lineOf(g moodle.GradeItem) gradeLine {
+func lineOf(g moodle.GradeItem, loc *time.Location) gradeLine {
 	l := gradeLine{Name: g.ItemName, Type: g.ItemType, Module: g.ItemModule, CMID: g.CMID, Grade: moodle.HTMLText(g.GradeFormatted),
 		Points: g.GradeRaw, Min: g.GradeMin, Max: g.GradeMax, Range: g.RangeFormatted, Percentage: g.Percentage, Letter: g.Letter,
 		Weight: g.WeightRaw, Average: g.Average, Rank: g.Rank, Users: g.NumUsers, Role: admission.GradeItemRole(g.ItemName)}
 	l.Feedback, l.FeedbackTruncated = clipText(g.Feedback, 2000)
 	if g.GradeDateGraded != nil {
-		l.GradedAt = unixAt(*g.GradeDateGraded)
+		l.GradedAt = minuteAt(*g.GradeDateGraded, loc)
 	}
 	return l
 }
@@ -405,6 +407,7 @@ type admissionCourse struct {
 }
 
 type admissionOut struct {
+	zoned
 	answerMeta
 	Term       termView          `json:"term"`
 	Courses    []admissionCourse `json:"courses"`
@@ -538,7 +541,7 @@ func (k *kit) admissionTool() *Tool {
 					out.Courses = append(out.Courses, ac)
 					continue
 				}
-				sheets, dues := sheetsOf(co.ID, items[i], assigns, closed, in.Sheets, in.IncludeQuizzes)
+				sheets, dues := sheetsOf(co.ID, items[i], assigns, closed, in.Sheets, in.IncludeQuizzes, c.location())
 				st := admission.Compute(rule, sheets)
 				ac.Rule, ac.State, ac.Combined, ac.PerSheet = rule, st.State, st.Combined, st.PerSheet
 				ac.Estimated, ac.Incomplete = st.Estimated, st.Incomplete
@@ -580,7 +583,7 @@ func (k *kit) admissionTool() *Tool {
 // quiz items when asked), joined with the assignments for due dates and
 // for a maximum where the grade item has none, in due order.
 func sheetsOf(courseID int64, items []moodle.GradeItem, assigns map[int64]moodle.Assignment, closed map[int64]bool,
-	words []string, quizzes bool,
+	words []string, quizzes bool, loc *time.Location,
 ) ([]admission.Sheet, map[int64]*stamp) {
 	type row struct {
 		s   admission.Sheet
@@ -625,7 +628,7 @@ func sheetsOf(courseID int64, items []moodle.GradeItem, assigns map[int64]moodle
 			s.Max = nil
 		}
 		rows = append(rows, row{s, due})
-		dues[s.ID] = minuteAt(due)
+		dues[s.ID] = minuteAt(due, loc)
 	}
 	// Assignments with points that have no grade item the user may see.
 	for _, a := range assigns {
@@ -634,7 +637,7 @@ func sheetsOf(courseID int64, items []moodle.GradeItem, assigns map[int64]moodle
 		}
 		s := admission.Sheet{ID: -a.ID, Title: a.Name, Max: ptr(a.Grade), Closed: closed[a.ID]}
 		rows = append(rows, row{s, a.DueDate})
-		dues[s.ID] = minuteAt(a.DueDate)
+		dues[s.ID] = minuteAt(a.DueDate, loc)
 	}
 	slices.SortStableFunc(rows, func(a, b row) int {
 		ad, bd := a.due, b.due

@@ -48,7 +48,7 @@ const (
 )
 
 func builtins(k *kit) []*Tool {
-	return []*Tool{
+	ts := []*Tool{
 		k.overviewTool(), k.dueTool(), k.gradeSummaryTool(), k.admissionTool(), k.whatsNewTool(),
 		k.myCoursesTool(), k.contentsTool(), k.assignmentsTool(),
 		k.calendarTool(), k.forumsTool(), k.postsTool(),
@@ -57,6 +57,15 @@ func builtins(k *kit) []*Tool {
 		k.listFunctionsTool(), k.describeTool(), k.callReadOnlyTool(),
 		k.markDoneTool(), k.saveSubmissionTool(), k.submitTool(), k.forumPostTool(),
 	}
+	// A tool whose answer names the zone, or whose preview shows times,
+	// reads the zone: its Functions say so too.
+	for _, t := range ts {
+		if hasZone(t.OutputSchema) || t.Name == ToolSaveSubmission || t.Name == ToolSubmit {
+			t.zoned = true
+			t.Functions = append(slices.Clone(t.Functions), moodle.ZoneFunctions()...)
+		}
+	}
+	return ts
 }
 
 // readTool builds a read tool whose handler decodes In and runs fn on an
@@ -64,31 +73,37 @@ func builtins(k *kit) []*Tool {
 func readTool[In any](k *kit, name, title, desc string, schema map[string]any, fns []string,
 	fn func(c *call, in In) (any, error),
 ) *Tool {
-	return &Tool{
+	t := &Tool{
 		Name: name, Title: title, Description: desc, Group: GroupRead,
 		InputSchema: schema, Annotations: readAnn, Functions: fns,
-		Handler: func(ctx context.Context, s Session, p Policy, r Request) (*Result, error) {
-			var in In
-			if err := decodeArgs(r.Args, &in); err != nil {
-				return nil, err
-			}
-			c, err := k.open(ctx, s, p, fns...)
-			if err != nil {
-				return nil, err
-			}
-			c.partial = partialTools[name]
-			v, err := fn(c, in)
-			if err != nil {
-				return &Result{Requests: c.ws.Requests}, err
-			}
-			if c.late != nil {
-				// What was read before the deadline, with the timeout:
-				// the registry answers it marked incomplete.
-				return c.result(v), c.late
-			}
-			return c.result(v), nil
-		},
 	}
+	t.Handler = func(ctx context.Context, s Session, p Policy, r Request) (*Result, error) {
+		var in In
+		if err := decodeArgs(r.Args, &in); err != nil {
+			return nil, err
+		}
+		c, err := k.open(ctx, s, p, t.Functions...)
+		if err != nil {
+			return nil, err
+		}
+		c.partial = partialTools[name]
+		c.wantZone = t.zoned
+		if t.zoned {
+			c.hostZone()
+		}
+		v, err := fn(c, in)
+		v = c.withZone(v)
+		if err != nil {
+			return &Result{Requests: c.ws.Requests}, err
+		}
+		if c.late != nil {
+			// What was read before the deadline, with the timeout:
+			// the registry answers it marked incomplete.
+			return c.result(v), c.late
+		}
+		return c.result(v), nil
+	}
+	return t
 }
 
 // moodle_my_courses
@@ -103,20 +118,21 @@ type myCourse struct {
 	ShortName string `json:"shortName"`
 	FullName  string `json:"fullName"`
 	// Role is the user's role in the course (see overviewCourse).
-	Role        string     `json:"role"`
-	Start       *time.Time `json:"start,omitempty"`
-	End         *time.Time `json:"end,omitempty"`
-	Progress    *float64   `json:"progress,omitempty"`
-	GradesShown bool       `json:"gradesShown"`
-	Summary     string     `json:"summary,omitempty"`
+	Role        string   `json:"role"`
+	Start       *stamp   `json:"start,omitempty"`
+	End         *stamp   `json:"end,omitempty"`
+	Progress    *float64 `json:"progress,omitempty"`
+	GradesShown bool     `json:"gradesShown"`
+	Summary     string   `json:"summary,omitempty"`
 	// Detail full.
-	IDNumber   string     `json:"idNumber,omitempty"`
-	Category   int64      `json:"category,omitempty"`
-	Completed  bool       `json:"completed,omitempty"`
-	LastAccess *time.Time `json:"lastAccess,omitempty"`
+	IDNumber   string `json:"idNumber,omitempty"`
+	Category   int64  `json:"category,omitempty"`
+	Completed  bool   `json:"completed,omitempty"`
+	LastAccess *stamp `json:"lastAccess,omitempty"`
 }
 
 type myCoursesOut struct {
+	zoned
 	answerMeta
 	readErrors
 	Courses []myCourse `json:"courses"`
@@ -158,11 +174,11 @@ func (k *kit) myCoursesTool() *Tool {
 			}
 			for _, co := range shown {
 				role := cmp.Or(roles[co.ID], moodle.RoleUnknown)
-				mc := myCourse{ID: co.ID, ShortName: co.ShortName, FullName: co.FullName, Role: role, Start: unixAt(co.StartDate),
-					End: unixAt(co.EndDate), Progress: co.Progress, GradesShown: co.ShowGrades == nil || bool(*co.ShowGrades),
+				mc := myCourse{ID: co.ID, ShortName: co.ShortName, FullName: co.FullName, Role: role, Start: c.at(co.StartDate),
+					End: c.at(co.EndDate), Progress: co.Progress, GradesShown: co.ShowGrades == nil || bool(*co.ShowGrades),
 					Summary: text(co.Summary, 1000)}
 				if isFull {
-					mc.IDNumber, mc.Category, mc.Completed, mc.LastAccess = co.IDNumber, co.Category, bool(co.Completed), unixAt(co.LastAccess)
+					mc.IDNumber, mc.Category, mc.Completed, mc.LastAccess = co.IDNumber, co.Category, bool(co.Completed), c.at(co.LastAccess)
 				}
 				out.Courses = append(out.Courses, mc)
 			}
@@ -186,22 +202,22 @@ type contentFile struct {
 	Name string `json:"name"`
 	URL  string `json:"url"`
 	// Detail full.
-	Path     string     `json:"path,omitempty"`
-	Size     int64      `json:"size,omitempty"`
-	MIME     string     `json:"mime,omitempty"`
-	Type     string     `json:"type,omitempty"`
-	Modified *time.Time `json:"modified,omitempty"`
+	Path     string `json:"path,omitempty"`
+	Size     int64  `json:"size,omitempty"`
+	MIME     string `json:"mime,omitempty"`
+	Type     string `json:"type,omitempty"`
+	Modified *stamp `json:"modified,omitempty"`
 }
 
 type contentDate struct {
-	Label string     `json:"label"`
-	At    *time.Time `json:"at,omitempty"`
+	Label string `json:"label"`
+	At    *stamp `json:"at,omitempty"`
 }
 
 type contentCompletion struct {
-	State       int        `json:"state"`
-	CompletedAt *time.Time `json:"completedAt,omitempty"`
-	Manual      bool       `json:"manual"`
+	State       int    `json:"state"`
+	CompletedAt *stamp `json:"completedAt,omitempty"`
+	Manual      bool   `json:"manual"`
 }
 
 type contentActivity struct {
@@ -228,6 +244,7 @@ type contentSection struct {
 }
 
 type contentsOut struct {
+	zoned
 	answerMeta
 	CourseID      int64            `json:"courseId"`
 	Sections      []contentSection `json:"sections"`
@@ -284,18 +301,18 @@ func (k *kit) contentsTool() *Tool {
 					for _, f := range m.Contents {
 						cf := contentFile{Name: f.FileName, URL: moodle.RedactURL(f.FileURL)}
 						if isFull {
-							cf.Path, cf.Size, cf.MIME, cf.Type, cf.Modified = f.FilePath, f.FileSize, f.MimeType, f.Type, unixAt(f.TimeModified)
+							cf.Path, cf.Size, cf.MIME, cf.Type, cf.Modified = f.FilePath, f.FileSize, f.MimeType, f.Type, c.at(f.TimeModified)
 						}
 						a.Files = append(a.Files, cf)
 					}
 					for _, d := range m.Dates {
-						a.Dates = append(a.Dates, contentDate{Label: d.Label, At: unixAt(d.Timestamp)})
+						a.Dates = append(a.Dates, contentDate{Label: d.Label, At: c.at(d.Timestamp)})
 					}
 					if m.AvailabilityInfo != "" {
 						a.Restriction = text(m.AvailabilityInfo, 1000)
 					}
 					if cd := m.CompletionData; cd != nil {
-						a.Completion = &contentCompletion{State: cd.State, CompletedAt: unixAt(cd.TimeCompleted),
+						a.Completion = &contentCompletion{State: cd.State, CompletedAt: c.at(cd.TimeCompleted),
 							Manual: cd.IsAutomatic != nil && !bool(*cd.IsAutomatic)}
 					}
 					sec.Activities = append(sec.Activities, a)
@@ -323,15 +340,15 @@ type assignmentsIn struct {
 }
 
 type assignStatus struct {
-	Submission string     `json:"submission,omitempty"`
-	Grading    string     `json:"grading,omitempty"`
-	Extension  *time.Time `json:"extension,omitempty"`
-	Grade      string     `json:"grade,omitempty"`
-	GradedAt   *time.Time `json:"gradedAt,omitempty"`
-	Error      string     `json:"error,omitempty"`
+	Submission string `json:"submission,omitempty"`
+	Grading    string `json:"grading,omitempty"`
+	Extension  *stamp `json:"extension,omitempty"`
+	Grade      string `json:"grade,omitempty"`
+	GradedAt   *stamp `json:"gradedAt,omitempty"`
+	Error      string `json:"error,omitempty"`
 	// Detail full.
-	Modified *time.Time `json:"modified,omitempty"`
-	Locked   bool       `json:"locked,omitempty"`
+	Modified *stamp `json:"modified,omitempty"`
+	Locked   bool   `json:"locked,omitempty"`
 }
 
 type assignItem struct {
@@ -339,18 +356,19 @@ type assignItem struct {
 	CMID     int64         `json:"cmid"`
 	CourseID int64         `json:"courseId"`
 	Name     string        `json:"name"`
-	Opens    *time.Time    `json:"opens,omitempty"`
-	Due      *time.Time    `json:"due,omitempty"`
-	Cutoff   *time.Time    `json:"cutoff,omitempty"`
+	Opens    *stamp        `json:"opens,omitempty"`
+	Due      *stamp        `json:"due,omitempty"`
+	Cutoff   *stamp        `json:"cutoff,omitempty"`
 	MaxGrade float64       `json:"maxGrade"`
 	Intro    string        `json:"intro,omitempty"`
 	Status   *assignStatus `json:"status,omitempty"`
 	// Detail full.
-	GradingDue *time.Time `json:"gradingDue,omitempty"`
-	HandInStep bool       `json:"handInStep,omitempty"`
+	GradingDue *stamp `json:"gradingDue,omitempty"`
+	HandInStep bool   `json:"handInStep,omitempty"`
 }
 
 type assignmentsOut struct {
+	zoned
 	answerMeta
 	readErrors
 	Term            termView     `json:"term"`
@@ -415,10 +433,10 @@ func (k *kit) assignmentsTool() *Tool {
 			for i, a := range list {
 				intro := text(a.Intro, min(2000, max(budget, 0)))
 				budget -= len([]rune(intro))
-				item := assignItem{ID: a.ID, CMID: a.CMID, CourseID: a.Course, Name: a.Name, Opens: unixAt(a.AllowFrom),
-					Due: unixAt(a.DueDate), Cutoff: unixAt(a.CutoffDate), MaxGrade: a.Grade, Intro: intro}
+				item := assignItem{ID: a.ID, CMID: a.CMID, CourseID: a.Course, Name: a.Name, Opens: c.at(a.AllowFrom),
+					Due: c.at(a.DueDate), Cutoff: c.at(a.CutoffDate), MaxGrade: a.Grade, Intro: intro}
 				if isFull {
-					item.GradingDue, item.HandInStep = unixAt(a.GradingDueDate), bool(a.SubmissionDrafts)
+					item.GradingDue, item.HandInStep = c.at(a.GradingDueDate), bool(a.SubmissionDrafts)
 				}
 				if i < len(answers) {
 					var st moodle.SubmissionStatus
@@ -426,7 +444,7 @@ func (k *kit) assignmentsTool() *Tool {
 						item.Status = &assignStatus{Error: PublicError(err)}
 						probs.add("status of "+a.Name, err)
 					} else {
-						item.Status = submissionStatus(&st, isFull)
+						item.Status = submissionStatus(&st, isFull, c.location())
 					}
 				}
 				out.Assignments = append(out.Assignments, item)
@@ -442,34 +460,35 @@ func (k *kit) assignmentsTool() *Tool {
 	return t
 }
 
-// statusOf is the user's submission status as the write previews show it.
-func statusOf(st *moodle.SubmissionStatus) map[string]any {
-	out := map[string]any{"submission": "none"}
+// statusOf is the user's submission status as the write previews show
+// it, its times in loc (named under timezone).
+func statusOf(st *moodle.SubmissionStatus, loc *time.Location) map[string]any {
+	out := map[string]any{"submission": "none", "timezone": loc.String()}
 	if sub := st.Own(); sub != nil {
 		out["submission"] = sub.Status
-		out["modified"] = unixAt(sub.TimeModified)
+		out["modified"] = minuteAt(sub.TimeModified, loc)
 	}
 	if la := st.LastAttempt; la != nil {
 		out["grading"] = la.GradingStatus
 		out["locked"] = bool(la.Locked)
 		if la.ExtensionDueDate != nil {
-			out["extension"] = unixAt(*la.ExtensionDueDate)
+			out["extension"] = minuteAt(*la.ExtensionDueDate, loc)
 		}
 	}
 	if fb := st.Feedback; fb != nil {
 		out["grade"] = moodle.HTMLText(fb.GradeForDisplay)
-		out["gradedAt"] = unixAt(fb.GradedDate)
+		out["gradedAt"] = minuteAt(fb.GradedDate, loc)
 	}
 	return out
 }
 
 // submissionStatus is the user's submission status of an assignment.
-func submissionStatus(st *moodle.SubmissionStatus, isFull bool) *assignStatus {
+func submissionStatus(st *moodle.SubmissionStatus, isFull bool, loc *time.Location) *assignStatus {
 	out := &assignStatus{Submission: "none"}
 	if sub := st.Own(); sub != nil {
 		out.Submission = sub.Status
 		if isFull {
-			out.Modified = unixAt(sub.TimeModified)
+			out.Modified = minuteAt(sub.TimeModified, loc)
 		}
 	}
 	if la := st.LastAttempt; la != nil {
@@ -478,12 +497,12 @@ func submissionStatus(st *moodle.SubmissionStatus, isFull bool) *assignStatus {
 			out.Locked = bool(la.Locked)
 		}
 		if la.ExtensionDueDate != nil {
-			out.Extension = unixAt(*la.ExtensionDueDate)
+			out.Extension = minuteAt(*la.ExtensionDueDate, loc)
 		}
 	}
 	if fb := st.Feedback; fb != nil {
 		out.Grade = moodle.HTMLText(fb.GradeForDisplay)
-		out.GradedAt = unixAt(fb.GradedDate)
+		out.GradedAt = minuteAt(fb.GradedDate, loc)
 	}
 	return out
 }
@@ -498,12 +517,12 @@ type calendarIn struct {
 }
 
 type calendarEvent struct {
-	Name            string     `json:"name"`
-	Type            string     `json:"type"`
-	CourseID        int64      `json:"courseId,omitempty"`
-	Module          string     `json:"module,omitempty"`
-	Start           *time.Time `json:"start,omitempty"`
-	DurationSeconds int64      `json:"durationSeconds,omitempty"`
+	Name            string `json:"name"`
+	Type            string `json:"type"`
+	CourseID        int64  `json:"courseId,omitempty"`
+	Module          string `json:"module,omitempty"`
+	Start           *stamp `json:"start,omitempty"`
+	DurationSeconds int64  `json:"durationSeconds,omitempty"`
 	// Detail full.
 	ID          int64  `json:"id,omitempty"`
 	Instance    int64  `json:"instance,omitempty"`
@@ -511,8 +530,9 @@ type calendarEvent struct {
 }
 
 type calendarOut struct {
-	From      time.Time       `json:"from"`
-	To        time.Time       `json:"to"`
+	zoned
+	From      stamp           `json:"from"`
+	To        stamp           `json:"to"`
 	Events    []calendarEvent `json:"events"`
 	Truncated bool            `json:"truncated,omitempty"`
 	Omitted   int             `json:"omitted,omitempty"`
@@ -542,12 +562,10 @@ func (k *kit) calendarTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
-			// Whole UTC days: today starts at 00:00 UTC, so this
-			// morning's events are in the window.
-			now := k.now().UTC()
-			today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-			from, to := today.AddDate(0, 0, -in.PastDays), today.AddDate(0, 0, future+1).Add(-time.Second)
-			out := calendarOut{From: from.UTC(), To: to.UTC(), Events: []calendarEvent{}}
+			// Whole days of the user's zone: today starts at the user's
+			// midnight, so this morning's events are in the window.
+			from, to := dayWindow(k.now(), c.location(), in.PastDays, future)
+			out := calendarOut{From: stamp(from), To: stamp(to), Events: []calendarEvent{}}
 			if len(cs) == 0 {
 				return out, nil
 			}
@@ -577,7 +595,7 @@ func (k *kit) calendarTool() *Tool {
 					break
 				}
 				ev := calendarEvent{Name: e.Name, Type: e.EventType, CourseID: e.CourseID, Module: e.ModuleName,
-					Start: unixAt(e.TimeStart), DurationSeconds: e.TimeDuration}
+					Start: c.at(e.TimeStart), DurationSeconds: e.TimeDuration}
 				if isFull {
 					ev.ID, ev.Instance, ev.Description = e.ID, e.Instance, text(e.Description, 2000)
 				}
@@ -597,21 +615,22 @@ type courseOptIn struct {
 }
 
 type quizItem struct {
-	ID               int64      `json:"id"`
-	CMID             int64      `json:"cmid"`
-	CourseID         int64      `json:"courseId"`
-	Name             string     `json:"name"`
-	Opens            *time.Time `json:"opens,omitempty"`
-	Closes           *time.Time `json:"closes,omitempty"`
-	TimeLimitSeconds int64      `json:"timeLimitSeconds,omitempty"`
-	AttemptsAllowed  int64      `json:"attemptsAllowed"`
-	MaxGrade         float64    `json:"maxGrade"`
-	BestGrade        *float64   `json:"bestGrade,omitempty"`
+	ID               int64    `json:"id"`
+	CMID             int64    `json:"cmid"`
+	CourseID         int64    `json:"courseId"`
+	Name             string   `json:"name"`
+	Opens            *stamp   `json:"opens,omitempty"`
+	Closes           *stamp   `json:"closes,omitempty"`
+	TimeLimitSeconds int64    `json:"timeLimitSeconds,omitempty"`
+	AttemptsAllowed  int64    `json:"attemptsAllowed"`
+	MaxGrade         float64  `json:"maxGrade"`
+	BestGrade        *float64 `json:"bestGrade,omitempty"`
 	// Detail full.
 	Intro string `json:"intro,omitempty"`
 }
 
 type quizzesOut struct {
+	zoned
 	answerMeta
 	readErrors
 	Quizzes            []quizItem `json:"quizzes"`
@@ -644,8 +663,8 @@ func (k *kit) quizzesTool() *Tool {
 			out := quizzesOut{Quizzes: []quizItem{}}
 			var probs problems
 			for i, q := range acts {
-				item := quizItem{ID: q.ID, CMID: q.CourseModule, CourseID: q.Course, Name: q.Name, Opens: unixAt(q.TimeOpen),
-					Closes: unixAt(q.TimeClose), TimeLimitSeconds: q.TimeLimit, AttemptsAllowed: q.Attempts, MaxGrade: q.Grade}
+				item := quizItem{ID: q.ID, CMID: q.CourseModule, CourseID: q.Course, Name: q.Name, Opens: c.at(q.TimeOpen),
+					Closes: c.at(q.TimeClose), TimeLimitSeconds: q.TimeLimit, AttemptsAllowed: q.Attempts, MaxGrade: q.Grade}
 				if isFull {
 					item.Intro = text(q.Intro, 1000)
 				}
@@ -718,13 +737,14 @@ type resourceItem struct {
 	Intro    string `json:"intro,omitempty"`
 	Content  string `json:"content,omitempty"`
 	// ContentTruncated: the page's content was cut (or left out) to fit.
-	ContentTruncated bool       `json:"contentTruncated,omitempty"`
-	Target           string     `json:"target,omitempty"`
-	Modified         *time.Time `json:"modified,omitempty"`
+	ContentTruncated bool   `json:"contentTruncated,omitempty"`
+	Target           string `json:"target,omitempty"`
+	Modified         *stamp `json:"modified,omitempty"`
 }
 
 // resourcesOut has a list per kind asked for, or the error of its read.
 type resourcesOut struct {
+	zoned
 	answerMeta
 	readErrors
 	Pages         *[]resourceItem `json:"pages,omitempty"`
@@ -825,7 +845,7 @@ func (k *kit) resourcesTool() *Tool {
 					}
 					item := resourceItem{ID: a.ID, CMID: a.CourseModule, CourseID: a.Course, Name: a.Name, Intro: text(a.Intro, 1000)}
 					if isFull {
-						item.Modified = unixAt(a.TimeModified)
+						item.Modified = c.at(a.TimeModified)
 					}
 					if kind == "page" {
 						item.Content, item.ContentTruncated = clipText(a.Content, min(maxTextPerItem, max(budget, 0)))
@@ -913,9 +933,9 @@ func (k *kit) groupsTool() *Tool {
 // moodle_recordings
 
 type recordingItem struct {
-	Name     string     `json:"name"`
-	At       *time.Time `json:"at,omitempty"`
-	Playback string     `json:"playback,omitempty"`
+	Name     string `json:"name"`
+	At       *stamp `json:"at,omitempty"`
+	Playback string `json:"playback,omitempty"`
 }
 
 type roomItem struct {
@@ -929,6 +949,7 @@ type roomItem struct {
 }
 
 type recordingsOut struct {
+	zoned
 	answerMeta
 	readErrors
 	Rooms               []roomItem `json:"rooms"`
@@ -973,7 +994,7 @@ func (k *kit) recordingsTool() *Tool {
 					}
 					room.Recordings = []recordingItem{}
 					for _, rec := range recs {
-						room.Recordings = append(room.Recordings, recordingItem{Name: rec.Name, At: unixAt(rec.At), Playback: moodle.RedactURL(rec.Playback)})
+						room.Recordings = append(room.Recordings, recordingItem{Name: rec.Name, At: c.at(rec.At), Playback: moodle.RedactURL(rec.Playback)})
 					}
 				}
 				out.Rooms = append(out.Rooms, room)
