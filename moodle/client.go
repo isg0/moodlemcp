@@ -216,9 +216,28 @@ func (c *Client) post(ctx context.Context, target string, form url.Values) ([]by
 		return nil, &Error{Msg: fmt.Sprintf("the Moodle site is unavailable right now (HTTP %d: maintenance, overload or a "+
 			"failing proxy); try again later", resp.StatusCode), Code: "unavailable"}
 	case resp.StatusCode != http.StatusOK:
-		return nil, &Error{Msg: fmt.Sprintf("Moodle answered %d", resp.StatusCode)}
+		return refused(resp.StatusCode, body)
 	}
 	return body, nil
+}
+
+// refused reads a 4xx answer other than 404. A web service exception is
+// passed on for Call to read like any other; a web page is a firewall,
+// a rate limit or a login page in front of the site (a fixed text, never
+// the page).
+func refused(status int, body []byte) ([]byte, error) {
+	t := bytes.TrimSpace(body)
+	if len(t) > 0 && t[0] == '{' {
+		var we wsError
+		if json.Unmarshal(t, &we) == nil && (we.Exception != "" || we.ErrorCode != "") {
+			return body, nil
+		}
+	}
+	if len(t) > 0 && t[0] == '<' {
+		return nil, &Error{Msg: fmt.Sprintf("the site refused the request (HTTP %d); a firewall or login page may be in front of Moodle", status),
+			Code: "refused"}
+	}
+	return nil, &Error{Msg: fmt.Sprintf("Moodle answered %d", status)}
 }
 
 // netFailure gives the errors of reaching the site that the user can fix
