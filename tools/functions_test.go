@@ -37,6 +37,7 @@ var toolRuns = map[string][]string{
 	tools.ToolGradingQ:       {`{}`, `{"courseId":14,"group":"Tutorial B"}`},
 	tools.ToolSubmissions:    {`{"courseId":14,"assignmentId":81}`, `{"courseId":12,"assignment":"Sheet 1"}`, `{"courseId":14,"assignmentId":81,"group":"Tutorial B"}`},
 	tools.ToolReadFile:       {`{"courseId":12,"fileUrl":"/webservice/pluginfile.php/77/mod_resource/content/1/notes.md","mode":"find","query":"exam"}`},
+	tools.ToolSearch:         {`{"query":"exam"}`, `{"query":"exam","courseId":12,"includeFiles":true}`, `{"query":"exam","semester":"WS26","teacher":"Müller"}`},
 	tools.ToolListFunctions:  {`{}`},
 	tools.ToolDescribe:       {`{"function":"mod_assign_get_assignments"}`},
 	tools.ToolCallReadOnly:   {`{"function":"mod_assign_get_assignments","arguments":{"courseids":[12]}}`},
