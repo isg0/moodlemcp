@@ -127,7 +127,7 @@ func (c *config) token() (string, error) {
 // was swapped in between; the opened file must be the one checked.
 func (c *config) tokenFromFile() (string, error) {
 	path := expandHome(c.TokenFile)
-	pre, err := os.Stat(path)
+	pre, err := os.Stat(path) //nolint:gosec // the user's own token file path
 	switch {
 	case absent(err):
 		return "", fmt.Errorf("the token file %s does not exist", path)

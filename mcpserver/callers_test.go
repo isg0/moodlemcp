@@ -31,7 +31,7 @@ func twoCallers(t *testing.T) *fixture {
 		p tools.Policy
 	}{
 		bearerA: {fx.sess, &tools.StaticPolicy{Write: true}},
-		bearerB: {&tools.StaticSession{SiteURL: fx.sess.SiteURL, TokenValue: "user-b-token-0123456789abcdef"}, &tools.StaticPolicy{Write: true}},
+		bearerB: {&tools.StaticSession{SiteURL: fx.sess.SiteURL, TokenValue: "user-b-token-0123456789abcdef"}, &tools.StaticPolicy{Write: true}}, //nolint:gosec // a fake token the fake Moodle refuses
 		bearerC: {fx.sess, &tools.StaticPolicy{}},
 	}
 	resolve := func(r *http.Request) (tools.Session, tools.Policy, error) {

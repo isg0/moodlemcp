@@ -56,8 +56,8 @@ func TestElicitationNamesWhatIsSent(t *testing.T) {
 
 func TestInstructionsTeacherToolsByRole(t *testing.T) {
 	t.Parallel()
-	want := "use the teacher tools for courses where the user is a tutor or teacher, not where the role is student; with unknown, try them."
-	if !strings.Contains(mcpserver.DefaultInstructions, want) {
-		t.Errorf("instructions lack %q", want)
+	const sentence = "use the teacher tools for courses where the user is a tutor or teacher, not where the role is student; with unknown, try them."
+	if instructions := mcpserver.DefaultInstructions; !strings.Contains(instructions, sentence) {
+		t.Errorf("instructions lack %q", sentence)
 	}
 }

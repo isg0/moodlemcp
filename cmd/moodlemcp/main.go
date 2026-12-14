@@ -38,6 +38,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
 	// The binary carries the time zone database: user zones work on
 	// systems without one (Windows, minimal containers). The tools package
 	// leaves this to its host.
@@ -198,7 +199,7 @@ func (a *app) options() mcpserver.Options {
 
 func (a *app) serveStdio(ctx context.Context, stdin io.Reader, stdout io.Writer) int {
 	a.log.InfoContext(ctx, "serving MCP over stdio", "site", a.sess.SiteURL.Host, "write", a.cfg.AllowWrite)
-	srv := mcpserver.NewServer(a.reg, a.sess, a.pol, a.options())
+	srv := mcpserver.NewServerContext(ctx, a.reg, a.sess, a.pol, a.options())
 	err := srv.Run(ctx, &stdioTransport{in: stdin, out: stdout})
 	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, io.EOF) {
 		a.log.ErrorContext(ctx, "stdio server stopped", "err", tools.PublicError(err))
@@ -362,7 +363,7 @@ func (a *app) check(ctx context.Context, stdout, stderr io.Writer) int {
 		len(info.Functions), counts[moodle.AccessRead], counts[moodle.AccessWrite], counts[moodle.AccessDenied],
 		batching, write)
 	missing := map[string][]string{}
-	for _, t := range a.reg.Allowed(a.pol) {
+	for _, t := range a.reg.AllowedContext(ctx, a.pol) {
 		for _, f := range t.Functions {
 			if info.Has(f) || slices.Contains(missing[f], t.Name) {
 				continue
