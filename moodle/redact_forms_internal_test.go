@@ -14,7 +14,7 @@ import (
 // for a URL query and escaped for HTML.
 func TestRedactEscapedFormsOfASecret(t *testing.T) {
 	t.Parallel()
-	const sec = `ab+cd/ef=gh&ij<k>"l'm` //nolint:gosec // a fake secret, the test data of redaction
+	const sec = `ab+cd/ef=gh&ij<k>"l'm`
 	for _, form := range []string{sec, url.QueryEscape(sec), html.EscapeString(sec), url.PathEscape(sec)} {
 		got := RedactString("before "+form+" after", sec)
 		if strings.Contains(got, form) {

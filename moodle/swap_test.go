@@ -6,6 +6,7 @@ package moodle_test
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/isg0/moodlemcp/internal/testmoodle"
@@ -18,10 +19,17 @@ func reverse(r []map[string]any) []map[string]any {
 	return r
 }
 
-// swapFirst swaps the first two answers only, so the canary stays last.
+// swapFirst swaps the first two answers that are not a canary's only, so
+// the canaries stay in their places.
 func swapFirst(r []map[string]any) []map[string]any {
-	if len(r) > 1 {
-		r[0], r[1] = r[1], r[0]
+	var at []int
+	for i, x := range r {
+		if d, _ := x["data"].(string); !strings.Contains(d, "firstid") {
+			at = append(at, i)
+		}
+	}
+	if len(at) > 1 {
+		r[at[0]], r[at[1]] = r[at[1]], r[at[0]]
 	}
 	return r
 }
@@ -47,7 +55,9 @@ func TestSwappedStatusesLandOnTheirAssignment(t *testing.T) {
 		reorder func([]map[string]any) []map[string]any
 		asked   int // answers asked again: those no id confirmed
 	}{
-		// [canary, 62, 61]: 62's answer is in its place and confirmed.
+		// [canary, 62, 61, canary, canary]: the second opening place
+		// holds 62's answer, 61's place holds 61's (confirmed), 62's
+		// place a canary's.
 		{"reversed", reverse, 1},
 		{"first two swapped", swapFirst, 2},
 	} {
@@ -199,7 +209,8 @@ func TestSwappedWithoutCanary(t *testing.T) {
 	}
 }
 
-// In step, nothing is asked twice and the canary closes each batch.
+// In step, nothing is asked twice; two canaries open each batch and one
+// closes it.
 func TestInStepBatchIsTrusted(t *testing.T) {
 	t.Parallel()
 	f := testmoodle.New(t)
@@ -212,7 +223,7 @@ func TestInStepBatchIsTrusted(t *testing.T) {
 	if ws.Rechecked != 0 || f.Requests-before != 1 {
 		t.Errorf("rechecked %d, %d requests", ws.Rechecked, f.Requests-before)
 	}
-	if got := f.BatchOrders[len(f.BatchOrders)-1]; len(got) != 3 || got[2] != moodle.FnActionEvents {
+	if got := f.BatchOrders[len(f.BatchOrders)-1]; len(got) != 5 || got[0] != moodle.FnActionEvents || got[4] != moodle.FnActionEvents {
 		t.Errorf("batch: %v", got)
 	}
 }

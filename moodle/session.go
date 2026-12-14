@@ -5,10 +5,12 @@
 package moodle
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"maps"
+	"net"
 	"net/url"
 	"slices"
 	"strconv"
@@ -248,10 +250,12 @@ func (s *WS) One(ctx context.Context, r Req, out any) error {
 // Run runs requests and returns their answers in order: in batches of up
 // to batchSize when the site offers batching, else one by one (a single
 // request is always sent on its own). Requests marked Risky are sent
-// last. Only a refused token ends the run early (ErrAuth); every other
-// failure stays with its answer. A function the site does not offer is
-// turned off. A request the gate refuses (see Call) is not sent; its
-// answer is the error.
+// last. Only a refused token or the end of ctx ends the run early (ErrAuth
+// or the context's error); every other failure stays with its answer. A
+// function the site does not offer is turned off, and later requests of a
+// function turned off are answered with that error without being sent. A
+// request the gate refuses (see Call) is not sent; its answer is the
+// error.
 func (s *WS) Run(ctx context.Context, reqs []Req) ([]Res, error) {
 	out := make([]Res, len(reqs))
 	idx := make([]int, 0, len(reqs))
@@ -287,92 +291,222 @@ func riskRank(r Req) int {
 // Limits of a run. A failing request ends a batch (Moodle stops there);
 // the rest goes in the next batch. The rest goes one by one, singleWorkers
 // at a time, when batching is off, when one request is left, when at most
-// singleWorkers are left after a batch stopped early, and after
-// maxEarlyStops early stops. The worst case of a run is maxEarlyStops
-// batches one after another, then the rest four at a time.
+// singleWorkers are left after a batch stopped early, when only risky
+// requests are left after a batch stopped early (each would stop the next
+// batch) and after maxEarlyStops early stops. The worst case of a run is
+// maxEarlyStops batches one after another, then the rest four at a time.
+// A batch holds at most maxHeavy requests of a heavy function (a course's
+// contents: big answers that take Moodle long to build).
 const (
 	maxEarlyStops = 4
 	singleWorkers = 4
+	maxHeavy      = 8
 )
 
-// run is Run for requests that passed the gate.
+// heavy are the functions of which a batch holds at most maxHeavy.
+var heavy = map[string]bool{FnContents: true}
+
+// run is Run for requests that passed the gate. pending are the positions
+// still open, in sending order; each batch takes a prefix of them.
 func (s *WS) run(ctx context.Context, reqs []Req) ([]Res, error) {
 	out := make([]Res, len(reqs))
+	pending := make([]int, len(reqs))
 	for i, r := range reqs {
 		out[i].Function = r.Function
+		pending[i] = i
 	}
-	next, stops := 0, 0
-	for next < len(reqs) {
+	stops, limit, split := 0, batchSize, false
+	for {
+		pending = s.answerOff(reqs, out, pending)
+		if len(pending) == 0 {
+			return out, nil
+		}
 		if err := ctx.Err(); err != nil {
-			fill(out[next:], err)
+			fillAt(out, pending, err)
 			return out, err
 		}
-		left := len(reqs) - next
-		if !s.Batching() || left == 1 || stops >= maxEarlyStops || (stops > 0 && left <= singleWorkers) {
-			return out, s.singles(ctx, reqs[next:], out[next:])
+		if s.oneByOne(reqs, pending, stops) {
+			return out, s.parallel(ctx, reqs, out, pending)
 		}
-		end := min(next+batchSize-1, len(reqs)) // one place for the canary
-		done, untrusted, err := s.sendBatch(ctx, reqs[next:end], out[next:end])
+		chunk := s.chunk(reqs, pending, limit)
+		done, untrusted, open, err := s.batch(ctx, reqs, out, chunk)
 		if errors.Is(err, ErrAuth) {
-			fill(out[next+done:], err)
+			fillAt(out, pending[done:], err)
 			return out, err
 		}
 		if done > 0 {
-			if verr := s.verify(ctx, reqs[next:next+done], out[next:next+done], untrusted); verr != nil {
-				fill(out[next+done:], verr)
+			if verr := s.verify(ctx, reqs, out, chunk[:done], untrusted, open); verr != nil {
+				fillAt(out, pending[done:], verr)
 				return out, verr
 			}
 		}
 		switch {
 		case err != nil && FeatureOff(err):
-			// A site without batching: the rest goes one by one.
+			// A site without batching, or a batch refused for a function
+			// the site does not know: the rest goes one by one.
 			s.noBatch = true
-			next += done
+		case err != nil && timedOut(ctx, err) && !split && len(chunk) > 1:
+			// Moodle took too long for the whole batch: once, try
+			// batches of half the size.
+			split, limit = true, (sentSize(reqs, chunk)+1)/2+openCanaries+1
+		case err != nil && ctx.Err() == nil && lost(err):
+			// The batch was lost on the way (no answer of Moodle's): its
+			// requests go one by one, which reads nothing twice.
+			stops++
+			if perr := s.parallel(ctx, reqs, out, chunk); perr != nil {
+				fillAt(out, pending[len(chunk):], perr)
+				return out, perr
+			}
+			pending = pending[len(chunk):]
+		case errors.Is(err, netguard.ErrTooLarge):
+			// An answer over the size cap: the open requests of the batch
+			// go one by one (on its own an answer is not escaped into a
+			// batch, so it may fit; if not, the error stays with it).
+			// Halving the batch would read the big answers again for
+			// every half.
+			if perr := s.parallel(ctx, reqs, out, chunk[done:]); perr != nil {
+				fillAt(out, pending[len(chunk):], perr)
+				return out, perr
+			}
+			pending = pending[len(chunk):]
 		case err != nil:
-			// The batch call itself failed: every answer still open
-			// carries the error.
-			fill(out[next+done:end], err)
-			next = end
+			// The site failed the batch as a whole (a web page, an
+			// outage, an unreadable answer): the open requests of the
+			// batch carry the error; the site would fail them one by one
+			// too.
+			fillAt(out, chunk[done:], err)
+			pending = pending[len(chunk):]
 		case done == 0:
 			s.noBatch = true
 		default:
-			if done < end-next {
+			if done < len(chunk) {
 				stops++
 			}
-			next += done
+			pending = pending[done:]
 		}
 	}
-	return out, nil
 }
 
-// fill gives every answer still open (no answer, no error) the error.
-func fill(out []Res, err error) {
-	for i := range out {
+// oneByOne tells whether the requests at pending go one by one (see the
+// limits of a run).
+func (s *WS) oneByOne(reqs []Req, pending []int, stops int) bool {
+	switch {
+	case !s.Batching(), len(pending) == 1, stops >= maxEarlyStops, stops > 0 && len(pending) <= singleWorkers:
+		return true
+	case stops > 0:
+		for _, i := range pending {
+			if !reqs[i].Risky {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// chunk is the next batch: a prefix of pending that fills at most limit
+// places of the batch, canaries included (see canary), with at most
+// maxHeavy heavy requests.
+func (s *WS) chunk(reqs []Req, pending []int, limit int) []int {
+	n, heavies, used := 0, 0, openCanaries+1
+	for n < len(pending) {
+		r := reqs[pending[n]]
+		need := 1
+		if r.Risky {
+			need = 2 // the canary before it
+		}
+		if used+need > limit && n > 0 {
+			break
+		}
+		if heavy[r.Function] {
+			if heavies == maxHeavy {
+				break
+			}
+			heavies++
+		}
+		used += need
+		n++
+	}
+	return pending[:n]
+}
+
+// sentSize is the number of places the requests at idx fill in a batch
+// with their canaries before risky ones (the opening and closing ones not
+// counted).
+func sentSize(reqs []Req, idx []int) int {
+	n := len(idx)
+	for _, i := range idx {
+		if reqs[i].Risky {
+			n++
+		}
+	}
+	return n
+}
+
+// answerOff answers the requests at pending whose function was turned off
+// with that error, without sending them, and returns the others.
+func (s *WS) answerOff(reqs []Req, out []Res, pending []int) []int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.Off) == 0 {
+		return pending
+	}
+	open := pending[:0:0]
+	for _, i := range pending {
+		if s.Off[reqs[i].Function] {
+			out[i] = Res{Function: reqs[i].Function, Err: offError(reqs[i].Function)}
+			continue
+		}
+		open = append(open, i)
+	}
+	return open
+}
+
+// offError is the answer to a request of a function turned off.
+func offError(function string) error {
+	return &Error{Msg: "this Moodle site does not offer " + function + " to this token", Code: "functionmissing"}
+}
+
+// timedOut tells whether a batch failed for taking too long while ctx
+// still has time.
+func timedOut(ctx context.Context, err error) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	var ne net.Error
+	return (errors.As(err, &ne) && ne.Timeout()) || errors.Is(err, context.DeadlineExceeded)
+}
+
+// lost tells whether a batch failed on the way, with no answer of the
+// site's: a transport error, not a page, an outage or an unreadable
+// answer, which are the site's own (*Error) and fail every request alike.
+func lost(err error) bool {
+	var me *Error
+	return !errors.As(err, &me) && !errors.Is(err, netguard.ErrTooLarge) && !errors.Is(err, context.Canceled)
+}
+
+// fillAt gives every answer still open (no answer, no error) at the
+// positions idx the error.
+func fillAt(out []Res, idx []int, err error) {
+	for _, i := range idx {
 		if out[i].Err == nil && out[i].Raw == nil {
 			out[i].Err = err
 		}
 	}
 }
 
-// sendBatch sends one batch. An answer over the size cap sends the
-// requests of the batch one by one (on its own an answer is not escaped
-// into a batch, so it may fit; if not, the error stays with it): halving
-// the batch would read the big answers again for every half. done counts
-// the requests answered from the start (see batch).
-func (s *WS) sendBatch(ctx context.Context, reqs []Req, out []Res) (done int, untrusted bool, err error) {
-	done, untrusted, err = s.batch(ctx, reqs, out)
-	if !errors.Is(err, netguard.ErrTooLarge) {
-		return done, untrusted, err
-	}
-	for i := range out {
-		out[i] = Res{Function: reqs[i].Function}
-	}
-	return len(reqs), false, s.singles(ctx, reqs, out)
-}
-
 // single runs one request on its own into res; an answer about another
-// entity becomes an error. Only a refused token is returned.
+// entity becomes an error, and a function turned off meanwhile is
+// answered with that error without being sent. Only a refused token is
+// returned.
 func (s *WS) single(ctx context.Context, r Req, res *Res) error {
+	s.mu.Lock()
+	off := s.Off[r.Function]
+	s.mu.Unlock()
+	if off {
+		*res = Res{Function: r.Function, Err: offError(r.Function)}
+		return nil
+	}
 	var raw json.RawMessage
 	err := s.call(ctx, r.Function, r.Params, &raw)
 	res.Raw, res.Err = raw, err
@@ -385,18 +519,10 @@ func (s *WS) single(ctx context.Context, r Req, res *Res) error {
 	return nil
 }
 
-// singles runs requests one by one, singleWorkers at a time, each answer
-// in its place. A refused token or the end of ctx stops it: the requests
-// not sent carry that error, which singles returns.
-func (s *WS) singles(ctx context.Context, reqs []Req, out []Res) error {
-	idx := make([]int, len(reqs))
-	for i := range idx {
-		idx[i] = i
-	}
-	return s.parallel(ctx, reqs, out, idx)
-}
-
-// parallel runs the requests at the positions idx (see singles).
+// parallel runs the requests at the positions idx one by one,
+// singleWorkers at a time, each answer in its place. A refused token or
+// the end of ctx stops it: the requests not sent carry that error, which
+// parallel returns when an answer carries it.
 func (s *WS) parallel(ctx context.Context, reqs []Req, out []Res, idx []int) error {
 	run, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
@@ -433,29 +559,40 @@ func (s *WS) parallel(ctx context.Context, reqs []Req, out []Res, idx []int) err
 	return nil
 }
 
-// verify checks the answers of one batch against their requests. When
-// one names another entity than asked for, the batch is out of step:
-// batching is turned off for the rest of the session, and every answer
-// it holds that no id confirmed (failures too) is asked again on its own.
-func (s *WS) verify(ctx context.Context, reqs []Req, out []Res, untrusted bool) error {
-	got := make([]verdict, len(reqs))
+// verify checks the answers at the positions idx of one batch against
+// their requests. When one names another entity than asked for, or the
+// canaries were not in place (untrusted), the batch is out of step:
+// batching is turned off for the rest of the session, and every answer it
+// holds that no id confirmed (failures too) is asked again on its own.
+// Otherwise the answers no canary closes (open: after the last canary
+// answered, in a batch that stopped early) that no id confirmed are asked
+// again on their own, and the session keeps batching. A failure there
+// stays: a refusal is no data to mix up.
+func (s *WS) verify(ctx context.Context, reqs []Req, out []Res, idx []int, untrusted bool, open map[int]bool) error {
+	got := make(map[int]verdict, len(idx))
 	bad := untrusted
-	for i := range reqs {
+	for _, i := range idx {
 		if out[i].Err == nil {
 			got[i] = checkAnswer(reqs[i], out[i].Raw, s.Info.UserID)
 			bad = bad || got[i] == mismatched
 		}
 	}
-	if !bad {
+	if !bad && len(open) == 0 {
 		return nil
 	}
-	s.noBatch = true
+	if bad {
+		s.noBatch = true
+	}
 	var again []int
-	for i := range reqs {
-		if got[i] != matched {
-			again = append(again, i)
-			out[i] = Res{Function: reqs[i].Function}
+	for _, i := range idx {
+		if got[i] == matched || (!bad && (out[i].Err != nil || !open[i])) {
+			continue
 		}
+		again = append(again, i)
+		out[i] = Res{Function: reqs[i].Function}
+	}
+	if len(again) == 0 {
+		return nil
 	}
 	s.mu.Lock()
 	s.Rechecked += len(again)
@@ -463,16 +600,32 @@ func (s *WS) verify(ctx context.Context, reqs []Req, out []Res, untrusted bool) 
 	return s.parallel(ctx, reqs, out, again)
 }
 
-// canary is the last request of a batch of several: an action events
-// read of a window in 1970, which finds nothing and answers in a shape no
-// other request has ("firstid"). When its answer is not last, Moodle
-// answered out of step, also for answers that name no entity.
+// canary brackets every batch of several requests: two open it, one
+// stands before every risky request and one closes it. It is an action
+// events read of a window in 1970, which finds nothing and answers in a
+// shape no other request has ("firstid"). When the canary answers are not
+// in their places, or a canary answer stands in the place of another
+// request, Moodle answered out of step, also for answers that name no
+// entity. Two open so that the bracket is not symmetric: a batch answered
+// back to front is caught too. A Moodle that stops early (a failing
+// request) answers no canary after it: the answers before the last canary
+// answered are closed by it, those after it are trusted only where an id
+// confirms them (verify). The canary before a risky request closes
+// everything before it, so a refusal there, the common early stop, leaves
+// nothing open. The canary is sent also from a view of Only: it reads
+// nothing of the user's.
 func canary() Req {
 	return Req{Function: FnActionEvents, Params: url.Values{"timesortfrom": {"1"}, "timesortto": {"2"}, "limitnum": {"1"}}}
 }
 
-func isCanary(raw json.RawMessage) bool {
-	var v map[string]json.RawMessage
+// openCanaries open every batch of several requests.
+const openCanaries = 2
+
+func isCanary(raw []byte) bool {
+	if !bytes.Contains(raw, []byte(`"firstid"`)) {
+		return false
+	}
+	var v map[string]present
 	if json.Unmarshal(raw, &v) != nil {
 		return false
 	}
@@ -481,45 +634,108 @@ func isCanary(raw json.RawMessage) bool {
 	return events && first
 }
 
-// batch sends one batch; done is how many requests Moodle answered (it
-// stops at the first failing one, so the rest go in the next batch).
-// untrusted: the canary came back in another place.
-func (s *WS) batch(ctx context.Context, reqs []Req, out []Res) (done int, untrusted bool, err error) {
-	sent := reqs
-	if len(reqs) > 1 && s.Has(FnActionEvents) {
-		sent = append(slices.Clip(reqs), canary())
+// batchAnswer is one answer of a batch.
+type batchAnswer struct {
+	Error     Bool      `json:"error"`
+	Data      *jsonText `json:"data"`
+	Exception *string   `json:"exception"`
+}
+
+// canaryIn tells whether a batch answer is the canary's.
+func (a batchAnswer) canaryIn() bool {
+	return !bool(a.Error) && a.Data != nil && isCanary(*a.Data)
+}
+
+// layout places the requests at idx and the canaries in a batch: sent are
+// the requests in sending order, at[k] is the place of idx[k] in sent (-1
+// marks a canary in place). Without canaries (one request, or no action
+// events function) sent holds the requests only.
+func layout(reqs []Req, idx []int, canaries bool) (sent []Req, at []int) {
+	sent = make([]Req, 0, len(idx)+sentSize(reqs, idx)+openCanaries+1)
+	at = make([]int, len(idx))
+	if canaries {
+		for range openCanaries {
+			sent = append(sent, canary())
+		}
+	}
+	for k, i := range idx {
+		if canaries && reqs[i].Risky && sent[len(sent)-1].Function != FnActionEvents {
+			sent = append(sent, canary())
+		}
+		at[k] = len(sent)
+		sent = append(sent, reqs[i])
+	}
+	if canaries {
+		sent = append(sent, canary())
+	}
+	return sent, at
+}
+
+// batch sends the requests at the positions idx as one batch; done is how
+// many of them Moodle answered (it stops at the first failing one, so the
+// rest go in the next batch). untrusted: a canary answer is not in its
+// place or stands in another request's, or Moodle sent more answers than
+// asked for. open are the answered positions no canary closes (none
+// without canaries when every request was answered).
+func (s *WS) batch(ctx context.Context, reqs []Req, out []Res, idx []int) (done int, untrusted bool, open map[int]bool, err error) {
+	canaries := len(idx) > 1 && s.Has(FnActionEvents)
+	sent, at := layout(reqs, idx, canaries)
+	isReq := make(map[int]bool, len(at))
+	for _, p := range at {
+		isReq[p] = true
 	}
 	form := url.Values{}
 	for i, r := range sent {
 		args, err := nestParams(r.Params)
 		if err != nil {
-			return 0, false, err
+			return 0, false, nil, err
 		}
 		p := "requests[" + strconv.Itoa(i) + "]"
 		form.Set(p+"[function]", r.Function)
 		form.Set(p+"[arguments]", args)
 	}
 	var answer struct {
-		Responses []struct {
-			Error     Bool      `json:"error"`
-			Data      *jsonText `json:"data"`
-			Exception *string   `json:"exception"`
-		} `json:"responses"`
+		Responses []batchAnswer `json:"responses"`
 	}
 	// Not noted: a batch refused as a whole for "function missing" names
 	// an inner function the site does not know, not the batch function;
 	// run turns batching off for the session.
 	if err := s.send(ctx, BatchFunction, form, &answer); err != nil {
-		return 0, false, err
+		return 0, false, nil, err
 	}
-	if len(sent) > len(reqs) && len(answer.Responses) == len(sent) {
-		last := answer.Responses[len(reqs)]
-		untrusted = bool(last.Error) || last.Data == nil || !isCanary(json.RawMessage(*last.Data))
+	resp := answer.Responses
+	untrusted = len(resp) > len(sent) || (canaries && len(resp) < openCanaries) // a canary never fails
+	// Answers before closedTo are closed: all of a batch answered in
+	// full (its closing canary is checked below), else those before the
+	// last canary answered.
+	complete := len(resp) >= len(sent)
+	closedTo := -1
+	if complete {
+		closedTo = len(sent)
 	}
-	n := min(len(answer.Responses), len(reqs))
+	for p := range min(len(resp), len(sent)) {
+		switch {
+		case !isReq[p]:
+			untrusted = untrusted || !resp[p].canaryIn()
+			if !complete {
+				closedTo = p
+			}
+		case canaries && sent[p].Function != FnActionEvents && resp[p].canaryIn():
+			untrusted = true // a canary's answer in the place of another request
+		}
+	}
+	open = map[int]bool{}
 	var authErr error
-	for i := range n {
-		a := answer.Responses[i]
+	for k, i := range idx {
+		p := at[k]
+		if p >= len(resp) {
+			break
+		}
+		done = k + 1
+		if p > closedTo {
+			open[i] = true
+		}
+		a := resp[p]
 		fn := reqs[i].Function
 		if a.Error {
 			var we wsError
@@ -542,7 +758,7 @@ func (s *WS) batch(ctx context.Context, reqs []Req, out []Res) (done int, untrus
 		}
 		out[i].Raw = json.RawMessage(*a.Data)
 	}
-	return n, untrusted, authErr
+	return done, untrusted, open, authErr
 }
 
 // nestParams turns REST form parameters ("options[0][name]=cmid") into the
