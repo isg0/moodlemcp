@@ -14,7 +14,7 @@ import (
 // declared are the answer fields of each function that Moodle declares
 // in its *_returns() (or the exporter the function uses), as read in
 // Moodle's source at the tags of docs/moodle-versions.md: 4.5 (v4.5.17)
-// and 5.3 (v5.3.2), the same in both lines. Moodle's
+// and 5.3 (v5.3.2), the same in both lines (declared53: only in 5.x). Moodle's
 // clean_returnvalue sends only declared fields, so a field the code
 // decodes must be one of these. Only the fields the code reads are
 // listed: before decoding a new one, read it in the source of both
@@ -86,6 +86,14 @@ var declared = map[string][]string{
 	// No opening or closing time: get_bigbluebuttonbns_by_courses declares none.
 	FnBBB: {"bigbluebuttonbns", "bigbluebuttonbns.id", "bigbluebuttonbns.coursemodule", "bigbluebuttonbns.course",
 		"bigbluebuttonbns.name", "bigbluebuttonbns.intro"},
+}
+
+// declared53 are fields only Moodle 5.x declares (read at v5.3.2; 4.5
+// has none of them): code that decodes one must work without it.
+var declared53 = map[string][]string{
+	// 'duedate' => new external_value(PARAM_INT, 'The due date for the
+	// quiz. (0 = no due date.)', VALUE_OPTIONAL), public/mod/quiz/classes/external.php.
+	FnQuizzes: {"quizzes.duedate"},
 }
 
 func init() {
@@ -164,7 +172,7 @@ func TestDecodedFieldsAreDeclared(t *testing.T) {
 	for _, field := range decodedFields(reflect.TypeFor[Activity](), "") {
 		found := false
 		for fn, list := range listOf {
-			found = found || slices.Contains(declared[fn], list+"."+field)
+			found = found || slices.Contains(declared[fn], list+"."+field) || slices.Contains(declared53[fn], list+"."+field)
 		}
 		if !found {
 			t.Errorf("Activity decodes %q, which no *_by_courses function declares", field)

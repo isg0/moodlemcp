@@ -438,6 +438,10 @@ type Activity struct {
 	TimeLimit    int64   `json:"timelimit"`
 	Attempts     int64   `json:"attempts"`
 	Grade        float64 `json:"grade"`
+	// DueDate is a quiz's due date on Moodle 5.x (0: none; 4.5 has
+	// none): after it the quiz is overdue, though it may stay open
+	// until TimeClose.
+	DueDate int64 `json:"duedate"`
 }
 
 // listOf names the list of each *_by_courses function's answer.

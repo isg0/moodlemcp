@@ -13,32 +13,36 @@ import (
 // signatures are the parameters of each function the fake answers, as
 // Moodle 4.5 declares them (read in its source, tag v4.5.17; since53
 // adds what 5.3 declares on top): "name", "list[]", "list[][field]" or
-// "struct[field]", then ":int" for an integer (PARAM_INT) and "!" for a
-// required one (VALUE_REQUIRED; "list[][field]!" is required in every
-// element of the list, "struct[field]!" whenever the structure is sent).
-// Moodle refuses a call with an unknown or a
-// missing required parameter, or an integer that is not one, with an
-// invalid_parameter_exception, and so does the fake. A function without
-// an entry (Extra) is not checked.
+// "struct[field]", then a type and "!" for a required one
+// (VALUE_REQUIRED; "list[][field]!" is required in every element of the
+// list, "struct[field]!" whenever the structure is sent). The types:
+// ":int" (PARAM_INT), ":bool" (PARAM_BOOL: "0" or "1" only, as
+// external_api::validate_parameters takes it), ":alpha" (PARAM_ALPHA:
+// letters only), ":alphanum" (PARAM_ALPHANUM: letters and digits) and
+// ":alphanumext" (PARAM_ALPHANUMEXT: also "_" and "-"); other types are
+// not checked. Moodle refuses a call with an unknown or a missing
+// required parameter, or a value its type cleans to something else, with
+// an invalid_parameter_exception, and so does the fake. A function
+// without an entry (Extra) is not checked.
 var signatures = map[string][]string{
 	"core_webservice_get_site_info":             {"serviceshortnames[]"},
-	"core_enrol_get_users_courses":              {"userid:int!", "returnusercount"}, //nolint:misspell // British on purpose: Moodle function name
-	"core_course_get_contents":                  {"courseid:int!", "options[][name]!", "options[][value]!"},
+	"core_enrol_get_users_courses":              {"userid:int!", "returnusercount:bool"}, //nolint:misspell // British on purpose: Moodle function name
+	"core_course_get_contents":                  {"courseid:int!", "options[][name]:alphanum!", "options[][value]!"},
 	"core_course_get_course_module":             {"cmid:int!"},
 	"core_course_get_course_module_by_instance": {"module!", "instance:int!"},
-	"mod_assign_get_assignments":                {"courseids[]:int", "capabilities[]", "includenotenrolledcourses"},
+	"mod_assign_get_assignments":                {"courseids[]:int", "capabilities[]", "includenotenrolledcourses:bool"},
 	"mod_assign_get_submission_status":          {"assignid:int!", "userid:int", "groupid:int"},
 	"gradereport_user_get_grade_items":          {"courseid:int!", "userid:int", "groupid:int"},
 	"gradereport_overview_get_course_grades":    {"userid:int"},
 	"core_calendar_get_calendar_events": {"events[eventids][]:int", "events[courseids][]:int", "events[groupids][]:int",
-		"events[categoryids][]:int", "options[userevents]", "options[siteevents]", "options[timestart]:int", "options[timeend]:int",
-		"options[ignorehidden]"},
+		"events[categoryids][]:int", "options[userevents]:bool", "options[siteevents]:bool", "options[timestart]:int", "options[timeend]:int",
+		"options[ignorehidden]:bool"},
 	"core_calendar_get_action_events_by_timesort": {"timesortfrom:int", "timesortto:int", "aftereventid:int", "limitnum:int",
-		"limittononsuspendedevents", "userid:int", "searchvalue"},
+		"limittononsuspendedevents:bool", "userid:int", "searchvalue"},
 	"mod_forum_get_forums_by_courses":                     {"courseids[]:int"},
 	"mod_forum_get_forum_discussions":                     {"forumid:int!", "sortorder:int", "page:int", "perpage:int", "groupid:int"},
-	"mod_forum_get_discussion_posts":                      {"discussionid:int!", "sortby", "sortdirection", "includeinlineattachments"},
-	"core_enrol_get_enrolled_users":                       {"courseid:int!", "options[][name]!", "options[][value]!"}, //nolint:misspell // British on purpose: Moodle function name
+	"mod_forum_get_discussion_posts":                      {"discussionid:int!", "sortby:alpha", "sortdirection:alpha", "includeinlineattachments:bool"},
+	"core_enrol_get_enrolled_users":                       {"courseid:int!", "options[][name]:alphanumext!", "options[][value]!"}, //nolint:misspell // British on purpose: Moodle function name
 	"mod_quiz_get_quizzes_by_courses":                     {"courseids[]:int"},
 	"mod_quiz_get_user_best_grade":                        {"quizid:int!", "userid:int"},
 	"mod_page_get_pages_by_courses":                       {"courseids[]:int"},
@@ -49,29 +53,29 @@ var signatures = map[string][]string{
 	"mod_bigbluebuttonbn_get_bigbluebuttonbns_by_courses": {"courseids[]:int"},
 	"mod_bigbluebuttonbn_get_recordings":                  {"bigbluebuttonbnid:int!", "tools", "groupid:int"},
 	"core_completion_get_activities_completion_status":    {"courseid:int!", "userid:int!"},
-	"core_message_get_messages": {"useridto:int!", "useridfrom:int", "type", "read:int", "newestfirst", "limitfrom:int",
+	"core_message_get_messages": {"useridto:int!", "useridfrom:int", "type:alpha", "read:int", "newestfirst:bool", "limitfrom:int",
 		"limitnum:int"},
-	"core_user_get_users_by_field":                               {"field!", "values[]!"},
-	"core_completion_update_activity_completion_status_manually": {"cmid:int!", "completed!"},
+	"core_user_get_users_by_field":                               {"field:alpha!", "values[]!"},
+	"core_completion_update_activity_completion_status_manually": {"cmid:int!", "completed:bool!"},
 	"mod_assign_save_submission": {"assignmentid:int!", "plugindata!", "plugindata[onlinetext_editor][text]!",
 		"plugindata[onlinetext_editor][format]:int!", "plugindata[onlinetext_editor][itemid]:int!", "plugindata[files_filemanager]:int"},
-	"mod_assign_submit_for_grading": {"assignmentid:int!", "acceptsubmissionstatement!"},
-	"mod_forum_add_discussion_post": {"postid:int!", "subject!", "message!", "messageformat:int", "options[][name]!",
+	"mod_assign_submit_for_grading": {"assignmentid:int!", "acceptsubmissionstatement:bool!"},
+	"mod_forum_add_discussion_post": {"postid:int!", "subject!", "message!", "messageformat:int", "options[][name]:alphanum!",
 		"options[][value]!"},
-	"mod_forum_add_discussion":        {"forumid:int!", "subject!", "message!", "groupid:int", "options[][name]!", "options[][value]!"},
+	"mod_forum_add_discussion":        {"forumid:int!", "subject!", "message!", "groupid:int", "options[][name]:alphanum!", "options[][value]!"},
 	"core_course_get_updates_since":   {"courseid:int!", "since:int!", "filter[]"},
-	"mod_quiz_get_user_quiz_attempts": {"quizid:int!", "userid:int", "status", "includepreviews"},
-	"mod_quiz_get_user_attempts":      {"quizid:int!", "userid:int", "status", "includepreviews"},
-	"mod_assign_list_participants": {"assignid:int!", "groupid:int!", "filter!", "skip:int", "limit:int", "onlyids",
-		"includeenrolments", "tablesort"},
+	"mod_quiz_get_user_quiz_attempts": {"quizid:int!", "userid:int", "status:alpha", "includepreviews:bool"},
+	"mod_quiz_get_user_attempts":      {"quizid:int!", "userid:int", "status:alpha", "includepreviews:bool"},
+	"mod_assign_list_participants": {"assignid:int!", "groupid:int!", "filter!", "skip:int", "limit:int", "onlyids:bool",
+		"includeenrolments:bool", "tablesort:bool"},
 	"core_user_get_course_user_profiles": {"userlist[]!", "userlist[][userid]:int!", "userlist[][courseid]:int!"},
-	"tool_mobile_call_external_functions": {"requests[]!", "requests[][function]!", "requests[][arguments]",
-		"requests[][settingraw]", "requests[][settingfilter]", "requests[][settingfileurl]", "requests[][settinglang]"},
+	"tool_mobile_call_external_functions": {"requests[]!", "requests[][function]:alphanumext!", "requests[][arguments]",
+		"requests[][settingraw]:bool", "requests[][settingfilter]:bool", "requests[][settingfileurl]:bool", "requests[][settinglang]"},
 }
 
 // since53 are the parameters 5.3 declares beyond 4.5's (tag v5.3.2).
 var since53 = map[string][]string{
-	"mod_assign_list_participants": {"marking"},
+	"mod_assign_list_participants": {"marking:bool"},
 }
 
 // signatureOf is fn's signature on a line.
@@ -86,7 +90,7 @@ func signatureOf(line Line, fn string) ([]string, bool) {
 // param is one entry of a signature.
 type param struct {
 	key      string // normalized: list indexes as "[]"
-	integer  bool
+	kind     string // "int", "bool", "alpha", "alphanum", "alphanumext" or "" (not checked)
 	required bool
 }
 
@@ -95,11 +99,38 @@ func parseSignature(entries []string) []param {
 	for _, e := range entries {
 		p := param{}
 		e, p.required = strings.CutSuffix(e, "!")
-		e, p.integer = strings.CutSuffix(e, ":int")
+		if i := strings.LastIndexByte(e, ':'); i >= 0 {
+			e, p.kind = e[:i], e[i+1:]
+		}
 		p.key = e
 		out = append(out, p)
 	}
 	return out
+}
+
+var (
+	reAlpha       = regexp.MustCompile(`^[A-Za-z]*$`)
+	reAlphanum    = regexp.MustCompile(`^[A-Za-z0-9]*$`)
+	reAlphanumext = regexp.MustCompile(`^[A-Za-z0-9_-]*$`)
+)
+
+// valid tells whether Moodle's validate_param takes v for the kind: the
+// value its type cleans it to is the value sent.
+func (p param) valid(v string) bool {
+	switch p.kind {
+	case "int":
+		_, err := strconv.ParseInt(v, 10, 64)
+		return err == nil
+	case "bool":
+		return v == "0" || v == "1"
+	case "alpha":
+		return reAlpha.MatchString(v)
+	case "alphanum":
+		return reAlphanum.MatchString(v)
+	case "alphanumext":
+		return reAlphanumext.MatchString(v)
+	}
+	return true
 }
 
 var reIndex = regexp.MustCompile(`\[\d+\]`)
@@ -109,7 +140,7 @@ func normalize(k string) string { return reIndex.ReplaceAllString(k, "[]") }
 
 // checkParams tells why Moodle would refuse the parameters of fn ("" when
 // it would take them): Moodle's validate_parameters, which refuses
-// unknown keys, missing required ones and integers that are not.
+// unknown keys, missing required ones and values of the wrong type.
 func checkParams(line Line, fn string, form map[string][]string) string {
 	sig, ok := signatureOf(line, fn)
 	if !ok {
@@ -134,11 +165,9 @@ func checkParams(line Line, fn string, form map[string][]string) string {
 			unexpected = append(unexpected, k)
 			continue
 		}
-		if p.integer {
-			for _, v := range form[k] {
-				if _, err := strconv.ParseInt(v, 10, 64); err != nil {
-					return "Invalid external api parameter: the value of " + k + " is not an integer"
-				}
+		for _, v := range form[k] {
+			if !p.valid(v) {
+				return "Invalid external api parameter: the value of " + k + ", the server was expecting \"" + p.kind + "\" type"
 			}
 		}
 	}
