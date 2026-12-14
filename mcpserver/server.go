@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -254,10 +255,27 @@ func handler(reg *tools.Registry, s tools.Session, p tools.Policy, t *tools.Tool
 			return errorResult(ans.Err), nil
 		}
 		return &mcp.CallToolResult{
-			Content:           []mcp.Content{&mcp.TextContent{Text: string(ans.Value)}},
+			Content:           append([]mcp.Content{&mcp.TextContent{Text: string(ans.Value)}}, attachmentContent(ans.Attachments)...),
 			StructuredContent: ans.Value,
 		}, nil
 	}
+}
+
+// attachmentContent turns an answer's attachments into content after its
+// text: an image as image content, any other file as an embedded
+// resource (blob) named moodlemcp://files/<name>.
+func attachmentContent(as []tools.Attachment) []mcp.Content {
+	out := make([]mcp.Content, 0, len(as))
+	for _, a := range as {
+		if strings.HasPrefix(a.MIME, "image/") {
+			out = append(out, &mcp.ImageContent{Data: a.Data, MIMEType: a.MIME})
+			continue
+		}
+		out = append(out, &mcp.EmbeddedResource{Resource: &mcp.ResourceContents{
+			URI: "moodlemcp://files/" + url.PathEscape(a.Name), MIMEType: a.MIME, Blob: a.Data,
+		}})
+	}
+	return out
 }
 
 func errorResult(msg string) *mcp.CallToolResult {

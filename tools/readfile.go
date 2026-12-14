@@ -5,9 +5,12 @@ package tools
 
 import (
 	"bytes"
+	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -51,9 +54,10 @@ type readFileIn struct {
 	Entry    string `json:"entry,omitempty"`
 	Continue string `json:"continue,omitempty"`
 	Detail   string `json:"detail,omitempty"`
-	// As (original, image) is not offered yet: the registry carries no
-	// binary content; the answer states the estimate.
-	As string `json:"-"`
+	// As asks for more than the text: the file itself (original), an
+	// image downscaled (image), an SVG's markup or a sheet's formulas
+	// (source).
+	As string `json:"as,omitempty"`
 }
 
 type readFileOut struct {
@@ -71,7 +75,7 @@ type readFileOut struct {
 	// name avoids "token", which the redaction drops).
 	Cost int `json:"cost"`
 	// Original estimates the original file (a PDF's pages as images and
-	// text, an image), which this server does not send.
+	// text, an image), sent only with as original or image.
 	Original string   `json:"original,omitempty"`
 	Partial  bool     `json:"partial,omitempty"`
 	Notes    []string `json:"notes,omitempty"`
@@ -106,7 +110,8 @@ func (k *kit) readFileTool() *Tool {
 	t := readTool(k, ToolReadFile, "Read a course file",
 		"Read a course file as text: PDF, Office, slides with notes, sheets, text, code, LaTeX, notebooks, SVG, zip. "+
 			"Small files come whole, larger ones as an outline with ranges and token estimates; then read a section or pages, "+
-			"or find words; follow continue.",
+			"or find words; follow continue. as: original sends the file, image an image (1024 px), source SVG markup or sheet formulas; "+
+			"text first, it states the cost.",
 		obj(map[string]any{
 			"courseId": courseIDProp,
 			"fileUrl":  str("file link from a moodlemcp answer"),
@@ -117,12 +122,31 @@ func (k *kit) readFileTool() *Tool {
 			"cells":    str("sheet cells, e.g. 2!B2:D40"),
 			"entry":    str("zip entry"),
 			"continue": str("from the last answer"),
+			"as":       map[string]any{"type": "string", "enum": []string{"original", "image", "source"}},
 			"detail":   detailProp(),
 		}, "courseId", "fileUrl"),
 		[]string{moodle.FnContents},
 		func(c *call, in readFileIn) (any, error) { return c.readFile(in) })
 	t.OutputSchema = outSchema[readFileOut]()
+	// The answer's attachments ride in the value (fileAnswer) through
+	// readTool; here they move to the result.
+	inner := t.Handler
+	t.Handler = func(ctx context.Context, s Session, p Policy, r Request) (*Result, error) {
+		res, err := inner(ctx, s, p, r)
+		if res != nil {
+			if fa, ok := res.Value.(fileAnswer); ok {
+				res.Value, res.Attachments = fa.out, fa.attachments
+			}
+		}
+		return res, err
+	}
 	return t
+}
+
+// fileAnswer is an answer of moodle_read_file with binary content.
+type fileAnswer struct {
+	out         readFileOut
+	attachments []Attachment
 }
 
 // Errors of moodle_read_file (fixed texts).
@@ -131,9 +155,15 @@ var (
 		"or another moodlemcp answer for this course")
 	errNeedQuery    = inputError("mode find needs a query")
 	errPages        = inputError("pages must look like 3, 3-10 or 3-")
-	errOriginal     = inputError("this server does not send original files or images yet; read the text instead")
 	errEntryArchive = inputError("entry works only for zip and tar archives")
+	errAsImage      = inputError("only images can be sent as an image; use as \"original\" for the file itself")
+	errSVGImage     = inputError("an SVG drawing is never sent as an image; as \"source\" gives its markup, the default its words")
+	errAsSource     = inputError("as \"source\" works for SVG drawings and spreadsheets (formulas)")
+	errTooLargeSend = inputError("the file is larger than 5 MB, the most sent as a file or image; read its text instead")
 )
+
+// formulasNote tells that a sheet has formulas and how to see them.
+const formulasNote = "cells show the computed values; cells with as \"source\" show the formulas"
 
 func (c *call) readFile(in readFileIn) (any, error) {
 	if err := c.allowed(in.CourseID); err != nil {
@@ -155,13 +185,27 @@ func (c *call) readFile(in readFileIn) (any, error) {
 	}
 	out := readFileOut{CourseID: in.CourseID, File: f.Name, Bytes: len(f.Data), TestFile: doctext.IsTestFile(f.Name)}
 	kind := doctext.Detect(f.Name, f.MIME, f.Data)
-	if kind == "image" {
-		return imageAnswer(out, f.Data, in.As)
-	}
-	if in.As == "original" || in.As == "image" {
-		// The estimate first, as the user asked (F-A UPDATE); sending the
-		// original needs the registry to carry binary content.
-		return nil, errOriginal
+	switch {
+	case kind == "image":
+		return imageAnswer(out, f, in.As)
+	case in.As == "original":
+		return c.originalAnswer(out, f, kind)
+	case in.As == "image" && kind == doctext.KindSVG:
+		return nil, errSVGImage
+	case in.As == "image":
+		return nil, errAsImage
+	case in.As == "source" && kind == doctext.KindSVG && in.Entry == "":
+		d, err := doctext.SVGSource(c.ctx, f.Data, doctext.DefaultLimits())
+		if err != nil {
+			return nil, docError(err)
+		}
+		in.Mode = cmp.Or(in.Mode, "read")
+		ans, err := docAnswer(out, d, in)
+		if a, ok := ans.(readFileOut); ok && a.Mode == "read" {
+			a.Mode = "source"
+			return a, err
+		}
+		return ans, err
 	}
 	var d *doctext.Doc
 	switch {
@@ -177,7 +221,37 @@ func (c *call) readFile(in readFileIn) (any, error) {
 	if err != nil {
 		return nil, docError(err)
 	}
+	if in.As == "source" && d.Unit != doctext.UnitSheet {
+		return nil, errAsSource
+	}
 	return docAnswer(out, d, in)
+}
+
+// originalAnswer sends the file itself, its estimate in the value (a
+// PDF's pages are counted when its text can be read).
+func (c *call) originalAnswer(out readFileOut, f moodle.FileData, kind string) (any, error) {
+	if len(f.Data) > MaxAttachmentBytes {
+		return nil, errTooLargeSend
+	}
+	out.Kind, out.Mode = cmp.Or(kind, "file"), "original"
+	if kind == doctext.KindPDF {
+		if d, err := doctext.Extract(c.ctx, f.Data, f.Name, f.MIME, doctext.DefaultLimits()); err == nil {
+			out.Unit, out.Units, out.Cost = d.Unit, d.Units(), d.Tokens()
+			out.Original = pdfEstimate(out.Units)
+		}
+	}
+	mime := f.MIME
+	if kind == doctext.KindPDF {
+		mime = "application/pdf"
+	}
+	return fileAnswer{out: out, attachments: []Attachment{{MIME: cmp.Or(mime, "application/octet-stream"), Data: f.Data, Name: f.Name}}}, nil
+}
+
+// pdfEstimate is the token estimate of a PDF of n pages as text and
+// images: about 1.5-3k text and 1-1.6k image tokens per page (F-A UPDATE).
+func pdfEstimate(n int) string {
+	return "about " + strconv.Itoa(n*2500) + "-" + strconv.Itoa(n*4600) + " tokens as a PDF (" + strconv.Itoa(n) +
+		" pages as text and images)"
 }
 
 // fileInCourse checks that a file belongs to the course: its context is
@@ -247,9 +321,13 @@ func docError(err error) error {
 }
 
 // imageAnswer describes an image: format, size and the token estimate of
-// sending it (downscaled to 1024 pixels on the long side).
-func imageAnswer(out readFileOut, data []byte, as string) (any, error) {
-	info, err := doctext.ImageInfo(data)
+// sending it (downscaled to 1024 pixels on the long side); with as image
+// it sends it so, with as original as it is.
+func imageAnswer(out readFileOut, f moodle.FileData, as string) (any, error) {
+	if as == "source" {
+		return nil, errAsSource
+	}
+	info, err := doctext.ImageInfo(f.Data)
 	if err != nil {
 		return nil, docError(err)
 	}
@@ -260,8 +338,23 @@ func imageAnswer(out readFileOut, data []byte, as string) (any, error) {
 	}
 	out.Original = "about " + strconv.Itoa(doctext.ImageTokens(w, h)) + " tokens as an image of " + strconv.Itoa(w) + "×" +
 		strconv.Itoa(h) + " pixels"
-	if as == "image" || as == "original" {
-		return nil, errOriginal
+	switch as {
+	case "original":
+		if len(f.Data) > MaxAttachmentBytes {
+			return nil, errTooLargeSend
+		}
+		out.Mode = "original"
+		return fileAnswer{out: out, attachments: []Attachment{{MIME: cmp.Or(f.MIME, "image/"+info.Format), Data: f.Data, Name: f.Name}}}, nil
+	case "image":
+		data, mime, _, _, err := doctext.Downscale(f.Data, 1024)
+		if err != nil {
+			return nil, docError(err)
+		}
+		if len(data) > MaxAttachmentBytes {
+			return nil, errTooLargeSend
+		}
+		out.Mode = "image"
+		return fileAnswer{out: out, attachments: []Attachment{{MIME: mime, Data: data, Name: f.Name}}}, nil
 	}
 	return out, nil
 }
@@ -271,9 +364,10 @@ func docAnswer(out readFileOut, d *doctext.Doc, in readFileIn) (any, error) {
 	out.Kind, out.Unit, out.Units, out.Cost = d.Kind, d.Unit, d.Units(), d.Tokens()
 	out.Partial, out.Notes, out.Removed = d.Partial, d.Notes, d.Removed
 	if d.Kind == doctext.KindPDF {
-		// About 1.5-3k text and 1-1.6k image tokens per page (F-A UPDATE).
-		out.Original = "about " + strconv.Itoa(out.Units*2500) + "-" + strconv.Itoa(out.Units*4600) + " tokens as a PDF (" +
-			strconv.Itoa(out.Units) + " pages as text and images)"
+		out.Original = pdfEstimate(out.Units)
+	}
+	if d.HasFormulas() {
+		out.Notes = append(slices.Clone(out.Notes), formulasNote)
 	}
 	if out.Cost > hintTokens {
 		out.Hint = readingHint
@@ -309,7 +403,7 @@ func docAnswer(out readFileOut, d *doctext.Doc, in readFileIn) (any, error) {
 				out.Outline[i].Preview = ""
 			}
 		}
-		if d.Kind == doctext.KindXlsx {
+		if d.Unit == doctext.UnitSheet {
 			out.Samples = map[string]string{}
 			for i := 1; i <= min(len(out.Outline), 5); i++ {
 				if c, err := d.Cells(i, "1:6", 1500); err == nil {
@@ -343,9 +437,15 @@ func readPart(out readFileOut, d *doctext.Doc, in readFileIn) (any, error) {
 				return nil, docError(doctext.ErrNoSheet)
 			}
 		}
-		ch, err = d.Cells(sheet, rng, maxReadRunes)
+		if in.As == "source" {
+			ch, err = d.Formulas(sheet, rng, maxReadRunes)
+		} else {
+			ch, err = d.Cells(sheet, rng, maxReadRunes)
+		}
 	case strings.HasPrefix(in.Continue, "cells "):
 		return readPart(out, d, readFileIn{Cells: strings.TrimPrefix(in.Continue, "cells ")})
+	case strings.HasPrefix(in.Continue, "formulas "):
+		return readPart(out, d, readFileIn{Cells: strings.TrimPrefix(in.Continue, "formulas "), As: "source"})
 	default:
 		sel := doctext.Selection{Section: in.Section, Cursor: in.Continue}
 		if in.Pages != "" {
