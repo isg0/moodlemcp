@@ -33,7 +33,7 @@ func genericExtra(t *testing.T, e *env, answer any) (*tools.Answer, map[string]a
 func TestGenericCallKeepsCourseIDs(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	v := e.ok(tools.ToolCallReadOnly, `{"function":"core_enrol_get_users_courses","arguments":{"userid":42}}`)
+	v := e.ok(tools.ToolCallReadOnly, `{"function":"core_enrol_get_users_courses","arguments":{"userid":42}}`) //nolint:misspell // British on purpose: Moodle function name
 	courses := list(v["result"])
 	if len(courses) == 0 {
 		t.Fatalf("no courses: %v", v)

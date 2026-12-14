@@ -103,8 +103,14 @@ type UnscopedPolicy interface {
 	AllowsUnscopedReads() bool
 }
 
+// toolAllowedCtx is toolAllowed for a call; the policy sees t, a copy.
+func toolAllowedCtx(_ context.Context, p Policy, t *Tool) (bool, error) {
+	return toolAllowed(p, t), nil
+}
+
 // toolAllowed is the policy's ToolAllowed plus the registry's own rule:
-// the generic call needs the UnscopedPolicy opt-in.
+// the generic call needs the UnscopedPolicy opt-in. The policy is shown
+// t itself: callers pass a copy.
 func toolAllowed(p Policy, t *Tool) bool {
 	if t.Name == ToolCallReadOnly {
 		u, ok := p.(UnscopedPolicy)
@@ -121,7 +127,7 @@ type Event struct {
 	Group    Group
 	Session  string
 	Outcome  Outcome
-	Error    string // the public error text, for OutcomeError
+	Error    string // the public error text, for OutcomeError and OutcomeUnknown
 	Duration time.Duration
 	// Requests counts the Moodle web service requests of the call.
 	Requests int
@@ -144,6 +150,13 @@ const (
 	OutcomePending Outcome = "confirmation_pending"
 	OutcomeDecline Outcome = "declined"
 	OutcomeWritten Outcome = "written"
+	// OutcomeRefused: the call never ran (an unknown tool or one the
+	// policy refuses; Tool is empty for an unknown name), or Moodle
+	// answered a confirmed write but did not accept it (Result.Accepted).
+	OutcomeRefused Outcome = "refused"
+	// OutcomeUnknown: a confirmed write whose request left but whose
+	// answer did not come back readable; Moodle may have applied it.
+	OutcomeUnknown Outcome = "unknown"
 )
 
 // Annotations are the MCP tool annotations.
@@ -188,6 +201,11 @@ type Result struct {
 	Preview *Preview
 	// Requests counts the Moodle requests made (for the audit event).
 	Requests int
+	// Accepted, from a confirmed write handler: whether Moodle accepted
+	// the write it sent. A pointer to false (Moodle answered status false
+	// or with warnings) makes the audit event OutcomeRefused instead of
+	// OutcomeWritten; nil means accepted. The answer itself is unchanged.
+	Accepted *bool
 }
 
 // Preview describes a write before it happens.
@@ -254,10 +272,13 @@ type Options struct {
 	Log *slog.Logger
 }
 
-// Registry holds the tools.
+// Registry holds the tools. It is safe for concurrent use: Add may run
+// while calls are served (a tool added then is listed by servers built
+// after it).
 type Registry struct {
 	client  *moodle.Client
 	opts    Options
+	mu      sync.RWMutex // guards tools and byName
 	tools   []*Tool
 	byName  map[string]*Tool
 	confirm *confirmer
@@ -302,13 +323,12 @@ func New(client *moodle.Client, opts Options) (*Registry, error) {
 	return r, nil
 }
 
-// Add registers a tool (a host may add its own).
+// Add registers a tool (a host may add its own). It is safe to call
+// while the registry serves calls; hosts usually add their tools before
+// serving, so every caller's tool list has them from the start.
 func (r *Registry) Add(t *Tool) error {
 	if t == nil || t.Name == "" || t.Handler == nil || t.InputSchema == nil {
 		return errors.New("tools: a tool needs a name, a schema and a handler")
-	}
-	if _, dup := r.byName[t.Name]; dup {
-		return fmt.Errorf("tools: duplicate tool %s", t.Name)
 	}
 	if t.Group == GroupWrite && (t.Annotations.ReadOnly || !t.Annotations.Destructive) {
 		return fmt.Errorf("tools: write tool %s must be destructive and not read-only", t.Name)
@@ -324,16 +344,37 @@ func (r *Registry) Add(t *Tool) error {
 		return fmt.Errorf("tools: tool %s: %w", t.Name, err)
 	}
 	t.args = args
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, dup := r.byName[t.Name]; dup {
+		return fmt.Errorf("tools: duplicate tool %s", t.Name)
+	}
 	r.tools = append(r.tools, t)
 	r.byName[t.Name] = t
 	return nil
 }
 
+// lookup returns the registry's own tool by name (never handed out).
+func (r *Registry) lookup(name string) (*Tool, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	t, ok := r.byName[name]
+	return t, ok
+}
+
+// all returns the registry's own tools in their order (never handed out).
+func (r *Registry) all() []*Tool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return slices.Clone(r.tools)
+}
+
 // Tools lists every registered tool in a fixed order (copies: changing
 // them changes nothing in the registry).
 func (r *Registry) Tools() []*Tool {
-	out := make([]*Tool, 0, len(r.tools))
-	for _, t := range r.tools {
+	all := r.all()
+	out := make([]*Tool, 0, len(all))
+	for _, t := range all {
 		out = append(out, t.clone())
 	}
 	return out
@@ -342,8 +383,8 @@ func (r *Registry) Tools() []*Tool {
 // Allowed lists the tools a policy allows, in a fixed order (copies).
 func (r *Registry) Allowed(p Policy) []*Tool {
 	var out []*Tool
-	for _, t := range r.tools {
-		if toolAllowed(p, t) {
+	for _, t := range r.all() {
+		if c := t.clone(); toolAllowed(p, c) {
 			out = append(out, t.clone())
 		}
 	}
@@ -352,7 +393,7 @@ func (r *Registry) Allowed(p Policy) []*Tool {
 
 // Lookup returns a copy of a tool by name.
 func (r *Registry) Lookup(name string) (*Tool, bool) {
-	t, ok := r.byName[name]
+	t, ok := r.lookup(name)
 	if !ok {
 		return nil, false
 	}
@@ -446,123 +487,217 @@ type Pending struct {
 
 // Call runs one tool for one caller. args are the JSON arguments as
 // received; c says how a write is confirmed. An unknown or refused tool
-// returns ErrUnknownTool; every other failure is a public text in
-// Answer.Err.
+// returns ErrUnknownTool (and an Event with OutcomeRefused); every other
+// failure is a public text in Answer.Err. A handler that panics answers
+// errInternal's text; the panic is logged by its type only, never its
+// value. The Policy's AfterCall runs for every call, with a context that
+// keeps the caller's values but not its deadline or cancellation.
 func (r *Registry) Call(ctx context.Context, s Session, p Policy, name string, args json.RawMessage, c Confirm) (*Answer, error) {
-	t, ok := r.byName[name]
-	if !ok || !toolAllowed(p, t) {
+	after := context.WithoutCancel(ctx)
+	t, ok := r.lookup(name)
+	if !ok {
+		p.AfterCall(after, Event{Session: s.ID(), Outcome: OutcomeRefused})
 		return nil, ErrUnknownTool
 	}
-	start := r.opts.Now()
-	ev := Event{Tool: t.Name, Group: t.Group, Session: s.ID()}
-	finish := func(a *Answer, o Outcome, requests int) (*Answer, error) {
-		ev.Outcome, ev.Requests, ev.Duration = o, requests, r.opts.Now().Sub(start)
-		if o == OutcomeError {
-			ev.Error = a.Err
-		}
-		p.AfterCall(ctx, ev)
-		return a, nil
+	view := t.clone()
+	allowed, err := toolAllowedCtx(ctx, p, view)
+	if err != nil {
+		r.opts.Log.WarnContext(after, "the tool access check failed", "tool", t.Name)
+		p.AfterCall(after, Event{Tool: t.Name, Group: t.Group, Session: s.ID(), Outcome: OutcomeRefused, Error: errToolCheck.Error()})
+		return &Answer{Err: errToolCheck.Error()}, nil
 	}
-	fail := func(err error, requests int) (*Answer, error) {
-		return finish(&Answer{Err: PublicError(err)}, OutcomeError, requests)
+	if !allowed {
+		p.AfterCall(after, Event{Tool: t.Name, Group: t.Group, Session: s.ID(), Outcome: OutcomeRefused})
+		return nil, ErrUnknownTool
 	}
-	if err := p.BeforeCall(ctx, t); err != nil {
-		return finish(&Answer{Err: err.Error()}, OutcomeError, 0)
-	}
-	if t.args != nil {
-		if err := t.args.check(args); err != nil {
-			return fail(err, 0)
-		}
-	}
-	ctx, cancel := context.WithTimeout(ctx, r.opts.Timeout)
-	defer cancel()
-	token, err := s.Token(ctx)
-	if err != nil || token == "" {
-		return fail(errNoToken, 0)
-	}
-	sess := &fixedSession{Session: s, token: token}
+	run := &callRun{r: r, t: t, view: view, s: s, p: p, after: after, start: r.opts.Now(),
+		ev: Event{Tool: t.Name, Group: t.Group, Session: s.ID()}}
+	return run.do(ctx, args, c)
+}
 
+// errToolCheck is the public text of a failing ToolFilterPolicy.
+var errToolCheck = errors.New("the tool access check failed; try again later")
+
+// callRun is one Registry.Call of an allowed tool.
+type callRun struct {
+	r     *Registry
+	t     *Tool // the registry's tool
+	view  *Tool // the copy the policy sees
+	s     Session
+	p     Policy
+	after context.Context // AfterCall's context: never canceled
+	start time.Time
+	ev    Event
+	// finished: AfterCall ran (or runs); a panic after it does not run it
+	// again.
+	finished bool
+}
+
+// finish sends the audit event and returns a.
+func (cr *callRun) finish(a *Answer, o Outcome, requests int) (*Answer, error) {
+	cr.ev.Outcome, cr.ev.Requests, cr.ev.Duration = o, requests, cr.r.opts.Now().Sub(cr.start)
+	if o == OutcomeError || o == OutcomeUnknown {
+		cr.ev.Error = a.Err
+	}
+	cr.finished = true
+	cr.p.AfterCall(cr.after, cr.ev)
+	return a, nil
+}
+
+// fail answers err's public text. A write that may have been applied
+// (errMaybeWritten) is audited as OutcomeUnknown.
+func (cr *callRun) fail(err error, requests int) (*Answer, error) {
+	o := OutcomeError
+	if errors.Is(err, errMaybeWritten) {
+		o = OutcomeUnknown
+	}
+	return cr.finish(&Answer{Err: PublicError(err)}, o, requests)
+}
+
+// do runs the call and turns a panic into errInternal.
+func (cr *callRun) do(ctx context.Context, args json.RawMessage, c Confirm) (a *Answer, err error) {
+	defer func() {
+		rec := recover()
+		if rec == nil {
+			return
+		}
+		cr.r.opts.Log.ErrorContext(cr.after, "a tool call panicked", "tool", cr.t.Name, "type", fmt.Sprintf("%T", rec))
+		if cr.finished {
+			a, err = &Answer{Err: errInternal.Error()}, nil
+			return
+		}
+		a, err = cr.fail(errInternal, 0)
+	}()
+	if err := cr.p.BeforeCall(ctx, cr.view); err != nil {
+		return cr.finish(&Answer{Err: moodle.RedactString(err.Error())}, OutcomeError, 0)
+	}
+	if cr.t.args != nil {
+		if err := cr.t.args.check(args); err != nil {
+			return cr.fail(err, 0)
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, cr.r.opts.Timeout)
+	defer cancel()
+	token, err := cr.s.Token(ctx)
+	if err != nil || token == "" {
+		if err != nil {
+			cr.r.opts.Log.DebugContext(ctx, "the session gave no token", "tool", cr.t.Name, "cause", fmt.Sprintf("%T", err))
+		}
+		return cr.fail(errNoToken, 0)
+	}
 	req := Request{Args: args}
 	var bind string
-	if t.Group == GroupWrite {
-		clean, confirmToken, err := splitConfirm(args)
+	if cr.t.Group == GroupWrite {
+		var done *Answer
+		req, bind, done, err = cr.confirmWrite(ctx, args, c)
 		if err != nil {
-			return fail(err, 0)
+			return cr.fail(err, 0)
 		}
-		req.Args = clean
-		bind = binding(t.Name, clean, s.ID())
-		switch {
-		case c.Mode == ModeToken && confirmToken != "":
-			pv, err := r.confirm.redeem(ctx, confirmToken, bind)
-			if err != nil {
-				return fail(err, 0)
-			}
-			req.Confirmed, req.preview = true, pv
-		case c.Mode == ModeMRTR && c.State != "":
-			pv, err := r.confirm.verifyState(ctx, c.State, bind)
-			if err != nil {
-				return fail(err, 0)
-			}
-			if !c.Answered || !c.Accepted {
-				v, _ := json.Marshal(map[string]any{"sent": false, "status": "declined",
-					"message": "Nothing was sent to Moodle: the user did not confirm."})
-				return finish(&Answer{Value: v}, OutcomeDecline, 0)
-			}
-			req.Confirmed, req.preview = true, pv
+		if done != nil {
+			return cr.finish(done, OutcomeDecline, 0)
 		}
 	}
+	res, err := cr.t.Handler(ctx, &fixedSession{Session: cr.s, token: token}, cr.p, req)
+	return cr.answer(ctx, res, err, req, bind, token, c)
+}
 
-	res, err := t.Handler(ctx, sess, p, req)
+// confirmWrite takes the confirmation part of a write call: the arguments
+// without confirm, the binding of the call and, for a confirmed call, the
+// hash of the preview the user confirmed. done is the answer of a
+// declined MRTR confirmation (nothing runs).
+func (cr *callRun) confirmWrite(ctx context.Context, args json.RawMessage, c Confirm) (Request, string, *Answer, error) {
+	clean, confirmToken, err := splitConfirm(args)
+	if err != nil {
+		return Request{}, "", nil, err
+	}
+	req := Request{Args: clean}
+	bind := binding(cr.t.Name, clean, cr.s.ID())
+	switch {
+	case c.Mode == ModeToken && confirmToken != "":
+		pv, err := cr.r.confirm.redeem(ctx, confirmToken, bind)
+		if err != nil {
+			return req, bind, nil, err
+		}
+		req.Confirmed, req.preview = true, pv
+	case c.Mode == ModeMRTR && c.State != "":
+		pv, err := cr.r.confirm.verifyState(ctx, c.State, bind)
+		if err != nil {
+			return req, bind, nil, err
+		}
+		if !c.Answered || !c.Accepted {
+			cr.ev.Preview = pv
+			v, _ := json.Marshal(map[string]any{"sent": false, "status": "declined",
+				"message": "Nothing was sent to Moodle: the user did not confirm."})
+			return req, bind, &Answer{Value: v}, nil
+		}
+		req.Confirmed, req.preview = true, pv
+	}
+	return req, bind, nil, nil
+}
+
+// answer turns a handler's result into the call's answer: a failure, a
+// pending write (preview and confirmation), or the redacted value.
+func (cr *callRun) answer(ctx context.Context, res *Result, err error, req Request, bind, token string, c Confirm) (*Answer, error) {
 	requests := 0
 	if res != nil {
 		requests = res.Requests
 		if res.Preview != nil {
-			ev.CourseID = previewCourse(*res.Preview)
+			cr.ev.CourseID = previewCourse(*res.Preview)
 		}
 	}
 	if req.Confirmed {
-		ev.Preview = req.preview
+		cr.ev.Preview = req.preview
 	}
 	partial := false
 	if err != nil {
 		// A read tool that ran out of time may hand back what it read so
 		// far (Result.Value with the error): it is answered, marked
 		// incomplete, instead of failing as a whole.
-		if !isTimeout(err) || res == nil || res.Value == nil || t.Group == GroupWrite {
-			return fail(err, requests)
+		if !isTimeout(err) || res == nil || res.Value == nil || cr.t.Group == GroupWrite {
+			return cr.fail(err, requests)
 		}
 		partial = true
 	}
 	if res == nil {
-		return fail(errInternal, requests)
+		return cr.fail(errInternal, requests)
 	}
-	if t.Group == GroupWrite && !req.Confirmed {
-		if res.Preview == nil {
-			return fail(errInternal, requests)
-		}
-		pv := redactPreview(*res.Preview, token)
-		pend := &Pending{Preview: pv, Expires: r.opts.Now().Add(r.opts.ConfirmTTL)}
-		ph := previewHash(*res.Preview)
-		ev.Preview = ph
-		if c.Mode == ModeMRTR {
-			pend.State, err = r.confirm.newState(bind, ph)
-		} else {
-			pend.Token, err = r.confirm.issue(ctx, bind, ph)
-		}
-		if err != nil {
-			return fail(err, requests)
-		}
-		return finish(&Answer{Pending: pend}, OutcomePending, requests)
+	if cr.t.Group == GroupWrite && !req.Confirmed {
+		return cr.pending(ctx, res, bind, token, c)
 	}
-	clean, err := r.answer(res.Value, token, partial)
+	clean, err := cr.r.answer(res.Value, token, partial)
 	if err != nil {
-		return fail(err, requests)
+		return cr.fail(err, requests)
 	}
 	outcome := OutcomeOK
-	if req.Confirmed {
+	switch {
+	case req.Confirmed && res.Accepted != nil && !*res.Accepted:
+		outcome = OutcomeRefused
+	case req.Confirmed:
 		outcome = OutcomeWritten
 	}
-	return finish(&Answer{Value: clean}, outcome, requests)
+	return cr.finish(&Answer{Value: clean}, outcome, requests)
+}
+
+// pending answers an unconfirmed write: its preview with a one-time
+// token (ModeToken) or a signed request state (ModeMRTR).
+func (cr *callRun) pending(ctx context.Context, res *Result, bind, token string, c Confirm) (*Answer, error) {
+	if res.Preview == nil {
+		return cr.fail(errInternal, res.Requests)
+	}
+	pv := redactPreview(*res.Preview, token)
+	pend := &Pending{Preview: pv, Expires: cr.r.opts.Now().Add(cr.r.opts.ConfirmTTL)}
+	ph := previewHash(*res.Preview)
+	cr.ev.Preview = ph
+	var err error
+	if c.Mode == ModeMRTR {
+		pend.State, err = cr.r.confirm.newState(bind, ph)
+	} else {
+		pend.Token, err = cr.r.confirm.issue(ctx, bind, ph)
+	}
+	if err != nil {
+		return cr.fail(err, res.Requests)
+	}
+	return cr.finish(&Answer{Pending: pend}, OutcomePending, res.Requests)
 }
 
 // answer fits a handler's value into the output cap and redacts it: a

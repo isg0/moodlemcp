@@ -63,7 +63,7 @@ var catalog = map[string]struct{ summary, args string }{
 // usedBy maps each function to the tools that call it.
 func (r *Registry) usedBy(function string) []string {
 	var out []string
-	for _, t := range r.tools {
+	for _, t := range r.all() {
 		if slices.Contains(t.Functions, function) {
 			out = append(out, t.Name)
 		}
@@ -81,7 +81,7 @@ const accessCuratedOnly = "read (curated tools only)"
 // generic call (toolAllowed).
 func (k *kit) accessText(a moodle.Access, p Policy) string {
 	if a == moodle.AccessRead {
-		if t, ok := k.reg.byName[ToolCallReadOnly]; !ok || !toolAllowed(p, t) {
+		if t, ok := k.reg.lookup(ToolCallReadOnly); !ok || !toolAllowed(p, t.clone()) {
 			return accessCuratedOnly
 		}
 	}
@@ -281,8 +281,8 @@ func (k *kit) callReadOnlyTool() *Tool {
 // caller (core_course_get_recent_courses, core_group_get_course_user_groups,
 // gradereport_overview_get_course_grades, mod_assign_get_submission_status,
 // mod_quiz_get_user_attempts, mod_quiz_get_user_quiz_attempts,
-// mod_quiz_get_user_best_grade) or require it (core_enrol_get_users_courses,
-// core_completion_get_*); they are sent as asked.
+// mod_quiz_get_user_best_grade) or require it (the enrolled-courses list
+// and core_completion_get_*); they are sent as asked.
 // core_calendar_get_action_events_by_timesort is left alone on purpose:
 // it reads a missing id as the caller and refuses any given id, the
 // caller's own included, without moodle/calendar:manageentries (a strict
