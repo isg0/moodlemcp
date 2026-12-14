@@ -114,10 +114,8 @@ func (k *kit) overviewTool() *Tool {
 			}
 			roles := c.roles(cs, roleRes, &probs)
 			out := overviewOut{Term: view, Window: window(from, to), Courses: []overviewCourse{}, Next: []dueItem{},
-				Truncated: r.truncated, Omitted: r.omitted, CompleteUntil: r.completeUntil, Errors: probs, Incomplete: probs.any()}
-			if r.completeUntil != nil {
-				out.Note = timelineNote
-			}
+				Truncated: r.truncated, Omitted: r.omitted, CompleteUntil: r.completeUntil, Errors: probs, Incomplete: probs.any(),
+				Note: dueNote(r)}
 			for _, co := range cs {
 				oc := overviewCourse{ID: co.ID, ShortName: co.ShortName, FullName: co.FullName, Role: roles[co.ID], Grade: grades[co.ID]}
 				if oc.Grade == "-" {

@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/isg0/moodlemcp/moodle"
@@ -137,11 +138,28 @@ type dueResult struct {
 	// completeUntil is set when the timeline held more events than one
 	// read takes: the time of the last event read.
 	completeUntil *stamp
+	// notes say what the site does not offer (nothing failed to read).
+	notes []string
 }
 
 // timelineNote tells the model how to read past completeUntil.
 const timelineNote = "The timeline holds more events than one call reads: other activities are complete only until " +
 	"completeUntil. Ask again with a shorter days window for the rest."
+
+// noAttemptsNote: the site offers neither quiz attempts function, so the
+// quizzes' states are unknown. A function the site does not offer is a
+// note, unless the site's Moodle line has it in its mobile service; a
+// read that was tried and failed makes an answer incomplete.
+const noAttemptsNote = "This Moodle site does not offer the token a function to read quiz attempts; the quizzes' states are unknown."
+
+// dueNote joins the notes of a due read.
+func dueNote(r dueResult) string {
+	notes := slices.Clone(r.notes)
+	if r.completeUntil != nil {
+		notes = append(notes, timelineNote)
+	}
+	return strings.Join(notes, " ")
+}
 
 // maxActionEvents caps the timeline events of one due read.
 const maxActionEvents = 50
@@ -290,8 +308,16 @@ func (c *call) due(q dueQuery) (dueResult, error) {
 		}
 		items = append(items, it)
 	}
-	if len(quizzes) > 0 && attemptsFn == "" {
+	var notes []string
+	switch {
+	case len(quizzes) == 0 || attemptsFn != "":
+	case moodle.IsSupported(c.ws.Info.Release):
+		// Every supported line has one in its mobile service (4.5:
+		// mod_quiz_get_user_attempts; 5.x both): a site that lists
+		// neither lost a read it should have.
 		probs.note("quiz attempts: the site offers no function to read them")
+	default:
+		notes = append(notes, noAttemptsNote)
 	}
 	evs, err := moodle.ActionEvents(res[2])
 	if err != nil && len(ids) > 0 {
@@ -338,7 +364,7 @@ func (c *call) due(q dueQuery) (dueResult, error) {
 		return cmp.Or(cmp.Compare(dueSec(a), dueSec(b)), cmp.Compare(a.Course, b.Course), cmp.Compare(a.Name, b.Name))
 	})
 	return dueResult{items: keep, extra: res[3:], probs: probs, omitted: omitted, truncated: truncated,
-		completeUntil: completeUntil}, nil
+		completeUntil: completeUntil, notes: notes}, nil
 }
 
 // openNow tells whether a quiz with a date is open at now: opened (or
@@ -531,10 +557,8 @@ func (k *kit) dueTool() *Tool {
 				return nil, err
 			}
 			out := dueOut{Term: view, Window: window(from, to), Counts: countDue(r.items), Items: nonNilList(r.items),
-				Truncated: r.truncated, Omitted: r.omitted, CompleteUntil: r.completeUntil, Errors: r.probs, Incomplete: r.probs.any()}
-			if r.completeUntil != nil {
-				out.Note = timelineNote
-			}
+				Truncated: r.truncated, Omitted: r.omitted, CompleteUntil: r.completeUntil, Errors: r.probs, Incomplete: r.probs.any(),
+				Note: dueNote(r)}
 			if !isFull {
 				out.CourseNames = conciseItems(out.Items)
 			}

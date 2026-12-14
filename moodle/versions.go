@@ -61,6 +61,10 @@ func Support(release string) string {
 	return SupportNotTested
 }
 
+// IsSupported tells whether a release is of a supported line (not a
+// development build).
+func IsSupported(release string) bool { return strings.HasPrefix(Support(release), "supported (") }
+
 // SupportText is Support as a sentence for people: "Moodle 4.5.17:
 // supported (LTS 4.5)", the release without its build.
 func SupportText(release string) string {
