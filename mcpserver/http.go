@@ -61,6 +61,10 @@ func HTTPHandler(reg *tools.Registry, resolve Resolver, o Options) http.Handler 
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, Logger: o.Log, MaxRequestBodyBytes: maxBody})
 	protect := http.NewCrossOriginProtection()
 	servers := &serverCache{fixed: o.FixedCaller}
+	hostRefusal := "this server does not answer to that host name"
+	if o.HostHint != "" {
+		hostRefusal += "; " + o.HostHint
+	}
 	hosts := map[string]bool{}
 	for _, h := range o.AllowedHosts {
 		hosts[strings.ToLower(strings.Trim(h, "[]"))] = true
@@ -68,7 +72,7 @@ func HTTPHandler(reg *tools.Registry, resolve Resolver, o Options) http.Handler 
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if len(hosts) > 0 && !hosts[hostName(r.Host)] {
-			httpError(w, http.StatusForbidden, "this server does not answer to that host name")
+			httpError(w, http.StatusForbidden, hostRefusal)
 			return
 		}
 		if tokenInURL(r) {

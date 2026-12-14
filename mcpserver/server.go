@@ -71,6 +71,9 @@ type Options struct {
 	// is then built once and reused, instead of once per request. Leave
 	// it off for a resolver with several callers or a changing policy.
 	FixedCaller bool
+	// HostHint is added to the 403 text of a refused Host header, such as
+	// how to allow another name (the binary names its --allowed-host flag).
+	HostHint string
 }
 
 func (o *Options) defaults() {

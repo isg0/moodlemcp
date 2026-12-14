@@ -29,6 +29,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -219,10 +220,11 @@ func (a *app) serveHTTP(ctx context.Context, stderr io.Writer) int {
 			_, _ = fmt.Fprintln(stderr, "moodlemcp: --http on an address other computers can reach needs --allow-remote; use 127.0.0.1:port to stay on this computer")
 			return 2
 		}
-		a.log.WarnContext(ctx, "listening beyond this computer: anyone who reaches the port and has the bearer token can use your Moodle", "addr", a.cfg.HTTP)
+		a.log.WarnContext(ctx, remoteWarning, "addr", a.cfg.HTTP)
 	}
 	opts := a.options()
-	opts.AllowedHosts = allowedHosts(a.cfg.HTTP)
+	opts.AllowedHosts = hostAllowlist(a.cfg.HTTP, a.cfg.AllowedHosts)
+	opts.HostHint = hostHint
 	opts.FixedCaller = true // one bearer token, one session, a StaticPolicy
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", mcpserver.HTTPHandler(a.reg, mcpserver.BearerResolver(bearer, a.sess, a.pol), opts))
@@ -250,6 +252,56 @@ func (a *app) serveHTTP(ctx context.Context, stderr io.Writer) int {
 		return 1
 	}
 }
+
+// remoteWarning is logged when --http listens beyond this computer.
+const remoteWarning = "listening beyond this computer over plain HTTP: the bearer token and your Moodle data cross " +
+	"the network in cleartext, and anyone who reaches the port with the bearer token can use your Moodle; put TLS " +
+	"in front (a reverse proxy that terminates HTTPS)"
+
+// hostHint is added to the HTTP server's refusal of an unknown Host header.
+const hostHint = "start moodlemcp with --allowed-host <name> to answer to another host name"
+
+// hostAllowlist is allowedHosts plus the --allowed-host names. Names
+// given for a wildcard bind make it a list too (with the loopback names).
+func hostAllowlist(addr string, extra []string) []string {
+	out := allowedHosts(addr)
+	if len(extra) == 0 {
+		return out
+	}
+	if out == nil {
+		out = append(slices.Clone(extra), "localhost", "127.0.0.1", "::1")
+	} else {
+		out = append(out, extra...)
+	}
+	var uniq []string
+	for _, h := range out {
+		if !slices.Contains(uniq, h) {
+			uniq = append(uniq, h)
+		}
+	}
+	return uniq
+}
+
+// hostList is the repeatable --allowed-host flag.
+type hostList []string
+
+func (l *hostList) String() string { return strings.Join(*l, ",") }
+
+func (l *hostList) Set(v string) error {
+	h := strings.ToLower(strings.Trim(strings.TrimSpace(v), "[]"))
+	if !reHostName.MatchString(h) {
+		if _, err := netip.ParseAddr(h); err != nil {
+			return errHostName
+		}
+	}
+	*l = append(*l, h)
+	return nil
+}
+
+var (
+	reHostName  = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$`)
+	errHostName = errors.New("--allowed-host takes a host name or IP address without scheme or port, such as mcp.example.org")
+)
 
 // loopbackHost tells a host that only this computer reaches.
 func loopbackHost(host string) bool {
@@ -337,6 +389,9 @@ type config struct {
 	LogLevel         string  `json:"logLevel"`
 	// MaxOutput caps one tool answer in bytes (0: the registry's default).
 	MaxOutput int `json:"-"`
+
+	// AllowedHosts are the --allowed-host names.
+	AllowedHosts []string `json:"-"`
 
 	tokenValue string // from MOODLE_TOKEN; never from a file setting
 	HTTPToken  string `json:"-"`
@@ -436,6 +491,7 @@ type flagValues struct {
 	allowWrite, private, remote                  *bool
 	rate, maxOutput                              *int
 	courses                                      courseList
+	hosts                                        hostList
 }
 
 func defineFlags(fs *flag.FlagSet) *flagValues {
@@ -452,6 +508,7 @@ func defineFlags(fs *flag.FlagSet) *flagValues {
 		maxOutput: fs.Int("max-output", 0, fmt.Sprintf("most bytes of one tool answer, at least %d (default %d); longer lists are cut and marked truncated",
 			minMaxOutput, tools.DefaultMaxOutputBytes)),
 	}
+	fs.Var(&v.hosts, "allowed-host", "a further host name the HTTP server answers to, such as the name of a reverse proxy (repeatable)")
 	fs.Var(&v.courses, "courses", "only these Moodle course ids, comma-separated (turns the generic read-only call off)")
 	return v
 }
@@ -547,6 +604,9 @@ func loadConfig(args []string, getenv env, _ io.Writer) (*config, error) {
 	}
 	if set["courses"] {
 		c.Courses = slices.Clone(courses)
+	}
+	if set["allowed-host"] {
+		c.AllowedHosts = slices.Clone(v.hosts)
 	}
 	if _, ok := parseLevel(c.LogLevel); !ok {
 		return nil, errors.New("the log level must be debug, info, warn or error (--log-level, config logLevel)")

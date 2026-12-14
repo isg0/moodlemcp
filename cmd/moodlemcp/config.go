@@ -33,7 +33,10 @@ func readConfigFile(path string, c *config) error {
 	}
 	var probe map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &probe); err != nil {
-		return fmt.Errorf("config file %s is not a JSON object", path)
+		if _, isType := errors.AsType[*json.UnmarshalTypeError](err); isType {
+			return fmt.Errorf("config file %s is not a JSON object", path)
+		}
+		return fmt.Errorf("config file %s is not valid JSON", path)
 	}
 	courses, rate := false, false
 	for k := range probe {
@@ -45,11 +48,20 @@ func readConfigFile(path string, c *config) error {
 		case "rateperminute":
 			rate = true
 		}
+		if _, known := configKeyText[strings.ToLower(k)]; !known {
+			return fmt.Errorf("config file %s has an unknown key; the keys are %s", path, strings.Join(configKeys, ", "))
+		}
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(c); err != nil {
-		return fmt.Errorf("config file %s: %s", path, strings.TrimPrefix(err.Error(), "json: "))
+		if te, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
+			key, _, _ := strings.Cut(te.Field, ".")
+			if text, known := configKeyText[strings.ToLower(key)]; known {
+				return fmt.Errorf("config file %s: %s", path, text)
+			}
+		}
+		return fmt.Errorf("config file %s is not valid JSON", path)
 	}
 	if rate && c.RatePerMinute < 1 {
 		return fmt.Errorf("config file %s: \"ratePerMinute\" must be at least 1", path)
@@ -60,6 +72,24 @@ func readConfigFile(path string, c *config) error {
 		}
 	}
 	return nil
+}
+
+// configKeys are the config file's keys, in the help's order.
+var configKeys = []string{"site", "tokenFile", "allowWrite", "courses", "http", "allowRemote", "ratePerMinute",
+	"allowPrivateSite", "logLevel"}
+
+// configKeyText is the fixed text of a config value of the wrong type,
+// by lower-case key.
+var configKeyText = map[string]string{
+	"site":             `"site" must be a text, the Moodle site URL`,
+	"tokenfile":        `"tokenFile" must be a text, the path of the token file`,
+	"allowwrite":       `"allowWrite" must be true or false`,
+	"courses":          `"courses" must be a list of course ids, such as [12, 345]`,
+	"http":             `"http" must be a text, host:port such as 127.0.0.1:8765`,
+	"allowremote":      `"allowRemote" must be true or false`,
+	"rateperminute":    `"ratePerMinute" must be a whole number, at least 1`,
+	"allowprivatesite": `"allowPrivateSite" must be true or false`,
+	"loglevel":         `"logLevel" must be a text: debug, info, warn or error`,
 }
 
 // errConfigRead is a config file that exists but cannot be read.

@@ -102,3 +102,13 @@ func TestFixedCallerBuildsTheServerOnce(t *testing.T) {
 		t.Errorf("ToolAllowed asked %d times for 4 lists, %d per build", pol.asked.Load(), perServer)
 	}
 }
+
+func TestHostRefusalCarriesTheHint(t *testing.T) {
+	t.Parallel()
+	fx := newFixture(t, false)
+	h := mcpserver.HTTPHandler(fx.reg, mcpserver.BearerResolver(bearer, fx.sess, fx.pol),
+		mcpserver.Options{AllowedHosts: []string{"127.0.0.1"}, HostHint: "use --allowed-host"})
+	if code, _, body := send(t, h, "evil.example", "Bearer "+bearer); code != http.StatusForbidden || !strings.Contains(body, "use --allowed-host") {
+		t.Errorf("%d %s", code, body)
+	}
+}
