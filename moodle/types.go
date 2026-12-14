@@ -111,7 +111,6 @@ type ActivityDate struct {
 type Completion struct {
 	State         int   `json:"state"`
 	TimeCompleted int64 `json:"timecompleted"`
-	HasCompletion *Bool `json:"hascompletion,omitempty"`
 	IsAutomatic   *Bool `json:"isautomatic,omitempty"`
 }
 
@@ -330,7 +329,6 @@ func CourseGradesReq(userID int64) Req {
 type CourseGrade struct {
 	CourseID int64  `json:"courseid"`
 	Grade    Scalar `json:"grade"`
-	RawGrade Scalar `json:"rawgrade"`
 	Rank     *int   `json:"rank"`
 }
 
@@ -434,7 +432,6 @@ type Activity struct {
 	Name         string  `json:"name"`
 	Intro        string  `json:"intro"`
 	Content      string  `json:"content"`
-	Revision     int64   `json:"revision"`
 	TimeModified int64   `json:"timemodified"`
 	ExternalURL  string  `json:"externalurl"`
 	TimeOpen     int64   `json:"timeopen"`

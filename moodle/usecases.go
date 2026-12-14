@@ -22,12 +22,10 @@ const (
 // who may view the grades of an assignment (a teacher or tutor): counts
 // only, no names.
 type GradingSummary struct {
-	ParticipantCount    int64 `json:"participantcount"`
-	DraftCount          int64 `json:"submissiondraftscount"`
-	SubmittedCount      int64 `json:"submissionssubmittedcount"`
-	NeedGradingCount    int64 `json:"submissionsneedgradingcount"`
-	SubmissionsEnabled  Bool  `json:"submissionsenabled"`
-	WarnOfUngroupedUser Bool  `json:"warnofungroupedusers"`
+	ParticipantCount int64 `json:"participantcount"`
+	DraftCount       int64 `json:"submissiondraftscount"`
+	SubmittedCount   int64 `json:"submissionssubmittedcount"`
+	NeedGradingCount int64 `json:"submissionsneedgradingcount"`
 }
 
 // StatusWithSummary is mod_assign_get_submission_status with the grading
@@ -94,10 +92,8 @@ func QuizAttemptsReq(function string, quizID int64) Req {
 // QuizAttempt is one attempt: state inprogress, overdue, finished or
 // abandoned.
 type QuizAttempt struct {
-	State      string   `json:"state"`
-	TimeStart  int64    `json:"timestart"`
-	TimeFinish int64    `json:"timefinish"`
-	SumGrades  *float64 `json:"sumgrades"`
+	State     string `json:"state"`
+	TimeStart int64  `json:"timestart"`
 }
 
 // QuizAttempts decodes the attempts.
