@@ -21,6 +21,7 @@ package tools
 
 import (
 	"context"
+	"crypto/hmac"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -125,6 +126,17 @@ type Request struct {
 	// call: it may write now. Without it a write handler only checks and
 	// describes what it would do (Result.Preview) and never writes.
 	Confirmed bool
+	// preview is the hash of the preview the user confirmed.
+	preview string
+}
+
+// Matches tells a confirmed write handler whether the preview it just
+// planned is the one the user confirmed. A handler writes only when it
+// matches: if Moodle's data changed between the preview and the
+// confirmation (another activity name, a new forum), the user confirmed
+// something else and needs a new preview.
+func (r Request) Matches(p *Preview) bool {
+	return r.Confirmed && p != nil && r.preview != "" && hmac.Equal([]byte(r.preview), []byte(previewHash(*p)))
 }
 
 // Result is a handler's answer.
@@ -375,12 +387,14 @@ func (r *Registry) Call(ctx context.Context, s Session, p Policy, name string, a
 		bind = binding(t.Name, clean, s.ID())
 		switch {
 		case c.Mode == ModeToken && confirmToken != "":
-			if err := r.confirm.redeem(ctx, confirmToken, bind); err != nil {
+			pv, err := r.confirm.redeem(ctx, confirmToken, bind)
+			if err != nil {
 				return fail(err, 0)
 			}
-			req.Confirmed = true
+			req.Confirmed, req.preview = true, pv
 		case c.Mode == ModeMRTR && c.State != "":
-			if err := r.confirm.verifyState(ctx, c.State, bind); err != nil {
+			pv, err := r.confirm.verifyState(ctx, c.State, bind)
+			if err != nil {
 				return fail(err, 0)
 			}
 			if !c.Answered || !c.Accepted {
@@ -388,7 +402,7 @@ func (r *Registry) Call(ctx context.Context, s Session, p Policy, name string, a
 					"message": "Nothing was sent to Moodle: the user did not confirm."})
 				return finish(&Answer{Value: v}, OutcomeDecline, 0)
 			}
-			req.Confirmed = true
+			req.Confirmed, req.preview = true, pv
 		}
 	}
 
@@ -409,10 +423,11 @@ func (r *Registry) Call(ctx context.Context, s Session, p Policy, name string, a
 		}
 		pv := redactPreview(*res.Preview, token)
 		pend := &Pending{Preview: pv, Expires: r.opts.Now().Add(r.opts.ConfirmTTL)}
+		ph := previewHash(*res.Preview)
 		if c.Mode == ModeMRTR {
-			pend.State, err = r.confirm.newState(bind)
+			pend.State, err = r.confirm.newState(bind, ph)
 		} else {
-			pend.Token, err = r.confirm.issue(ctx, bind)
+			pend.Token, err = r.confirm.issue(ctx, bind, ph)
 		}
 		if err != nil {
 			return fail(err, requests)

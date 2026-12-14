@@ -34,6 +34,7 @@ var (
 	errConfirmUnknown = errors.New("this confirmation is unknown, used or expired; call the tool again without confirm to get a new one")
 	errConfirmOther   = errors.New("this confirmation belongs to another call: the arguments must be exactly those of the preview")
 	errConfirmFull    = errors.New("too many pending confirmations; try again later")
+	errPreviewChanged = errors.New("the preview changed since the confirmation (Moodle's data changed); call the tool again without confirm to get a new preview")
 )
 
 // ConfirmStore keeps what makes a write confirmation single-use: the
@@ -181,46 +182,60 @@ func hashToken(t string) string {
 	return base64.RawURLEncoding.EncodeToString(s[:])
 }
 
-// issue returns a new one-time token for a binding.
-func (c *confirmer) issue(ctx context.Context, bind string) (string, error) {
+// previewHash is the hash of a preview's summary, details and warning:
+// the confirmation of a call is bound to what the user was shown.
+func previewHash(p Preview) string {
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return ""
+	}
+	s := sha256.Sum256(raw)
+	return base64.RawURLEncoding.EncodeToString(s[:])
+}
+
+// issue returns a new one-time token for a binding and a preview hash.
+func (c *confirmer) issue(ctx context.Context, bind, preview string) (string, error) {
 	tok, err := randomString(24)
 	if err != nil {
 		return "", err
 	}
 	tok = "mc_" + tok
 	now := c.now()
-	if err := c.store.PutToken(ctx, hashToken(tok), bind, now.Add(c.ttl), now); err != nil {
+	if err := c.store.PutToken(ctx, hashToken(tok), bind+"."+preview, now.Add(c.ttl), now); err != nil {
 		return "", errConfirmFull
 	}
 	return tok, nil
 }
 
-// redeem uses up a token; it must belong to bind. A token offered for
-// other arguments is used up too: it was seen.
-func (c *confirmer) redeem(ctx context.Context, tok, bind string) error {
-	b, ok, err := c.store.TakeToken(ctx, hashToken(tok), c.now())
+// redeem uses up a token; it must belong to bind. It returns the hash of
+// the confirmed preview. A token offered for other arguments is used up
+// too: it was seen.
+func (c *confirmer) redeem(ctx context.Context, tok, bind string) (string, error) {
+	stored, ok, err := c.store.TakeToken(ctx, hashToken(tok), c.now())
 	if err != nil || !ok {
-		return errConfirmUnknown
+		return "", errConfirmUnknown
 	}
+	b, preview, _ := strings.Cut(stored, ".")
 	if !hmac.Equal([]byte(b), []byte(bind)) {
-		return errConfirmOther
+		return "", errConfirmOther
 	}
-	return nil
+	return preview, nil
 }
 
 type stateBody struct {
 	Nonce   string `json:"n"`
 	Expires int64  `json:"e"`
 	Bind    string `json:"b"`
+	Preview string `json:"p"`
 }
 
-// newState signs a request state for bind.
-func (c *confirmer) newState(bind string) (string, error) {
+// newState signs a request state for bind and a preview hash.
+func (c *confirmer) newState(bind, preview string) (string, error) {
 	nonce, err := randomString(16)
 	if err != nil {
 		return "", err
 	}
-	body, err := json.Marshal(stateBody{Nonce: nonce, Expires: c.now().Add(c.ttl).Unix(), Bind: bind})
+	body, err := json.Marshal(stateBody{Nonce: nonce, Expires: c.now().Add(c.ttl).Unix(), Bind: bind, Preview: preview})
 	if err != nil {
 		return "", err
 	}
@@ -234,32 +249,33 @@ func (c *confirmer) sign(s string) string {
 	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))
 }
 
-// verifyState checks a request state and uses up its nonce.
-func (c *confirmer) verifyState(ctx context.Context, state, bind string) error {
+// verifyState checks a request state and uses up its nonce; it returns
+// the hash of the confirmed preview.
+func (c *confirmer) verifyState(ctx context.Context, state, bind string) (string, error) {
 	b, sig, ok := strings.Cut(state, ".")
 	if !ok || len(state) > 1000 || !hmac.Equal([]byte(sig), []byte(c.sign(b))) {
-		return errConfirmUnknown
+		return "", errConfirmUnknown
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(b)
 	if err != nil {
-		return errConfirmUnknown
+		return "", errConfirmUnknown
 	}
 	var body stateBody
 	if json.Unmarshal(raw, &body) != nil || body.Nonce == "" {
-		return errConfirmUnknown
+		return "", errConfirmUnknown
 	}
 	exp := time.Unix(body.Expires, 0)
 	now := c.now()
 	if now.After(exp) {
-		return errConfirmUnknown
+		return "", errConfirmUnknown
 	}
 	if fresh, err := c.store.ClaimNonce(ctx, body.Nonce, exp, now); err != nil || !fresh {
-		return errConfirmUnknown
+		return "", errConfirmUnknown
 	}
 	if !hmac.Equal([]byte(body.Bind), []byte(bind)) {
-		return errConfirmOther
+		return "", errConfirmOther
 	}
-	return nil
+	return body.Preview, nil
 }
 
 // splitConfirm removes the confirm argument and returns the arguments in
@@ -333,6 +349,7 @@ func PublicError(err error) string {
 		return me.Msg
 	case errors.Is(err, moodle.ErrNotReadOnly), errors.Is(err, moodle.ErrNotWritable),
 		errors.Is(err, errConfirmUnknown), errors.Is(err, errConfirmOther), errors.Is(err, errConfirmFull), errors.Is(err, errNoToken),
+		errors.Is(err, errPreviewChanged), errors.Is(err, errMaybeWritten),
 		errors.Is(err, errTooLarge), errors.Is(err, errNotInScope), errors.Is(err, errInternal):
 		return err.Error()
 	case errors.Is(err, netguard.ErrBlocked):
