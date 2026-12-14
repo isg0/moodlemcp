@@ -338,16 +338,6 @@ func (c *Client) Call(ctx context.Context, base *url.URL, token, function string
 	return nil
 }
 
-// CallRaw runs one web service function and returns its JSON as Moodle
-// sent it (errors as in Call).
-func (c *Client) CallRaw(ctx context.Context, base *url.URL, token, function string, params url.Values) (json.RawMessage, error) {
-	var raw json.RawMessage
-	if err := c.Call(ctx, base, token, function, params, &raw); err != nil {
-		return nil, err
-	}
-	return raw, nil
-}
-
 // safeCode keeps an error code to letters, digits and underscores.
 func safeCode(s string) string {
 	var b strings.Builder

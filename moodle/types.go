@@ -438,10 +438,14 @@ type Activity struct {
 	TimeLimit    int64   `json:"timelimit"`
 	Attempts     int64   `json:"attempts"`
 	Grade        float64 `json:"grade"`
+	// DueDate is a quiz's due date on Moodle 5.x (0: none; 4.5 has
+	// none): after it the quiz is overdue, though it may stay open
+	// until TimeClose.
+	DueDate int64 `json:"duedate"`
 }
 
-// ListOf names the list of each *_by_courses function's answer.
-var ListOf = map[string]string{
+// listOf names the list of each *_by_courses function's answer.
+var listOf = map[string]string{
 	FnPages: "pages", FnResources: "resources", FnURLs: "urls", FnFolders: "folders",
 	FnQuizzes: "quizzes", FnBBB: "bigbluebuttonbns",
 }
@@ -453,7 +457,7 @@ func Activities(r Res) ([]Activity, error) {
 		return nil, err
 	}
 	var acts []Activity
-	if raw, ok := out[ListOf[r.Function]]; ok {
+	if raw, ok := out[listOf[r.Function]]; ok {
 		if err := json.Unmarshal(raw, &acts); err != nil {
 			return nil, unreadable(r.Function, err)
 		}
@@ -678,14 +682,20 @@ type Participant struct {
 // MaxParticipants caps one participants read.
 const MaxParticipants = 1000
 
-// ParticipantsReq lists a course's members with full name and roles only.
-func ParticipantsReq(courseID int64) Req {
+// ParticipantsReq lists a course's members with full name and roles only,
+// at most MaxParticipants.
+func ParticipantsReq(courseID int64) Req { return ParticipantsUpToReq(courseID, MaxParticipants) }
+
+// ParticipantsUpToReq is ParticipantsReq with another limit: a caller
+// that asks for one more than it shows (MaxParticipants+1) can tell a
+// course with more members from one with exactly that many.
+func ParticipantsUpToReq(courseID int64, limit int) Req {
 	return Req{Function: FnParticipants, Params: url.Values{
 		"courseid":          {itoa(courseID)},
 		"options[0][name]":  {"userfields"},
 		"options[0][value]": {"fullname,roles"},
 		"options[1][name]":  {"limitnumber"},
-		"options[1][value]": {strconv.Itoa(MaxParticipants)},
+		"options[1][value]": {strconv.Itoa(limit)},
 	}}
 }
 

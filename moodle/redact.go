@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // FormParams turns JSON arguments into Moodle's REST form: nested objects
@@ -217,13 +218,7 @@ func RedactString(s string, secrets ...string) string {
 		}
 	}
 	if strings.Contains(s, "=") {
-		s = reCredentialInText.ReplaceAllStringFunc(s, func(m string) string {
-			sub := reCredentialInText.FindStringSubmatch(m)
-			if !Credential(sub[2]) {
-				return m
-			}
-			return sub[1] + sub[2] + "=[redacted]"
-		})
+		s = reCredentialInText.ReplaceAllStringFunc(s, redactPair)
 	}
 	for _, sec := range secrets {
 		if len(sec) >= 8 {
@@ -231,6 +226,21 @@ func RedactString(s string, secrets ...string) string {
 		}
 	}
 	return s
+}
+
+// redactPair takes one match of reCredentialInText apart by hand (not
+// with a second regex pass) and drops the value when the name is a
+// credential.
+func redactPair(m string) string {
+	start := 0
+	if c := m[0]; c != '_' && (c < '0' || c > '9') && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') {
+		_, start = utf8.DecodeRuneInString(m) // the character before the name ("=" or "é" too)
+	}
+	eq := start + strings.IndexByte(m[start:], '=')
+	if !Credential(m[start:eq]) {
+		return m
+	}
+	return m[:eq+1] + "[redacted]"
 }
 
 var reURLInText = regexp.MustCompile(`https?://[^\s"'<>]+`)
@@ -273,13 +283,19 @@ func HTMLText(s string) string {
 	return strings.TrimSpace(reBlank.ReplaceAllString(s, "\n"))
 }
 
-// Clip cuts s to at most n runes.
+// Clip cuts s to at most n runes, without copying a text that fits.
 func Clip(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
+	if len(s) <= n || utf8.RuneCountInString(s) <= n {
 		return s
 	}
-	return string(r[:n])
+	runes := 0
+	for i := range s {
+		if runes == n {
+			return s[:i]
+		}
+		runes++
+	}
+	return s
 }
 
 // httpURL tells whether raw is a plain web link.

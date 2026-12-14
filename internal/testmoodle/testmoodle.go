@@ -523,8 +523,14 @@ func nonNil(v []map[string]any) []map[string]any {
 	return v
 }
 
-// answer runs one function (the lock held).
+// answer runs one function (the lock held) and answers it in the shape
+// of the fake's line.
 func (f *Fake) answer(fn string, form url.Values) any {
+	return f.forLine(fn, f.answerBase(fn, form))
+}
+
+// answerBase is answer without the fields of a line.
+func (f *Fake) answerBase(fn string, form url.Values) any {
 	f.Calls[fn]++
 	f.Params[fn] = form
 	if f.Missing[fn] || !f.Line.Knows(fn) {
@@ -646,7 +652,16 @@ func (f *Fake) answer(fn string, form url.Values) any {
 		}
 		return p
 	case "core_enrol_get_enrolled_users": //nolint:misspell // British on purpose: Moodle function name
-		return nonNil(f.Participants[id("courseid")])
+		ps := nonNil(f.Participants[id("courseid")])
+		for i := 0; form.Get("options["+strconv.Itoa(i)+"][name]") != ""; i++ {
+			// Moodle's limitnumber option (0: no limit).
+			if form.Get("options["+strconv.Itoa(i)+"][name]") == "limitnumber" {
+				if n := id("options[" + strconv.Itoa(i) + "][value]"); n > 0 && int(n) < len(ps) {
+					ps = ps[:n]
+				}
+			}
+		}
+		return ps
 	case "core_course_get_updates_since":
 		return map[string]any{"instances": nonNil(f.Updates[id("courseid")]), "warnings": []any{}}
 	case "mod_quiz_get_user_quiz_attempts":
@@ -848,4 +863,147 @@ func withStatusIDs(st map[string]any, assignID int64) map[string]any {
 		out["feedback"] = fb
 	}
 	return out
+}
+
+// fields53 are the answer fields 5.3 declares beyond 4.5 that the fake
+// sends (Moodle's source at v5.3.2; docs/moodle-versions.md): moodlemcp
+// reads only a quiz's duedate, the others are there so the code is
+// tested against them. 4.5 never sends them, also when a test seeded
+// one. Left out: a module's forced lang (only when set), a course
+// module's standard fields (get_course_module), the site secret (only
+// for administrators) and the feedback per marker (only with marking
+// allocation).
+var fields53 = map[string][]string{
+	"core_webservice_get_site_info":    {"usercanchangeconfig", "usercanviewconfig"},
+	"core_course_get_contents":         {"candisplay"},
+	"core_enrol_get_enrolled_users":    {"initials"}, //nolint:misspell // British on purpose: Moodle function name
+	"mod_forum_get_forum_discussions":  {"userinitials", "usermodifiedinitials"},
+	"mod_forum_get_forums_by_courses":  {"showimmediately"},
+	"mod_quiz_get_quizzes_by_courses":  {"duedate", "precreateattempts"},
+	"gradereport_user_get_grade_items": {"parentcategoryid"},
+	"mod_quiz_get_user_best_grade":     {"feedback"},
+}
+
+// forLine gives an answer the fields of the fake's line (fields53): 5.3
+// adds them (a value a test seeded stays), 4.5 drops them. The seeded
+// data is not changed; an exception passes as it is.
+func (f *Fake) forLine(fn string, ans any) any {
+	names, ok := fields53[fn]
+	if !ok {
+		return ans
+	}
+	if m, isMap := ans.(map[string]any); isMap && m["exception"] != nil {
+		return ans
+	}
+	is53 := f.Line.Name != Line45.Name
+	// set gives one row the fields, from its own values where 5.3 does.
+	set := func(row map[string]any) map[string]any {
+		c := maps.Clone(row)
+		for _, k := range names {
+			if !is53 {
+				delete(c, k)
+				continue
+			}
+			if _, seeded := c[k]; seeded {
+				continue
+			}
+			if v := value53(k, c); v != nil {
+				c[k] = v
+			}
+		}
+		return c
+	}
+	rows := func(v any) []map[string]any {
+		list, _ := v.([]map[string]any)
+		out := make([]map[string]any, 0, len(list))
+		for _, r := range list {
+			out = append(out, set(r))
+		}
+		return out
+	}
+	switch fn {
+	case "core_course_get_contents":
+		secs, _ := ans.([]map[string]any)
+		out := make([]map[string]any, 0, len(secs))
+		for _, sec := range secs {
+			c := maps.Clone(sec)
+			c["modules"] = rows(sec["modules"])
+			out = append(out, c)
+		}
+		return out
+	case "core_enrol_get_enrolled_users", "mod_forum_get_forums_by_courses": //nolint:misspell // British on purpose: Moodle function name
+		return rows(ans)
+	case "gradereport_user_get_grade_items":
+		m, _ := ans.(map[string]any)
+		m = maps.Clone(m)
+		var ugs []map[string]any
+		list, _ := m["usergrades"].([]map[string]any)
+		for _, ug := range list {
+			ug = maps.Clone(ug)
+			ug["gradeitems"] = rows(ug["gradeitems"])
+			ugs = append(ugs, ug)
+		}
+		m["usergrades"] = nonNil(ugs)
+		return m
+	case "core_webservice_get_site_info", "mod_quiz_get_user_best_grade":
+		m, _ := ans.(map[string]any)
+		if fn == "mod_quiz_get_user_best_grade" && m["hasgrade"] != true {
+			return m // feedback comes with a grade only
+		}
+		return set(m)
+	}
+	// An answer with one list: discussions or quizzes.
+	m, _ := ans.(map[string]any)
+	m = maps.Clone(m)
+	for _, k := range []string{"discussions", "quizzes"} {
+		if _, has := m[k]; has {
+			m[k] = rows(m[k])
+		}
+	}
+	return m
+}
+
+// value53 is what 5.3 sends for a field of fields53 in row.
+func value53(k string, row map[string]any) any {
+	switch k {
+	case "candisplay":
+		return true
+	case "initials":
+		return initials(row["fullname"])
+	case "userinitials":
+		return initials(row["userfullname"])
+	case "usermodifiedinitials":
+		return initials(cmpOr(row["usermodifiedfullname"], row["userfullname"]))
+	case "parentcategoryid":
+		if row["itemtype"] == "course" {
+			return nil // the course total has no parent category
+		}
+		return 1
+	case "feedback":
+		return map[string]any{"feedbacktext": "Well done", "feedbackformat": 1}
+	case "showimmediately", "usercanchangeconfig", "usercanviewconfig":
+		return false
+	}
+	return 0 // duedate (none), precreateattempts (off)
+}
+
+func cmpOr(a, b any) any {
+	if s, _ := a.(string); s != "" {
+		return a
+	}
+	return b
+}
+
+// initials are the first letters of the first and the last name, as
+// core_user::get_initials makes them.
+func initials(v any) string {
+	words := strings.Fields(fmt.Sprint(v))
+	if len(words) == 0 {
+		return ""
+	}
+	first, last := []rune(words[0]), []rune(words[len(words)-1])
+	if len(words) == 1 {
+		return string(first[:1])
+	}
+	return string(first[:1]) + string(last[:1])
 }

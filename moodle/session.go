@@ -53,8 +53,10 @@ type WS struct {
 // write function there, and a session limited by Only nothing else.
 var (
 	// ErrWriteFunction: the function is on the write allowlist or its
-	// name holds a write verb; only WS.Write sends writes.
-	ErrWriteFunction = &Error{Msg: "this Moodle function changes data; only a confirmed write tool may call it", Code: "writefunction"}
+	// name holds a write verb; only WS.Write sends writes. The read path
+	// returns each refusal as its own *Error with this text (code
+	// "writefunction") that wraps it; test for it with errors.Is.
+	ErrWriteFunction = errors.New("this Moodle function changes data; only a confirmed write tool may call it")
 	// ErrNotForTool: the function is not one the session was limited to.
 	ErrNotForTool = &Error{Msg: "this tool may not call this Moodle function", Code: "notfortool"}
 )
@@ -75,14 +77,19 @@ func (s *WS) gate(function string) error {
 		return ErrNotForTool
 	}
 	if CheckWrite(function) == nil {
-		return ErrWriteFunction
+		return writeRefusal()
 	}
 	for part := range strings.SplitSeq(function, "_") {
 		if writeVerbs[part] {
-			return ErrWriteFunction
+			return writeRefusal()
 		}
 	}
 	return nil
+}
+
+// writeRefusal is a fresh public error for ErrWriteFunction.
+func writeRefusal() error {
+	return &Error{Msg: ErrWriteFunction.Error(), Code: "writefunction", err: ErrWriteFunction}
 }
 
 // Only returns a view of the session limited to the named functions and
@@ -174,6 +181,11 @@ func (s *WS) Batching() bool { return !s.noBatch && s.Has(BatchFunction) }
 type Req struct {
 	Function string
 	Params   url.Values
+	// Risky marks a request Moodle may well refuse (grades a course
+	// hides, a course the user may not enter). A refusal ends a batch
+	// early, so Run sends the risky requests of a run last; their
+	// answers keep their places.
+	Risky bool
 }
 
 // Res is the answer to one Req: the raw JSON or an error.
@@ -229,15 +241,15 @@ func (s *WS) One(ctx context.Context, r Req, out any) error {
 }
 
 // Run runs requests and returns their answers in order: in batches of up
-// to batchSize when the site offers batching, else one by one. Only a
-// refused token ends the run early (ErrAuth); every other failure stays
-// with its answer. A function the site does not offer is turned off. A
-// request the gate refuses (see Call) is not sent; its answer is the
-// error.
+// to batchSize when the site offers batching, else one by one (a single
+// request is always sent on its own). Requests marked Risky are sent
+// last. Only a refused token ends the run early (ErrAuth); every other
+// failure stays with its answer. A function the site does not offer is
+// turned off. A request the gate refuses (see Call) is not sent; its
+// answer is the error.
 func (s *WS) Run(ctx context.Context, reqs []Req) ([]Res, error) {
 	out := make([]Res, len(reqs))
 	idx := make([]int, 0, len(reqs))
-	pass := make([]Req, 0, len(reqs))
 	for i, r := range reqs {
 		out[i].Function = r.Function
 		if err := s.gate(r.Function); err != nil {
@@ -245,7 +257,13 @@ func (s *WS) Run(ctx context.Context, reqs []Req) ([]Res, error) {
 			continue
 		}
 		idx = append(idx, i)
-		pass = append(pass, r)
+	}
+	// Risky requests last, the others in their order: a refusal ends a
+	// batch, and the later it comes, the more the batch answered.
+	slices.SortStableFunc(idx, func(a, b int) int { return riskRank(reqs[a]) - riskRank(reqs[b]) })
+	pass := make([]Req, len(idx))
+	for k, i := range idx {
+		pass[k] = reqs[i]
 	}
 	res, err := s.run(ctx, pass)
 	for j, i := range idx {
@@ -254,11 +272,21 @@ func (s *WS) Run(ctx context.Context, reqs []Req) ([]Res, error) {
 	return out, err
 }
 
-// Limits of a run: after maxEarlyStops batches that Moodle stopped early
-// (a failing request ends a batch), the rest of the run goes one by one;
-// single calls run singleWorkers at a time.
+func riskRank(r Req) int {
+	if r.Risky {
+		return 1
+	}
+	return 0
+}
+
+// Limits of a run. A failing request ends a batch (Moodle stops there);
+// the rest goes in the next batch. The rest goes one by one, singleWorkers
+// at a time, when batching is off, when one request is left, when at most
+// singleWorkers are left after a batch stopped early, and after
+// maxEarlyStops early stops. The worst case of a run is maxEarlyStops
+// batches one after another, then the rest four at a time.
 const (
-	maxEarlyStops = 2
+	maxEarlyStops = 4
 	singleWorkers = 4
 )
 
@@ -274,7 +302,8 @@ func (s *WS) run(ctx context.Context, reqs []Req) ([]Res, error) {
 			fill(out[next:], err)
 			return out, err
 		}
-		if !s.Batching() || stops >= maxEarlyStops {
+		left := len(reqs) - next
+		if !s.Batching() || left == 1 || stops >= maxEarlyStops || (stops > 0 && left <= singleWorkers) {
 			return out, s.singles(ctx, reqs[next:], out[next:])
 		}
 		end := min(next+batchSize-1, len(reqs)) // one place for the canary
@@ -320,26 +349,20 @@ func fill(out []Res, err error) {
 	}
 }
 
-// sendBatch sends one batch; an answer over the size cap splits it in
-// half and sends the halves, down to a single call. done counts the
-// requests answered from the start (see batch).
+// sendBatch sends one batch. An answer over the size cap sends the
+// requests of the batch one by one (on its own an answer is not escaped
+// into a batch, so it may fit; if not, the error stays with it): halving
+// the batch would read the big answers again for every half. done counts
+// the requests answered from the start (see batch).
 func (s *WS) sendBatch(ctx context.Context, reqs []Req, out []Res) (done int, untrusted bool, err error) {
 	done, untrusted, err = s.batch(ctx, reqs, out)
 	if !errors.Is(err, netguard.ErrTooLarge) {
 		return done, untrusted, err
 	}
-	if len(reqs) == 1 {
-		// On its own the answer is not escaped into a batch, so it may
-		// fit; if not, the error stays with it.
-		return 1, false, s.single(ctx, reqs[0], &out[0])
+	for i := range out {
+		out[i] = Res{Function: reqs[i].Function}
 	}
-	h := len(reqs) / 2
-	d1, u1, err := s.sendBatch(ctx, reqs[:h], out[:h])
-	if err != nil || d1 < h {
-		return d1, u1, err
-	}
-	d2, u2, err := s.sendBatch(ctx, reqs[h:], out[h:])
-	return h + d2, u1 || u2, err
+	return len(reqs), false, s.singles(ctx, reqs, out)
 }
 
 // single runs one request on its own into res; an answer about another

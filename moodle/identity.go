@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"strconv"
 	"strings"
@@ -79,9 +80,9 @@ var listAnswer = map[string]bool{
 
 // foreign tells whether an object answer holds the signature of another
 // function (used where the function itself has no signature key).
-func foreign(obj map[string]any) bool {
+func foreign(top map[string]present) bool {
 	for _, k := range signature {
-		if _, ok := obj[k]; ok {
+		if _, ok := top[k]; ok {
 			return true
 		}
 	}
@@ -89,8 +90,9 @@ func foreign(obj map[string]any) bool {
 }
 
 // checkAnswer compares an answer with its request; userID is the token's
-// user, for answers that name the user. An answer whose check compares no
-// id is judged by its shape alone, without decoding its values.
+// user, for answers that name the user. The shape is judged by the
+// top-level keys (or the first byte of a list); where ids are compared,
+// only the id fields are read (idView), never a tree of every value.
 func checkAnswer(r Req, raw json.RawMessage, userID int64) verdict {
 	t := bytes.TrimSpace(raw)
 	if len(t) == 0 || string(t) == "null" {
@@ -100,110 +102,205 @@ func checkAnswer(r Req, raw json.RawMessage, userID int64) verdict {
 	if !signed && !listAnswer[r.Function] && r.Function != FnSubmissionStatus {
 		return unchecked
 	}
-	if !comparesIDs(r) {
-		return shape(r.Function, key, t)
-	}
-	dec := json.NewDecoder(bytes.NewReader(t))
-	dec.UseNumber()
-	var v any
-	if dec.Decode(&v) != nil {
-		return unchecked // Decode reports it as unreadable
-	}
-	obj, isObj := v.(map[string]any)
-	list, isList := v.([]any)
-	switch {
-	case signed:
-		if !isObj {
-			return mismatched
-		}
-		if _, has := obj[key]; !has {
-			return mismatched
-		}
-	case listAnswer[r.Function]:
-		if !isList {
-			return mismatched
-		}
-	case r.Function == FnSubmissionStatus:
-		if !isObj || foreign(obj) {
-			return mismatched
-		}
+	if v := shape(r.Function, key, t); v != unchecked || !comparesIDs(r) {
+		return v
 	}
 	var c idCheck
 	p := r.Params
-	switch r.Function {
-	case FnSubmissionStatus:
-		want := param(p, "assignid")
-		la := field(obj, "lastattempt")
-		c.same(want, field(la, "submission", "assignment"))
-		c.same(want, field(la, "teamsubmission", "assignment"))
-		c.same(want, field(obj, "feedback", "grade", "assignment"))
-		user := cmp.Or(param(p, "userid"), userID)
-		c.same(user, field(la, "submission", "userid"))
-		c.same(user, field(obj, "feedback", "grade", "userid"))
-	case FnGradeItems:
-		for _, ug := range items(obj["usergrades"]) {
-			c.same(param(p, "courseid"), field(ug, "courseid"))
-			c.same(param(p, "userid"), field(ug, "userid"))
+	if listAnswer[r.Function] {
+		var list []idItem
+		if !decodeIDs(t, &list) {
+			return unchecked // Decode reports it as unreadable
 		}
-	case FnCourseModule:
-		c.same(param(p, "cmid"), field(obj, "cm", "id"))
-	case FnModuleByInstance:
-		c.same(param(p, "instance"), field(obj, "cm", "instance"))
-		if name, ok := field(obj, "cm", "modname").(string); ok && name != "" {
-			c.text(p.Get("module"), name)
-		}
-	case FnContents:
-		if cmid := optionValue(p, "cmid"); cmid > 0 {
-			for _, s := range list {
-				for _, m := range items(field(s, "modules")) {
-					c.same(cmid, field(m, "id"))
+		switch r.Function {
+		case FnContents:
+			if cmid := optionValue(p, "cmid"); cmid > 0 {
+				for _, s := range list {
+					for _, m := range s.Modules {
+						c.same(cmid, m.ID)
+					}
+				}
+			}
+		case FnForums:
+			in := idSet(p, "courseids")
+			for _, f := range list {
+				c.member(in, f.Course)
+			}
+		case FnCourseProfiles:
+			// The profile names the user, not the course: another user is
+			// a mismatch, the right one confirms nothing (every profile
+			// request of a batch is for the same user), so the canary
+			// guards the course.
+			want := param(p, "userlist[0][userid]")
+			for _, u := range list {
+				if u.ID.ok && want > 0 && u.ID.n != want {
+					return mismatched
 				}
 			}
 		}
+		return c.v
+	}
+	var obj idView
+	if !decodeIDs(t, &obj) {
+		return unchecked
+	}
+	switch r.Function {
+	case FnSubmissionStatus:
+		want := param(p, "assignid")
+		la := obj.LastAttempt
+		c.same(want, la.Submission.Assignment)
+		c.same(want, la.TeamSubmission.Assignment)
+		c.same(want, obj.Feedback.Grade.Assignment)
+		user := cmp.Or(param(p, "userid"), userID)
+		c.same(user, la.Submission.UserID)
+		c.same(user, obj.Feedback.Grade.UserID)
+	case FnGradeItems:
+		for _, ug := range obj.UserGrades {
+			c.same(param(p, "courseid"), ug.CourseID)
+			c.same(param(p, "userid"), ug.UserID)
+		}
+	case FnCourseModule:
+		c.same(param(p, "cmid"), obj.CM.ID)
+	case FnModuleByInstance:
+		c.same(param(p, "instance"), obj.CM.Instance)
+		if obj.CM.ModName != "" {
+			c.text(p.Get("module"), obj.CM.ModName)
+		}
 	case FnAssignments:
 		in := idSet(p, "courseids")
-		for _, co := range items(obj["courses"]) {
-			id := c.member(in, field(co, "id"))
-			for _, a := range items(field(co, "assignments")) {
-				c.same(id, field(a, "course"))
+		for _, co := range obj.Courses {
+			id := c.member(in, co.ID)
+			for _, a := range co.Assignments {
+				c.same(id, a.Course)
 			}
-		}
-	case FnForums:
-		in := idSet(p, "courseids")
-		for _, f := range list {
-			c.member(in, field(f, "course"))
 		}
 	case FnPages, FnResources, FnURLs, FnFolders, FnQuizzes, FnBBB:
 		in := idSet(p, "courseids")
-		for _, a := range items(obj[signature[r.Function]]) {
-			c.member(in, field(a, "course"))
+		for _, a := range obj.activities(r.Function) {
+			c.member(in, a.Course)
 		}
 	case FnQuizAttempts, FnQuizAttemptsOld:
 		user := cmp.Or(param(p, "userid"), userID)
-		for _, a := range items(obj["attempts"]) {
-			c.same(param(p, "quizid"), field(a, "quiz"))
-			c.same(user, field(a, "userid"))
+		for _, a := range obj.Attempts {
+			c.same(param(p, "quizid"), a.Quiz)
+			c.same(user, a.UserID)
 		}
 	case FnPosts:
-		for _, post := range items(obj["posts"]) {
-			c.same(param(p, "discussionid"), field(post, "discussionid"))
+		for _, post := range obj.Posts {
+			c.same(param(p, "discussionid"), post.DiscussionID)
 		}
 	case FnUserGroups:
-		for _, g := range items(obj["groups"]) {
-			c.same(param(p, "courseid"), field(g, "courseid"))
-		}
-	case FnCourseProfiles:
-		// The profile names the user, not the course: another user is a
-		// mismatch, the right one confirms nothing (every profile request
-		// of a batch is for the same user), so the canary guards the course.
-		want := param(p, "userlist[0][userid]")
-		for _, u := range list {
-			if id, ok := idValue(field(u, "id")); ok && want > 0 && id != want {
-				return mismatched
-			}
+		for _, g := range obj.Groups {
+			c.same(param(p, "courseid"), g.CourseID)
 		}
 	}
 	return c.v
+}
+
+// idView holds the id fields of the object answers checkAnswer compares;
+// everything else in an answer is skipped while reading.
+type idView struct {
+	LastAttempt struct {
+		Submission     idPair `json:"submission"`
+		TeamSubmission idPair `json:"teamsubmission"`
+	} `json:"lastattempt"`
+	Feedback struct {
+		Grade idPair `json:"grade"`
+	} `json:"feedback"`
+	UserGrades []struct {
+		CourseID jsonID `json:"courseid"`
+		UserID   jsonID `json:"userid"`
+	} `json:"usergrades"`
+	CM struct {
+		ID       jsonID `json:"id"`
+		Instance jsonID `json:"instance"`
+		ModName  string `json:"modname"`
+	} `json:"cm"`
+	Courses []struct {
+		ID          jsonID   `json:"id"`
+		Assignments []idItem `json:"assignments"`
+	} `json:"courses"`
+	Attempts []struct {
+		Quiz   jsonID `json:"quiz"`
+		UserID jsonID `json:"userid"`
+	} `json:"attempts"`
+	Posts []struct {
+		DiscussionID jsonID `json:"discussionid"`
+	} `json:"posts"`
+	Groups []struct {
+		CourseID jsonID `json:"courseid"`
+	} `json:"groups"`
+	Pages     []idItem `json:"pages"`
+	Resources []idItem `json:"resources"`
+	URLs      []idItem `json:"urls"`
+	Folders   []idItem `json:"folders"`
+	Quizzes   []idItem `json:"quizzes"`
+	BBB       []idItem `json:"bigbluebuttonbns"`
+}
+
+// activities is the list of a *_by_courses answer.
+func (v *idView) activities(function string) []idItem {
+	switch function {
+	case FnPages:
+		return v.Pages
+	case FnResources:
+		return v.Resources
+	case FnURLs:
+		return v.URLs
+	case FnFolders:
+		return v.Folders
+	case FnQuizzes:
+		return v.Quizzes
+	}
+	return v.BBB
+}
+
+// idPair is an object that names an assignment and a user.
+type idPair struct {
+	Assignment jsonID `json:"assignment"`
+	UserID     jsonID `json:"userid"`
+}
+
+// idItem is an entry of a list answer (or of a list in an answer): a
+// course module of a section, an activity or forum of a course, a
+// profile.
+type idItem struct {
+	ID      jsonID `json:"id"`
+	Course  jsonID `json:"course"`
+	Modules []struct {
+		ID jsonID `json:"id"`
+	} `json:"modules"`
+}
+
+// jsonID is an id sent as a number or a numeric string; ok is false for
+// anything else (null, absent, text), which compares nothing.
+type jsonID struct {
+	n  int64
+	ok bool
+}
+
+// UnmarshalJSON never fails: a value that is no id is left out.
+func (j *jsonID) UnmarshalJSON(b []byte) error {
+	var v any = json.Number(b)
+	if len(b) > 0 && b[0] == '"' {
+		var s string
+		if json.Unmarshal(b, &s) != nil {
+			return nil
+		}
+		v = s
+	}
+	j.n, j.ok = idValue(v)
+	return nil
+}
+
+// decodeIDs reads the id fields of an answer into out. A value of
+// another type than idView expects (a list where an object should be)
+// leaves that field empty, as it compares nothing; only an answer that
+// is no JSON at all fails.
+func decodeIDs(t []byte, out any) bool {
+	err := json.Unmarshal(t, out)
+	var te *json.UnmarshalTypeError
+	return err == nil || errors.As(err, &te)
 }
 
 // comparesIDs tells whether checkAnswer compares an id of r's answer.
@@ -224,9 +321,11 @@ type present struct{}
 
 func (*present) UnmarshalJSON([]byte) error { return nil }
 
-// shape is checkAnswer for answers it compares no id of: a list answer by
-// its first byte, an object answer by its top-level keys (key: the
-// function's signature key).
+// shape judges an answer by its form: a list answer by its first byte,
+// an object answer by its top-level keys (key: the function's signature
+// key; none for the submission status, which must hold no other
+// function's). unchecked means the form is right (or the answer is no
+// JSON, which Decode reports).
 func shape(function, key string, t []byte) verdict {
 	if listAnswer[function] {
 		if t[0] != '[' {
@@ -241,6 +340,14 @@ func shape(function, key string, t []byte) verdict {
 	if json.Unmarshal(t, &top) != nil {
 		return unchecked // Decode reports it as unreadable
 	}
+	if key == "" {
+		// The submission status has no key of its own: it must hold no
+		// other function's.
+		if foreign(top) {
+			return mismatched
+		}
+		return unchecked
+	}
 	if _, has := top[key]; !has {
 		return mismatched
 	}
@@ -252,12 +359,11 @@ type idCheck struct{ v verdict }
 
 // same compares an id of the answer (nil or 0: absent) with the wanted
 // one (0: unknown).
-func (c *idCheck) same(want int64, got any) {
-	id, ok := idValue(got)
-	if want <= 0 || !ok || id == 0 {
+func (c *idCheck) same(want int64, got jsonID) {
+	if want <= 0 || !got.ok || got.n == 0 {
 		return
 	}
-	c.note(id == want)
+	c.note(got.n == want)
 }
 
 func (c *idCheck) text(want, got string) {
@@ -269,13 +375,12 @@ func (c *idCheck) text(want, got string) {
 
 // member checks that an id of the answer is one of those asked for and
 // returns it (0 when absent).
-func (c *idCheck) member(in map[int64]bool, got any) int64 {
-	id, ok := idValue(got)
-	if len(in) == 0 || !ok || id == 0 {
+func (c *idCheck) member(in map[int64]bool, got jsonID) int64 {
+	if len(in) == 0 || !got.ok || got.n == 0 {
 		return 0
 	}
-	c.note(in[id])
-	return id
+	c.note(in[got.n])
+	return got.n
 }
 
 func (c *idCheck) note(ok bool) {
@@ -285,23 +390,6 @@ func (c *idCheck) note(ok bool) {
 	case c.v == unchecked:
 		c.v = matched
 	}
-}
-
-// field walks an answer's objects; nil when a key is missing.
-func field(v any, path ...string) any {
-	for _, k := range path {
-		m, ok := v.(map[string]any)
-		if !ok {
-			return nil
-		}
-		v = m[k]
-	}
-	return v
-}
-
-func items(v any) []any {
-	l, _ := v.([]any)
-	return l
 }
 
 // idValue reads an id sent as a number or as a numeric string.
