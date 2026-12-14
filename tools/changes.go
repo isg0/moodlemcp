@@ -119,126 +119,17 @@ func (k *kit) whatsNewTool() *Tool {
 				since = dayStart(since.Year(), since.Month(), since.Day(), c.location())
 			}
 			out := whatsNewOut{Since: c.in(since), Term: view, Counts: map[string]int{}, Activities: []changedActivity{}}
-			reqs := make([]moodle.Req, 0, len(cs))
-			for _, co := range cs {
-				reqs = append(reqs, moodle.UpdatesSinceReq(co.ID, since))
-			}
-			res, err := c.batch(reqs)
-			if err != nil {
-				return nil, err
-			}
 			var probs problems
-			changed := map[int64][]moodle.UpdatedInstance{}
-			var withChanges []moodle.Course
-			for i, co := range cs {
-				inst, err := moodle.UpdatesSince(res[i])
-				if err != nil {
-					probs.add(co.ShortName+" changes", err)
-					continue
-				}
-				for _, u := range inst {
-					if u.ContextLevel == "module" && len(u.Updates) > 0 {
-						changed[co.ID] = append(changed[co.ID], u)
-					}
-				}
-				if len(changed[co.ID]) > 0 {
-					withChanges = append(withChanges, co)
-				}
-			}
-			// The names of the changed activities: one light contents read per
-			// course with changes, in one batch.
-			reqs = reqs[:0]
-			for _, co := range withChanges {
-				reqs = append(reqs, moodle.ContentsLightReq(co.ID))
-			}
-			res, err = c.batch(reqs)
+			changed, withChanges, err := c.changedModules(cs, since, &probs)
 			if err != nil {
 				return nil, err
 			}
-			type forumAt struct{ act, forum int64 }
-			var forums []forumAt
-			for i, co := range withChanges {
-				mods := map[int64]moodle.Module{}
-				secs, err := moodle.DecodeSections(res[i])
-				if err != nil {
-					// The changes stay, without the activities' names.
-					probs.add(co.ShortName+" activity names", err)
-				}
-				for _, s := range secs {
-					for _, m := range s.Modules {
-						mods[m.ID] = m
-					}
-				}
-				for _, u := range changed[co.ID] {
-					m, ok := mods[u.ID]
-					switch {
-					case !ok && err != nil:
-						m = moodle.Module{ID: u.ID, Name: "activity " + strconv.FormatInt(u.ID, 10) + " changed"}
-					case !ok:
-						continue // not visible to the user (anymore)
-					}
-					a := changedActivity{CourseID: co.ID, Course: co.ShortName, CMID: u.ID, Name: m.Name, Type: m.ModName, Changes: []string{}}
-					var latest int64
-					for _, up := range u.Updates {
-						label := areaLabels[up.Name]
-						if label == "" {
-							label = strings.ReplaceAll(up.Name, "_", " ")
-						}
-						if n := len(up.ItemIDs); n > 1 && up.Name == "discussions" {
-							label += " (" + strconv.Itoa(n) + ")"
-						}
-						if !slices.Contains(a.Changes, label) {
-							a.Changes = append(a.Changes, label)
-						}
-						key := countKey(up.Name)
-						if up.Name == "discussions" {
-							out.Counts[key] += max(1, len(up.ItemIDs))
-						} else {
-							out.Counts[key]++
-						}
-						latest = max(latest, up.TimeUpdated)
-						if up.Name == "discussions" && m.ModName == "forum" && isFull {
-							forums = append(forums, forumAt{act: int64(len(out.Activities)), forum: m.Instance})
-						}
-					}
-					a.At = c.at(latest)
-					out.Activities = append(out.Activities, a)
-				}
+			forums, err := c.changedActivities(&out, withChanges, changed, isFull, &probs)
+			if err != nil {
+				return nil, err
 			}
-			out.Counts["activities"] = len(out.Activities)
-			if len(forums) > maxForumReads {
-				slices.SortStableFunc(forums, func(a, b forumAt) int {
-					return cmp.Compare(timeSec(out.Activities[b.act].At), timeSec(out.Activities[a.act].At))
-				})
-				out.DiscussionsOmitted, out.Truncated = len(forums)-maxForumReads, true
-				forums = forums[:maxForumReads]
-			}
-			if len(forums) > 0 {
-				reqs = reqs[:0]
-				for _, f := range forums {
-					reqs = append(reqs, moodle.DiscussionsReq(f.forum, 0, maxNewDiscussions))
-				}
-				res, err = c.batch(reqs)
-				if err != nil {
-					return nil, err
-				}
-				for i, f := range forums {
-					ds, err := moodle.Discussions(res[i])
-					if err != nil {
-						probs.add(out.Activities[f.act].Name+" discussions", err)
-						continue
-					}
-					list := []newDiscussion{}
-					for _, d := range ds {
-						if d.TimeModified < since.Unix() && d.Created < since.Unix() {
-							continue
-						}
-						subject := cmp.Or(strings.TrimSpace(d.Subject), strings.TrimSpace(d.Name))
-						list = append(list, newDiscussion{Subject: moodle.Clip(subject, 200), Author: moodle.Clip(d.UserFullName, 200),
-							Replies: d.NumReplies, Modified: c.at(max(d.TimeModified, d.Created))})
-					}
-					out.Activities[f.act].Discussions = list
-				}
+			if err := c.newDiscussions(&out, forums, since, &probs); err != nil {
+				return nil, err
 			}
 			slices.SortStableFunc(out.Activities, func(a, b changedActivity) int {
 				return cmp.Or(cmp.Compare(timeSec(b.At), timeSec(a.At)), cmp.Compare(a.Course, b.Course))
@@ -248,6 +139,158 @@ func (k *kit) whatsNewTool() *Tool {
 		})
 	t.OutputSchema = outSchema[whatsNewOut]()
 	return t
+}
+
+// changedModules reads core_course_get_updates_since for each course in
+// one batch: the changed activities per course and the courses with any.
+func (c *call) changedModules(cs []moodle.Course, since time.Time, probs *problems) (map[int64][]moodle.UpdatedInstance, []moodle.Course, error) {
+	reqs := make([]moodle.Req, 0, len(cs))
+	for _, co := range cs {
+		reqs = append(reqs, moodle.UpdatesSinceReq(co.ID, since))
+	}
+	res, err := c.batch(reqs)
+	if err != nil {
+		return nil, nil, err
+	}
+	changed := map[int64][]moodle.UpdatedInstance{}
+	var withChanges []moodle.Course
+	for i, co := range cs {
+		inst, err := moodle.UpdatesSince(res[i])
+		if err != nil {
+			probs.add(co.ShortName+" changes", err)
+			continue
+		}
+		for _, u := range inst {
+			if u.ContextLevel == "module" && len(u.Updates) > 0 {
+				changed[co.ID] = append(changed[co.ID], u)
+			}
+		}
+		if len(changed[co.ID]) > 0 {
+			withChanges = append(withChanges, co)
+		}
+	}
+	return changed, withChanges, nil
+}
+
+// forumAt is a changed forum: its activity's index in the answer and the
+// forum's id.
+type forumAt struct{ act, forum int64 }
+
+// changedActivities names the changed activities (one light contents
+// read per course with changes, in one batch) and counts the changes
+// into out. With isFull it returns the forums with new discussions.
+func (c *call) changedActivities(out *whatsNewOut, withChanges []moodle.Course, changed map[int64][]moodle.UpdatedInstance,
+	isFull bool, probs *problems,
+) ([]forumAt, error) {
+	reqs := make([]moodle.Req, 0, len(withChanges))
+	for _, co := range withChanges {
+		reqs = append(reqs, moodle.ContentsLightReq(co.ID))
+	}
+	res, err := c.batch(reqs)
+	if err != nil {
+		return nil, err
+	}
+	var forums []forumAt
+	for i, co := range withChanges {
+		mods := map[int64]moodle.Module{}
+		secs, err := moodle.DecodeSections(res[i])
+		if err != nil {
+			// The changes stay, without the activities' names.
+			probs.add(co.ShortName+" activity names", err)
+		}
+		for _, s := range secs {
+			for _, m := range s.Modules {
+				mods[m.ID] = m
+			}
+		}
+		for _, u := range changed[co.ID] {
+			m, ok := mods[u.ID]
+			switch {
+			case !ok && err != nil:
+				m = moodle.Module{ID: u.ID, Name: "activity " + strconv.FormatInt(u.ID, 10) + " changed"}
+			case !ok:
+				continue // not visible to the user (anymore)
+			}
+			a, forum := c.changedActivity(out, co, u, m, isFull)
+			if forum {
+				forums = append(forums, forumAt{act: int64(len(out.Activities)), forum: m.Instance})
+			}
+			out.Activities = append(out.Activities, a)
+		}
+	}
+	return forums, nil
+}
+
+// changedActivity is one changed activity with its change labels, its
+// changes counted into out; forum: a forum with new discussions.
+func (c *call) changedActivity(out *whatsNewOut, co moodle.Course, u moodle.UpdatedInstance, m moodle.Module, isFull bool) (changedActivity, bool) {
+	a := changedActivity{CourseID: co.ID, Course: co.ShortName, CMID: u.ID, Name: m.Name, Type: m.ModName, Changes: []string{}}
+	var latest int64
+	forum := false
+	for _, up := range u.Updates {
+		label := areaLabels[up.Name]
+		if label == "" {
+			label = strings.ReplaceAll(up.Name, "_", " ")
+		}
+		if n := len(up.ItemIDs); n > 1 && up.Name == "discussions" {
+			label += " (" + strconv.Itoa(n) + ")"
+		}
+		if !slices.Contains(a.Changes, label) {
+			a.Changes = append(a.Changes, label)
+		}
+		key := countKey(up.Name)
+		if up.Name == "discussions" {
+			out.Counts[key] += max(1, len(up.ItemIDs))
+		} else {
+			out.Counts[key]++
+		}
+		latest = max(latest, up.TimeUpdated)
+		forum = forum || up.Name == "discussions" && m.ModName == "forum" && isFull
+	}
+	a.At = c.at(latest)
+	return a, forum
+}
+
+// newDiscussions reads the new discussions of the changed forums (of the
+// maxForumReads changed last) into out, in one batch.
+func (c *call) newDiscussions(out *whatsNewOut, forums []forumAt, since time.Time, probs *problems) error {
+	out.Counts["activities"] = len(out.Activities)
+	if len(forums) > maxForumReads {
+		slices.SortStableFunc(forums, func(a, b forumAt) int {
+			return cmp.Compare(timeSec(out.Activities[b.act].At), timeSec(out.Activities[a.act].At))
+		})
+		out.DiscussionsOmitted, out.Truncated = len(forums)-maxForumReads, true
+		forums = forums[:maxForumReads]
+	}
+	if len(forums) == 0 {
+		return nil
+	}
+	reqs := make([]moodle.Req, 0, len(forums))
+	for _, f := range forums {
+		reqs = append(reqs, moodle.DiscussionsReq(f.forum, 0, maxNewDiscussions))
+	}
+	res, err := c.batch(reqs)
+	if err != nil {
+		return err
+	}
+	for i, f := range forums {
+		ds, err := moodle.Discussions(res[i])
+		if err != nil {
+			probs.add(out.Activities[f.act].Name+" discussions", err)
+			continue
+		}
+		list := []newDiscussion{}
+		for _, d := range ds {
+			if d.TimeModified < since.Unix() && d.Created < since.Unix() {
+				continue
+			}
+			subject := cmp.Or(strings.TrimSpace(d.Subject), strings.TrimSpace(d.Name))
+			list = append(list, newDiscussion{Subject: moodle.Clip(subject, 200), Author: moodle.Clip(d.UserFullName, 200),
+				Replies: d.NumReplies, Modified: c.at(max(d.TimeModified, d.Created))})
+		}
+		out.Activities[f.act].Discussions = list
+	}
+	return nil
 }
 
 // sinceOf reads the start of a "what changed" window; date tells that
