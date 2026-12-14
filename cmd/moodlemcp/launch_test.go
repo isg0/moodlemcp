@@ -96,7 +96,7 @@ func copySource(t *testing.T, from, to string) {
 		if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
 			return err
 		}
-		return os.WriteFile(dst, b, 0o755) //nolint:gosec // the launcher must stay executable
+		return writeExecutable(dst, b, 0o755) //nolint:gosec // the launcher must stay executable
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -146,7 +146,7 @@ func fakeRoot(t *testing.T) string {
 		t.Fatal(err)
 	}
 	_ = os.MkdirAll(filepath.Join(root, "scripts"), 0o750)
-	if err := os.WriteFile(filepath.Join(root, "scripts", "launch.sh"), script, 0o755); err != nil { //nolint:gosec // executable script
+	if err := writeExecutable(filepath.Join(root, "scripts", "launch.sh"), script, 0o755); err != nil { //nolint:gosec // executable script
 		t.Fatal(err)
 	}
 	return root
@@ -160,7 +160,7 @@ func TestLauncherPrebuiltIsChecked(t *testing.T) {
 	_ = os.MkdirAll(filepath.Join(root, "dist"), 0o750)
 	// The wanted version (launch_dist_test.go).
 	prebuilt := distBinary("1.2.3")
-	if err := os.WriteFile(filepath.Join(root, "dist", name), []byte(prebuilt), 0o755); err != nil { //nolint:gosec // executable
+	if err := writeExecutable(filepath.Join(root, "dist", name), []byte(prebuilt), 0o755); err != nil { //nolint:gosec // executable
 		t.Fatal(err)
 	}
 	env := cleanEnv("CLAUDE_PLUGIN_ROOT="+root, "CLAUDE_PLUGIN_DATA="+t.TempDir(), "MOODLEMCP_VERSION=1.2.3")
@@ -449,13 +449,13 @@ func TestLauncherRechecksTheCache(t *testing.T) {
 	// A cache directory from an older launcher: a binary without a digest.
 	dir := filepath.Join(data, "bin", "release-1.2.3")
 	_ = os.MkdirAll(dir, 0o700)
-	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\necho stale\n"), 0o700); err != nil { //nolint:gosec // executable
+	if err := writeExecutable(filepath.Join(dir, name), []byte("#!/bin/sh\necho stale\n"), 0o700); err != nil { //nolint:gosec // executable
 		t.Fatal(err)
 	}
 	if out, errs, err := launch(t, root, env, "a"); err != nil || out != "prebuilt a\n" {
 		t.Fatalf("over an old cache: %v %q %s", err, out, errs)
 	}
-	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\necho changed\n"), 0o700); err != nil { //nolint:gosec // executable
+	if err := writeExecutable(filepath.Join(dir, name), []byte("#!/bin/sh\necho changed\n"), 0o700); err != nil { //nolint:gosec // executable
 		t.Fatal(err)
 	}
 	n := rel.requests()
@@ -484,7 +484,7 @@ func TestLauncherChecksTheSignature(t *testing.T) {
 	fake := t.TempDir()
 	stub := "#!/bin/sh\nkey= sig=\nwhile [ $# -gt 0 ]; do case $1 in -p) key=$2; shift ;; -x) sig=$2; shift ;; esac; shift; done\n" +
 		"grep -q RWTEST \"$key\" && grep -q good \"$sig\" && echo 'Trusted comment: moodlemcp 1.2.3 SHA256SUMS'\n"
-	if err := os.WriteFile(filepath.Join(fake, "minisign"), []byte(stub), 0o700); err != nil { //nolint:gosec // executable stub
+	if err := writeExecutable(filepath.Join(fake, "minisign"), []byte(stub), 0o700); err != nil { //nolint:gosec // executable stub
 		t.Fatal(err)
 	}
 	path := "PATH=" + fake + string(os.PathListSeparator) + os.Getenv("PATH")

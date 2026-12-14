@@ -27,7 +27,7 @@ func writeStandIn(t *testing.T, name, body string) string {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body), 0o700); err != nil { //nolint:gosec // a test's own stand-in
+	if err := writeExecutable(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body), 0o700); err != nil { //nolint:gosec // a test's own stand-in
 		t.Fatal(err)
 	}
 	return dir
@@ -186,7 +186,7 @@ func TestTokenSetFromADevice(t *testing.T) {
 func TestKeyringAndSettingsBreakdowns(t *testing.T) {
 	dir := isolate(t)
 	nostart := writeStandIn(t, "secret-tool", "")
-	if err := os.WriteFile(filepath.Join(nostart, "secret-tool"), []byte("#!/nonexistent/interpreter\n"), 0o700); err != nil { //nolint:gosec // a test's own stand-in
+	if err := writeExecutable(filepath.Join(nostart, "secret-tool"), []byte("#!/nonexistent/interpreter\n"), 0o700); err != nil { //nolint:gosec // a test's own stand-in
 		t.Fatal(err)
 	}
 	e := map[string]string{"MOODLE_URL": "https://moodle.example.org", "PATH": nostart}

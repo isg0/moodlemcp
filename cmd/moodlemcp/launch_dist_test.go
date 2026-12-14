@@ -28,7 +28,7 @@ func distRoot(t *testing.T, name, have, plugin string) string {
 	if err := os.MkdirAll(filepath.Join(root, "dist"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "dist", name), []byte(body), 0o755); err != nil { //nolint:gosec // executable
+	if err := writeExecutable(filepath.Join(root, "dist", name), []byte(body), 0o755); err != nil { //nolint:gosec // executable
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "dist", "SHA256SUMS"), []byte(sumsFor(name, body)), 0o600); err != nil {

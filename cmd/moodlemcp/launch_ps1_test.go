@@ -96,7 +96,7 @@ func writeExec(t *testing.T, path, body string) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(body), 0o755); err != nil { //nolint:gosec // executable stand-in
+	if err := writeExecutable(path, []byte(body), 0o755); err != nil { //nolint:gosec // executable stand-in
 		t.Fatal(err)
 	}
 }
