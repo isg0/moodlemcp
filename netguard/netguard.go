@@ -42,6 +42,10 @@ import (
 var (
 	// ErrBlocked: the URL or an address it resolves to is not allowed.
 	ErrBlocked = errors.New("address not allowed")
+	// ErrPrivateAddress: the host is, or resolves to, a private or
+	// reserved address (loopback, private network, link-local, ...). It
+	// wraps ErrBlocked.
+	ErrPrivateAddress = fmt.Errorf("%w: a private or reserved address", ErrBlocked)
 	// ErrTooLarge: the response body is over the size limit.
 	ErrTooLarge = errors.New("response too large")
 )
@@ -135,7 +139,7 @@ func New(o Options) *Client {
 		// address that was checked, so a second lookup cannot swap it.
 		for _, a := range addrs {
 			if !allow(a) {
-				return nil, fmt.Errorf("%w: %s resolves to a non-public address", ErrBlocked, host)
+				return nil, fmt.Errorf("%w: %s resolves to one", ErrPrivateAddress, host)
 			}
 		}
 		var last error
@@ -200,7 +204,7 @@ func (c *Client) check(u *url.URL) error {
 		return fmt.Errorf("%w: no host", ErrBlocked)
 	}
 	if ip, err := netip.ParseAddr(strings.Trim(u.Hostname(), "[]")); err == nil && !c.allowLiteral(ip) {
-		return fmt.Errorf("%w: non-public address", ErrBlocked)
+		return ErrPrivateAddress
 	}
 	return nil
 }

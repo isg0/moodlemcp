@@ -20,11 +20,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/isg0/moodlemcp/netguard"
 )
@@ -34,8 +36,23 @@ const Service = "moodle_mobile_app"
 
 // Public errors: their text may be shown to the user and the AI.
 var (
-	// ErrAuth: Moodle refused the token.
-	ErrAuth = errors.New("the Moodle site refused the token")
+	// ErrAuth: Moodle refused the token. The errors of a refused token
+	// are an *Error that names the likely cause and wraps ErrAuth; test
+	// for it with errors.Is.
+	ErrAuth = errors.New("the Moodle site refused the token: it may be wrong, reset or expired, or the site has the " +
+		"mobile app service off; copy the key again under Preferences, Security keys")
+	// ErrNotMoodle: the address answered, but not as a Moodle base
+	// address does (a redirect, a missing page, a web page).
+	ErrNotMoodle = &Error{Msg: "this does not look like the Moodle base address (use the address of the Moodle home page)",
+		Code: "notmoodle"}
+)
+
+// Texts of a refused token by cause.
+const (
+	authToken   = "the Moodle site refused the token: it is wrong, was reset or has expired; copy the key again under Preferences, Security keys"
+	authService = "the Moodle site refused the token: the site has the mobile app service off or the token is not one for it; " +
+		"copy the key of the Moodle mobile web service under Preferences, Security keys, or ask the site's administrators"
+	authProfile = "the Moodle site refused the token: your Moodle profile is not complete; sign in to Moodle in a browser and complete it"
 )
 
 // Error is a public error of the remote side. Msg is a fixed text (with a
@@ -44,9 +61,15 @@ var (
 type Error struct {
 	Msg  string
 	Code string
+	// err is the error it stands for (ErrAuth, a network error), for
+	// errors.Is and errors.As; never shown.
+	err error
 }
 
 func (e *Error) Error() string { return e.Msg }
+
+// Unwrap returns the error e stands for, if any.
+func (e *Error) Unwrap() error { return e.err }
 
 // Doer sends HTTP requests: a *netguard.Client in production, anything
 // that limits addresses, time and size the same way in a host.
@@ -62,10 +85,16 @@ type Client struct {
 // New returns a Client that sends its requests through api.
 func New(api Doer) *Client { return &Client{api: api} }
 
+// pages are paths of Moodle pages people copy from the address bar; the
+// base address is what comes before them.
+var pages = []string{"/login/index.php", "/course/view.php", "/my/courses.php", "/index.php", "/my"}
+
 // ParseSite normalizes a site URL: https (a bare host gets https://; plain
 // http only with allowHTTP, for tests), no user information, query or
-// fragment, no trailing slash. The addresses it resolves to are checked
-// when the Doer dials.
+// fragment, no trailing slash. The address of a Moodle page (/my,
+// /login/index.php, /course/view.php?id=5, /index.php) gives the base
+// address before it. The addresses it resolves to are checked when the
+// Doer dials.
 func ParseSite(raw string, allowHTTP bool) (*url.URL, error) {
 	raw = strings.TrimSpace(raw)
 	if raw != "" && !strings.Contains(raw, "://") {
@@ -73,13 +102,26 @@ func ParseSite(raw string, allowHTTP bool) (*url.URL, error) {
 	}
 	bad := &Error{Msg: "the Moodle address must be the site's base URL, such as https://moodle.example.org"}
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	if err != nil || u.Host == "" || u.User != nil {
 		return nil, bad
 	}
-	if u.Scheme != "https" && (!allowHTTP || u.Scheme != "http") {
+	if u.Scheme == "http" && !allowHTTP {
+		return nil, &Error{Msg: "the Moodle address must use https:// (use --allow-private-site only for a local test site)"}
+	}
+	if u.Scheme != "https" && u.Scheme != "http" {
 		return nil, bad
 	}
 	u.Path = strings.TrimRight(u.Path, "/")
+	for _, p := range pages {
+		if strings.HasSuffix(u.Path, p) {
+			u.Path = strings.TrimSuffix(u.Path, p)
+			u.RawQuery, u.Fragment = "", ""
+			break
+		}
+	}
+	if u.RawQuery != "" || u.Fragment != "" {
+		return nil, bad
+	}
 	u.RawPath = ""
 	return u, nil
 }
@@ -162,17 +204,40 @@ func (c *Client) post(ctx context.Context, target string, form url.Values) ([]by
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.api.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, netFailure(ctx, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, err
 	}
-	if resp.StatusCode != http.StatusOK {
+	switch {
+	case resp.StatusCode == http.StatusNotFound || (resp.StatusCode >= 300 && resp.StatusCode < 400):
+		return nil, ErrNotMoodle
+	case resp.StatusCode != http.StatusOK:
 		return nil, &Error{Msg: fmt.Sprintf("Moodle answered %d", resp.StatusCode)}
 	}
 	return body, nil
+}
+
+// netFailure gives the errors of reaching the site that the user can fix
+// a text that says how; the cause stays reachable through errors.Is and
+// errors.As. Timeouts, cancellation and other failures are returned as
+// they are.
+func netFailure(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return err
+	}
+	var dns *net.DNSError
+	switch {
+	case errors.Is(err, netguard.ErrPrivateAddress):
+		return &Error{Msg: "the Moodle address points to a private or reserved network address, which is not allowed " +
+			"(use --allow-private-site only for a local test site)", Code: "blocked", err: err}
+	case errors.As(err, &dns) && !dns.IsTimeout && !dns.IsTemporary,
+		errors.Is(err, syscall.ENETUNREACH), errors.Is(err, syscall.EHOSTUNREACH):
+		return &Error{Msg: "the Moodle site could not be found: check the address and your connection", Code: "unreachable", err: err}
+	}
+	return err
 }
 
 type wsError struct {
@@ -181,15 +246,26 @@ type wsError struct {
 	Message   string `json:"message"`
 }
 
-var authCodes = map[string]bool{"invalidtoken": true, "invalidlogin": true, "usernotfullysetup": true}
+var authCodes = map[string]bool{"invalidtoken": true, "invalidlogin": true}
+
+// serviceOff are the codes of a site info refused because the web
+// service, or the token's access to it, is off.
+var serviceOff = map[string]bool{
+	"accessexception": true, "servicenotavailable": true, "webservicenotavailable": true, "enablewsdescription": true,
+}
 
 // wsFailure turns a web service error answer into an error. Moodle's own
 // message is never passed on (it may quote input); only the code is.
 func wsFailure(function string, we wsError) error {
-	if authCodes[we.ErrorCode] || (we.ErrorCode == "accessexception" && function == SiteInfoFunction) {
-		return ErrAuth
-	}
 	code := safeCode(we.ErrorCode)
+	switch {
+	case we.ErrorCode == "usernotfullysetup":
+		return &Error{Msg: authProfile, Code: code, err: ErrAuth}
+	case authCodes[we.ErrorCode]:
+		return &Error{Msg: authToken, Code: code, err: ErrAuth}
+	case function == SiteInfoFunction && serviceOff[we.ErrorCode]:
+		return &Error{Msg: authService, Code: code, err: ErrAuth}
+	}
 	if code == "invalidrecord" && strings.Contains(we.Message, "external_functions") {
 		// Not a missing course or module: the site has no such function.
 		code = "functionmissing"
@@ -224,11 +300,15 @@ func (c *Client) Call(ctx context.Context, base *url.URL, token, function string
 	if err != nil {
 		return err
 	}
-	if t := bytes.TrimSpace(body); len(t) > 0 && t[0] == '{' {
+	t := bytes.TrimSpace(body)
+	if len(t) > 0 && t[0] == '{' {
 		var we wsError
 		if json.Unmarshal(t, &we) == nil && (we.Exception != "" || we.ErrorCode != "") {
 			return wsFailure(function, we)
 		}
+	}
+	if function == SiteInfoFunction && len(t) > 0 && t[0] == '<' {
+		return ErrNotMoodle // a web page, not the web service
 	}
 	if err := json.Unmarshal(body, out); err != nil {
 		return unreadable(function, err)
