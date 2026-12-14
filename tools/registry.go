@@ -527,18 +527,21 @@ func (f *fixedSession) Token(context.Context) (string, error) { return f.token, 
 func (f *fixedSession) Unwrap() Session { return f.Session }
 
 // Limiter allows n calls per window per key (a sliding window), for a
-// Policy's BeforeCall.
+// Policy's BeforeCall. It counts tool calls, not Moodle requests (one
+// tool call may make several; Event.Requests counts those). Keys whose
+// window has passed are forgotten.
 type Limiter struct {
-	mu     sync.Mutex
-	n      int
-	window time.Duration
-	now    func() time.Time
-	hits   map[string][]time.Time
+	mu        sync.Mutex
+	n         int
+	window    time.Duration
+	now       func() time.Time
+	hits      map[string][]time.Time
+	lastSweep time.Time
 }
 
-// NewLimiter allows n calls per window per key.
+// NewLimiter allows n calls per window per key; n below 1 counts as 1.
 func NewLimiter(n int, window time.Duration) *Limiter {
-	return &Limiter{n: n, window: window, now: time.Now, hits: map[string][]time.Time{}}
+	return &Limiter{n: max(n, 1), window: window, now: time.Now, hits: map[string][]time.Time{}}
 }
 
 // Allow counts one call of key; false (with the wait) when over the limit.
@@ -546,18 +549,39 @@ func (l *Limiter) Allow(key string) (bool, time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
-	keep := l.hits[key][:0]
-	for _, t := range l.hits[key] {
-		if now.Sub(t) < l.window {
-			keep = append(keep, t)
-		}
+	if now.Sub(l.lastSweep) >= l.window {
+		l.sweep(now)
 	}
+	keep := l.recent(key, now)
 	if len(keep) >= l.n {
 		l.hits[key] = keep
 		return false, l.window - now.Sub(keep[0])
 	}
 	l.hits[key] = append(keep, now)
 	return true, 0
+}
+
+// recent are the calls of key inside the window; the caller holds mu.
+func (l *Limiter) recent(key string, now time.Time) []time.Time {
+	keep := l.hits[key][:0]
+	for _, t := range l.hits[key] {
+		if now.Sub(t) < l.window {
+			keep = append(keep, t)
+		}
+	}
+	return keep
+}
+
+// sweep forgets keys without calls in the window; the caller holds mu.
+func (l *Limiter) sweep(now time.Time) {
+	l.lastSweep = now
+	for key := range l.hits {
+		if keep := l.recent(key, now); len(keep) == 0 {
+			delete(l.hits, key)
+		} else {
+			l.hits[key] = keep
+		}
+	}
 }
 
 // argSchema is a tool's input schema, ready to check arguments with: each
