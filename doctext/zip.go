@@ -1,0 +1,737 @@
+// Copyright 2026 Alexander Butenschön
+// SPDX-License-Identifier: Apache-2.0
+
+package doctext
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"encoding/xml"
+	"errors"
+	"io"
+	"path"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+// archive is an opened zip with the limits of Extract.
+type archive struct {
+	z     *zip.Reader
+	lim   Limits
+	files map[string]*zip.File
+	// used counts the bytes unpacked so far.
+	used int64
+}
+
+func openArchive(data []byte, lim Limits) (*archive, error) {
+	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return nil, ErrBroken
+	}
+	if lim.MaxEntries > 0 && len(z.File) > lim.MaxEntries {
+		return nil, ErrTooLarge
+	}
+	a := &archive{z: z, lim: lim, files: make(map[string]*zip.File, len(z.File))}
+	for _, f := range z.File {
+		a.files[strings.TrimPrefix(f.Name, "/")] = f
+	}
+	return a, nil
+}
+
+// errMissing: the archive lacks an entry.
+var errMissing = errors.New("missing entry")
+
+// read unpacks one entry within the limits: its size, the ratio to its
+// packed size and the total.
+func (a *archive) read(name string) ([]byte, error) {
+	f, ok := a.files[name]
+	if !ok {
+		return nil, errMissing
+	}
+	limit := a.lim.MaxStream
+	if a.lim.MaxUncompressed > 0 {
+		limit = min(limit, a.lim.MaxUncompressed-a.used)
+	}
+	if limit <= 0 || f.UncompressedSize64 > uint64(limit) {
+		return nil, ErrTooLarge
+	}
+	if a.lim.MaxRatio > 0 && f.UncompressedSize64 > 1<<20 && f.UncompressedSize64/max(f.CompressedSize64, 1) > uint64(a.lim.MaxRatio) {
+		return nil, ErrTooLarge
+	}
+	rc, err := f.Open()
+	if err != nil {
+		return nil, ErrBroken
+	}
+	defer func() { _ = rc.Close() }()
+	// The sizes in the directory may lie: count what comes out.
+	b, err := io.ReadAll(io.LimitReader(rc, limit+1))
+	a.used += int64(len(b))
+	switch {
+	case int64(len(b)) > limit:
+		return nil, ErrTooLarge
+	case a.lim.MaxRatio > 0 && len(b) > 1<<20 && uint64(len(b))/max(f.CompressedSize64, 1) > uint64(a.lim.MaxRatio):
+		return nil, ErrTooLarge
+	case err != nil:
+		return nil, ErrBroken
+	}
+	return b, nil
+}
+
+// readZip reads the Office and OpenDocument formats.
+func readZip(ctx context.Context, kind string, data []byte, lim Limits) (*Doc, error) {
+	a, err := openArchive(data, lim)
+	if err != nil {
+		return nil, err
+	}
+	switch kind {
+	case KindDocx:
+		return readDocx(ctx, a, lim)
+	case KindPptx:
+		return readPptx(ctx, a, lim)
+	case KindXlsx:
+		return readXlsx(ctx, a, lim)
+	case KindOdt:
+		return readODF(ctx, a, lim, false)
+	default:
+		return readODF(ctx, a, lim, true)
+	}
+}
+
+// xmlWalk calls fn for every element start, end and text of an XML
+// document. encoding/xml resolves no external entities and fetches
+// nothing.
+func xmlWalk(data []byte, stop func() bool, fn func(t xml.Token)) error {
+	d := xml.NewDecoder(bytes.NewReader(data))
+	d.Strict = false
+	for n := 0; ; n++ {
+		if n%8192 == 0 && stop() {
+			return nil
+		}
+		t, err := d.Token()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return ErrBroken
+		}
+		fn(t)
+	}
+}
+
+func attr(e xml.StartElement, local string) string {
+	for _, a := range e.Attr {
+		if a.Name.Local == local {
+			return a.Value
+		}
+	}
+	return ""
+}
+
+// docx
+
+var reHeadingStyle = regexp.MustCompile(`(?i)^(?:heading|berschrift|überschrift|titre|titolo|título|kop)\s*(\d)$`)
+
+// docxStyles maps paragraph style ids to heading levels (styles.xml: the
+// style's name "heading N" or "Title", or its outline level).
+func docxStyles(a *archive, stop func() bool) map[string]int {
+	out := map[string]int{}
+	data, err := a.read("word/styles.xml")
+	if err != nil {
+		return out
+	}
+	id := ""
+	_ = xmlWalk(data, stop, func(t xml.Token) {
+		e, ok := t.(xml.StartElement)
+		if !ok {
+			return
+		}
+		switch e.Name.Local {
+		case "style":
+			id = attr(e, "styleId")
+		case "name":
+			n := strings.ToLower(attr(e, "val"))
+			if m := reHeadingStyle.FindStringSubmatch(n); m != nil && id != "" {
+				out[id], _ = strconv.Atoi(m[1])
+			} else if (n == "title" || n == "titel") && id != "" {
+				out[id] = 1
+			}
+		case "outlineLvl":
+			if v, err := strconv.Atoi(attr(e, "val")); err == nil && id != "" && v < 9 {
+				if _, have := out[id]; !have {
+					out[id] = v + 1
+				}
+			}
+		}
+	})
+	return out
+}
+
+// readDocx reads word/document.xml: paragraphs as lines, heading styles
+// as headings, tables as compact Markdown rows, image alt texts, and the
+// footnotes at the end.
+func readDocx(ctx context.Context, a *archive, lim Limits) (*Doc, error) {
+	b := newBuilder(ctx, KindDocx, UnitLine, lim)
+	data, err := a.read("word/document.xml")
+	if err != nil {
+		return nil, archiveErr(err)
+	}
+	styles := docxStyles(a, b.stop)
+	if err := docxBody(b, data, styles, ""); err != nil {
+		return nil, err
+	}
+	if notes, err := a.read("word/footnotes.xml"); err == nil {
+		_ = docxBody(b, notes, styles, "Footnote: ")
+	}
+	return b.finish(), nil
+}
+
+// docxBody adds the paragraphs and tables of a document or footnotes
+// part; prefix starts each paragraph (footnotes).
+func docxBody(b *builder, data []byte, styles map[string]int, prefix string) error {
+	var cur strings.Builder
+	var row []string
+	var cell strings.Builder
+	level, inText, depth, rows := 0, false, 0, 0
+	return xmlWalk(data, b.stop, func(t xml.Token) {
+		switch e := t.(type) {
+		case xml.StartElement:
+			switch e.Name.Local {
+			case "tbl":
+				depth++
+				rows = 0
+			case "tr":
+				row = row[:0]
+			case "tc":
+				cell.Reset()
+			case "p":
+				cur.Reset()
+				level = 0
+			case "pStyle":
+				if lv, ok := styles[attr(e, "val")]; ok {
+					level = lv
+				} else if m := reHeadingStyle.FindStringSubmatch(attr(e, "val")); m != nil {
+					level, _ = strconv.Atoi(m[1])
+				}
+			case "outlineLvl":
+				if v, err := strconv.Atoi(attr(e, "val")); err == nil && v < 9 {
+					level = v + 1
+				}
+			case "t":
+				inText = true
+			case "tab":
+				cur.WriteByte('\t')
+			case "br", "cr":
+				cur.WriteByte('\n')
+			case "docPr":
+				if d := strings.TrimSpace(attr(e, "descr")); d != "" {
+					cur.WriteString("[image: " + clip(d, 200) + "]")
+				}
+			}
+		case xml.EndElement:
+			switch e.Name.Local {
+			case "t":
+				inText = false
+			case "p":
+				text := strings.TrimSpace(cur.String())
+				switch {
+				case depth > 0:
+					if cell.Len() > 0 && text != "" {
+						cell.WriteString(" ")
+					}
+					cell.WriteString(strings.Join(strings.Fields(text), " "))
+				case text != "" || prefix == "":
+					if text != "" {
+						text = prefix + text
+					}
+					b.add(text, 0, level)
+				}
+				cur.Reset()
+			case "tc":
+				row = append(row, strings.ReplaceAll(cell.String(), "|", "\\|"))
+			case "tr":
+				if depth == 1 {
+					b.add("| "+strings.Join(row, " | ")+" |", 0, 0)
+					if rows == 0 {
+						b.add("|"+strings.Repeat(" --- |", len(row)), 0, 0)
+					}
+					rows++
+				}
+			case "tbl":
+				depth--
+			}
+		case xml.CharData:
+			if inText {
+				cur.Write(e)
+			}
+		}
+	})
+}
+
+func archiveErr(err error) error {
+	if errors.Is(err, ErrTooLarge) {
+		return ErrTooLarge
+	}
+	return ErrBroken
+}
+
+// relTargets reads a relationships part: id -> target path, resolved
+// against dir.
+func relTargets(a *archive, rels, dir string, stop func() bool) map[string]string {
+	out := map[string]string{}
+	data, err := a.read(rels)
+	if err != nil {
+		return out
+	}
+	_ = xmlWalk(data, stop, func(t xml.Token) {
+		if e, ok := t.(xml.StartElement); ok && e.Name.Local == "Relationship" {
+			target := attr(e, "Target")
+			if strings.HasPrefix(target, "/") {
+				target = strings.TrimPrefix(target, "/")
+			} else {
+				target = path.Clean(path.Join(dir, target))
+			}
+			out[attr(e, "Id")] = target
+		}
+	})
+	return out
+}
+
+// pptx
+
+// readPptx reads the slides in their order: each slide a unit, its title
+// placeholder the heading, pictures counted.
+func readPptx(ctx context.Context, a *archive, lim Limits) (*Doc, error) {
+	b := newBuilder(ctx, KindPptx, UnitSlide, lim)
+	pres, err := a.read("ppt/presentation.xml")
+	if err != nil {
+		return nil, archiveErr(err)
+	}
+	rels := relTargets(a, "ppt/_rels/presentation.xml.rels", "ppt", b.stop)
+	var order []string
+	if err := xmlWalk(pres, b.stop, func(t xml.Token) {
+		if e, ok := t.(xml.StartElement); ok && e.Name.Local == "sldId" {
+			for _, at := range e.Attr {
+				if at.Name.Local == "id" && at.Name.Space != "" {
+					order = append(order, rels[at.Value])
+				}
+			}
+		}
+	}); err != nil {
+		return nil, err
+	}
+	for _, name := range order {
+		if b.stop() || lim.MaxUnits > 0 && len(b.d.units) >= lim.MaxUnits {
+			b.d.note(NoteCapped)
+			break
+		}
+		data, err := a.read(name)
+		if err != nil {
+			if errors.Is(err, ErrTooLarge) {
+				b.d.note(NoteCapped)
+				break
+			}
+			b.d.note(NoteBroken)
+			continue
+		}
+		var notes []byte
+		dir, file := path.Split(name)
+		for _, target := range relTargets(a, dir+"_rels/"+file+".rels", strings.TrimSuffix(dir, "/"), b.stop) {
+			if strings.Contains(target, "notesSlide") {
+				notes, _ = a.read(target)
+			}
+		}
+		if err := pptxSlide(b, data, notes); err != nil {
+			b.d.note(NoteBroken)
+		}
+	}
+	return b.finish(), nil
+}
+
+// pptxPara is a paragraph of a slide or its notes.
+type pptxPara struct {
+	text  string
+	title bool
+}
+
+// noisePlaceholders are the date, footer and number placeholders of
+// slides and notes, left out; sldImg is the slide picture on a notes page.
+var noisePlaceholders = map[string]bool{"dt": true, "ftr": true, "sldNum": true, "hdr": true, "sldImg": true}
+
+// pptxText reads the paragraphs of a slide or notes part: placeholders
+// of dates, footers and numbers left out (skipped reports them), the
+// pictures counted with their alt text.
+func pptxText(data []byte, stop func() bool) (paras []pptxPara, images int, skipped bool, err error) {
+	var cur strings.Builder
+	title, noise, inText := false, false, false
+	err = xmlWalk(data, stop, func(t xml.Token) {
+		switch e := t.(type) {
+		case xml.StartElement:
+			switch e.Name.Local {
+			case "sp":
+				title, noise = false, false
+			case "ph":
+				ty := attr(e, "type")
+				title = ty == "title" || ty == "ctrTitle"
+				noise = noisePlaceholders[ty]
+				skipped = skipped || noise && ty != "sldImg"
+			case "t":
+				inText = true
+			case "br":
+				cur.WriteByte(' ')
+			case "pic":
+				images++
+			case "cNvPr":
+				if d := strings.TrimSpace(attr(e, "descr")); d != "" && images > 0 {
+					paras = append(paras, pptxPara{text: "[image: " + clip(d, 200) + "]"})
+				}
+			}
+		case xml.EndElement:
+			switch e.Name.Local {
+			case "t":
+				inText = false
+			case "p":
+				if strings.TrimSpace(cur.String()) != "" && !noise {
+					paras = append(paras, pptxPara{text: cur.String(), title: title})
+				}
+				cur.Reset()
+			}
+		case xml.CharData:
+			if inText {
+				cur.Write(e)
+			}
+		}
+	})
+	return paras, images, skipped, err
+}
+
+// pptxSlide adds one slide: its title first, its text, then its speaker
+// notes (often the explanation of the slide).
+func pptxSlide(b *builder, data, notes []byte) error {
+	paras, images, skipped, err := pptxText(data, b.stop)
+	if skipped {
+		b.d.removed("slide dates, footers and numbers")
+	}
+	var titles []string
+	for _, p := range paras {
+		if p.title {
+			titles = append(titles, strings.TrimSpace(p.text))
+		}
+	}
+	u := b.unit(cleanLine(strings.Join(titles, " ")))
+	b.d.units[u-1].images = images
+	if len(titles) > 0 {
+		// The title goes first, whatever its place in the slide.
+		b.addOne(b.d.units[u-1].title, u, 1)
+	}
+	for _, p := range paras {
+		if !p.title {
+			b.add(p.text, u, 0)
+		}
+	}
+	if notes != nil {
+		np, _, _, _ := pptxText(notes, b.stop)
+		for i, p := range np {
+			if i == 0 {
+				b.add("Notes: "+p.text, u, 0)
+				continue
+			}
+			b.add(p.text, u, 0)
+		}
+	}
+	return err
+}
+
+// xlsx
+
+// readXlsx reads the sheets: each sheet a unit headed by its name and
+// size, a row a line "R<row>: cell | cell" with the cached values (not
+// the formulas).
+func readXlsx(ctx context.Context, a *archive, lim Limits) (*Doc, error) {
+	b := newBuilder(ctx, KindXlsx, UnitSheet, lim)
+	wb, err := a.read("xl/workbook.xml")
+	if err != nil {
+		return nil, archiveErr(err)
+	}
+	rels := relTargets(a, "xl/_rels/workbook.xml.rels", "xl", b.stop)
+	shared := sharedStrings(a, b.stop)
+	type sheet struct{ name, part string }
+	var sheets []sheet
+	if err := xmlWalk(wb, b.stop, func(t xml.Token) {
+		if e, ok := t.(xml.StartElement); ok && e.Name.Local == "sheet" {
+			for _, at := range e.Attr {
+				if at.Name.Local == "id" && at.Name.Space != "" {
+					sheets = append(sheets, sheet{name: attr(e, "name"), part: rels[at.Value]})
+				}
+			}
+		}
+	}); err != nil {
+		return nil, err
+	}
+	for _, s := range sheets {
+		if b.stop() || lim.MaxUnits > 0 && len(b.d.units) >= lim.MaxUnits {
+			break
+		}
+		data, err := a.read(s.part)
+		if err != nil {
+			b.d.note(NoteBroken)
+			continue
+		}
+		g, err := xlsxGrid(data, shared, b.stop)
+		if err != nil {
+			b.d.note(NoteBroken)
+		}
+		b.sheet(s.name, g)
+	}
+	return b.finish(), nil
+}
+
+// grid is the cells of a sheet: rows in order with their numbers.
+type grid struct {
+	rows  []int
+	cells [][]string
+	cols  int
+}
+
+// sheet adds a sheet as a unit: a heading with its size, then its rows.
+func (b *builder) sheet(name string, g grid) {
+	u := b.unit(name)
+	title := name
+	if len(g.rows) > 0 {
+		title += " (" + itoa(len(g.rows)) + " rows × " + itoa(g.cols) + " columns, " + cellName(1, g.rows[0]) + ":" +
+			cellName(g.cols, g.rows[len(g.rows)-1]) + ")"
+	}
+	b.addOne(cleanLine(title), u, 1)
+	for i, r := range g.rows {
+		b.add("R"+itoa(r)+": "+strings.Join(g.cells[i], " | "), u, 0)
+	}
+	b.d.sheets = append(b.d.sheets, g)
+}
+
+// xlsxGrid reads the cells of a sheet part.
+func xlsxGrid(data []byte, shared []string, stop func() bool) (grid, error) {
+	var g grid
+	var row []string
+	var cur strings.Builder
+	typ, ref, inV, rowN := "", "", false, 0
+	err := xmlWalk(data, stop, func(t xml.Token) {
+		switch e := t.(type) {
+		case xml.StartElement:
+			switch e.Name.Local {
+			case "row":
+				row = nil
+				rowN, _ = strconv.Atoi(attr(e, "r"))
+				if rowN <= 0 {
+					rowN = len(g.rows) + 1
+				}
+			case "c":
+				typ, ref = attr(e, "t"), attr(e, "r")
+				cur.Reset()
+			case "v", "t":
+				inV = true
+			}
+		case xml.EndElement:
+			switch e.Name.Local {
+			case "v", "t":
+				inV = false
+			case "c":
+				v := cur.String()
+				if typ == "s" {
+					if i, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && i >= 0 && i < len(shared) {
+						v = shared[i]
+					}
+				}
+				col := len(row) + 1
+				if c, _, ok := parseCell(ref); ok && c >= col && c-col < 1000 {
+					col = c
+				}
+				for len(row) < col-1 {
+					row = append(row, "")
+				}
+				row = append(row, strings.Join(strings.Fields(v), " "))
+			case "row":
+				for len(row) > 0 && row[len(row)-1] == "" {
+					row = row[:len(row)-1]
+				}
+				if len(row) > 0 {
+					g.rows = append(g.rows, rowN)
+					g.cells = append(g.cells, row)
+					g.cols = max(g.cols, len(row))
+				}
+			}
+		case xml.CharData:
+			if inV {
+				cur.Write(e)
+			}
+		}
+	})
+	return g, err
+}
+
+// parseCell reads a cell name ("C12": column 3, row 12).
+func parseCell(s string) (col, row int, ok bool) {
+	i := 0
+	for i < len(s) && (s[i] >= 'A' && s[i] <= 'Z' || s[i] >= 'a' && s[i] <= 'z') {
+		col = col*26 + int(s[i]&^0x20-'A'+1)
+		i++
+		if col > 1<<20 {
+			return 0, 0, false
+		}
+	}
+	if i == 0 || i == len(s) {
+		return 0, 0, false
+	}
+	row, err := strconv.Atoi(s[i:])
+	return col, row, err == nil && row > 0
+}
+
+// cellName is the name of a cell (3, 12: "C12").
+func cellName(col, row int) string {
+	name := ""
+	for col > 0 {
+		col--
+		name = string(rune('A'+col%26)) + name
+		col /= 26
+	}
+	return name + itoa(row)
+}
+
+func sharedStrings(a *archive, stop func() bool) []string {
+	data, err := a.read("xl/sharedStrings.xml")
+	if err != nil {
+		return nil
+	}
+	var out []string
+	var cur strings.Builder
+	inT := false
+	_ = xmlWalk(data, stop, func(t xml.Token) {
+		switch e := t.(type) {
+		case xml.StartElement:
+			if e.Name.Local == "si" {
+				cur.Reset()
+			}
+			inT = e.Name.Local == "t"
+		case xml.EndElement:
+			if e.Name.Local == "si" {
+				out = append(out, cur.String())
+			}
+			inT = false
+		case xml.CharData:
+			if inT {
+				cur.Write(e)
+			}
+		}
+	})
+	return out
+}
+
+// OpenDocument
+
+// readODF reads content.xml of a text (odt: lines, text:h headings) or a
+// presentation (odp: draw:page slides, title frames, speaker notes).
+func readODF(ctx context.Context, a *archive, lim Limits, slides bool) (*Doc, error) {
+	kind, unit := KindOdt, UnitLine
+	if slides {
+		kind, unit = KindOdp, UnitSlide
+	}
+	b := newBuilder(ctx, kind, unit, lim)
+	data, err := a.read("content.xml")
+	if err != nil {
+		return nil, archiveErr(err)
+	}
+	r := &odfReader{b: b, slides: slides}
+	err = xmlWalk(data, b.stop, func(t xml.Token) {
+		switch e := t.(type) {
+		case xml.StartElement:
+			r.start(e)
+		case xml.EndElement:
+			r.end(e.Name.Local)
+		case xml.CharData:
+			if r.depth > 0 {
+				r.cur.Write(e)
+			}
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	return b.finish(), nil
+}
+
+// odfReader is the state of reading OpenDocument content.
+type odfReader struct {
+	b                       *builder
+	slides                  bool
+	cur                     strings.Builder
+	depth, level, u         int
+	title, notes, firstNote bool
+}
+
+func (r *odfReader) start(e xml.StartElement) {
+	switch e.Name.Local {
+	case "notes":
+		r.notes, r.firstNote = true, true
+	case "page":
+		if r.slides {
+			r.u = r.b.unit("")
+		}
+	case "frame":
+		r.title = attr(e, "class") == "title"
+	case "image":
+		if r.slides && r.u > 0 {
+			r.b.d.units[r.u-1].images++
+		}
+	case "h", "p":
+		if r.depth == 0 {
+			r.cur.Reset()
+			r.level = 0
+			if e.Name.Local == "h" {
+				r.level, _ = strconv.Atoi(attr(e, "outline-level"))
+				r.level = max(r.level, 1)
+			}
+		}
+		r.depth++
+	case "s":
+		n, _ := strconv.Atoi(attr(e, "c"))
+		r.cur.WriteString(strings.Repeat(" ", min(max(n, 1), 80)))
+	case "tab":
+		r.cur.WriteByte('\t')
+	case "line-break":
+		r.cur.WriteByte('\n')
+	}
+}
+
+func (r *odfReader) end(name string) {
+	switch name {
+	case "h", "p":
+		r.depth--
+		if r.depth == 0 {
+			r.paragraph()
+		}
+	case "frame":
+		r.title = false
+	case "notes":
+		r.notes = false
+	}
+}
+
+// paragraph adds a finished paragraph: a slide title, a note or text.
+func (r *odfReader) paragraph() {
+	b, lv, text := r.b, r.level, r.cur.String()
+	if r.slides && r.title {
+		lv = 1
+		if r.u > 0 && b.d.units[r.u-1].title == "" {
+			b.d.units[r.u-1].title = strings.TrimSpace(text)
+		}
+	}
+	if r.notes && strings.TrimSpace(text) != "" {
+		lv = 0
+		if r.firstNote {
+			text, r.firstNote = "Notes: "+text, false
+		}
+	}
+	if !r.slides || r.u > 0 {
+		b.add(text, r.u, lv)
+	}
+}

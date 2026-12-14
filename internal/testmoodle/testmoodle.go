@@ -193,6 +193,10 @@ type Fake struct {
 	// Filter holds the data of the course filter, forum and notification
 	// functions (fake_filter.go).
 	Filter FilterData
+	// Files are served at webservice/pluginfile.php by file path, and
+	// FileReads counts their requests (fake_file.go).
+	Files     map[string]File
+	FileReads int
 }
 
 // laneAnswers answer the functions a file fake_<feature>.go adds, by name;
@@ -327,6 +331,10 @@ func writeJSON(w http.ResponseWriter, v any) {
 }
 
 func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, FileScript+"/") {
+		f.serveFile(w, r)
+		return
+	}
 	if r.URL.Path != "/webservice/rest/server.php" {
 		http.NotFound(w, r)
 		return

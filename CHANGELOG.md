@@ -238,6 +238,17 @@ development state on `main`.
   Lean 4, test runners, pint). With `format` the sheet comes from the
   sheet template (`moodlemcp://templates/sheet.typ` and `sheet.tex`), whose
   switch shows or hides the solutions (`solutions` yes, no or separate).
+- `moodle_read_file` reads a course file as text: PDF, Word, slides with
+  speaker notes, spreadsheets with cell ranges, OpenDocument, HTML,
+  Markdown, text, code, LaTeX, notebooks, JSON and YAML, SVG, and the
+  entries of zip and tar archives. Small files come whole; larger ones
+  answer an outline (bookmarks, headings, exercises and subtasks, code
+  declarations) with ranges and token estimates, then a section, pages,
+  cells or the hits of a search, with `continue` for the rest. Repeated
+  headers and footers are left out and named. The file is fetched from
+  `webservice/pluginfile.php` with the token in the POST body, only from
+  the site itself and only when it belongs to the course, up to 10 MB;
+  nothing is stored. See [reading files](docs/reading-files.md).
 
 ### Changed
 

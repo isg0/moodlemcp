@@ -1,0 +1,465 @@
+// Copyright 2026 Alexander Butenschön
+// SPDX-License-Identifier: Apache-2.0
+
+package doctext
+
+import (
+	"regexp"
+	"strconv"
+	"strings"
+	"unicode/utf16"
+)
+
+// pfont turns the codes of a PDF string into text.
+type pfont struct {
+	// codeLen is the bytes of a code: 1 for simple fonts, 2 (or what the
+	// ToUnicode code space says) for composite (Type0) fonts.
+	codeLen int
+	toUni   map[uint32]string
+	// enc is the encoding of a simple font; nil when unknown.
+	enc *[256]rune
+	// widths in text space units per 1 of font size.
+	widths map[uint32]float64
+	dw     float64
+	// spaceCode is the code of a space (word spacing applies to it).
+	spaceCode uint32
+}
+
+// maxCMapEntries bounds one ToUnicode map.
+const maxCMapEntries = 70_000
+
+// font loads the font of a resource dictionary entry (cached per object).
+func (f *pdfFile) font(v any, cache map[any]*pfont) *pfont {
+	key := any(nil)
+	if r, ok := v.(pref); ok {
+		key = r
+		if ft, have := cache[key]; have {
+			return ft
+		}
+	}
+	d := f.dict(v)
+	ft := &pfont{codeLen: 1, dw: 0.5, spaceCode: 32}
+	sub := f.name(d["Subtype"])
+	if sub == "Type0" {
+		ft.codeLen, ft.dw, ft.spaceCode = 2, 1, 0xffffffff
+		if desc := f.array(d["DescendantFonts"]); len(desc) > 0 {
+			dd := f.dict(desc[0])
+			if w, ok := asFloat(f.resolve(dd["DW"])); ok {
+				ft.dw = w / 1000
+			}
+			ft.widths = f.cidWidths(f.array(dd["W"]))
+		}
+		if enc := f.name(d["Encoding"]); enc != "" && enc != "Identity-H" && enc != "Identity-V" {
+			// A predefined CMap (UniJIS-UCS2-H, ...) other than Identity:
+			// two-byte codes are the usual case for them too.
+			ft.codeLen = 2
+		}
+	} else {
+		ft.enc = f.simpleEncoding(d)
+		scale := 0.001
+		if sub == "Type3" {
+			if m := f.array(d["FontMatrix"]); len(m) > 0 {
+				if s, ok := asFloat(f.resolve(m[0])); ok && s > 0 && s < 1 {
+					scale = s
+				}
+			}
+		}
+		first, _ := asInt(f.resolve(d["FirstChar"]))
+		if ws := f.array(d["Widths"]); len(ws) > 0 && len(ws) <= 256 {
+			ft.widths = make(map[uint32]float64, len(ws))
+			for i, w := range ws {
+				if x, ok := asFloat(f.resolve(w)); ok {
+					ft.widths[uint32(first)+uint32(i)] = x * scale //nolint:gosec // G115: codes are 32-bit.
+				}
+			}
+		}
+	}
+	if s, ok := f.resolve(d["ToUnicode"]).(*pstream); ok {
+		if data, err := f.decode(s); err == nil {
+			ft.toUni, ft.codeLen = parseCMap(data, ft.codeLen)
+		}
+	}
+	if key != nil {
+		cache[key] = ft
+	}
+	return ft
+}
+
+// cidWidths reads a /W array: "c [w1 w2 ...]" and "cfirst clast w".
+func (f *pdfFile) cidWidths(w []any) map[uint32]float64 {
+	out := map[uint32]float64{}
+	for i := 0; i < len(w) && len(out) < maxCMapEntries; {
+		c, ok := asInt(f.resolve(w[i]))
+		if !ok || i+1 >= len(w) {
+			break
+		}
+		if arr, isArr := f.resolve(w[i+1]).([]any); isArr {
+			for k, x := range arr {
+				if v, ok := asFloat(f.resolve(x)); ok {
+					out[uint32(c)+uint32(k)] = v / 1000 //nolint:gosec // G115: codes are 32-bit.
+				}
+			}
+			i += 2
+			continue
+		}
+		if i+2 >= len(w) {
+			break
+		}
+		last, _ := asInt(f.resolve(w[i+1]))
+		v, _ := asFloat(f.resolve(w[i+2]))
+		for k := c; k <= last && k-c < maxCMapEntries; k++ {
+			out[uint32(k)] = v / 1000 //nolint:gosec // G115: codes are 32-bit.
+		}
+		i += 3
+	}
+	return out
+}
+
+// reTeXText: the text fonts of Computer Modern and Latin Modern in their
+// built-in (OT1) encoding.
+var reTeXText = regexp.MustCompile(`^(?:[A-Z]{6}\+)?(?:CM|LM)(?:R|BX|TI|SL|SS|SSBX|SSI|TT|CSC|B|BXTI|DUNH|FIB|FF|U|VTT|ITT|SLTT|TEX|SSDC|SSQ|SSQI)\d+$`)
+
+// simpleEncoding is the code-to-character table of a simple font: its
+// /Encoding (a name, or a base with /Differences), else a guess from its
+// type and name.
+func (f *pdfFile) simpleEncoding(d pdict) *[256]rune {
+	var enc [256]rune
+	base := "StandardEncoding"
+	if f.name(d["Subtype"]) == "TrueType" {
+		base = "WinAnsiEncoding"
+	}
+	bf := string(f.name(d["BaseFont"]))
+	if d["Encoding"] == nil && reTeXText.MatchString(bf) {
+		base = "OT1"
+	}
+	var diffs []any
+	switch e := f.resolve(d["Encoding"]).(type) {
+	case pname:
+		base = string(e)
+	case pdict:
+		if b := f.name(e["BaseEncoding"]); b != "" {
+			base = string(b)
+		}
+		diffs = f.array(e["Differences"])
+	}
+	switch base {
+	case "WinAnsiEncoding":
+		for i := range 256 {
+			enc[i] = latin1(byte(i))
+		}
+	case "MacRomanEncoding":
+		for i := range 128 {
+			enc[i] = rune(i)
+		}
+		copy(enc[128:], macRoman)
+	default:
+		for i := 32; i < 127; i++ {
+			enc[i] = rune(i)
+		}
+		enc['\''], enc['`'] = '’', '‘'
+		for c, r := range standardHigh {
+			enc[c] = r
+		}
+		if base == "OT1" {
+			for c, r := range ot1 {
+				enc[c] = r
+			}
+		}
+	}
+	code := 0
+	for _, v := range diffs {
+		switch x := f.resolve(v).(type) {
+		case int64:
+			code = int(x)
+		case float64:
+			code = int(x)
+		case pname:
+			if code >= 0 && code < 256 {
+				enc[code] = glyphRune(string(x))
+				if m := reCodeName.FindStringSubmatch(string(x)); m != nil && m[1] == strconv.Itoa(code) {
+					enc[code] = t1Rune(code)
+				}
+			}
+			code++
+		}
+	}
+	return &enc
+}
+
+// reCodeName: glyph names that are their code ("a228"), as the bitmap
+// (Type3) fonts pdfTeX makes from METAFONT have them; the code is then
+// one of TeX's T1 (Cork) encoding, the usual one for German text.
+var reCodeName = regexp.MustCompile(`^a(\d{1,3})$`)
+
+// t1Rune is the character of a code of TeX's T1 encoding.
+func t1Rune(c int) rune {
+	switch {
+	case c >= 0x1b && c <= 0x1f:
+		return []rune("ﬀﬁﬂﬃﬄ")[c-0x1b]
+	case c == 0x15:
+		return '–'
+	case c == 0x16:
+		return '—'
+	case c == 0x10:
+		return '“'
+	case c == 0x11:
+		return '”'
+	case c == '\'':
+		return '’'
+	case c == '`':
+		return '‘'
+	case c == 0x7f:
+		return '-'
+	case c >= 0x20 && c < 0x7f:
+		return rune(c)
+	case c == 0xd7:
+		return 'Œ'
+	case c == 0xf7:
+		return 'œ'
+	case c == 0xff:
+		return 'ß'
+	case c >= 0xc0:
+		return rune(c) //nolint:gosec // G115: one byte.
+	}
+	return 0
+}
+
+// parseCMap reads the bfchar and bfrange entries of a ToUnicode CMap and
+// the code length of its code space.
+func parseCMap(data []byte, codeLen int) (map[uint32]string, int) {
+	out := map[uint32]string{}
+	l := &lexer{b: data}
+	var ops []any
+	mode := ""
+	for len(out) < maxCMapEntries {
+		v, ok := l.object(0)
+		if !ok {
+			break
+		}
+		kw, isKw := v.(pkeyword)
+		if !isKw {
+			ops = append(ops, v)
+			if len(ops) > 3 {
+				ops = ops[len(ops)-3:]
+			}
+			if mode == "space" && len(ops) == 2 {
+				if s, ok := ops[0].(pstring); ok && len(s) >= 1 && len(s) <= 4 {
+					codeLen = len(s)
+				}
+				ops = ops[:0]
+			}
+			if mode == "char" && len(ops) == 2 {
+				src, ok1 := ops[0].(pstring)
+				dst, ok2 := ops[1].(pstring)
+				if ok1 && ok2 {
+					out[code(src)] = utf16BE(dst)
+				}
+				ops = ops[:0]
+			}
+			if mode == "range" && len(ops) == 3 {
+				cmapRange(out, ops)
+				ops = ops[:0]
+			}
+			continue
+		}
+		ops = ops[:0]
+		switch kw {
+		case "begincodespacerange":
+			mode = "space"
+		case "beginbfchar":
+			mode = "char"
+		case "beginbfrange":
+			mode = "range"
+		case "endcodespacerange", "endbfchar", "endbfrange":
+			mode = ""
+		}
+	}
+	return out, codeLen
+}
+
+func cmapRange(out map[uint32]string, ops []any) {
+	lo, ok1 := ops[0].(pstring)
+	hi, ok2 := ops[1].(pstring)
+	if !ok1 || !ok2 {
+		return
+	}
+	a, b := code(lo), code(hi)
+	if b < a || b-a > maxCMapEntries {
+		return
+	}
+	switch dst := ops[2].(type) {
+	case pstring:
+		base := []rune(utf16BE(dst))
+		if len(base) == 0 {
+			return
+		}
+		for c := a; c <= b && len(out) < maxCMapEntries; c++ {
+			rs := append([]rune{}, base...)
+			rs[len(rs)-1] += rune(c - a) //nolint:gosec // G115: ranges are capped at maxCMapEntries.
+			out[c] = string(rs)
+		}
+	case []any:
+		for i, d := range dst {
+			if s, ok := d.(pstring); ok && a+uint32(i) <= b {
+				out[a+uint32(i)] = utf16BE(s)
+			}
+		}
+	}
+}
+
+func code(b []byte) uint32 {
+	var c uint32
+	for _, x := range b[:min(len(b), 4)] {
+		c = c<<8 | uint32(x)
+	}
+	return c
+}
+
+func utf16BE(b []byte) string {
+	u := make([]uint16, 0, len(b)/2)
+	for i := 0; i+1 < len(b); i += 2 {
+		u = append(u, uint16(b[i])<<8|uint16(b[i+1]))
+	}
+	if len(b) == 1 {
+		return string(rune(b[0]))
+	}
+	return string(utf16.Decode(u))
+}
+
+// glyph is one decoded code.
+type glyph struct {
+	code  uint32
+	text  string
+	known bool
+}
+
+// decode splits a string into codes and their text.
+func (ft *pfont) decode(s []byte, out []glyph) []glyph {
+	n := max(ft.codeLen, 1)
+	for i := 0; i < len(s); i += n {
+		c := code(s[i:min(i+n, len(s))])
+		if t, ok := ft.toUni[c]; ok {
+			out = append(out, glyph{code: c, text: t, known: true})
+			continue
+		}
+		if ft.enc != nil && c < 256 {
+			if r := ft.enc[c]; r != 0 {
+				out = append(out, glyph{code: c, text: string(r), known: true})
+				continue
+			}
+		}
+		out = append(out, glyph{code: c})
+	}
+	return out
+}
+
+// width is the advance of a code per 1 of font size.
+func (ft *pfont) width(c uint32) float64 {
+	if w, ok := ft.widths[c]; ok && w > 0 {
+		return w
+	}
+	return ft.dw
+}
+
+// glyphRune is the character of a glyph name (Adobe's glyph list for the
+// names text fonts use, uniXXXX and uXXXX[XX]); 0 when unknown.
+func glyphRune(name string) rune {
+	if r, ok := glyphs[name]; ok {
+		return r
+	}
+	if len(name) == 1 {
+		return rune(name[0])
+	}
+	if base, _, ok := strings.Cut(name, "."); ok && base != "" {
+		return glyphRune(base)
+	}
+	if h, ok := strings.CutPrefix(name, "uni"); ok && len(h) >= 4 {
+		if v, err := strconv.ParseUint(h[:4], 16, 32); err == nil {
+			return rune(v) //nolint:gosec // G115: four hex digits.
+		}
+	}
+	if h, ok := strings.CutPrefix(name, "u"); ok && len(h) >= 4 && len(h) <= 6 {
+		if v, err := strconv.ParseUint(h, 16, 32); err == nil {
+			return rune(v) //nolint:gosec // G115: at most six hex digits.
+		}
+	}
+	return 0
+}
+
+var glyphs = func() map[string]rune {
+	m := map[string]rune{
+		"space": ' ', "exclam": '!', "quotedbl": '"', "numbersign": '#', "dollar": '$', "percent": '%', "ampersand": '&',
+		"quotesingle": '\'', "parenleft": '(', "parenright": ')', "asterisk": '*', "plus": '+', "comma": ',', "hyphen": '-',
+		"period": '.', "slash": '/', "colon": ':', "semicolon": ';', "less": '<', "equal": '=', "greater": '>',
+		"question": '?', "at": '@', "bracketleft": '[', "backslash": '\\', "bracketright": ']', "asciicircum": '^',
+		"underscore": '_', "grave": '`', "braceleft": '{', "bar": '|', "braceright": '}', "asciitilde": '~',
+		"quoteright": '’', "quoteleft": '‘', "quotedblleft": '“', "quotedblright": '”', "quotedblbase": '„',
+		"quotesinglbase": '‚', "endash": '–', "emdash": '—', "bullet": '•', "ellipsis": '…', "dagger": '†',
+		"daggerdbl": '‡', "periodcentered": '·', "minus": '−', "multiply": '×', "divide": '÷', "degree": '°',
+		"plusminus": '±', "section": '§', "paragraph": '¶', "copyright": '©', "registered": '®', "trademark": '™',
+		"Euro": '€', "euro": '€', "sterling": '£', "yen": '¥', "cent": '¢', "guillemotleft": '«', "guillemotright": '»',
+		"guilsinglleft": '‹', "guilsinglright": '›', "exclamdown": '¡', "questiondown": '¿', "dieresis": '¨',
+		"acute": '´', "circumflex": 'ˆ', "tilde": '˜', "macron": '¯', "breve": '˘', "dotaccent": '˙', "ring": '˚',
+		"cedilla": '¸', "hungarumlaut": '˝', "ogonek": '˛', "caron": 'ˇ', "dotlessi": 'ı', "dotlessj": 'ȷ',
+		"fi": 'ﬁ', "fl": 'ﬂ', "ff": 'ﬀ', "ffi": 'ﬃ', "ffl": 'ﬄ', "germandbls": 'ß', "AE": 'Æ', "ae": 'æ', "OE": 'Œ',
+		"oe": 'œ', "Oslash": 'Ø', "oslash": 'ø', "Lslash": 'Ł', "lslash": 'ł', "visiblespace": '␣', "nbspace": ' ',
+		"zero": '0', "one": '1', "two": '2', "three": '3', "four": '4', "five": '5', "six": '6', "seven": '7',
+		"eight": '8', "nine": '9', "onehalf": '½', "onequarter": '¼', "threequarters": '¾', "mu": 'μ', "logicalnot": '¬',
+		"arrowright": '→', "arrowleft": '←', "arrowup": '↑', "arrowdown": '↓', "arrowboth": '↔', "arrowdblright": '⇒',
+		"arrowdblleft": '⇐', "arrowdblboth": '⇔', "infinity": '∞', "summation": '∑', "product": '∏', "integral": '∫',
+		"radical": '√', "partialdiff": '∂', "element": '∈', "notelement": '∉', "lessequal": '≤', "greaterequal": '≥',
+		"notequal": '≠', "approxequal": '≈', "similar": '∼', "logicaland": '∧', "logicalor": '∨', "universal": '∀',
+		"existential": '∃', "emptyset": '∅', "intersection": '∩', "union": '∪', "propersubset": '⊂',
+		"propersuperset": '⊃', "reflexsubset": '⊆', "reflexsuperset": '⊇', "proportional": '∝', "gradient": '∇',
+		"nabla": '∇', "perpendicular": '⊥', "angle": '∠', "equivalence": '≡', "circleplus": '⊕', "circlemultiply": '⊗',
+		"dotmath": '⋅', "prime": '′', "Delta": 'Δ', "Omega": 'Ω', "Gamma": 'Γ', "Theta": 'Θ', "Lambda": 'Λ', "Xi": 'Ξ',
+		"Pi": 'Π', "Sigma": 'Σ', "Upsilon": 'Υ', "Phi": 'Φ', "Psi": 'Ψ', "alpha": 'α', "beta": 'β', "gamma": 'γ',
+		"delta": 'δ', "epsilon": 'ε', "zeta": 'ζ', "eta": 'η', "theta": 'θ', "iota": 'ι', "kappa": 'κ', "lambda": 'λ',
+		"nu": 'ν', "xi": 'ξ', "omicron": 'ο', "pi": 'π', "rho": 'ρ', "sigma": 'σ', "tau": 'τ', "upsilon": 'υ', "phi": 'φ',
+		"chi": 'χ', "psi": 'ψ', "omega": 'ω', "sigma1": 'ς', "theta1": 'ϑ', "phi1": 'ϕ', "omega1": 'ϖ', "Eth": 'Ð',
+		"eth": 'ð', "Thorn": 'Þ', "thorn": 'þ', "brokenbar": '¦', "currency": '¤', "ordfeminine": 'ª', "ordmasculine": 'º',
+		"onesuperior": '¹', "twosuperior": '²', "threesuperior": '³', "florin": 'ƒ', "perthousand": '‰', "fraction": '⁄',
+	}
+	accent := map[string]string{"acute": "áéíóúýÁÉÍÓÚÝ", "grave": "àèìòùỳÀÈÌÒÙỲ", "circumflex": "âêîôûŷÂÊÎÔÛŶ",
+		"dieresis": "äëïöüÿÄËÏÖÜŸ", "tilde": "ãẽĩõũỹÃẼĨÕŨỸ"}
+	for name, rs := range accent {
+		for i, r := range []rune(rs) {
+			m[string("aeiouyAEIOUY"[i])+name] = r
+		}
+	}
+	for name, r := range map[string]rune{"aring": 'å', "Aring": 'Å', "ccedilla": 'ç', "Ccedilla": 'Ç', "ntilde": 'ñ',
+		"Ntilde": 'Ñ', "scaron": 'š', "Scaron": 'Š', "zcaron": 'ž', "Zcaron": 'Ž', "ccaron": 'č', "Ccaron": 'Č',
+		"ecaron": 'ě', "rcaron": 'ř', "eogonek": 'ę', "aogonek": 'ą', "sacute": 'ś', "cacute": 'ć', "nacute": 'ń',
+		"zacute": 'ź', "zdotaccent": 'ż', "odblacute": 'ő', "udblacute": 'ű'} {
+		m[name] = r
+	}
+	return m
+}()
+
+// standardHigh is the upper half of StandardEncoding.
+var standardHigh = map[int]rune{
+	0xa1: '¡', 0xa2: '¢', 0xa3: '£', 0xa4: '⁄', 0xa5: '¥', 0xa6: 'ƒ', 0xa7: '§', 0xa8: '¤', 0xa9: '\'', 0xaa: '“',
+	0xab: '«', 0xac: '‹', 0xad: '›', 0xae: 'ﬁ', 0xaf: 'ﬂ', 0xb1: '–', 0xb2: '†', 0xb3: '‡', 0xb4: '·', 0xb6: '¶',
+	0xb7: '•', 0xb8: '‚', 0xb9: '„', 0xba: '”', 0xbb: '»', 0xbc: '…', 0xbd: '‰', 0xbf: '¿', 0xc1: '`', 0xc2: '´',
+	0xc3: 'ˆ', 0xc4: '˜', 0xc5: '¯', 0xc6: '˘', 0xc7: '˙', 0xc8: '¨', 0xca: '˚', 0xcb: '¸', 0xcd: '˝', 0xce: '˛',
+	0xcf: 'ˇ', 0xd0: '—', 0xe1: 'Æ', 0xe3: 'ª', 0xe8: 'Ł', 0xe9: 'Ø', 0xea: 'Œ', 0xeb: 'º', 0xf1: 'æ', 0xf5: 'ı',
+	0xf8: 'ł', 0xf9: 'ø', 0xfa: 'œ', 0xfb: 'ß',
+}
+
+// ot1 are the places where TeX's OT1 text encoding differs from ASCII.
+var ot1 = map[int]rune{
+	0x0b: 'ﬀ', 0x0c: 'ﬁ', 0x0d: 'ﬂ', 0x0e: 'ﬃ', 0x0f: 'ﬄ', 0x10: 'ı', 0x11: 'ȷ', 0x12: '`', 0x13: '´', 0x14: 'ˇ',
+	0x15: '˘', 0x16: '¯', 0x17: '˚', 0x18: '¸', 0x19: 'ß', 0x1a: 'æ', 0x1b: 'œ', 0x1c: 'ø', 0x1d: 'Æ', 0x1e: 'Œ',
+	0x1f: 'Ø', 0x22: '”', 0x3c: '¡', 0x3e: '¿', 0x5c: '“', 0x5e: 'ˆ', 0x5f: '˙', 0x7b: '–', 0x7c: '—', 0x7d: '˝',
+	0x7e: '˜', 0x7f: '¨', '\'': '’', '`': '‘',
+}
+
+// macRoman is the upper half of MacRomanEncoding.
+var macRoman = []rune("ÄÅÇÉÑÖÜáàâäãåçéèêëíìîïñóòôöõúùûü†°¢£§•¶ß®©™´¨≠ÆØ∞±≤≥¥µ∂∑∏π∫ªºΩæø¿¡¬√ƒ≈∆«»… ÀÃÕŒœ–—“”‘’÷◊ÿŸ⁄€‹›ﬁﬂ‡·‚„‰ÂÊÁËÈÍÎÏÌÓÔÒÚÛÙıˆ˜¯˘˙˚¸˝˛ˇ")
+
+// winAnsi are the characters of Windows-1252 at 0x80-0x9f.
+var winAnsi = map[byte]rune{
+	0x80: '€', 0x82: '‚', 0x83: 'ƒ', 0x84: '„', 0x85: '…', 0x86: '†', 0x87: '‡', 0x88: 'ˆ', 0x89: '‰', 0x8a: 'Š',
+	0x8b: '‹', 0x8c: 'Œ', 0x8e: 'Ž', 0x91: '‘', 0x92: '’', 0x93: '“', 0x94: '”', 0x95: '•', 0x96: '–', 0x97: '—',
+	0x98: '˜', 0x99: '™', 0x9a: 'š', 0x9b: '›', 0x9c: 'œ', 0x9e: 'ž', 0x9f: 'Ÿ',
+}

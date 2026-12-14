@@ -53,7 +53,7 @@ func builtins(k *kit) []*Tool {
 		k.myCoursesTool(), k.contentsTool(), k.assignmentsTool(),
 		k.calendarTool(), k.forumsTool(), k.postsTool(),
 		k.participantsTool(), k.quizzesTool(), k.resourcesTool(), k.groupsTool(), k.recordingsTool(), k.notificationsTool(),
-		k.gradingQueueTool(), k.submissionsTool(),
+		k.gradingQueueTool(), k.submissionsTool(), k.readFileTool(),
 		k.listFunctionsTool(), k.describeTool(), k.callReadOnlyTool(),
 		k.markDoneTool(), k.saveSubmissionTool(), k.submitTool(), k.forumPostTool(),
 	}
