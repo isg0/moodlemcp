@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/isg0/moodlemcp/internal/testmoodle"
+	"github.com/isg0/moodlemcp/moodle"
 	"github.com/isg0/moodlemcp/tools"
 )
 
@@ -29,7 +30,29 @@ func TestWriteEventsCarryCourseAndPreviewHash(t *testing.T) {
 	if pending.Outcome != tools.OutcomePending || pending.CourseID != testmoodle.CourseAlgo || len(pending.Preview) < 40 {
 		t.Errorf("pending event: %+v", pending)
 	}
-	if written.Outcome != tools.OutcomeWritten || written.Preview != pending.Preview {
+	if written.Outcome != tools.OutcomeWritten || written.Preview != pending.Preview || written.CourseID != testmoodle.CourseAlgo {
 		t.Errorf("written event: %+v", written)
+	}
+}
+
+// A confirmed write that fails after the request left still names its
+// course in the event.
+func TestFailedWriteEventCarriesCourse(t *testing.T) {
+	t.Parallel()
+	e := writeEnv(t)
+	args := `{"cmid":502}`
+	p := e.preview(tools.ToolMarkDone, args, tools.Confirm{})
+	e.f.Lock(func() {
+		e.f.Outage = testmoodle.ProxyError()
+		e.f.Outage.Functions = []string{moodle.FnCompletionManually}
+	})
+	if a := e.call(tools.ToolMarkDone, withConfirm(args, p.Token), tools.Confirm{}); a.Err == "" {
+		t.Fatal("the write did not fail")
+	}
+	e.pol.mu.Lock()
+	defer e.pol.mu.Unlock()
+	last := e.pol.events[len(e.pol.events)-1]
+	if last.Outcome != tools.OutcomeError || last.CourseID != testmoodle.CourseAlgo {
+		t.Errorf("failed write event: %+v", last)
 	}
 }

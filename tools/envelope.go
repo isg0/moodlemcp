@@ -28,3 +28,15 @@ func clipText(html string, n int) (string, bool) {
 	}
 	return moodle.Clip(whole, n), true
 }
+
+// readErrors are the fields of an answer that some of its reads may have
+// failed for. A read that failed never looks like "nothing there": the
+// answer is incomplete and errors names what was not read (item-level
+// error fields stay as they are).
+type readErrors struct {
+	Errors     []string `json:"errors,omitempty"`
+	Incomplete bool     `json:"incomplete,omitempty"`
+}
+
+// failed records the problems of an answer.
+func (r *readErrors) failed(p problems) { r.Errors, r.Incomplete = p, p.any() }

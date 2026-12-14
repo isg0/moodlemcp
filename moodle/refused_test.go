@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/isg0/moodlemcp/internal/testmoodle"
 	"github.com/isg0/moodlemcp/moodle"
 )
 
@@ -55,5 +56,33 @@ func TestRefusedWithAnException(t *testing.T) {
 	_, err := client().Open(t.Context(), siteOf(t, ts), "tok-0123456789")
 	if !errors.Is(err, moodle.ErrAuth) || !strings.Contains(err.Error(), "mobile app service off") {
 		t.Errorf("403 with an exception: %v", err)
+	}
+}
+
+// Refused tells Moodle's own refusal of one request (and a function the
+// site does not offer) apart from a read that failed: a web page, a
+// refused token or an error of the way there.
+func TestRefusedTellsARefusalFromAFailedRead(t *testing.T) {
+	t.Parallel()
+	f := testmoodle.New(t)
+	f.Lock(func() { f.Missing[moodle.FnQuizBestGrade] = true })
+	ws := open(t, f)
+	res, err := ws.Run(t.Context(), []moodle.Req{moodle.CourseModuleReq(999999), moodle.QuizBestGradeReq(71)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, r := range res {
+		if !moodle.Refused(r.Err) {
+			t.Errorf("answer %d: a refusal is not Refused: %v", i, r.Err)
+		}
+	}
+	for _, err := range []error{nil, moodle.ErrNotMoodle, moodle.ErrAuth, errors.New("connection reset")} {
+		if moodle.Refused(err) {
+			t.Errorf("%v is Refused", err)
+		}
+	}
+	ts := answering(t, http.StatusOK, "application/json", `{"exception":"moodle_exception","errorcode":"invalidtoken"}`)
+	if _, err := client().Open(t.Context(), siteOf(t, ts), "tok-0123456789"); err == nil || moodle.Refused(err) {
+		t.Errorf("a refused token is Refused: %v", err)
 	}
 }

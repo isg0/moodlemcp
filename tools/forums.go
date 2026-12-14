@@ -66,14 +66,11 @@ func (k *kit) forumsTool() *Tool {
 			"forumId":  intProp("Moodle forum id: read its discussions", 1, 0),
 			"page":     intProp("page of discussions, from 0", 0, 1000),
 			"perPage":  intProp("discussions per page (default 20)", 1, maxPerPage),
-			"detail":   detailProp,
+			"detail":   detailProp(),
 		}),
 		[]string{moodle.FnUsersCourses, moodle.FnForums, moodle.FnDiscussions},
 		func(c *call, in discussionsIn) (any, error) {
-			isFull, err := full(in.Detail)
-			if err != nil {
-				return nil, err
-			}
+			isFull := wantsFull(in.Detail)
 			if in.CourseID < 0 || in.ForumID < 0 || in.Page < 0 || in.PerPage < 0 {
 				return nil, inputError("ids, page and perPage must not be negative")
 			}
@@ -103,10 +100,18 @@ func (k *kit) forumsTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
+			ids := make([]int64, 0, len(forums))
+			for _, f := range forums {
+				ids = append(ids, f.Course)
+			}
+			allowed, err := c.allowedSet(ids)
+			if err != nil {
+				return nil, err
+			}
 			found := in.ForumID == 0
 			list := []forumItem{}
 			for _, f := range forums {
-				if !c.p.CourseAllowed(c.ctx, f.Course) {
+				if !allowed[f.Course] {
 					continue
 				}
 				if f.ID == in.ForumID {
@@ -205,13 +210,10 @@ type postsOut struct {
 func (k *kit) postsTool() *Tool {
 	t := readTool(k, ToolForumPosts, "Forum posts",
 		"The posts of one forum discussion, oldest first: id, parent, subject, author, message as text, times and attachments (name and link without token; detail full adds the size), at most 200.",
-		obj(map[string]any{"discussionId": intProp("Moodle discussion id", 1, 0), "detail": detailProp}, "discussionId"),
+		obj(map[string]any{"discussionId": intProp("Moodle discussion id", 1, 0), "detail": detailProp()}, "discussionId"),
 		[]string{moodle.FnPosts},
 		func(c *call, in postsIn) (any, error) {
-			isFull, err := full(in.Detail)
-			if err != nil {
-				return nil, err
-			}
+			isFull := wantsFull(in.Detail)
 			if in.DiscussionID < 1 {
 				return nil, inputError("discussionId must be a positive number")
 			}
@@ -303,14 +305,11 @@ func (k *kit) participantsTool() *Tool {
 			"courseId": courseIDProp,
 			"roles": map[string]any{"type": "array", "maxItems": 10, "description": "only these roles, e.g. [\"tutor\",\"teacher\"]",
 				"items": map[string]any{"type": "string", "minLength": 1, "maxLength": 60}},
-			"detail": detailProp,
+			"detail": detailProp(),
 		}, "courseId"),
 		[]string{moodle.FnParticipants},
 		func(c *call, in participantsIn) (any, error) {
-			isFull, err := full(in.Detail)
-			if err != nil {
-				return nil, err
-			}
+			isFull := wantsFull(in.Detail)
 			if err := c.allowed(in.CourseID); err != nil {
 				return nil, err
 			}
@@ -319,9 +318,7 @@ func (k *kit) participantsTool() *Tool {
 				want[strings.ToLower(strings.TrimSpace(r))] = true
 			}
 			// One more than the cap: a course with more says truncated.
-			req := moodle.ParticipantsReq(in.CourseID)
-			req.Params.Set("options[1][value]", strconv.Itoa(moodle.MaxParticipants+1))
-			res, err := c.one(req)
+			res, err := c.one(moodle.ParticipantsUpToReq(in.CourseID, moodle.MaxParticipants+1))
 			if err != nil {
 				return nil, err
 			}

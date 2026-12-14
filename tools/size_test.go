@@ -27,13 +27,14 @@ func modelBytes(t *testing.T, r *tools.Registry, p tools.Policy) int {
 }
 
 // Every session carries the tool list: it may shrink, but grows only by
-// a decision. Measured 2026-12-14 (phase 4): 21 867 bytes
-// read-only, 26 192 with the write tools; the caps are 5% above.
+// a decision. Measured 2026-12-14 (phase 4a, with the date patterns):
+// 21 746 bytes read-only, 25 603 with the write tools; the caps are 5%
+// above.
 // Raise them on purpose when a tool or argument is added.
 func TestToolListSizeGuard(t *testing.T) {
 	t.Parallel()
 	r := newEnv(t).reg
-	const readCap, writeCap = 21_867 * 105 / 100, 26_192 * 105 / 100
+	const readCap, writeCap = 21_746 * 105 / 100, 25_603 * 105 / 100
 	if n := modelBytes(t, r, &tools.StaticPolicy{}); n > readCap {
 		t.Errorf("read-only tool list: %d bytes, cap %d", n, readCap)
 	}

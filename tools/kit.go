@@ -134,6 +134,29 @@ func (c *call) allowedCourses(ids []int64) ([]int64, error) {
 	return out, nil
 }
 
+// allowedSet is the set of the ids the policy allows among ids (zero and
+// repeated ids are asked once or not at all): one allowedCourses call, for
+// re-checking the courses of the items Moodle answered with.
+func (c *call) allowedSet(ids []int64) (map[int64]bool, error) {
+	seen := map[int64]bool{}
+	var ask []int64
+	for _, id := range ids {
+		if id > 0 && !seen[id] {
+			seen[id] = true
+			ask = append(ask, id)
+		}
+	}
+	ok, err := c.allowedCourses(ask)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int64]bool, len(ok))
+	for _, id := range ok {
+		out[id] = true
+	}
+	return out, nil
+}
+
 // courses returns the given course (checked) or, for 0, every course of
 // the user the policy allows, with their names.
 func (c *call) courses(courseID int64) ([]moodle.Course, error) {

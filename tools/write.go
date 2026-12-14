@@ -53,14 +53,18 @@ func writeTool[In any](k *kit, name, title, desc string, schema map[string]any, 
 			if !r.Confirmed {
 				return &Result{Preview: pv, Requests: c.ws.Requests}, nil
 			}
+			// A confirmed call hands back its preview too, so the
+			// event names the write's course whatever the outcome.
 			if !r.Matches(pv) {
-				return &Result{Requests: c.ws.Requests}, errPreviewChanged
+				return &Result{Preview: pv, Requests: c.ws.Requests}, errPreviewChanged
 			}
 			raw, err := c.ws.Write(ctx, req)
 			if err != nil {
-				return &Result{Requests: c.ws.Requests}, afterSend(err)
+				return &Result{Preview: pv, Requests: c.ws.Requests}, afterSend(err)
 			}
-			return c.result(writeAnswer(req.Function, pv.Summary, raw)), nil
+			res := c.result(writeAnswer(req.Function, pv.Summary, raw))
+			res.Preview = pv
+			return res, nil
 		},
 	}
 }

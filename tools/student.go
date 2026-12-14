@@ -70,15 +70,12 @@ func (k *kit) overviewTool() *Tool {
 			"courses am I in this semester\" and \"what is coming up\" in one call; moodle_due lists every item.",
 		obj(termProps(termCurrent, map[string]any{
 			"days":   intProp("deadline window in days ahead (default 7)", 1, maxDueDays),
-			"detail": detailProp,
+			"detail": detailProp(),
 		})),
 		[]string{moodle.FnUsersCourses, moodle.FnAssignments, moodle.FnQuizzes, moodle.FnActionEvents, moodle.FnSubmissionStatus,
 			moodle.FnQuizAttempts, moodle.FnQuizAttemptsOld, moodle.FnCourseGrades, moodle.FnCourseProfiles},
 		func(c *call, in overviewIn) (any, error) {
-			isFull, err := full(in.Detail)
-			if err != nil {
-				return nil, err
-			}
+			isFull := wantsFull(in.Detail)
 			if in.Days < 0 || in.Days > maxDueDays {
 				return nil, inputError("days: 1 to 60")
 			}
@@ -114,7 +111,7 @@ func (k *kit) overviewTool() *Tool {
 			if len(more) > 1 {
 				roleRes = more[1:]
 			}
-			roles := c.roles(cs, roleRes)
+			roles := c.roles(cs, roleRes, &probs)
 			out := overviewOut{Term: view, Window: window(from, to), Courses: []overviewCourse{}, Next: []dueItem{},
 				Truncated: r.truncated, Omitted: r.omitted, CompleteUntil: r.completeUntil, Errors: probs, Incomplete: probs.any()}
 			if r.completeUntil != nil {
@@ -161,11 +158,15 @@ func (k *kit) overviewTool() *Tool {
 }
 
 // gradeBatch reads the grade items of every course in one batch, with
-// more requests in front (the answers of more come first).
+// more requests in front (the answers of more come first). The grades of
+// a course that does not show them are Risky: Moodle likely refuses them,
+// which would end a batch early.
 func (c *call) gradeBatch(cs []moodle.Course, more ...moodle.Req) ([]moodle.Res, [][]moodle.GradeItem, []error, error) {
 	reqs := append([]moodle.Req{}, more...)
 	for _, co := range cs {
-		reqs = append(reqs, moodle.GradeItemsReq(co.ID, c.ws.Info.UserID))
+		r := moodle.GradeItemsReq(co.ID, c.ws.Info.UserID)
+		r.Risky = co.ShowGrades != nil && !bool(*co.ShowGrades)
+		reqs = append(reqs, r)
 	}
 	res, err := c.batch(reqs)
 	if err != nil {
@@ -252,13 +253,10 @@ func (k *kit) gradeSummaryTool() *Tool {
 			"every grade item: type, module, grade, range, percentage, letter, weight, average, rank, number of users, feedback "+
 			"(\"what feedback did I get\"), graded date and role (bonus or exam, by its name). "+
 			"Hidden grades are counted as hidden; a grade without a maximum, or an exam grade on a scale not starting at 0, is listed in leftOut, not added to the points.",
-		obj(termProps(termCurrent, map[string]any{"courseId": optionalCourseProp, "detail": detailProp})),
+		obj(termProps(termCurrent, map[string]any{"courseId": optionalCourseProp, "detail": detailProp()})),
 		[]string{moodle.FnUsersCourses, moodle.FnGradeItems},
 		func(c *call, in gradeSumIn) (any, error) {
-			isFull, err := full(in.Detail)
-			if err != nil {
-				return nil, err
-			}
+			isFull := wantsFull(in.Detail)
 			cs, view, err := c.termCourses(in.CourseID, in.termIn, k.now().UTC(), termCurrent, isFull)
 			if err != nil {
 				return nil, err
@@ -465,14 +463,11 @@ func (k *kit) admissionTool() *Tool {
 			"rule":           ruleSchema,
 			"sheets":         map[string]any{"type": "array", "maxItems": 8, "items": strProp("title keyword", 1, 40), "description": "count only sheets whose title holds one of these words (for example Blatt, Sheet)"},
 			"includeQuizzes": boolProp("count graded quizzes as sheets too (default only assignments)"),
-			"detail":         detailProp,
+			"detail":         detailProp(),
 		})),
 		[]string{moodle.FnUsersCourses, moodle.FnAssignments, moodle.FnGradeItems, moodle.FnSubmissionStatus},
 		func(c *call, in admissionIn) (any, error) {
-			isFull, err := full(in.Detail)
-			if err != nil {
-				return nil, err
-			}
+			isFull := wantsFull(in.Detail)
 			var inRule *admission.Rule
 			if in.Rule != nil {
 				if in.CourseID == 0 {

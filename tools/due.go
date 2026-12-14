@@ -191,7 +191,7 @@ func (c *call) due(q dueQuery) (dueResult, error) {
 			probs.add("quizzes", err)
 		} else {
 			for _, qz := range qs {
-				if _, ok := names[qz.Course]; ok && (in(qz.TimeClose) || qz.TimeClose == 0 && in(qz.TimeOpen) || openNow(qz, q.now)) {
+				if _, ok := names[qz.Course]; ok && (quizInWindow(qz, in) || openNow(qz, q.now)) {
 					quizzes = append(quizzes, qz)
 				}
 			}
@@ -252,7 +252,7 @@ func (c *call) due(q dueQuery) (dueResult, error) {
 	}
 	for i, qz := range quizzes {
 		due := quizDue(qz)
-		if qz.TimeClose == 0 && qz.TimeOpen <= q.now.Unix() {
+		if qz.TimeClose == 0 && qz.DueDate == 0 && qz.TimeOpen <= q.now.Unix() {
 			due = 0 // open, with no deadline
 		}
 		it := dueItem{Kind: "quiz", ID: qz.ID, CMID: qz.CourseModule, CourseID: qz.Course, Course: names[qz.Course], Name: qz.Name,
@@ -270,7 +270,7 @@ func (c *call) due(q dueQuery) (dueResult, error) {
 				quizState(&it, atts, qz, q.now)
 			}
 		}
-		inWindow := in(qz.TimeClose) || qz.TimeClose == 0 && in(qz.TimeOpen)
+		inWindow := quizInWindow(qz, in)
 		if !it.NeedsAction && !inWindow {
 			continue // open now, outside the window, nothing left to do
 		}
@@ -339,12 +339,22 @@ func openNow(qz moodle.Activity, now time.Time) bool {
 	return (qz.TimeOpen > 0 || qz.TimeClose > 0) && qz.TimeOpen <= t && (qz.TimeClose == 0 || t < qz.TimeClose)
 }
 
-// quizDue is a quiz's deadline: its close time, else its open time.
+// quizDue is a quiz's deadline: its due date (Moodle 5.x), else its close
+// time, else its open time.
 func quizDue(qz moodle.Activity) int64 {
+	if qz.DueDate > 0 {
+		return qz.DueDate
+	}
 	if qz.TimeClose == 0 {
 		return qz.TimeOpen
 	}
 	return qz.TimeClose
+}
+
+// quizInWindow tells whether a quiz's due date (Moodle 5.x), close time
+// or (with neither) open time is in the window.
+func quizInWindow(qz moodle.Activity, in func(int64) bool) bool {
+	return in(qz.DueDate) || in(qz.TimeClose) || qz.TimeClose == 0 && qz.DueDate == 0 && in(qz.TimeOpen)
 }
 
 // distance is how far a time is from now; no time is farthest.
@@ -433,8 +443,13 @@ func quizState(it *dueItem, atts []moodle.QuizAttempt, qz moodle.Activity, now t
 	default:
 		it.Status, it.NeedsAction = "not_attempted", true
 	}
-	if it.NeedsAction && qz.TimeClose > 0 && now.Unix() > qz.TimeClose {
+	switch {
+	case it.NeedsAction && qz.TimeClose > 0 && now.Unix() > qz.TimeClose:
 		it.NeedsAction, it.Overdue = false, true
+	case it.NeedsAction && qz.DueDate > 0 && now.Unix() > qz.DueDate:
+		// Past its due date (Moodle 5.x) but still open: late, and
+		// still possible.
+		it.Overdue = true
 	}
 }
 
@@ -478,15 +493,12 @@ func (k *kit) dueTool() *Tool {
 			"days":        intProp("days ahead (default 7)", 1, maxDueDays),
 			"overdueDays": intProp("days back for overdue work that still needs action (default 14; 0: none)", 0, maxDueDays),
 			"only":        map[string]any{"type": "string", "enum": []string{"open", "all"}, "description": "open: only what still needs the user's action; all (default)"},
-			"detail":      detailProp,
+			"detail":      detailProp(),
 		})),
 		[]string{moodle.FnUsersCourses, moodle.FnAssignments, moodle.FnQuizzes, moodle.FnActionEvents, moodle.FnSubmissionStatus,
 			moodle.FnQuizAttempts, moodle.FnQuizAttemptsOld},
 		func(c *call, in dueIn) (any, error) {
-			isFull, err := full(in.Detail)
-			if err != nil {
-				return nil, err
-			}
+			isFull := wantsFull(in.Detail)
 			if in.Days < 0 || in.Days > maxDueDays || in.OverdueDays != nil && (*in.OverdueDays < 0 || *in.OverdueDays > maxDueDays) {
 				return nil, inputError("days and overdueDays: 0 to 60")
 			}

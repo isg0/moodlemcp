@@ -61,20 +61,21 @@ where the code lives under `public/` since 5.1).
 ## Differences between 4.5 and 5.3
 
 Only these differences touch moodlemcp. Every other function it calls
-declares the same parameters in both lines, and every field it reads is
+declares the same parameters in both lines, and every other field it reads is
 declared in both.
 
 | Function | 4.5 | 5.3 | What moodlemcp does |
 | --- | --- | --- | --- |
 | `mod_quiz_get_user_quiz_attempts` | does not exist | exists (since 5.0); reports the states `submitted` (handed in, waiting for grading) and `notstarted` (created in advance) | uses it where the site has it, else `mod_quiz_get_user_attempts`; counts `submitted` as an attempt made and `notstarted` as none; `check` does not report it missing when the older function is there |
 | `mod_quiz_get_user_attempts` | the attempts function | deprecated; reads `submitted` as `finished` and `notstarted` as `inprogress` | the fallback for 4.5 |
+| `mod_quiz_get_quizzes_by_courses` | no due date | adds `duedate` (0: none): after it the quiz is late, though it may stay open until its close time | `moodle_due` takes the due date as the quiz's deadline (window, sorting, `due`) and marks a quiz past it but still open as overdue and still to do; without one it keeps the close time |
 | `mod_assign_list_participants` | parameters up to `tablesort` | adds the optional `marking` | does not send it |
 | `mod_chat_get_chats_by_courses`, `mod_survey_get_surveys_by_courses` | in core | not in core (the activities left core in 5.0) | only the generic call names them; a 5.x site offers them only with the plugin installed |
 
 5.3 also adds answer fields moodlemcp does not read (for example
 `candisplay` and `lang` of course modules, `initials` of participants,
-`markerfeedback` of a submission's feedback, `duedate` of quizzes, and
-the standard course module fields of forums), and builds
+`markerfeedback` of a submission's feedback, and the standard course
+module fields of forums), and builds
 `core_course_get_course_module`'s answer from the standard course module
 fields, where `section` becomes an optional section id; moodlemcp reads
 neither.

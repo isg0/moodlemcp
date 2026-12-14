@@ -118,6 +118,7 @@ type myCourse struct {
 
 type myCoursesOut struct {
 	answerMeta
+	readErrors
 	Courses []myCourse `json:"courses"`
 	Count   int        `json:"count"`
 	// RolesOmitted counts the courses whose role was not read (role
@@ -131,13 +132,10 @@ type myCoursesOut struct {
 func (k *kit) myCoursesTool() *Tool {
 	t := readTool(k, ToolMyCourses, "My Moodle courses",
 		"The courses the user is enrolled in (that this connection may reach): Moodle id, short and full name, the user's role (student, tutor, teacher), dates, progress, summary and whether the course shows grades; with detail full also id number, category, completion and last access.",
-		obj(map[string]any{"includeHidden": boolProp("also courses the user hid from the dashboard"), "detail": detailProp}),
+		obj(map[string]any{"includeHidden": boolProp("also courses the user hid from the dashboard"), "detail": detailProp()}),
 		[]string{moodle.FnUsersCourses, moodle.FnCourseProfiles},
 		func(c *call, in coursesIn) (any, error) {
-			isFull, err := full(in.Detail)
-			if err != nil {
-				return nil, err
-			}
+			isFull := wantsFull(in.Detail)
 			cs, err := c.courses(0)
 			if err != nil {
 				return nil, err
@@ -150,8 +148,10 @@ func (k *kit) myCoursesTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
-			roles := c.roles(read, res)
+			var probs problems
+			roles := c.roles(read, res, &probs)
 			out := myCoursesOut{Courses: []myCourse{}, RolesOmitted: omitted}
+			out.failed(probs)
 			if omitted > 0 {
 				out.Note = "The roles of only the " + strconv.Itoa(maxCourseFanout) + " courses that started last were read; " +
 					strconv.Itoa(omitted) + " earlier ones show role unknown (moodle_overview with a term or termFrom and termTo that matches them reads their roles)."
@@ -243,14 +243,11 @@ func (k *kit) contentsTool() *Tool {
 			"courseId":    courseIDProp,
 			"moduleId":    intProp("course module id (cmid) of one activity", 1, 0),
 			"includeText": boolProp("include section summaries and activity descriptions (default true)"),
-			"detail":      detailProp,
+			"detail":      detailProp(),
 		}, "courseId"),
 		[]string{moodle.FnContents},
 		func(c *call, in contentsIn) (any, error) {
-			isFull, err := full(in.Detail)
-			if err != nil {
-				return nil, err
-			}
+			isFull := wantsFull(in.Detail)
 			if in.CourseID < 1 || in.ModuleID < 0 {
 				return nil, inputError("courseId must be a positive number")
 			}
@@ -355,6 +352,7 @@ type assignItem struct {
 
 type assignmentsOut struct {
 	answerMeta
+	readErrors
 	Term            termView     `json:"term"`
 	Assignments     []assignItem `json:"assignments"`
 	Count           int          `json:"count"`
@@ -368,13 +366,10 @@ func (k *kit) assignmentsTool() *Tool {
 		"The assignments of this semester's courses or of one course: id, cmid, course, name, open, due and cut-off dates, maximum grade, the instructions as text and (withStatus, default true) the user's own submission status, grading status, grade and extension; with detail full also the grading due date and whether there is a hand-in step.",
 		obj(termProps(termCurrent, map[string]any{"courseId": optionalCourseProp,
 			"withStatus": boolProp("read the user's submission status of each assignment (default true, at most 60, the ones due closest to now)"),
-			"detail":     detailProp})),
+			"detail":     detailProp()})),
 		[]string{moodle.FnUsersCourses, moodle.FnAssignments, moodle.FnSubmissionStatus},
 		func(c *call, in assignmentsIn) (any, error) {
-			isFull, err := full(in.Detail)
-			if err != nil {
-				return nil, err
-			}
+			isFull := wantsFull(in.Detail)
 			now := k.now().UTC()
 			cs, view, err := c.termCourses(in.CourseID, in.termIn, now, termCurrent, isFull)
 			if err != nil {
@@ -392,11 +387,11 @@ func (k *kit) assignmentsTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
+			// The courses were checked by termCourses: only their
+			// assignments are kept.
 			var list []moodle.Assignment
 			for _, id := range courseIDs(cs) {
-				if c.p.CourseAllowed(c.ctx, id) {
-					list = append(list, byCourse[id]...)
-				}
+				list = append(list, byCourse[id]...)
 			}
 			// The status reads are capped: the assignments due closest to
 			// now come first.
@@ -416,6 +411,7 @@ func (k *kit) assignmentsTool() *Tool {
 				return nil, err
 			}
 			budget := textBudget
+			var probs problems
 			for i, a := range list {
 				intro := text(a.Intro, min(2000, max(budget, 0)))
 				budget -= len([]rune(intro))
@@ -428,6 +424,7 @@ func (k *kit) assignmentsTool() *Tool {
 					var st moodle.SubmissionStatus
 					if err := moodle.Decode(answers[i], &st); err != nil {
 						item.Status = &assignStatus{Error: PublicError(err)}
+						probs.add("status of "+a.Name, err)
 					} else {
 						item.Status = submissionStatus(&st, isFull)
 					}
@@ -435,6 +432,7 @@ func (k *kit) assignmentsTool() *Tool {
 				out.Assignments = append(out.Assignments, item)
 			}
 			out.Count = len(out.Assignments)
+			out.failed(probs)
 			if withStatus && len(list) > maxStatusPerCall {
 				out.StatusTruncated, out.StatusOmitted = true, len(list)-maxStatusPerCall
 			}
@@ -528,14 +526,11 @@ func (k *kit) calendarTool() *Tool {
 			"courseId":   optionalCourseProp,
 			"pastDays":   intProp("whole days back before today (default 0)", 0, maxWindowDays),
 			"futureDays": intProp("whole days ahead after today (default 60; 0: today only)", 0, maxWindowDays),
-			"detail":     detailProp,
+			"detail":     detailProp(),
 		}),
 		[]string{moodle.FnUsersCourses, moodle.FnCalendarEvents},
 		func(c *call, in calendarIn) (any, error) {
-			isFull, err := full(in.Detail)
-			if err != nil {
-				return nil, err
-			}
+			isFull := wantsFull(in.Detail)
 			future := defaultFutureDays
 			if in.FutureDays != nil {
 				future = *in.FutureDays
@@ -565,8 +560,16 @@ func (k *kit) calendarTool() *Tool {
 				return nil, err
 			}
 			slices.SortStableFunc(evs, func(a, b moodle.CalendarEvent) int { return cmp.Compare(a.TimeStart, b.TimeStart) })
+			ids := make([]int64, 0, len(evs))
+			for _, e := range evs {
+				ids = append(ids, e.CourseID)
+			}
+			allowed, err := c.allowedSet(ids)
+			if err != nil {
+				return nil, err
+			}
 			for i, e := range evs {
-				if e.CourseID > 0 && !c.p.CourseAllowed(c.ctx, e.CourseID) || e.EventType == "user" || e.EventType == "site" {
+				if e.CourseID > 0 && !allowed[e.CourseID] || e.EventType == "user" || e.EventType == "site" {
 					continue
 				}
 				if len(out.Events) >= maxEventsPerCall {
@@ -610,6 +613,7 @@ type quizItem struct {
 
 type quizzesOut struct {
 	answerMeta
+	readErrors
 	Quizzes            []quizItem `json:"quizzes"`
 	BestGradeTruncated bool       `json:"bestGradeTruncated,omitempty"`
 	BestGradeOmitted   int        `json:"bestGradeOmitted,omitempty"`
@@ -619,13 +623,10 @@ type quizzesOut struct {
 func (k *kit) quizzesTool() *Tool {
 	t := readTool(k, ToolQuizzes, "Quizzes and my best grades",
 		"The quizzes of one course or every course: id, cmid, name, open and close times, time limit, attempts allowed, maximum grade and the user's best grade; with detail full also the description.",
-		obj(map[string]any{"courseId": optionalCourseProp, "detail": detailProp}),
+		obj(map[string]any{"courseId": optionalCourseProp, "detail": detailProp()}),
 		[]string{moodle.FnUsersCourses, moodle.FnQuizzes, moodle.FnQuizBestGrade},
 		func(c *call, in courseOptIn) (any, error) {
-			isFull, err := full(in.Detail)
-			if err != nil {
-				return nil, err
-			}
+			isFull := wantsFull(in.Detail)
 			acts, err := c.byCourses(moodle.FnQuizzes, in.CourseID)
 			if err != nil {
 				return nil, err
@@ -641,6 +642,7 @@ func (k *kit) quizzesTool() *Tool {
 				return nil, err
 			}
 			out := quizzesOut{Quizzes: []quizItem{}}
+			var probs problems
 			for i, q := range acts {
 				item := quizItem{ID: q.ID, CMID: q.CourseModule, CourseID: q.Course, Name: q.Name, Opens: unixAt(q.TimeOpen),
 					Closes: unixAt(q.TimeClose), TimeLimitSeconds: q.TimeLimit, AttemptsAllowed: q.Attempts, MaxGrade: q.Grade}
@@ -648,12 +650,15 @@ func (k *kit) quizzesTool() *Tool {
 					item.Intro = text(q.Intro, 1000)
 				}
 				if i < len(answers) {
-					if best, err := moodle.QuizBestGrade(answers[i]); err == nil {
-						item.BestGrade = best
+					best, err := moodle.QuizBestGrade(answers[i])
+					if err != nil {
+						probs.add("best grade of "+q.Name, err)
 					}
+					item.BestGrade = best
 				}
 				out.Quizzes = append(out.Quizzes, item)
 			}
+			out.failed(probs)
 			if len(reqs) > 0 && len(acts) > maxStatusPerCall {
 				out.BestGradeTruncated, out.BestGradeOmitted = true, len(acts)-maxStatusPerCall
 			}
@@ -681,13 +686,20 @@ func (c *call) byCourses(function string, courseID int64) ([]moodle.Activity, er
 	if err != nil {
 		return nil, err
 	}
-	out := acts[:0]
-	for _, a := range acts {
-		if c.p.CourseAllowed(c.ctx, a.Course) {
-			out = append(out, a)
-		}
+	allowed, err := c.allowedSet(activityCourses(acts))
+	if err != nil {
+		return nil, err
 	}
-	return out, nil
+	return slices.DeleteFunc(acts, func(a moodle.Activity) bool { return !allowed[a.Course] }), nil
+}
+
+// activityCourses are the course ids of activities, in their order.
+func activityCourses(acts []moodle.Activity) []int64 {
+	out := make([]int64, 0, len(acts))
+	for _, a := range acts {
+		out = append(out, a.Course)
+	}
+	return out
 }
 
 // moodle_course_resources
@@ -714,6 +726,7 @@ type resourceItem struct {
 // resourcesOut has a list per kind asked for, or the error of its read.
 type resourcesOut struct {
 	answerMeta
+	readErrors
 	Pages         *[]resourceItem `json:"pages,omitempty"`
 	Resources     *[]resourceItem `json:"resources,omitempty"`
 	URLs          *[]resourceItem `json:"urls,omitempty"`
@@ -751,14 +764,11 @@ func (k *kit) resourcesTool() *Tool {
 			"courseId": optionalCourseProp,
 			"kinds": map[string]any{"type": "array", "description": "which kinds (default all)", "uniqueItems": true,
 				"items": map[string]any{"type": "string", "enum": []string{"page", "resource", "url", "folder"}}},
-			"detail": detailProp,
+			"detail": detailProp(),
 		}),
 		[]string{moodle.FnUsersCourses, moodle.FnPages, moodle.FnResources, moodle.FnURLs, moodle.FnFolders},
 		func(c *call, in resourcesIn) (any, error) {
-			isFull, err := full(in.Detail)
-			if err != nil {
-				return nil, err
-			}
+			isFull := wantsFull(in.Detail)
 			kinds := in.Kinds
 			if len(kinds) == 0 {
 				kinds = []string{"page", "resource", "url", "folder"}
@@ -789,16 +799,28 @@ func (k *kit) resourcesTool() *Tool {
 				return nil, err
 			}
 			budget := textBudget
+			var probs problems
+			acts := make([][]moodle.Activity, len(names))
+			errs := make([]error, len(names))
+			var ids []int64
+			for i := range names {
+				acts[i], errs[i] = moodle.Activities(answers[i])
+				ids = append(ids, activityCourses(acts[i])...)
+			}
+			allowed, err := c.allowedSet(ids)
+			if err != nil {
+				return nil, err
+			}
 			for i, kind := range names {
 				dst, msg := out.slot(kind)
-				acts, err := moodle.Activities(answers[i])
-				if err != nil {
+				if err := errs[i]; err != nil {
 					*msg = PublicError(err)
+					probs.add(kind+" list", err)
 					continue
 				}
 				list := []resourceItem{}
-				for _, a := range acts {
-					if !c.p.CourseAllowed(c.ctx, a.Course) {
+				for _, a := range acts[i] {
+					if !allowed[a.Course] {
 						continue
 					}
 					item := resourceItem{ID: a.ID, CMID: a.CourseModule, CourseID: a.Course, Name: a.Name, Intro: text(a.Intro, 1000)}
@@ -816,6 +838,7 @@ func (k *kit) resourcesTool() *Tool {
 				}
 				*dst = &list
 			}
+			out.failed(probs)
 			return out, nil
 		})
 	t.OutputSchema = outSchema[resourcesOut]()
@@ -833,6 +856,7 @@ type groupItem struct {
 }
 
 type groupsOut struct {
+	readErrors
 	Groups    []groupItem `json:"groups"`
 	Truncated bool        `json:"truncated,omitempty"`
 	Omitted   int         `json:"omitted,omitempty"`
@@ -843,13 +867,10 @@ type groupsOut struct {
 func (k *kit) groupsTool() *Tool {
 	t := readTool(k, ToolGroups, "My groups",
 		"The user's own groups (tutorial groups) in one course or every course: name and description. Never other people's groups or members.",
-		obj(map[string]any{"courseId": optionalCourseProp, "detail": detailProp}),
+		obj(map[string]any{"courseId": optionalCourseProp, "detail": detailProp()}),
 		[]string{moodle.FnUsersCourses, moodle.FnUserGroups},
 		func(c *call, in courseOptIn) (any, error) {
 			// Concise and full are the same: a group is short.
-			if _, err := full(in.Detail); err != nil {
-				return nil, err
-			}
 			cs, err := c.courses(in.CourseID)
 			if err != nil {
 				return nil, err
@@ -870,16 +891,19 @@ func (k *kit) groupsTool() *Tool {
 			if omitted > 0 {
 				out.Note = capNote(omitted)
 			}
+			var probs problems
 			for i, co := range cs {
 				gs, err := moodle.UserGroups(answers[i])
 				if err != nil {
 					out.Groups = append(out.Groups, groupItem{CourseID: co.ID, Error: PublicError(err)})
+					probs.add(co.ShortName+" groups", err)
 					continue
 				}
 				for _, g := range gs {
 					out.Groups = append(out.Groups, groupItem{CourseID: co.ID, ID: g.ID, Name: g.Name, Description: text(g.Description, 2000)})
 				}
 			}
+			out.failed(probs)
 			return out, nil
 		})
 	t.OutputSchema = outSchema[groupsOut]()
@@ -906,6 +930,7 @@ type roomItem struct {
 
 type recordingsOut struct {
 	answerMeta
+	readErrors
 	Rooms               []roomItem `json:"rooms"`
 	RecordingsTruncated bool       `json:"recordingsTruncated,omitempty"`
 	RecordingsOmitted   int        `json:"recordingsOmitted,omitempty"`
@@ -915,13 +940,10 @@ type recordingsOut struct {
 func (k *kit) recordingsTool() *Tool {
 	t := readTool(k, ToolRecordings, "Lecture recordings",
 		"The BigBlueButton rooms of one course or every course and their recordings: name, date and playback link; with detail full also the rooms' ids.",
-		obj(map[string]any{"courseId": optionalCourseProp, "detail": detailProp}),
+		obj(map[string]any{"courseId": optionalCourseProp, "detail": detailProp()}),
 		[]string{moodle.FnUsersCourses, moodle.FnBBB, moodle.FnBBBRecordings},
 		func(c *call, in courseOptIn) (any, error) {
-			isFull, err := full(in.Detail)
-			if err != nil {
-				return nil, err
-			}
+			isFull := wantsFull(in.Detail)
 			rooms, err := c.byCourses(moodle.FnBBB, in.CourseID)
 			if err != nil {
 				return nil, err
@@ -937,6 +959,7 @@ func (k *kit) recordingsTool() *Tool {
 				return nil, err
 			}
 			out := recordingsOut{Rooms: []roomItem{}}
+			var probs problems
 			for i, r := range rooms {
 				room := roomItem{CourseID: r.Course, Name: r.Name}
 				if isFull {
@@ -946,6 +969,7 @@ func (k *kit) recordingsTool() *Tool {
 					recs, err := moodle.Recordings(answers[i])
 					if err != nil {
 						room.Error = PublicError(err)
+						probs.add("recordings of "+r.Name, err)
 					}
 					room.Recordings = []recordingItem{}
 					for _, rec := range recs {
@@ -954,6 +978,7 @@ func (k *kit) recordingsTool() *Tool {
 				}
 				out.Rooms = append(out.Rooms, room)
 			}
+			out.failed(probs)
 			if len(reqs) > 0 && len(rooms) > maxRecordingsPerRun {
 				out.RecordingsTruncated, out.RecordingsOmitted = true, len(rooms)-maxRecordingsPerRun
 			}
