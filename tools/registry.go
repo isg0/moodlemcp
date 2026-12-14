@@ -44,9 +44,12 @@ import (
 
 // Session is one user's Moodle connection as the host sees it.
 type Session interface {
-	// ID names the connection (for example "connection 7" or the site's
-	// host). It binds write confirmations to the connection and may show
-	// in logs; it must never contain the token.
+	// ID names the user's connection (for example "connection 7" or the
+	// site's host). A multi-user host makes it unique per user and
+	// connection. It binds write confirmations to the connection (with
+	// the user's token, so a shared ID never lets one user confirm
+	// another's write) and may show in logs; it must never contain the
+	// token.
 	ID() string
 	// Site is the Moodle site's base URL (https://moodle.example.org).
 	Site() *url.URL
@@ -259,7 +262,8 @@ type Options struct {
 	ConfirmTTL time.Duration
 	// ConfirmKey signs MRTR request states; empty draws a random key, so
 	// pending confirmations end with the process. Hosts with several
-	// instances share one key (at least 32 bytes) and one ConfirmStore.
+	// instances share one key (at least 32 bytes) and one ConfirmStore:
+	// New refuses a ConfirmKey without a ConfirmStore.
 	ConfirmKey []byte
 	// ConfirmStore keeps pending tokens and used nonces; nil uses an
 	// in-memory store of this registry. Hosts with several replicas must
@@ -589,7 +593,7 @@ func (cr *callRun) do(ctx context.Context, args json.RawMessage, c Confirm) (a *
 	var bind string
 	if cr.t.Group == GroupWrite {
 		var done *Answer
-		req, bind, done, err = cr.confirmWrite(ctx, args, c)
+		req, bind, done, err = cr.confirmWrite(ctx, args, token, c)
 		if err != nil {
 			return cr.fail(err, 0)
 		}
@@ -605,13 +609,13 @@ func (cr *callRun) do(ctx context.Context, args json.RawMessage, c Confirm) (a *
 // without confirm, the binding of the call and, for a confirmed call, the
 // hash of the preview the user confirmed. done is the answer of a
 // declined MRTR confirmation (nothing runs).
-func (cr *callRun) confirmWrite(ctx context.Context, args json.RawMessage, c Confirm) (Request, string, *Answer, error) {
+func (cr *callRun) confirmWrite(ctx context.Context, args json.RawMessage, token string, c Confirm) (Request, string, *Answer, error) {
 	clean, confirmToken, err := splitConfirm(args)
 	if err != nil {
 		return Request{}, "", nil, err
 	}
 	req := Request{Args: clean}
-	bind := binding(cr.t.Name, clean, cr.s.ID())
+	bind := cr.r.confirm.binding(cr.t.Name, clean, cr.s.ID(), token)
 	switch {
 	case c.Mode == ModeToken && confirmToken != "":
 		pv, err := cr.r.confirm.redeem(ctx, confirmToken, bind)
