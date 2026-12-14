@@ -147,7 +147,10 @@ func (r Request) Matches(p *Preview) bool {
 
 // Result is a handler's answer.
 type Result struct {
-	// Value is the structured answer; the registry redacts it.
+	// Value is the structured answer; the registry redacts it. A read
+	// handler that runs out of time (a timeout error) may return what it
+	// read so far here together with the error: an object Value is then
+	// answered with incomplete: true and a note in its errors list.
 	Value any
 	// Preview, from a write handler that was not confirmed: what the call
 	// would do, shown to the user for the confirmation.
@@ -430,8 +433,15 @@ func (r *Registry) Call(ctx context.Context, s Session, p Policy, name string, a
 	if res != nil {
 		requests = res.Requests
 	}
+	partial := false
 	if err != nil {
-		return fail(err, requests)
+		// A read tool that ran out of time may hand back what it read so
+		// far (Result.Value with the error): it is answered, marked
+		// incomplete, instead of failing as a whole.
+		if !isTimeout(err) || res == nil || res.Value == nil || t.Group == GroupWrite {
+			return fail(err, requests)
+		}
+		partial = true
 	}
 	if res == nil {
 		return fail(errInternal, requests)
@@ -453,7 +463,7 @@ func (r *Registry) Call(ctx context.Context, s Session, p Policy, name string, a
 		}
 		return finish(&Answer{Pending: pend}, OutcomePending, requests)
 	}
-	clean, err := r.answer(res.Value, token)
+	clean, err := r.answer(res.Value, token, partial)
 	if err != nil {
 		return fail(err, requests)
 	}
@@ -467,7 +477,7 @@ func (r *Registry) Call(ctx context.Context, s Session, p Policy, name string, a
 // answer redacts a handler's value and fits it into the output cap: lists
 // are trimmed (truncated: true) before the call fails as too large. It is
 // marshaled without HTML escaping.
-func (r *Registry) answer(value any, token string) (json.RawMessage, error) {
+func (r *Registry) answer(value any, token string, partial bool) (json.RawMessage, error) {
 	raw, err := marshalPlain(value)
 	if err != nil {
 		return nil, errInternal
@@ -479,6 +489,15 @@ func (r *Registry) answer(value any, token string) (json.RawMessage, error) {
 		return nil, errInternal
 	}
 	v = moodle.RedactValue(v, token)
+	if partial {
+		top, ok := v.(map[string]any)
+		if !ok {
+			return nil, errLate
+		}
+		errs, _ := top["errors"].([]any)
+		top["errors"] = append(errs, errLate.Error()+"; the answer is incomplete")
+		top["incomplete"] = true
+	}
 	out, ok := fitAnswer(v, r.opts.MaxOutputBytes)
 	if !ok {
 		return nil, errTooLarge
