@@ -300,10 +300,13 @@ func (r *Registry) Add(t *Tool) error {
 	if _, dup := r.byName[t.Name]; dup {
 		return fmt.Errorf("tools: duplicate tool %s", t.Name)
 	}
+	if t.Group == GroupWrite && (t.Annotations.ReadOnly || !t.Annotations.Destructive) {
+		return fmt.Errorf("tools: write tool %s must be destructive and not read-only", t.Name)
+	}
+	// The registry keeps its own copy: schema maps shared between tools
+	// or registries, or changed by the caller later, never change it.
+	t = t.clone()
 	if t.Group == GroupWrite {
-		if t.Annotations.ReadOnly || !t.Annotations.Destructive {
-			return fmt.Errorf("tools: write tool %s must be destructive and not read-only", t.Name)
-		}
 		t.InputSchema = withConfirmProperty(t.InputSchema)
 	}
 	args, err := compileArgs(t.InputSchema)
@@ -316,24 +319,85 @@ func (r *Registry) Add(t *Tool) error {
 	return nil
 }
 
-// Tools lists every registered tool in a fixed order.
-func (r *Registry) Tools() []*Tool { return slices.Clone(r.tools) }
+// Tools lists every registered tool in a fixed order (copies: changing
+// them changes nothing in the registry).
+func (r *Registry) Tools() []*Tool {
+	out := make([]*Tool, 0, len(r.tools))
+	for _, t := range r.tools {
+		out = append(out, t.clone())
+	}
+	return out
+}
 
-// Allowed lists the tools a policy allows, in a fixed order.
+// Allowed lists the tools a policy allows, in a fixed order (copies).
 func (r *Registry) Allowed(p Policy) []*Tool {
 	var out []*Tool
 	for _, t := range r.tools {
 		if toolAllowed(p, t) {
-			out = append(out, t)
+			out = append(out, t.clone())
 		}
 	}
 	return out
 }
 
-// Lookup returns a tool by name.
+// Lookup returns a copy of a tool by name.
 func (r *Registry) Lookup(name string) (*Tool, bool) {
 	t, ok := r.byName[name]
-	return t, ok
+	if !ok {
+		return nil, false
+	}
+	return t.clone(), true
+}
+
+// clone copies a tool with its schemas and functions; the handler and
+// the compiled argument schema (never changed) are shared.
+func (t *Tool) clone() *Tool {
+	c := *t
+	c.InputSchema, _ = deepCopy(t.InputSchema).(map[string]any)
+	c.OutputSchema, _ = deepCopy(t.OutputSchema).(map[string]any)
+	c.Functions = slices.Clone(t.Functions)
+	return &c
+}
+
+// deepCopy copies a JSON-like value (maps, lists and the slice types the
+// schemas use); scalars are returned as they are.
+func deepCopy(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		if t == nil {
+			return t
+		}
+		out := make(map[string]any, len(t))
+		for k, e := range t {
+			out[k] = deepCopy(e)
+		}
+		return out
+	case []any:
+		if t == nil {
+			return t
+		}
+		out := make([]any, len(t))
+		for i, e := range t {
+			out[i] = deepCopy(e)
+		}
+		return out
+	case []map[string]any:
+		if t == nil {
+			return t
+		}
+		out := make([]map[string]any, len(t))
+		for i, e := range t {
+			out[i], _ = deepCopy(e).(map[string]any)
+		}
+		return out
+	case []string:
+		return slices.Clone(t)
+	case []int:
+		return slices.Clone(t)
+	case []int64:
+		return slices.Clone(t)
+	}
+	return v
 }
 
 // ErrUnknownTool answers a tool that is not registered or not allowed.
