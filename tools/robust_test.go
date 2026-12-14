@@ -423,7 +423,7 @@ func TestEveryReadToolHasAnOutputSchemaAndDetail(t *testing.T) {
 		tools.ToolWhatsNew: `{}`, tools.ToolMyCourses: `{}`, tools.ToolCourseContents: `{"courseId":12}`,
 		tools.ToolAssignments: `{}`, tools.ToolCalendar: `{}`, tools.ToolForums: `{"courseId":12,"forumId":32}`,
 		tools.ToolForumPosts: `{"discussionId":101}`, tools.ToolParticipants: `{"courseId":12}`, tools.ToolQuizzes: `{}`,
-		tools.ToolResources: `{}`, tools.ToolGroups: `{}`, tools.ToolRecordings: `{}`, tools.ToolGradingQ: `{}`,
+		tools.ToolResources: `{}`, tools.ToolGroups: `{}`, tools.ToolRecordings: `{}`, tools.ToolGradingQ: `{}`, tools.ToolNotifications: `{}`,
 		tools.ToolSubmissions: `{"courseId":14,"assignmentId":81}`,
 	}
 	for _, tl := range e.reg.Tools() {
