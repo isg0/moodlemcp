@@ -148,6 +148,23 @@ development state on `main`.
   write.
 - For hosts: write events carry the course and a hash of the preview, and
   an optional `CourseFilterPolicy` checks many courses in one call.
+- MCP prompts for study workflows, at no cost to the tool list:
+  `exam_rules`, `exam_prep`, `lecture_prep`, `lecture_review`,
+  `exercise_help`, `forum_digest` and `week_plan`. Each says which tools to
+  call in which order and how much to read, and asks the model to label
+  every statement as from the course material (with file, section or
+  page), from your notes, or its own inference, and never to invent dates
+  or points. `exercise_help` works an exercise the way the course does
+  (its method and notation from the script, slides, tutorials and
+  solutions), only what the exercise asks, with hints by default and the
+  full solution on request, and looks for the course's rules on
+  collaboration and AI use. The prompts read only, and name the tools a
+  server does not offer so the model skips those steps; `mode` and
+  `forum` complete to their fixed values.
+- The server instructions and the prompts advise letting a small, fast
+  model skim long documents and reading the original where exactness
+  matters. MCP sampling is not used: protocol 2026-07-28 deprecates it,
+  and the stateless HTTP transport cannot send requests to the client.
 
 ### Changed
 
