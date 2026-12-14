@@ -42,6 +42,7 @@ type changedActivity struct {
 }
 
 type whatsNewOut struct {
+	answerMeta
 	Since      time.Time         `json:"since"`
 	Term       termView          `json:"term"`
 	Counts     map[string]int    `json:"counts"`

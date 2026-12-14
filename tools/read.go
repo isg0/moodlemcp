@@ -117,6 +117,7 @@ type myCourse struct {
 }
 
 type myCoursesOut struct {
+	answerMeta
 	Courses []myCourse `json:"courses"`
 	Count   int        `json:"count"`
 	// RolesOmitted counts the courses whose role was not read (role
@@ -227,6 +228,7 @@ type contentSection struct {
 }
 
 type contentsOut struct {
+	answerMeta
 	CourseID      int64            `json:"courseId"`
 	Sections      []contentSection `json:"sections"`
 	LeftOut       []string         `json:"leftOut,omitempty"`
@@ -352,6 +354,7 @@ type assignItem struct {
 }
 
 type assignmentsOut struct {
+	answerMeta
 	Term            termView     `json:"term"`
 	Assignments     []assignItem `json:"assignments"`
 	Count           int          `json:"count"`
@@ -600,6 +603,7 @@ type quizItem struct {
 }
 
 type quizzesOut struct {
+	answerMeta
 	Quizzes            []quizItem `json:"quizzes"`
 	BestGradeTruncated bool       `json:"bestGradeTruncated,omitempty"`
 	BestGradeOmitted   int        `json:"bestGradeOmitted,omitempty"`
@@ -701,6 +705,7 @@ type resourceItem struct {
 
 // resourcesOut has a list per kind asked for, or the error of its read.
 type resourcesOut struct {
+	answerMeta
 	Pages         *[]resourceItem `json:"pages,omitempty"`
 	Resources     *[]resourceItem `json:"resources,omitempty"`
 	URLs          *[]resourceItem `json:"urls,omitempty"`
@@ -884,6 +889,7 @@ type roomItem struct {
 }
 
 type recordingsOut struct {
+	answerMeta
 	Rooms               []roomItem `json:"rooms"`
 	RecordingsTruncated bool       `json:"recordingsTruncated,omitempty"`
 	RecordingsOmitted   int        `json:"recordingsOmitted,omitempty"`

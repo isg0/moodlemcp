@@ -224,6 +224,7 @@ type gradeCourse struct {
 }
 
 type gradeSumOut struct {
+	answerMeta
 	Term       termView      `json:"term"`
 	Courses    []gradeCourse `json:"courses"`
 	Errors     []string      `json:"errors,omitempty"`
@@ -362,6 +363,7 @@ type admissionCourse struct {
 }
 
 type admissionOut struct {
+	answerMeta
 	Term       termView          `json:"term"`
 	Courses    []admissionCourse `json:"courses"`
 	Errors     []string          `json:"errors,omitempty"`
