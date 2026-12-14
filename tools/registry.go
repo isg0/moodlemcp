@@ -14,21 +14,29 @@
 //
 // The registry holds no per-user state and no global state; nothing a tool
 // reads is stored. The one thing it keeps in memory is the set of pending
-// write confirmations (random tokens and used nonces, each with a short
-// lifetime), never their content.
+// write confirmations (hashes of random tokens and used nonces, each with
+// a short lifetime), never their content, in a ConfirmStore a host with
+// several replicas shares.
 package tools
 
 import (
+	"bytes"
 	"context"
+	"crypto/hmac"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"maps"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/google/jsonschema-go/jsonschema"
 
 	"github.com/isg0/moodlemcp/moodle"
 )
@@ -124,11 +132,25 @@ type Request struct {
 	// call: it may write now. Without it a write handler only checks and
 	// describes what it would do (Result.Preview) and never writes.
 	Confirmed bool
+	// preview is the hash of the preview the user confirmed.
+	preview string
+}
+
+// Matches tells a confirmed write handler whether the preview it just
+// planned is the one the user confirmed. A handler writes only when it
+// matches: if Moodle's data changed between the preview and the
+// confirmation (another activity name, a new forum), the user confirmed
+// something else and needs a new preview.
+func (r Request) Matches(p *Preview) bool {
+	return r.Confirmed && p != nil && r.preview != "" && hmac.Equal([]byte(r.preview), []byte(previewHash(*p)))
 }
 
 // Result is a handler's answer.
 type Result struct {
-	// Value is the structured answer; the registry redacts it.
+	// Value is the structured answer; the registry redacts it. A read
+	// handler that runs out of time (a timeout error) may return what it
+	// read so far here together with the error: an object Value is then
+	// answered with incomplete: true and a note in its errors list.
 	Value any
 	// Preview, from a write handler that was not confirmed: what the call
 	// would do, shown to the user for the confirmation.
@@ -167,6 +189,9 @@ type Tool struct {
 	Handler      Handler
 	// Functions are the Moodle web service functions the tool may call.
 	Functions []string
+	// args is InputSchema compiled by Add; Call checks the arguments
+	// against it before the handler runs.
+	args *argSchema
 }
 
 // Options configure a Registry.
@@ -180,8 +205,13 @@ type Options struct {
 	ConfirmTTL time.Duration
 	// ConfirmKey signs MRTR request states; empty draws a random key, so
 	// pending confirmations end with the process. Hosts with several
-	// instances share one key (at least 32 bytes).
+	// instances share one key (at least 32 bytes) and one ConfirmStore.
 	ConfirmKey []byte
+	// ConfirmStore keeps pending tokens and used nonces; nil uses an
+	// in-memory store of this registry. Hosts with several replicas must
+	// share one (see ConfirmStore), or a confirmation used on one replica
+	// verifies once more on another.
+	ConfirmStore ConfirmStore
 	// Now is the clock (tests).
 	Now func() time.Time
 	// Log receives operational messages, never tokens or content.
@@ -222,7 +252,7 @@ func New(client *moodle.Client, opts Options) (*Registry, error) {
 	if opts.Log == nil {
 		opts.Log = slog.New(slog.DiscardHandler)
 	}
-	c, err := newConfirmer(opts.ConfirmKey, opts.ConfirmTTL, opts.Now)
+	c, err := newConfirmer(opts.ConfirmKey, opts.ConfirmTTL, opts.Now, opts.ConfirmStore)
 	if err != nil {
 		return nil, err
 	}
@@ -250,6 +280,11 @@ func (r *Registry) Add(t *Tool) error {
 		}
 		t.InputSchema = withConfirmProperty(t.InputSchema)
 	}
+	args, err := compileArgs(t.InputSchema)
+	if err != nil {
+		return fmt.Errorf("tools: tool %s: %w", t.Name, err)
+	}
+	t.args = args
 	r.tools = append(r.tools, t)
 	r.byName[t.Name] = t
 	return nil
@@ -350,6 +385,11 @@ func (r *Registry) Call(ctx context.Context, s Session, p Policy, name string, a
 	if err := p.BeforeCall(ctx, t); err != nil {
 		return finish(&Answer{Err: err.Error()}, OutcomeError, 0)
 	}
+	if t.args != nil {
+		if err := t.args.check(args); err != nil {
+			return fail(err, 0)
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, r.opts.Timeout)
 	defer cancel()
 	token, err := s.Token(ctx)
@@ -369,12 +409,14 @@ func (r *Registry) Call(ctx context.Context, s Session, p Policy, name string, a
 		bind = binding(t.Name, clean, s.ID())
 		switch {
 		case c.Mode == ModeToken && confirmToken != "":
-			if err := r.confirm.redeem(confirmToken, bind); err != nil {
+			pv, err := r.confirm.redeem(ctx, confirmToken, bind)
+			if err != nil {
 				return fail(err, 0)
 			}
-			req.Confirmed = true
+			req.Confirmed, req.preview = true, pv
 		case c.Mode == ModeMRTR && c.State != "":
-			if err := r.confirm.verifyState(c.State, bind); err != nil {
+			pv, err := r.confirm.verifyState(ctx, c.State, bind)
+			if err != nil {
 				return fail(err, 0)
 			}
 			if !c.Answered || !c.Accepted {
@@ -382,7 +424,7 @@ func (r *Registry) Call(ctx context.Context, s Session, p Policy, name string, a
 					"message": "Nothing was sent to Moodle: the user did not confirm."})
 				return finish(&Answer{Value: v}, OutcomeDecline, 0)
 			}
-			req.Confirmed = true
+			req.Confirmed, req.preview = true, pv
 		}
 	}
 
@@ -391,8 +433,15 @@ func (r *Registry) Call(ctx context.Context, s Session, p Policy, name string, a
 	if res != nil {
 		requests = res.Requests
 	}
+	partial := false
 	if err != nil {
-		return fail(err, requests)
+		// A read tool that ran out of time may hand back what it read so
+		// far (Result.Value with the error): it is answered, marked
+		// incomplete, instead of failing as a whole.
+		if !isTimeout(err) || res == nil || res.Value == nil || t.Group == GroupWrite {
+			return fail(err, requests)
+		}
+		partial = true
 	}
 	if res == nil {
 		return fail(errInternal, requests)
@@ -403,32 +452,57 @@ func (r *Registry) Call(ctx context.Context, s Session, p Policy, name string, a
 		}
 		pv := redactPreview(*res.Preview, token)
 		pend := &Pending{Preview: pv, Expires: r.opts.Now().Add(r.opts.ConfirmTTL)}
+		ph := previewHash(*res.Preview)
 		if c.Mode == ModeMRTR {
-			pend.State, err = r.confirm.newState(bind)
+			pend.State, err = r.confirm.newState(bind, ph)
 		} else {
-			pend.Token, err = r.confirm.issue(bind)
+			pend.Token, err = r.confirm.issue(ctx, bind, ph)
 		}
 		if err != nil {
 			return fail(err, requests)
 		}
 		return finish(&Answer{Pending: pend}, OutcomePending, requests)
 	}
-	raw, err := json.Marshal(res.Value)
+	clean, err := r.answer(res.Value, token, partial)
 	if err != nil {
-		return fail(errInternal, requests)
-	}
-	clean, err := moodle.Redact(raw, token)
-	if err != nil {
-		return fail(errInternal, requests)
-	}
-	if len(clean) > r.opts.MaxOutputBytes {
-		return fail(errTooLarge, requests)
+		return fail(err, requests)
 	}
 	outcome := OutcomeOK
 	if req.Confirmed {
 		outcome = OutcomeWritten
 	}
 	return finish(&Answer{Value: clean}, outcome, requests)
+}
+
+// answer redacts a handler's value and fits it into the output cap: lists
+// are trimmed (truncated: true) before the call fails as too large. It is
+// marshaled without HTML escaping.
+func (r *Registry) answer(value any, token string, partial bool) (json.RawMessage, error) {
+	raw, err := marshalPlain(value)
+	if err != nil {
+		return nil, errInternal
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, errInternal
+	}
+	v = moodle.RedactValue(v, token)
+	if partial {
+		top, ok := v.(map[string]any)
+		if !ok {
+			return nil, context.DeadlineExceeded
+		}
+		errs, _ := top["errors"].([]any)
+		top["errors"] = append(errs, lateText+"; the answer is incomplete")
+		top["incomplete"] = true
+	}
+	out, ok := fitAnswer(v, r.opts.MaxOutputBytes)
+	if !ok {
+		return nil, errTooLarge
+	}
+	return out, nil
 }
 
 // redactPreview cleans a preview's texts of tokens.
@@ -457,7 +531,8 @@ func jsonCopy(v any) any {
 	return out
 }
 
-// fixedSession hands out the token asked for once per call.
+// fixedSession is the session a handler gets: the host's Session with the
+// token asked for once per call.
 type fixedSession struct {
 	Session
 	token string
@@ -465,19 +540,27 @@ type fixedSession struct {
 
 func (f *fixedSession) Token(context.Context) (string, error) { return f.token, nil }
 
+// Unwrap returns the host's own Session, so a handler (or hostRules) can
+// reach extensions the host's type implements, such as AdmissionRules.
+// Handlers find it through interface{ Unwrap() Session }.
+func (f *fixedSession) Unwrap() Session { return f.Session }
+
 // Limiter allows n calls per window per key (a sliding window), for a
-// Policy's BeforeCall.
+// Policy's BeforeCall. It counts tool calls, not Moodle requests (one
+// tool call may make several; Event.Requests counts those). Keys whose
+// window has passed are forgotten.
 type Limiter struct {
-	mu     sync.Mutex
-	n      int
-	window time.Duration
-	now    func() time.Time
-	hits   map[string][]time.Time
+	mu        sync.Mutex
+	n         int
+	window    time.Duration
+	now       func() time.Time
+	hits      map[string][]time.Time
+	lastSweep time.Time
 }
 
-// NewLimiter allows n calls per window per key.
+// NewLimiter allows n calls per window per key; n below 1 counts as 1.
 func NewLimiter(n int, window time.Duration) *Limiter {
-	return &Limiter{n: n, window: window, now: time.Now, hits: map[string][]time.Time{}}
+	return &Limiter{n: max(n, 1), window: window, now: time.Now, hits: map[string][]time.Time{}}
 }
 
 // Allow counts one call of key; false (with the wait) when over the limit.
@@ -485,16 +568,256 @@ func (l *Limiter) Allow(key string) (bool, time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
-	keep := l.hits[key][:0]
-	for _, t := range l.hits[key] {
-		if now.Sub(t) < l.window {
-			keep = append(keep, t)
-		}
+	if now.Sub(l.lastSweep) >= l.window {
+		l.sweep(now)
 	}
+	keep := l.recent(key, now)
 	if len(keep) >= l.n {
 		l.hits[key] = keep
 		return false, l.window - now.Sub(keep[0])
 	}
 	l.hits[key] = append(keep, now)
 	return true, 0
+}
+
+// recent are the calls of key inside the window; the caller holds mu.
+func (l *Limiter) recent(key string, now time.Time) []time.Time {
+	keep := l.hits[key][:0]
+	for _, t := range l.hits[key] {
+		if now.Sub(t) < l.window {
+			keep = append(keep, t)
+		}
+	}
+	return keep
+}
+
+// sweep forgets keys without calls in the window; the caller holds mu.
+func (l *Limiter) sweep(now time.Time) {
+	l.lastSweep = now
+	for key := range l.hits {
+		if keep := l.recent(key, now); len(keep) == 0 {
+			delete(l.hits, key)
+		} else {
+			l.hits[key] = keep
+		}
+	}
+}
+
+// argSchema is a tool's input schema, ready to check arguments with: each
+// property on its own, so an error names the argument.
+type argSchema struct {
+	props    map[string]*jsonschema.Resolved
+	raw      map[string]map[string]any
+	required []string
+	closed   bool
+}
+
+// compileArgs resolves a tool's input schema.
+func compileArgs(schema map[string]any) (*argSchema, error) {
+	a := &argSchema{props: map[string]*jsonschema.Resolved{}, raw: map[string]map[string]any{}}
+	a.closed = schema["additionalProperties"] == false
+	switch req := schema["required"].(type) {
+	case []string:
+		a.required = slices.Clone(req)
+	case []any:
+		for _, r := range req {
+			if s, ok := r.(string); ok {
+				a.required = append(a.required, s)
+			}
+		}
+	}
+	props, _ := schema["properties"].(map[string]any)
+	for name, p := range props {
+		pm, ok := p.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("tools: property %s is not a schema", name)
+		}
+		raw, err := json.Marshal(pm)
+		if err != nil {
+			return nil, err
+		}
+		var s jsonschema.Schema
+		if err := json.Unmarshal(raw, &s); err != nil {
+			return nil, fmt.Errorf("tools: property %s: %w", name, err)
+		}
+		rs, err := s.Resolve(nil)
+		if err != nil {
+			return nil, fmt.Errorf("tools: property %s: %w", name, err)
+		}
+		a.props[name], a.raw[name] = rs, pm
+	}
+	return a, nil
+}
+
+var reSafeName = regexp.MustCompile(`^[A-Za-z0-9_]{1,40}$`)
+
+// check validates arguments as received. Its errors name the argument and
+// the rule, never the value.
+func (a *argSchema) check(raw json.RawMessage) error {
+	t := bytes.TrimSpace(raw)
+	if len(t) == 0 || string(t) == "null" {
+		t = []byte("{}")
+	}
+	dec := json.NewDecoder(bytes.NewReader(t))
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return inputError("the arguments must be a JSON object")
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return inputError("invalid arguments: trailing data after the JSON object")
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return inputError("the arguments must be a JSON object")
+	}
+	for _, r := range a.required {
+		if _, ok := m[r]; !ok {
+			return inputError("invalid arguments: " + r + " is required")
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(m)) {
+		rs, ok := a.props[name]
+		if !ok {
+			if !a.closed {
+				continue
+			}
+			if reSafeName.MatchString(name) {
+				return inputError("invalid arguments: unknown argument " + name)
+			}
+			return inputError("invalid arguments: an unknown argument")
+		}
+		if err := rs.Validate(m[name]); err != nil {
+			return inputError("invalid arguments: " + name + " " + rulePhrase(a.raw[name], err))
+		}
+	}
+	return nil
+}
+
+// ruleWords are the schema keywords whose failure rulePhrase explains.
+var ruleWords = []string{"type", "enum", "const", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
+	"minLength", "maxLength", "pattern", "minItems", "maxItems", "uniqueItems", "required", "unexpected additional properties"}
+
+// rulePhrase turns a validation error into a fixed phrase from the
+// property's schema. The error text quotes the value, so only the keyword
+// is taken from it.
+func rulePhrase(prop map[string]any, err error) string {
+	msg := err.Error()
+	kw, at := "", len(msg)
+	for _, w := range ruleWords {
+		if i := strings.Index(msg, ": "+w); i >= 0 && i < at {
+			kw, at = w, i
+		}
+	}
+	nested := strings.Contains(msg[:at], "/")
+	if nested {
+		switch kw {
+		case "type":
+			return "has an entry of the wrong type"
+		case "required", "unexpected additional properties":
+			return "has an entry with missing or unknown fields"
+		}
+		return "has a value that is not allowed"
+	}
+	minV, hasMin := prop["minimum"]
+	maxV, hasMax := prop["maximum"]
+	switch kw {
+	case "type":
+		return "has the wrong type"
+	case "enum", "const":
+		if e, ok := prop["enum"].([]string); ok {
+			return "must be one of: " + strings.Join(e, ", ")
+		}
+		return "has a value that is not allowed"
+	case "exclusiveMinimum":
+		return fmt.Sprintf("must be more than %v", prop["exclusiveMinimum"])
+	case "exclusiveMaximum":
+		return fmt.Sprintf("must be less than %v", prop["exclusiveMaximum"])
+	case "minimum", "maximum":
+		switch {
+		case hasMin && hasMax:
+			return fmt.Sprintf("must be between %v and %v", minV, maxV)
+		case hasMin && fmt.Sprint(minV) == "1":
+			return "must be a positive number"
+		case hasMin:
+			return fmt.Sprintf("must be at least %v", minV)
+		case hasMax:
+			return fmt.Sprintf("must be at most %v", maxV)
+		}
+		return "is out of range"
+	case "minLength":
+		return "is too short"
+	case "maxLength":
+		return "is too long"
+	case "pattern":
+		return "has the wrong form"
+	case "minItems":
+		return "has too few entries"
+	case "maxItems":
+		return "has too many entries"
+	case "uniqueItems":
+		return "has an entry twice"
+	case "required", "unexpected additional properties":
+		return "has missing or unknown fields"
+	}
+	return "is not valid"
+}
+
+// fitAnswer trims the lists of an answer (entries from the end, the list
+// with the most bytes first) until it fits limit bytes, and marks it
+// truncated. ok is false when it does not fit even then.
+func fitAnswer(v any, limit int) ([]byte, bool) {
+	out, err := marshalPlain(v)
+	if err != nil {
+		return nil, false
+	}
+	top, isObj := v.(map[string]any)
+	for len(out) > limit && isObj {
+		l, size, set := largestList(v)
+		if set == nil {
+			return nil, false
+		}
+		n := len(l)
+		// Drop about as many entries as the excess takes, at least one.
+		drop := min(n, max(1, (len(out)-limit)*n/max(size, 1)+1))
+		set(l[:n-drop])
+		top["truncated"] = true
+		if out, err = marshalPlain(v); err != nil {
+			return nil, false
+		}
+	}
+	return out, len(out) <= limit
+}
+
+// largestList finds the non-empty list with the most bytes in v and a
+// function that replaces it.
+func largestList(v any) (best []any, size int, set func([]any)) {
+	consider := func(l []any, put func([]any)) {
+		if len(l) == 0 {
+			return
+		}
+		if raw, err := json.Marshal(l); err == nil && len(raw) > size {
+			best, size, set = l, len(raw), put
+		}
+	}
+	var walk func(x any)
+	walk = func(x any) {
+		switch t := x.(type) {
+		case map[string]any:
+			for k, e := range t {
+				if l, ok := e.([]any); ok {
+					consider(l, func(n []any) { t[k] = n })
+				}
+				walk(e)
+			}
+		case []any:
+			for i, e := range t {
+				if l, ok := e.([]any); ok {
+					consider(l, func(n []any) { t[i] = n })
+				}
+				walk(e)
+			}
+		}
+	}
+	walk(v)
+	return best, size, set
 }

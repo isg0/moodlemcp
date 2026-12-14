@@ -4,14 +4,17 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"html"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/isg0/moodlemcp/moodle"
+	"github.com/isg0/moodlemcp/netguard"
 )
 
 // Write tools (ADR 0001). Each one checks everything it can (scope, the
@@ -49,17 +52,56 @@ func writeTool[In any](k *kit, name, title, desc string, schema map[string]any, 
 			if !r.Confirmed {
 				return &Result{Preview: pv, Requests: c.ws.Requests}, nil
 			}
+			if !r.Matches(pv) {
+				return &Result{Requests: c.ws.Requests}, errPreviewChanged
+			}
 			raw, err := c.ws.Write(c.ctx, req)
 			if err != nil {
-				return &Result{Requests: c.ws.Requests}, err
+				return &Result{Requests: c.ws.Requests}, afterSend(err)
 			}
-			out := map[string]any{"sent": true, "function": req.Function, "summary": pv.Summary, "answer": raw}
-			if w := warnings(raw); len(w) > 0 {
-				out["moodleWarnings"] = w
-			}
-			return c.result(out), nil
+			return c.result(writeAnswer(req.Function, pv.Summary, raw)), nil
 		},
 	}
+}
+
+// errMaybeWritten answers a write whose request left but whose answer did
+// not come back readable: Moodle may have applied it.
+var errMaybeWritten = errors.New("the write may have been applied; check Moodle before trying again")
+
+// afterSend maps an error of a sent write. Moodle's own refusal (an error
+// code), a refused token and a check that stopped the write before it
+// left keep their text; a timeout, a cancellation, a cut or unreadable
+// answer or an HTTP error after sending may hide an applied write.
+func afterSend(err error) error {
+	var me *moodle.Error
+	switch {
+	case errors.As(err, &me) && me.Code != "",
+		errors.Is(err, moodle.ErrAuth), errors.Is(err, moodle.ErrNotWritable),
+		errors.Is(err, netguard.ErrBlocked):
+		return err
+	}
+	return errMaybeWritten
+}
+
+// writeAnswer is the answer of a sent write. accepted is false when Moodle
+// answered with status false or with warnings (their codes are listed;
+// their messages may quote input and are dropped).
+func writeAnswer(function, summary string, raw json.RawMessage) map[string]any {
+	w := warnings(raw)
+	var obj map[string]json.RawMessage
+	isObj := json.Unmarshal(raw, &obj) == nil && obj != nil
+	refused := isObj && string(bytes.TrimSpace(obj["status"])) == "false"
+	out := map[string]any{"sent": true, "accepted": !refused && len(w) == 0, "function": function, "summary": summary}
+	if len(w) > 0 {
+		out["moodleWarnings"] = w
+	}
+	if isObj {
+		delete(obj, "warnings")
+		if len(obj) > 0 {
+			out["answer"] = obj
+		}
+	}
+	return out
 }
 
 // warnings reads the warning codes of a write answer.

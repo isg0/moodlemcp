@@ -29,8 +29,8 @@ func hostRules(p Policy, s Session) AdmissionRules {
 	if r, ok := p.(AdmissionRules); ok {
 		return r
 	}
-	if f, ok := s.(*fixedSession); ok {
-		s = f.Session
+	if u, ok := s.(interface{ Unwrap() Session }); ok {
+		s = u.Unwrap()
 	}
 	if r, ok := s.(AdmissionRules); ok {
 		return r

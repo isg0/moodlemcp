@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"net"
 	"strings"
 	"sync"
 	"time"
@@ -23,9 +24,9 @@ import (
 
 // Write confirmations (ADR 0001). A write call is bound to its tool, its
 // exact arguments and the session; the confirmation of one call never
-// confirms another. Token mode keeps a hash of each one-time token in
-// memory; MRTR mode signs the request state with an HMAC and keeps the
-// nonces it has seen, so a state confirms once.
+// confirms another. Token mode keeps a hash of each one-time token in a
+// ConfirmStore; MRTR mode signs the request state with an HMAC and claims
+// its nonce in the store, so a state confirms once.
 
 // ConfirmArg is the argument of the token flow.
 const ConfirmArg = "confirm"
@@ -33,14 +34,49 @@ const ConfirmArg = "confirm"
 var (
 	errConfirmUnknown = errors.New("this confirmation is unknown, used or expired; call the tool again without confirm to get a new one")
 	errConfirmOther   = errors.New("this confirmation belongs to another call: the arguments must be exactly those of the preview")
+	errConfirmFull    = errors.New("too many pending confirmations; try again later")
+	errPreviewChanged = errors.New("the preview changed since the confirmation (Moodle's data changed); call the tool again without confirm to get a new preview")
 )
 
-type confirmer struct {
-	key  []byte
-	ttl  time.Duration
-	now  func() time.Time
+// ConfirmStore keeps what makes a write confirmation single-use: the
+// pending one-time tokens of the token flow and the MRTR nonces already
+// used. It never sees a token itself (only its hash), arguments or
+// answers; every entry ends at its expiry.
+//
+// The default (NewMemoryConfirmStore, one per Registry) lives in the
+// process. A host that runs several replicas behind one ConfirmKey must
+// give every replica the same shared store (a database or cache with
+// expiring keys): otherwise a request state used on one replica verifies
+// once more on another, and a token issued by one replica is unknown to
+// the others.
+type ConfirmStore interface {
+	// PutToken keeps the binding of a token (by its hash, key) until
+	// expires.
+	PutToken(ctx context.Context, key, bind string, expires, now time.Time) error
+	// TakeToken removes a token and returns its binding; ok is false for a
+	// token that is unknown, already taken or expired. A token is taken
+	// at most once, also under concurrent calls.
+	TakeToken(ctx context.Context, key string, now time.Time) (bind string, ok bool, err error)
+	// ClaimNonce records a nonce until expires; it returns false when the
+	// nonce was claimed before. A nonce is claimed at most once, also
+	// under concurrent calls.
+	ClaimNonce(ctx context.Context, nonce string, expires, now time.Time) (bool, error)
+}
+
+// MaxPendingConfirmations caps the entries of the in-memory store (tokens
+// and nonces each); a full store refuses new confirmations rather than
+// forget used ones.
+const MaxPendingConfirmations = 10_000
+
+// NewMemoryConfirmStore returns the in-process ConfirmStore. Registries in
+// one process may share it.
+func NewMemoryConfirmStore() ConfirmStore {
+	return &memoryStore{open: map[string]pendingToken{}, used: map[string]time.Time{}}
+}
+
+type memoryStore struct {
 	mu   sync.Mutex
-	open map[string]pendingToken // by sha256 of the token
+	open map[string]pendingToken // by hash of the token
 	used map[string]time.Time    // MRTR nonces seen, until they expire
 }
 
@@ -49,7 +85,65 @@ type pendingToken struct {
 	expires time.Time
 }
 
-func newConfirmer(key []byte, ttl time.Duration, now func() time.Time) (*confirmer, error) {
+// sweep drops expired entries; the caller holds mu.
+func (m *memoryStore) sweep(now time.Time) {
+	for k, p := range m.open {
+		if now.After(p.expires) {
+			delete(m.open, k)
+		}
+	}
+	for k, exp := range m.used {
+		if now.After(exp) {
+			delete(m.used, k)
+		}
+	}
+}
+
+func (m *memoryStore) PutToken(_ context.Context, key, bind string, expires, now time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sweep(now)
+	if len(m.open) >= MaxPendingConfirmations {
+		return errConfirmFull
+	}
+	m.open[key] = pendingToken{bind: bind, expires: expires}
+	return nil
+}
+
+func (m *memoryStore) TakeToken(_ context.Context, key string, now time.Time) (string, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sweep(now)
+	p, ok := m.open[key]
+	if !ok {
+		return "", false, nil
+	}
+	delete(m.open, key)
+	return p.bind, true, nil
+}
+
+func (m *memoryStore) ClaimNonce(_ context.Context, nonce string, expires, now time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sweep(now)
+	if _, seen := m.used[nonce]; seen {
+		return false, nil
+	}
+	if len(m.used) >= MaxPendingConfirmations {
+		return false, errConfirmFull
+	}
+	m.used[nonce] = expires
+	return true, nil
+}
+
+type confirmer struct {
+	key   []byte
+	ttl   time.Duration
+	now   func() time.Time
+	store ConfirmStore
+}
+
+func newConfirmer(key []byte, ttl time.Duration, now func() time.Time, store ConfirmStore) (*confirmer, error) {
 	if len(key) == 0 {
 		key = make([]byte, 32)
 		if _, err := rand.Read(key); err != nil {
@@ -59,7 +153,10 @@ func newConfirmer(key []byte, ttl time.Duration, now func() time.Time) (*confirm
 	if len(key) < 32 {
 		return nil, errors.New("tools: ConfirmKey must have at least 32 bytes")
 	}
-	return &confirmer{key: bytes.Clone(key), ttl: ttl, now: now, open: map[string]pendingToken{}, used: map[string]time.Time{}}, nil
+	if store == nil {
+		store = NewMemoryConfirmStore()
+	}
+	return &confirmer{key: bytes.Clone(key), ttl: ttl, now: now, store: store}, nil
 }
 
 // binding is the hash of what a confirmation confirms.
@@ -80,76 +177,66 @@ func randomString(n int) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
+// hashToken is the store key of a token: the token itself is never kept.
 func hashToken(t string) string {
 	s := sha256.Sum256([]byte(t))
-	return string(s[:])
+	return base64.RawURLEncoding.EncodeToString(s[:])
 }
 
-// sweep drops expired entries; the caller holds mu.
-func (c *confirmer) sweep(now time.Time) {
-	for k, p := range c.open {
-		if now.After(p.expires) {
-			delete(c.open, k)
-		}
+// previewHash is the hash of a preview's summary, details and warning:
+// the confirmation of a call is bound to what the user was shown.
+func previewHash(p Preview) string {
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return ""
 	}
-	for k, exp := range c.used {
-		if now.After(exp) {
-			delete(c.used, k)
-		}
-	}
+	s := sha256.Sum256(raw)
+	return base64.RawURLEncoding.EncodeToString(s[:])
 }
 
-// issue returns a new one-time token for a binding.
-func (c *confirmer) issue(bind string) (string, error) {
+// issue returns a new one-time token for a binding and a preview hash.
+func (c *confirmer) issue(ctx context.Context, bind, preview string) (string, error) {
 	tok, err := randomString(24)
 	if err != nil {
 		return "", err
 	}
 	tok = "mc_" + tok
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	now := c.now()
-	c.sweep(now)
-	if len(c.open) > 10_000 {
-		return "", errors.New("too many pending confirmations; try again later")
+	if err := c.store.PutToken(ctx, hashToken(tok), bind+"."+preview, now.Add(c.ttl), now); err != nil {
+		return "", errConfirmFull
 	}
-	c.open[hashToken(tok)] = pendingToken{bind: bind, expires: now.Add(c.ttl)}
 	return tok, nil
 }
 
-// redeem uses up a token; it must belong to bind.
-func (c *confirmer) redeem(tok, bind string) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	now := c.now()
-	c.sweep(now)
-	key := hashToken(tok)
-	p, ok := c.open[key]
-	if !ok {
-		return errConfirmUnknown
+// redeem uses up a token; it must belong to bind. It returns the hash of
+// the confirmed preview. A token offered for other arguments is used up
+// too: it was seen.
+func (c *confirmer) redeem(ctx context.Context, tok, bind string) (string, error) {
+	stored, ok, err := c.store.TakeToken(ctx, hashToken(tok), c.now())
+	if err != nil || !ok {
+		return "", errConfirmUnknown
 	}
-	if !hmac.Equal([]byte(p.bind), []byte(bind)) {
-		// A token offered for other arguments is burned too: it was seen.
-		delete(c.open, key)
-		return errConfirmOther
+	b, preview, _ := strings.Cut(stored, ".")
+	if !hmac.Equal([]byte(b), []byte(bind)) {
+		return "", errConfirmOther
 	}
-	delete(c.open, key)
-	return nil
+	return preview, nil
 }
 
 type stateBody struct {
 	Nonce   string `json:"n"`
 	Expires int64  `json:"e"`
 	Bind    string `json:"b"`
+	Preview string `json:"p"`
 }
 
-// newState signs a request state for bind.
-func (c *confirmer) newState(bind string) (string, error) {
+// newState signs a request state for bind and a preview hash.
+func (c *confirmer) newState(bind, preview string) (string, error) {
 	nonce, err := randomString(16)
 	if err != nil {
 		return "", err
 	}
-	body, err := json.Marshal(stateBody{Nonce: nonce, Expires: c.now().Add(c.ttl).Unix(), Bind: bind})
+	body, err := json.Marshal(stateBody{Nonce: nonce, Expires: c.now().Add(c.ttl).Unix(), Bind: bind, Preview: preview})
 	if err != nil {
 		return "", err
 	}
@@ -163,36 +250,33 @@ func (c *confirmer) sign(s string) string {
 	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))
 }
 
-// verifyState checks a request state and uses up its nonce.
-func (c *confirmer) verifyState(state, bind string) error {
+// verifyState checks a request state and uses up its nonce; it returns
+// the hash of the confirmed preview.
+func (c *confirmer) verifyState(ctx context.Context, state, bind string) (string, error) {
 	b, sig, ok := strings.Cut(state, ".")
 	if !ok || len(state) > 1000 || !hmac.Equal([]byte(sig), []byte(c.sign(b))) {
-		return errConfirmUnknown
+		return "", errConfirmUnknown
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(b)
 	if err != nil {
-		return errConfirmUnknown
+		return "", errConfirmUnknown
 	}
 	var body stateBody
 	if json.Unmarshal(raw, &body) != nil || body.Nonce == "" {
-		return errConfirmUnknown
+		return "", errConfirmUnknown
 	}
 	exp := time.Unix(body.Expires, 0)
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	now := c.now()
-	c.sweep(now)
 	if now.After(exp) {
-		return errConfirmUnknown
+		return "", errConfirmUnknown
 	}
-	if _, seen := c.used[body.Nonce]; seen {
-		return errConfirmUnknown
+	if fresh, err := c.store.ClaimNonce(ctx, body.Nonce, exp, now); err != nil || !fresh {
+		return "", errConfirmUnknown
 	}
-	c.used[body.Nonce] = exp
 	if !hmac.Equal([]byte(body.Bind), []byte(bind)) {
-		return errConfirmOther
+		return "", errConfirmOther
 	}
-	return nil
+	return body.Preview, nil
 }
 
 // splitConfirm removes the confirm argument and returns the arguments in
@@ -250,6 +334,9 @@ var (
 	errNotInScope = errors.New("this Moodle course is not part of this connection's access")
 )
 
+// lateText is the public text of a timeout.
+const lateText = "Moodle did not answer in time"
+
 // PublicError reduces an error to a text that may be shown: never a URL,
 // token or Moodle answer.
 func PublicError(err error) string {
@@ -265,18 +352,25 @@ func PublicError(err error) string {
 	case errors.As(err, &me):
 		return me.Msg
 	case errors.Is(err, moodle.ErrNotReadOnly), errors.Is(err, moodle.ErrNotWritable),
-		errors.Is(err, errConfirmUnknown), errors.Is(err, errConfirmOther), errors.Is(err, errNoToken),
+		errors.Is(err, errConfirmUnknown), errors.Is(err, errConfirmOther), errors.Is(err, errConfirmFull), errors.Is(err, errNoToken),
+		errors.Is(err, errPreviewChanged), errors.Is(err, errMaybeWritten),
 		errors.Is(err, errTooLarge), errors.Is(err, errNotInScope), errors.Is(err, errInternal):
 		return err.Error()
 	case errors.Is(err, netguard.ErrBlocked):
 		return "the Moodle address is not allowed"
 	case errors.Is(err, netguard.ErrTooLarge):
 		return "Moodle sent too much data"
-	case errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "timeout"):
-		return "Moodle did not answer in time"
+	case isTimeout(err):
+		return lateText
 	case errors.Is(err, context.Canceled):
 		return "the call was canceled"
 	default:
 		return "Moodle could not be reached; try again later"
 	}
+}
+
+// isTimeout tells whether an error is a deadline or a network timeout.
+func isTimeout(err error) bool {
+	var ne net.Error
+	return errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout())
 }
