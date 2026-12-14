@@ -249,6 +249,21 @@ development state on `main`.
   `webservice/pluginfile.php` with the token in the POST body, only from
   the site itself and only when it belongs to the course, up to 10 MB;
   nothing is stored. See [reading files](docs/reading-files.md).
+- `moodle_search` searches the user's courses for words: section names and
+  summaries, activity names and descriptions, pages, labels, the newest
+  discussions of up to 20 forums (announcements first) and file names.
+  Several words find any of them; a hit holding more of them, or holding
+  them in its name, ranks first (`sort` relevance), or the latest change
+  comes first (`sort` newest). Words match without case and umlaut marks,
+  written out or not (Prüfung, Pruefung), and inside longer words
+  (Klausur in Klausurtermin); words under four letters only at a word's
+  start. Each hit names its course, section, kind, a link and its dates.
+  `includeFiles` also searches inside course files (outline titles and
+  text) within a budget of 8 files and 40 MB, files that name a word or
+  look like scripts, slides, tutorials, solutions or sheets first; a hit
+  names the file, the outline entry and the page for `moodle_read_file`.
+  Takes `courseId`, `term`, `semester`, `teacher`, `kinds` and `limit`;
+  reads live in one batch and stores nothing.
 
 ### Changed
 
