@@ -76,7 +76,7 @@ func readConfigFile(path string, c *config) error {
 
 // configKeys are the config file's keys, in the help's order.
 var configKeys = []string{"site", "tokenFile", "allowWrite", "courses", "http", "allowRemote", "ratePerMinute",
-	"allowPrivateSite", "logLevel"}
+	"allowPrivateSite", "logLevel", "tools", "denyTools"}
 
 // configKeyText is the fixed text of a config value of the wrong type,
 // by lower-case key.
@@ -90,6 +90,8 @@ var configKeyText = map[string]string{
 	"rateperminute":    `"ratePerMinute" must be a whole number, at least 1`,
 	"allowprivatesite": `"allowPrivateSite" must be true or false`,
 	"loglevel":         `"logLevel" must be a text: debug, info, warn or error`,
+	"tools":            `"tools" must be a list of tool or group names, such as ["moodle_due", "discovery"]`,
+	"denytools":        `"denyTools" must be a list of tool or group names, such as ["write"]`,
 }
 
 // errConfigRead is a config file that exists but cannot be read.
@@ -100,24 +102,13 @@ func absent(err error) bool {
 	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
-// token returns the Moodle token: MOODLE_TOKEN, else the token file.
+// token returns the Moodle token from the first source that holds one
+// (tokenWithSource).
 func (c *config) token() (string, error) {
-	if c.tokenValue != "" {
-		t, err := checkToken(c.tokenValue)
-		if err != nil {
-			return "", withHint(err, c.hint(true, pluginToken))
-		}
-		return t, nil
-	}
-	if c.TokenFile == "" {
-		return "", withHint(errors.New("no Moodle token: set MOODLE_TOKEN, or MOODLE_TOKEN_FILE / --token-file / \"tokenFile\" to a file that holds it"),
-			c.hint(true, pluginToken))
-	}
-	t, err := c.tokenFromFile()
-	if err != nil {
-		return "", withHint(err, c.hint(c.tokenFileFromEnv, pluginTokenFile))
-	}
-	return t, nil
+	ctx, cancel := context.WithTimeout(context.Background(), keyringTimeout)
+	defer cancel()
+	t, _, err := c.tokenWithSource(ctx)
+	return t, err
 }
 
 // tokenFromFile reads the token file: a regular file of the current user
@@ -125,8 +116,10 @@ func (c *config) token() (string, error) {
 // checked before it is opened, so a FIFO or a device is refused without
 // waiting on it, and opened without blocking (tokenOpenFlags) in case it
 // was swapped in between; the opened file must be the one checked.
-func (c *config) tokenFromFile() (string, error) {
-	path := expandHome(c.TokenFile)
+func (c *config) tokenFromFile() (string, error) { return readTokenFile(expandHome(c.TokenFile)) }
+
+// readTokenFile reads and checks a token file (see tokenFromFile).
+func readTokenFile(path string) (string, error) {
 	pre, err := os.Stat(path) //nolint:gosec // the user's own token file path
 	switch {
 	case absent(err):

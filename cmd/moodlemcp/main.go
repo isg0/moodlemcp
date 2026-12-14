@@ -7,12 +7,19 @@
 //
 //	moodlemcp [serve] [flags]   serve MCP (stdio unless --http)
 //	moodlemcp check [flags]     check the site and the token, print the site and the user
+//	moodlemcp login [flags]     ask Moodle for a token with your password and store it
+//	moodlemcp token set|status|delete [flags]
+//	                            store, show the source of or remove the token
+//	moodlemcp tools             list the tools and their groups
 //	moodlemcp version           print the version
 //
 // Settings come from flags, then the environment (MOODLE_URL,
-// MOODLE_TOKEN, MOODLE_TOKEN_FILE, MOODLEMCP_ALLOW_WRITE, MOODLEMCP_HTTP_TOKEN), then the config
-// file (os.UserConfigDir()/moodlemcp/config.json), which may name a token
-// file but never holds a token. The token is never logged or printed.
+// MOODLE_TOKEN, MOODLE_TOKEN_FILE, MOODLEMCP_ALLOW_WRITE, MOODLEMCP_HTTP_TOKEN,
+// MOODLEMCP_TOOLS, MOODLEMCP_DENY_TOOLS), then the config file
+// (os.UserConfigDir()/moodlemcp/config.json), which may name a token file
+// but never holds a token. Without a token setting the token comes from
+// the keyring or the default token file (tokenstore.go). The token is
+// never logged or printed.
 package main
 
 import (
@@ -74,6 +81,12 @@ func run(ctx context.Context, args []string, getenv env, stdin io.Reader, stdout
 		_, _ = fmt.Fprintln(stdout, "moodlemcp", version)
 		return 0
 	case "serve", "check":
+	case "tools":
+		return listTools(stdout)
+	case "login":
+		return loginCommand(ctx, args, getenv, stdin, stdout, stderr)
+	case "token":
+		return tokenCommand(ctx, args, getenv, stdin, stdout, stderr)
 	case "help":
 		usage(stdout)
 		return 0
@@ -96,7 +109,7 @@ func run(ctx context.Context, args []string, getenv env, stdin io.Reader, stdout
 		return 2
 	}
 	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: cfg.logLevel()}))
-	app, err := newApp(cfg, log)
+	app, err := newApp(ctx, cfg, log)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "moodlemcp:", err)
 		return 2
@@ -112,16 +125,27 @@ func run(ctx context.Context, args []string, getenv env, stdin io.Reader, stdout
 
 // usage is the one help screen: "moodlemcp help", --help and -h.
 func usage(w io.Writer) {
-	_, _ = fmt.Fprint(w, `usage: moodlemcp [serve|check|version|help] [flags]
+	_, _ = fmt.Fprintf(w, `usage: moodlemcp [serve|check|login|token|tools|version|help] [flags]
 
 Commands:
   serve     serve MCP over stdio (the default) or, with --http, Streamable HTTP
-  check     check the Moodle site and the token; prints the site, the user and the functions
+  check     check the Moodle site and the token; prints the site, the user, the functions
+            and where the token came from
+  login     ask Moodle for a token with your user name and password (asked, not shown,
+            never stored) and store the token; flags --username, --store keyring|file
+  token set     read a token from stdin (not shown) and store it; --store keyring|file
+  token status  list where a token may come from and which one is used (never the token)
+  token delete  remove the stored token; --store keyring|file|all (default all)
+  tools     list the tools and their groups (for --tools and --deny-tools)
   version   print the version
   help      print this help
 
-Flags (serve and check):
-`)
+The token comes from the first of: --token-file, MOODLE_TOKEN, MOODLE_TOKEN_FILE,
+the config file's tokenFile, the keyring (Linux: secret-tool; macOS: Keychain;
+not on Windows), the default token file %s.
+
+Flags (serve, check, login and token):
+`, tokenPathText())
 	fs := flag.NewFlagSet("moodlemcp", flag.ContinueOnError)
 	defineFlags(fs)
 	fs.SetOutput(w)
@@ -133,10 +157,13 @@ Environment (flags win over the environment, the environment over the config fil
   MOODLE_TOKEN_FILE      a file that holds the token, readable only by you (plugin: the Moodle token file setting)
   MOODLEMCP_ALLOW_WRITE  true or false: offer the write tools (plugin: the Allow writes setting)
   MOODLEMCP_HTTP_TOKEN   the bearer token clients must send in HTTP mode (at least %d characters)
+  MOODLEMCP_TOOLS        offer only these tools or groups, comma-separated (plugin: the Tools setting)
+  MOODLEMCP_DENY_TOOLS   never offer these tools or groups (plugin: the Denied tools setting)
 
 Config file: %s
   JSON with the keys site, tokenFile, allowWrite, courses, http, allowRemote,
-  ratePerMinute, allowPrivateSite and logLevel. It never holds a token.
+  ratePerMinute, allowPrivateSite, logLevel, tools and denyTools. It never
+  holds a token.
 `, minBearer, configPathText())
 }
 
@@ -161,22 +188,26 @@ type app struct {
 	cfg  *config
 	log  *slog.Logger
 	reg  *tools.Registry
-	sess *tools.StaticSession
-	pol  *tools.StaticPolicy
+	sess *hostSession
+	pol  *filteredPolicy
 	mc   *moodle.Client
+	// tokenSource names where the token came from (never the token).
+	tokenSource string
 }
 
-func newApp(cfg *config, log *slog.Logger) (*app, error) {
+func newApp(ctx context.Context, cfg *config, log *slog.Logger) (*app, error) {
 	site, err := moodle.ParseSite(cfg.Site, cfg.AllowPrivateSite)
 	if err != nil {
 		return nil, withHint(err, cfg.hint(cfg.siteFromEnv, pluginSite))
 	}
-	token, err := cfg.token()
+	tctx, cancel := context.WithTimeout(ctx, keyringTimeout)
+	token, source, err := cfg.tokenWithSource(tctx)
+	cancel()
 	if err != nil {
 		return nil, err
 	}
 	if runtime.GOOS == "windows" && cfg.tokenValue == "" {
-		log.Warn("on Windows the token file's permissions and owner are not checked: keep it in your own profile folder")
+		log.WarnContext(ctx, "on Windows the token file's permissions and owner are not checked: keep it in your own profile folder")
 	}
 	nopts := netOptions(site, cfg.AllowPrivateSite, nil)
 	nopts.Timeout, nopts.MaxBytes = 20*time.Second, 10<<20
@@ -185,13 +216,28 @@ func newApp(cfg *config, log *slog.Logger) (*app, error) {
 	if err != nil {
 		return nil, err
 	}
-	pol := &tools.StaticPolicy{Write: cfg.AllowWrite, Courses: cfg.Courses, Log: log}
-	if cfg.RatePerMinute > 0 {
-		pol.Limit = tools.NewLimiter(cfg.RatePerMinute, time.Minute)
+	if err := cfg.Tools.check(reg, cfg.toolsFrom, cfg.denyToolsFrom, cfg.plugin); err != nil {
+		return nil, err
 	}
-	return &app{cfg: cfg, log: log, reg: reg, mc: mc, pol: pol,
-		sess: &tools.StaticSession{SiteURL: site, TokenValue: token}}, nil
+	static := &tools.StaticPolicy{Write: cfg.AllowWrite, Courses: cfg.Courses, Log: log}
+	if cfg.RatePerMinute > 0 {
+		static.Limit = tools.NewLimiter(cfg.RatePerMinute, time.Minute)
+	}
+	pol := &filteredPolicy{StaticPolicy: static, filter: cfg.Tools}
+	return &app{cfg: cfg, log: log, reg: reg, mc: mc, pol: pol, tokenSource: source,
+		sess: &hostSession{StaticSession: &tools.StaticSession{SiteURL: site, TokenValue: token}, source: source}}, nil
 }
+
+// hostSession is the binary's session: the token and where it came from
+// (tools.TokenSourceSession; moodle_list_functions shows the source, never
+// the token).
+type hostSession struct {
+	*tools.StaticSession
+	source string
+}
+
+// TokenSource implements tools.TokenSourceSession.
+func (s *hostSession) TokenSource() string { return s.source }
 
 func (a *app) options() mcpserver.Options {
 	return mcpserver.Options{Name: "moodlemcp", Version: version, Log: a.log}
@@ -357,11 +403,11 @@ func (a *app) check(ctx context.Context, stdout, stderr io.Writer) int {
 		batching = "off (slower)"
 	}
 	clean := func(s string) string { return moodle.RedactString(s, a.sess.TokenValue) }
-	_, _ = fmt.Fprintf(stdout, "Site:      %s (%s), Moodle %s\nSupport:   %s\nUser:      %s (%s, id %d)\nFunctions: %d available: %d readable by the generic call, %d writable by the write tools, %d denied\nBatching:  %s\nWrites:    %s\n",
+	_, _ = fmt.Fprintf(stdout, "Site:      %s (%s), Moodle %s\nSupport:   %s\nUser:      %s (%s, id %d)\nFunctions: %d available: %d readable by the generic call, %d writable by the write tools, %d denied\nBatching:  %s\nWrites:    %s\nToken:     %s\n",
 		clean(info.SiteName), a.sess.SiteURL.Host, clean(info.Release), clean(moodle.SupportText(info.Release)),
 		clean(info.FullName), clean(info.Username), info.UserID,
 		len(info.Functions), counts[moodle.AccessRead], counts[moodle.AccessWrite], counts[moodle.AccessDenied],
-		batching, write)
+		batching, write, a.tokenSource)
 	missing := map[string][]string{}
 	for _, t := range a.reg.AllowedContext(ctx, a.pol) {
 		for _, f := range t.Functions {
@@ -406,12 +452,22 @@ type config struct {
 	// AllowedHosts are the --allowed-host names.
 	AllowedHosts []string `json:"-"`
 
+	// Tools narrows the offered tools (--tools, --deny-tools); toolsFrom
+	// and denyToolsFrom name the setting each list came from, for errors.
+	Tools                    toolFilter `json:"-"`
+	ToolNames                []string   `json:"tools"`
+	DenyToolNames            []string   `json:"denyTools"`
+	toolsFrom, denyToolsFrom string
+
 	tokenValue string // from MOODLE_TOKEN; never from a file setting
 	HTTPToken  string `json:"-"`
 
 	// plugin: run by the Claude Code plugin (CLAUDE_PLUGIN_ROOT set);
 	// *FromEnv: the value came from the environment the plugin sets.
 	plugin, siteFromEnv, tokenFileFromEnv bool
+	// tokenFileFrom names the setting TokenFile came from; searchPath is
+	// the run's PATH, where the keyring tool is looked for.
+	tokenFileFrom, searchPath string
 }
 
 func (c *config) logLevel() slog.Level {
@@ -579,6 +635,7 @@ type flagValues struct {
 	rate, maxOutput                              *int
 	courses                                      courseList
 	hosts                                        hostList
+	tools, denyTools                             toolList
 }
 
 func defineFlags(fs *flag.FlagSet) *flagValues {
@@ -596,16 +653,27 @@ func defineFlags(fs *flag.FlagSet) *flagValues {
 			minMaxOutput, tools.DefaultMaxOutputBytes)),
 	}
 	fs.Var(&v.hosts, "allowed-host", "a further host name the HTTP server answers to, such as the name of a reverse proxy (repeatable)")
+	fs.Var(&v.tools, "tools", "offer only these tools: tool names or the groups read, discovery, teach, write, comma-separated or repeated (env MOODLEMCP_TOOLS, config tools; \"moodlemcp tools\" lists them)")
+	fs.Var(&v.denyTools, "deny-tools", "never offer these tools or groups; wins over --tools (env MOODLEMCP_DENY_TOOLS, config denyTools)")
 	fs.Var(&v.courses, "courses", "only these Moodle course ids, comma-separated (turns the generic read-only call off)")
 	return v
 }
 
 // loadConfig reads flags, then the environment, then the config file.
 func loadConfig(args []string, getenv env, _ io.Writer) (*config, error) {
+	return loadConfigWith(args, getenv, nil)
+}
+
+// loadConfigWith is loadConfig with a command's own further flags (extra
+// defines them; nil: none).
+func loadConfigWith(args []string, getenv env, extra func(*flag.FlagSet)) (*config, error) {
 	fs := flag.NewFlagSet("moodlemcp", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.Usage = func() {}
 	v := defineFlags(fs)
+	if extra != nil {
+		extra(fs)
+	}
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil, err
@@ -640,11 +708,15 @@ func loadConfig(args []string, getenv env, _ io.Writer) (*config, error) {
 	}
 	// The environment overrides the file; flags override both.
 	c.plugin = getenv("CLAUDE_PLUGIN_ROOT") != ""
+	c.searchPath = getenv("PATH")
+	if c.TokenFile != "" {
+		c.tokenFileFrom = srcConfigFile
+	}
 	if v := getenv("MOODLE_URL"); v != "" {
 		c.Site, c.siteFromEnv = v, true
 	}
 	if v := getenv("MOODLE_TOKEN_FILE"); v != "" {
-		c.TokenFile, c.tokenFileFromEnv = v, true
+		c.TokenFile, c.tokenFileFromEnv, c.tokenFileFrom = v, true, srcEnvFile
 	}
 	switch strings.ToLower(strings.TrimSpace(getenv("MOODLEMCP_ALLOW_WRITE"))) {
 	case "":
@@ -661,7 +733,7 @@ func loadConfig(args []string, getenv env, _ io.Writer) (*config, error) {
 		c.Site, c.siteFromEnv = *site, false
 	}
 	if set["token-file"] {
-		c.TokenFile, c.tokenValue, c.tokenFileFromEnv = *tokenFile, "", false
+		c.TokenFile, c.tokenValue, c.tokenFileFromEnv, c.tokenFileFrom = *tokenFile, "", false, srcFlagFile
 	}
 	if set["allow-write"] {
 		c.AllowWrite = *allowWrite
@@ -695,6 +767,9 @@ func loadConfig(args []string, getenv env, _ io.Writer) (*config, error) {
 	}
 	if set["allowed-host"] {
 		c.AllowedHosts = slices.Clone(v.hosts)
+	}
+	if err := c.toolSettings(set, v, getenv); err != nil {
+		return nil, err
 	}
 	if _, ok := parseLevel(c.LogLevel); !ok {
 		return nil, errors.New("the log level must be debug, info, warn or error (--log-level, config logLevel)")

@@ -7,7 +7,9 @@
         "MOODLE_URL": "${user_config.site_url}",
         "MOODLE_TOKEN_FILE": "${user_config.token_file}",
         "MOODLE_TOKEN": "${user_config.moodle_token}",
-        "MOODLEMCP_ALLOW_WRITE": "${user_config.allow_write}"
+        "MOODLEMCP_ALLOW_WRITE": "${user_config.allow_write}",
+        "MOODLEMCP_TOOLS": "${user_config.tools}",
+        "MOODLEMCP_DENY_TOOLS": "${user_config.deny_tools}"
       }
     }
   }

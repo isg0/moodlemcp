@@ -90,6 +90,49 @@ func (k *kit) accessText(a moodle.Access, p Policy) string {
 
 // moodle_list_functions
 
+// TokenSourceSession is an optional extension of a Session (or a Policy;
+// see extension): a host that knows where the user's token came from (the
+// standalone binary: MOODLE_TOKEN, a token file, the keyring) names it, and
+// moodle_list_functions shows the name in its setup part. It never
+// returns the token itself.
+type TokenSourceSession interface {
+	TokenSource() string
+}
+
+// writesText is the write mode in the setup part.
+func writesText(on bool) string {
+	if on {
+		return "on: every write asks for confirmation"
+	}
+	return "off"
+}
+
+// setup is the setup part of moodle_list_functions: the user's time zone
+// (read as the tools with times read it), the write mode, the number of
+// tools the caller is offered and the token's source when the host names
+// it.
+func (k *kit) setup(c *call) map[string]any {
+	offered, writes := 0, false
+	for _, t := range k.reg.AllowedContext(c.ctx, c.p) {
+		offered++
+		writes = writes || t.Group == GroupWrite
+	}
+	loc := c.location()
+	out := map[string]any{"timezone": c.zone.name, "writes": writesText(writes), "tools": offered}
+	if c.zone.name == "" {
+		out["timezone"] = loc.String()
+	}
+	if c.zone.note != "" {
+		out["timezoneNote"] = c.zone.note
+	}
+	if ts, ok := extension[TokenSourceSession](c.p, c.s); ok {
+		if src := strings.TrimSpace(ts.TokenSource()); src != "" {
+			out["credentialSource"] = src // a key holding "token" would be dropped as a credential
+		}
+	}
+	return out
+}
+
 type listFunctionsIn struct {
 	Filter string `json:"filter,omitempty"`
 	Access string `json:"access,omitempty"`
@@ -102,21 +145,24 @@ func (k *kit) listFunctionsTool() *Tool {
 			"signed-in user (name, user id), how many " +
 			"web service functions the token may call and whether batching is on; then those functions, each marked " +
 			"read (the generic moodle_call_readonly may run it), write (a confirmed write tool may run it) or denied, " +
-			"with the reason. filter matches part of the name and access picks one kind; the site part always comes.",
+			"with the reason. filter matches part of the name and access picks one kind; the site part always comes, " +
+			"with the setup: time zone, writes on or off, tools offered, where the token comes from (credentialSource; never the token).",
 		InputSchema: obj(map[string]any{
 			"filter": strProp("part of the function name, such as forum or grade", 0, 100),
 			"access": map[string]any{"type": "string", "enum": []string{"all", "read", "write", "denied"}, "description": "only this access (default all)"},
 		}),
-		Annotations: readAnn, Functions: []string{moodle.SiteInfoFunction},
+		Annotations: readAnn, Functions: append([]string{moodle.SiteInfoFunction}, moodle.ZoneFunctions()...),
 		Handler: func(ctx context.Context, s Session, p Policy, r Request) (*Result, error) {
 			var in listFunctionsIn
 			if err := decodeArgs(r.Args, &in); err != nil {
 				return nil, err
 			}
-			c, err := k.open(ctx, s, p, moodle.SiteInfoFunction)
+			c, err := k.open(ctx, s, p, append([]string{moodle.SiteInfoFunction}, moodle.ZoneFunctions()...)...)
 			if err != nil {
 				return nil, err
 			}
+			c.hostZone()
+			c.wantZone = !c.zone.done
 			filter := strings.ToLower(strings.TrimSpace(in.Filter))
 			counts := map[string]int{}
 			list := []map[string]any{}
@@ -143,6 +189,7 @@ func (k *kit) listFunctionsTool() *Tool {
 				"user":     map[string]any{"id": i.UserID, "username": i.Username, "fullName": i.FullName},
 				"callable": len(i.Functions), "batching": c.ws.Batching(),
 				"functions": list, "count": len(list), "totals": counts, "stored": false,
+				"setup": k.setup(c),
 			}), nil
 		},
 	}
