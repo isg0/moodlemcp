@@ -532,7 +532,11 @@ func nestParams(v url.Values) (string, error) {
 			cur = next
 		}
 	}
-	b, err := json.Marshal(listify(root))
+	// The arguments stay an object, even when their names are 0..n-1.
+	for k, x := range root {
+		root[k] = listify(x)
+	}
+	b, err := json.Marshal(root)
 	return string(b), err
 }
 
