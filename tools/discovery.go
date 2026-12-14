@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/url"
 	"slices"
 	"strconv"
@@ -208,7 +207,7 @@ func (k *kit) callReadOnlyTool() *Tool {
 			// The allowlist check runs first: a refused function never
 			// reaches Moodle.
 			if err := moodle.CheckReadOnly(fn); err != nil {
-				return nil, inputError(fmt.Sprintf("%s: %s (read-only get functions only; see moodle_list_functions)", err, clipName(fn)))
+				return nil, inputError(err.Error() + " (read-only get functions only; see moodle_list_functions)")
 			}
 			params, err := moodle.FormParams(in.Arguments)
 			if err != nil {
@@ -337,5 +336,3 @@ func marshalPlain(v any) ([]byte, error) {
 
 // maxCallBytes caps the generic call's answer before the registry's cap.
 const maxCallBytes = 150_000
-
-func clipName(s string) string { return moodle.Clip(s, 100) }
