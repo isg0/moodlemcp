@@ -15,6 +15,7 @@ import (
 // A refused address says why: private or reserved, not just "not
 // allowed"; it is still an ErrBlocked.
 func TestBlockedErrorNamesTheReason(t *testing.T) {
+	t.Parallel()
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
 	defer ts.Close()
 	c := testClient(func(string) []netip.Addr { return []netip.Addr{netip.MustParseAddr("10.0.0.5")} }, Options{})
@@ -32,6 +33,7 @@ func TestBlockedErrorNamesTheReason(t *testing.T) {
 // Ranges added after the review: IPv4-translated, IPv6 benchmarking and
 // the second IPv6 documentation range.
 func TestMoreReservedRanges(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]bool{
 		"::ffff:0:7f00:1":     false, // IPv4-translated 127.0.0.1
 		"::ffff:0:a9fe:a9fe":  false, // IPv4-translated metadata address
