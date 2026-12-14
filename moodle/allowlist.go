@@ -206,6 +206,13 @@ func CheckWrite(function string) error {
 	return nil
 }
 
+// WriteDescription returns what a function on the write allowlist does,
+// and whether it is on that list.
+func WriteDescription(function string) (string, bool) {
+	d, ok := WriteFunctions[function]
+	return d, ok
+}
+
 // Access is how the server treats a function.
 type Access string
 

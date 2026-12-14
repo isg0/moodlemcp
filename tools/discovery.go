@@ -157,7 +157,7 @@ func (k *kit) describeTool() *Tool {
 		if why := moodle.DeniedReason(fn); why != "" {
 			out["reason"] = why
 		}
-		if d, ok := moodle.WriteFunctions[fn]; ok {
+		if d, ok := moodle.WriteDescription(fn); ok {
 			out["writes"] = d
 		}
 		if e, ok := catalog[fn]; ok {
