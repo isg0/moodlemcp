@@ -122,7 +122,7 @@ func (c *call) allowed(courseID int64) error {
 // CourseFilter call when the policy has one (CourseFilterPolicy), else
 // CourseAllowed per id. A failing filter is errCourseCheck.
 func (c *call) allowedCourses(ids []int64) ([]int64, error) {
-	if f, ok := c.p.(CourseFilterPolicy); ok {
+	if f, ok := policyExtension[CourseFilterPolicy](c.p); ok {
 		got, err := f.CourseFilter(c.ctx, slices.Clone(ids))
 		if err != nil {
 			return nil, errCourseCheck
@@ -282,3 +282,71 @@ var readAnn = Annotations{ReadOnly: true, Idempotent: true, OpenWorld: true}
 
 // writeAnn are the annotations of a write tool.
 var writeAnn = Annotations{Destructive: true, OpenWorld: true}
+
+// Call is the Moodle side of one call of a host-added tool (OpenCall):
+// the same plumbing the built-in tools use. It holds no state beyond the
+// call.
+type Call struct{ c *call }
+
+// OpenCall opens the Moodle session of a host-added tool's call. r is the
+// Request the registry handed the handler, s and p the handler's own
+// arguments. The token is checked with the site info; the session may
+// run the tool's Functions only (none: the site info only), and a request
+// for any other function is refused before it is sent. Courses are
+// checked against the policy (CourseFilterPolicy too), times are in the
+// user's zone (the host's ZoneContextSession or ZoneSession first; from
+// Moodle only when the tool's Functions list moodle.ZoneFunctions(), else
+// UTC) and, with AllowPartial, a call that runs out of time keeps what it
+// read.
+func OpenCall(ctx context.Context, s Session, p Policy, r Request) (*Call, error) {
+	if r.kit == nil || r.tool == nil {
+		return nil, errInternal
+	}
+	c, err := r.kit.open(ctx, s, p, r.tool.Functions...)
+	if err != nil {
+		return nil, err
+	}
+	c.hostZone()
+	c.wantZone = !c.zone.done && !slices.ContainsFunc(moodle.ZoneFunctions(), func(f string) bool { return !slices.Contains(r.tool.Functions, f) })
+	return &Call{c: c}, nil
+}
+
+// WS is the call's Moodle session, limited to the tool's Functions.
+func (c *Call) WS() *moodle.WS { return c.c.ws }
+
+// AllowPartial makes Run keep going when the tool's time runs out: the
+// answers not read carry the timeout, and Result hands back what was
+// read, which the registry answers marked incomplete (an object value
+// with an errors list gets a note there).
+func (c *Call) AllowPartial() { c.c.partial = true }
+
+// Run runs requests (batched when the site allows) and returns their
+// answers in order; the first run also reads the user's zone.
+func (c *Call) Run(reqs []moodle.Req) ([]moodle.Res, error) { return c.c.run(reqs) }
+
+// Courses returns the course courseID (checked against the policy and
+// the user's enrollments) or, for 0, every course of the user the policy
+// allows.
+func (c *Call) Courses(courseID int64) ([]moodle.Course, error) { return c.c.courses(courseID) }
+
+// AllowedCourses returns the ids among ids the policy allows, in their
+// order.
+func (c *Call) AllowedCourses(ids []int64) ([]int64, error) { return c.c.allowedCourses(ids) }
+
+// Location is the user's time zone (UTC with a note when it cannot be
+// read; Zone names it).
+func (c *Call) Location() *time.Location { return c.c.location() }
+
+// Zone is the name of the user's time zone and, when it is not the
+// user's own, why.
+func (c *Call) Zone() (name, note string) {
+	c.c.location()
+	return c.c.zone.name, c.c.zone.note
+}
+
+// Result is the handler's answer v with the call's request count and,
+// after AllowPartial, the timeout that cut the call short (the registry
+// then answers v marked incomplete).
+func (c *Call) Result(v any) (*Result, error) {
+	return c.c.result(v), c.c.late
+}

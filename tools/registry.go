@@ -95,7 +95,8 @@ type Policy interface {
 	AfterCall(ctx context.Context, e Event)
 }
 
-// UnscopedPolicy is an optional extension of a Policy: a policy that
+// UnscopedPolicy is an optional extension of a Policy (found through
+// Unwrap too, never on the Session): a policy that
 // lets the caller read without a course scope. The generic read-only call
 // (moodle_call_readonly) takes free-form arguments that cannot be checked
 // against CourseAllowed, so the registry offers and runs it only for a
@@ -106,9 +107,16 @@ type UnscopedPolicy interface {
 	AllowsUnscopedReads() bool
 }
 
-// toolAllowedCtx is toolAllowed for a call; the policy sees t, a copy.
-func toolAllowedCtx(_ context.Context, p Policy, t *Tool) (bool, error) {
-	return toolAllowed(p, t), nil
+// toolAllowedCtx is toolAllowed and, for a ToolFilterPolicy, its
+// AllowTool; the policy sees t, a copy.
+func toolAllowedCtx(ctx context.Context, p Policy, t *Tool) (bool, error) {
+	if !toolAllowed(p, t) {
+		return false, nil
+	}
+	if f, ok := policyExtension[ToolFilterPolicy](p); ok {
+		return f.AllowTool(ctx, viewOf(t))
+	}
+	return true, nil
 }
 
 // toolAllowed is the policy's ToolAllowed plus the registry's own rule:
@@ -116,7 +124,7 @@ func toolAllowedCtx(_ context.Context, p Policy, t *Tool) (bool, error) {
 // t itself: callers pass a copy.
 func toolAllowed(p Policy, t *Tool) bool {
 	if t.Name == ToolCallReadOnly {
-		u, ok := p.(UnscopedPolicy)
+		u, ok := policyExtension[UnscopedPolicy](p)
 		if !ok || !u.AllowsUnscopedReads() {
 			return false
 		}
@@ -181,6 +189,9 @@ type Request struct {
 	Confirmed bool
 	// preview is the hash of the preview the user confirmed.
 	preview string
+	// tool and kit let OpenCall open the call's Moodle session.
+	tool *Tool
+	kit  *kit
 }
 
 // Matches tells a confirmed write handler whether the preview it just
@@ -286,6 +297,7 @@ type Registry struct {
 	tools   []*Tool
 	byName  map[string]*Tool
 	confirm *confirmer
+	kit     *kit
 }
 
 // Defaults of Options.
@@ -319,6 +331,7 @@ func New(client *moodle.Client, opts Options) (*Registry, error) {
 	}
 	r := &Registry{client: client, opts: opts, byName: map[string]*Tool{}, confirm: c}
 	k := &kit{client: client, now: opts.Now, reg: r}
+	r.kit = k
 	for _, t := range builtins(k) {
 		if err := r.Add(t); err != nil {
 			return nil, err
@@ -384,11 +397,22 @@ func (r *Registry) Tools() []*Tool {
 	return out
 }
 
-// Allowed lists the tools a policy allows, in a fixed order (copies).
-func (r *Registry) Allowed(p Policy) []*Tool {
+// Allowed lists the tools a policy allows, in a fixed order (copies). A
+// ToolFilterPolicy is asked without a request context; servers use
+// AllowedContext.
+func (r *Registry) Allowed(p Policy) []*Tool { return r.AllowedContext(context.Background(), p) }
+
+// AllowedContext lists the tools a policy allows for a request, in a
+// fixed order (copies). A tool whose ToolFilterPolicy check fails is left
+// out (and logged without the error's text).
+func (r *Registry) AllowedContext(ctx context.Context, p Policy) []*Tool {
 	var out []*Tool
 	for _, t := range r.all() {
-		if c := t.clone(); toolAllowed(p, c) {
+		ok, err := toolAllowedCtx(ctx, p, t.clone())
+		if err != nil {
+			r.opts.Log.WarnContext(ctx, "the tool access check failed", "tool", t.Name)
+		}
+		if ok && err == nil {
 			out = append(out, t.clone())
 		}
 	}
@@ -589,7 +613,7 @@ func (cr *callRun) do(ctx context.Context, args json.RawMessage, c Confirm) (a *
 		}
 		return cr.fail(errNoToken, 0)
 	}
-	req := Request{Args: args}
+	req := Request{Args: args, tool: cr.t, kit: cr.r.kit}
 	var bind string
 	if cr.t.Group == GroupWrite {
 		var done *Answer
@@ -614,7 +638,7 @@ func (cr *callRun) confirmWrite(ctx context.Context, args json.RawMessage, token
 	if err != nil {
 		return Request{}, "", nil, err
 	}
-	req := Request{Args: clean}
+	req := Request{Args: clean, tool: cr.t, kit: cr.r.kit}
 	bind := cr.r.confirm.binding(cr.t.Name, clean, cr.s.ID(), token)
 	switch {
 	case c.Mode == ModeToken && confirmToken != "":
