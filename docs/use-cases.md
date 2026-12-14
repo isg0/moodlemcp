@@ -21,6 +21,20 @@ with the number of items (for example 9 instead of 4 for `moodle_due` with
 three assignments and a quiz). The tests check the request count of every
 tool.
 
+One batch carries at most 24 requests (25 with the check request at its
+end). The user's role is read with one request per course, so many courses
+need more batches: `moodle_overview` sends one more request above 20
+courses in the term, `moodle_grading_queue` above 23 and `moodle_my_courses`
+above 24, and one more for every further 24 courses.
+
+**Role per course.** `moodle_overview` and `moodle_my_courses` show the
+user's `role` in each course: `student`, `tutor` (non-editing teacher),
+`teacher` (editing teacher, manager or course creator) or `unknown`. It
+comes from the user's own course profile
+(`core_user_get_course_user_profiles` with only the user's own id). On a
+site without that function, the overview shows `tutor` where Moodle's
+grading summary shows the user grades, and `unknown` elsewhere.
+
 **Term.** "This semester" means courses that have started, have not ended
 and started at most 210 days ago. The age check is there because Moodle's
 default end date is one year after the start, which would otherwise keep
@@ -47,7 +61,8 @@ the ones that started last.
 
 | Question | Tool and arguments | Moodle calls | Requests |
 | --- | --- | --- | --- |
-| How many courses am I in this semester? | `moodle_overview` | site info, users_courses, batch [assignments, quizzes, action events, course grades], batch [submission status ×n, quiz attempts ×m] | 4 (2 with no course in the term) |
+| How many courses am I in this semester? | `moodle_overview` | site info, users_courses, batch [assignments, quizzes, action events, course grades, own course profile ×courses], batch [submission status ×n, quiz attempts ×m] | 4 (2 with no course in the term) |
+| Am I a student or a tutor in course X? | `moodle_overview` or `moodle_my_courses` (`role` per course) | my courses: site info, users_courses, batch [own course profile ×courses] | 4; 3 |
 | What is coming up this week? | `moodle_overview` (`counts`, `next`) | same | 4 |
 | What do I have to hand in this week, sheets and tasks? | `moodle_due` (`days` 7, the default) | site info, users_courses, batch [assignments, quizzes, action events], batch [status per assignment, attempts per quiz] | 4 (3 when nothing is due) |
 | How many sheets and exercises are required this week, and which are done? | `moodle_due` (`counts`: total, needsAction, submitted, drafts) | same | 4 |
@@ -63,7 +78,7 @@ the ones that started last.
 | Can I still reach the admission? | `moodle_admission_progress` (`state`: reached, reachable, missed, unknown) | same | 3 |
 | What changed in my courses since yesterday? | `moodle_whats_new` (default 24 hours, or `since`) | site info, users_courses, batch [updates_since ×courses], batch [contents without files ×changed courses] | 4 (3 when nothing changed) |
 | What did I miss in the forum this week? | `moodle_whats_new` with `hours: 168, detail: "full"` (new discussions with subject and author) | as above, plus batch [discussions ×changed forums] | 5 |
-| Who teaches X, and when are the office hours? | `moodle_course_participants` (roles), then `moodle_my_courses` or `moodle_course_contents` (summary) | participants; courses | 2 + 2 |
+| Who teaches X, and when are the office hours? | `moodle_course_participants` (roles), then `moodle_my_courses` or `moodle_course_contents` (summary) | participants; courses with roles, or contents | 2 + 3 or 2 + 2 |
 | Which tutorial group am I in? | `moodle_my_groups` | site info, users_courses, batch [groups ×courses] | 3 |
 | Where are the slides and recordings of week 3? | `moodle_course_contents`, `moodle_recordings` | contents; rooms and recordings | 2; 4 |
 
@@ -102,8 +117,8 @@ groups.
 
 | Question | Tool and arguments | Moodle calls | Requests |
 | --- | --- | --- | --- |
-| How many submissions of my group must I grade? | `moodle_grading_queue` with `courseId` and `groupId` | site info, users_courses, batch [assignments with `capabilities[0]=mod/assign:grade`], batch [submission status with `groupid` ×n] | 4 |
-| Who in my group has not submitted sheet 5? | `moodle_assignment_submissions` with `courseId`, `assignment: "5"` (or `assignmentId`), `groupId`, `only: "not_submitted"` | site info, users_courses, batch [assignments], batch [list_participants] | 4 |
+| How many submissions of my group must I grade? | `moodle_grading_queue` with `courseId` and `groupId` | site info, users_courses, batch [assignments with `capabilities[0]=mod/assign:grade`, own course profile ×courses], batch [submission status with `groupid` ×n] | 4 (3 in a course where the user is a student) |
+| Who in my group has not submitted sheet 5? | `moodle_assignment_submissions` with `courseId`, `assignment: "5"` (or `assignmentId`), `groupId`, `only: "not_submitted"` | site info, users_courses, batch [assignments, own course profile], batch [list_participants] | 4 (3 in a course where the user is a student) |
 | Who has an extension? | `moodle_assignment_submissions` (`extension` per person, `counts.extensions`) | same | 4 |
 | Which groups am I responsible for? | `moodle_my_groups` | as above | 3 |
 
@@ -112,8 +127,8 @@ groups.
 | Question | Tool and arguments | Moodle calls | Requests |
 | --- | --- | --- | --- |
 | How many submissions are ungraded in my course? | `moodle_grading_queue` with `courseId` | as for tutors | 4 |
-| How far is tutorial group B with sheet 5? (a lecturer in no group) | `moodle_grading_queue` or `moodle_assignment_submissions` with `courseId` and `group: "Tutorial B"` (a part of the group's name; the queue then counts from the participants list) | site info, users_courses, batch [assignments], batch [list_participants ×n] | 4 |
-| What is my grading queue across all my courses? | `moodle_grading_queue` (this semester, most urgent first) | same | 4 (3 when the user grades nowhere) |
+| How far is tutorial group B with sheet 5? (a lecturer in no group) | `moodle_grading_queue` or `moodle_assignment_submissions` with `courseId` and `group: "Tutorial B"` (a part of the group's name; the queue then counts from the participants list) | site info, users_courses, batch [assignments, own course profile], batch [list_participants ×n] | 4 |
+| What is my grading queue across all my courses? | `moodle_grading_queue` (this semester, most urgent first; the courses where the user is a student are counted in `skipped`, and with `detail: "full"` named with a note in `skippedCourses`) | same | 4 (3 when the user grades nowhere) |
 | Who has not submitted sheet 5? | `moodle_assignment_submissions`, `only: "not_submitted"` | as for tutors | 4 |
 | How is participation across the assignments of my course? | `moodle_grading_queue` with `courseId`, `detail: "full"` (participants, submitted, drafts, not submitted per assignment) | same | 4 |
 | Which deadlines did I set this week? | `moodle_due` (assignments the user grades show `status: "teaching"` with submitted and needs-grading counts) | as for students | 4 |
@@ -130,9 +145,15 @@ groups.
     grades;
   - `mod_assign_list_participants` requires `mod/assign:viewgrades`.
 
-  A student gets `teaching: false` from the queue. `moodle_assignment_submissions`
-  gets the error "a teacher or tutor role in this course is needed". Nothing
-  is widened.
+  Before asking, the teacher tools read the user's own role per course and
+  skip the courses where it is `student`: the queue counts them in
+  `skipped` (with a note per course in `skippedCourses` with
+  `detail: "full"`) and answers `teaching: false` when every course was
+  skipped; `moodle_assignment_submissions` answers with a `note` and lists
+  nobody. Where the role is `tutor`, `teacher` or `unknown`, Moodle decides:
+  without the capability the queue says `teaching: false` and
+  `moodle_assignment_submissions` gets the error "a teacher or tutor role
+  in this course is needed". Nothing is widened.
 - **Other people are live only.** Names of other users (participants, forum
   authors) are read for the answer and never stored.
   `moodle_assignment_submissions` hands out the full name, submission
@@ -144,7 +165,9 @@ groups.
   standalone binary allows them. `mod_assign_list_participants` stays off
   the generic read-only call (`moodle_call_readonly`), which also refuses
   any user id other than the caller's own and strips e-mail addresses,
-  profile pictures and other people's user ids from its answers.
+  profile pictures and other people's user ids from its answers. The
+  `core_user_` functions, `core_user_get_course_user_profiles` included,
+  stay off it: the tools ask that function only for the user's own role.
 - **Course limits apply.** `--courses` and a host's `CourseAllowed` limit
   every tool, the new ones included.
 

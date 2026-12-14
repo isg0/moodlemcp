@@ -330,33 +330,34 @@ moodlemcp uses the official MCP Go SDK (v1.9.0) and supports:
 ## Tools
 
 **Start here (one call per question).** These read everything they need in
-two to five Moodle requests, batched, and filter by term: "this semester"
-is worked out from the course dates, or you give `term` (`past`, `future`,
-`all`) or `termFrom`/`termTo`. [docs/use-cases.md](docs/use-cases.md) maps
-typical student, tutor and teacher questions to them.
+two to five Moodle requests, batched (a few more with many courses), and
+filter by term: "this semester" is worked out from the course dates, or you
+give `term` (`past`, `future`, `all`) or `termFrom`/`termTo`.
+[docs/use-cases.md](docs/use-cases.md) maps typical student, tutor and
+teacher questions to them.
 
 | Tool | Answers |
 | --- | --- |
-| `moodle_overview` | How many courses am I in this semester, what is coming up: courses with due and open counts, grade, the next deadlines |
+| `moodle_overview` | How many courses am I in this semester, what is coming up: courses with your role, due and open counts, grade, the next deadlines |
 | `moodle_due` | What do I have to hand in this week: assignments (sheets) and quizzes with my state (not submitted, draft, submitted, graded), overdue work, points |
 | `moodle_grade_summary` | My points per course so far against the maximum, course total and rank; with `detail: "full"` every grade item with range, letter, weight, average, rank, feedback and graded date |
 | `moodle_admission_progress` | How many points I still need for the exam admission, under the rule you state (or the host app's saved rule; never an invented one) |
 | `moodle_whats_new` | What changed since yesterday (or any time): files, settings, my new grades, new forum discussions |
 
 Teacher and tutor tools (group `teach`; they only work where Moodle gives
-your account the grading capability, and show other people by name only,
-live, never stored):
+your account the grading capability, skip the courses where you are a
+student, and show other people by name only, live, never stored):
 
 | Tool | Answers |
 | --- | --- |
-| `moodle_grading_queue` | Ungraded submissions across my courses, most urgent first; a participation overview per assignment with `detail: "full"` |
-| `moodle_assignment_submissions` | Who has (not) submitted sheet 5, drafts, extensions, needs grading; per group (`groupId`, or `group` with a part of the group's name) |
+| `moodle_grading_queue` | Ungraded submissions across my courses, most urgent first; a participation overview per assignment with `detail: "full"`. Courses where you are a student are counted in `skipped` (named with a note in `skippedCourses` with `detail: "full"`) |
+| `moodle_assignment_submissions` | Who has (not) submitted sheet 5, drafts, extensions, needs grading; per group (`groupId`, or `group` with a part of the group's name). In a course where you are a student it answers with a `note` and lists nobody |
 
 Detail tools (always on):
 
 | Tool | What it returns |
 | --- | --- |
-| `moodle_my_courses` | Your courses with progress and dates |
+| `moodle_my_courses` | Your courses with your role, progress and dates |
 | `moodle_course_contents` | Sections and activities of a course, files, dates, completion, restrictions |
 | `moodle_assignments` | Assignments with your submission and grading status (this semester's courses, or one course) |
 | `moodle_calendar_events` | Course, group and activity events around today |
@@ -377,6 +378,18 @@ A few fields can appear in any answer:
 | `errors`, `incomplete` | A part could not be read (Moodle refused it, the site lacks the function, time ran out). The answer lists what is missing instead of looking empty |
 | `truncated`, `omitted` | A list hit a cap (for example 60 assignments or 60 courses) and counts what it left out. Assignments and quizzes keep what is due closest to now, courses the ones that started last. An answer above the output cap loses list entries and is marked `truncated` instead of failing |
 | `term.excluded`, `term.note` | How many of your courses the term left out (names with `detail: "full"`); an empty current term says how to reach the others |
+
+**Your role per course.** `moodle_overview` and `moodle_my_courses` show
+`role` for each course: `student`, `tutor` (non-editing teacher), `teacher`
+(editing teacher, manager or course creator) or `unknown` (no role, only
+roles the site made itself, or the role could not be read, as for a hidden
+course). Several roles give the highest. The role comes from your own
+course profile (`core_user_get_course_user_profiles`, asked only for your
+own user id), read in a batch the tool sends anyway. On a site without
+that function, the overview shows `tutor` for a course where Moodle's
+grading summary shows you grade, and `unknown` elsewhere. The teacher tools
+skip only the courses where your role is `student`; with `unknown`, Moodle
+decides.
 
 Discovery: `moodle_list_functions` starts with the site (name, address,
 Moodle release), you (name and user id), how many functions the token may
@@ -429,8 +442,15 @@ Removed tools: `moodle_upcoming_deadlines` and `moodle_course_grades` (use
   reads other people's data. It also refuses any user id argument
   (`userid`, `userids[...]`, any case) other than your own, and strips
   e-mail addresses, profile picture links and other people's user ids from
-  its answers; names stay, as Moodle shows them to you. Writes go through a
+  its answers; names stay, as Moodle shows them to you. The `core_user_`
+  functions (profiles and roles, including
+  `core_user_get_course_user_profiles`) stay off the generic call; only the
+  overview and my courses read your own role. Writes go through a
   separate, short write allowlist and never through the generic call.
+- **Each tool is limited to its functions.** Every tool's Moodle session
+  allows only the functions the tool declares (plus the site info);
+  anything else is refused before it is sent. Only the generic call is not
+  limited this way; the read-only allowlist bounds it.
 - **Arguments are checked.** Every call's arguments are checked against
   the tool's input schema before anything is sent; the error names the
   field, never its value.
@@ -445,6 +465,8 @@ Removed tools: `moodle_upcoming_deadlines` and `moodle_course_grades` (use
 - **Teacher tools never widen access.** They rely on Moodle's own
   capability checks, hand out counts or full names only (no ids, e-mail
   addresses or profiles), and a host can switch the whole `teach` group off.
+  Your role per course is read from your own profile only, never anybody
+  else's.
 
 ## Development
 

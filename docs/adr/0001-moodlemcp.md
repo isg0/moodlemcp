@@ -237,16 +237,19 @@ and tutors were to be covered too. The research behind this decision:
 
 | Tool | Requests per call | Moodle calls after the site info |
 | --- | --- | --- |
-| `moodle_overview` | 4 | users_courses; batch [assignments, quizzes, action events, course grades]; batch [submission status, quiz attempts] |
+| `moodle_overview` | 4 | users_courses; batch [assignments, quizzes, action events, course grades, own course profile per course]; batch [submission status, quiz attempts] |
 | `moodle_due` | 4 | as above without course grades |
 | `moodle_grade_summary` | 3 | users_courses; batch [grade items per course] |
 | `moodle_admission_progress` | 3 | users_courses; batch [assignments, grade items per course] |
 | `moodle_whats_new` | 4, or 5 with forum detail | users_courses; batch [updates_since per course]; batch [contents without files per changed course]; batch [discussions per changed forum] |
-| `moodle_grading_queue` | 4 | users_courses; batch [assignments filtered by `mod/assign:grade`]; batch [submission status per assignment] |
-| `moodle_assignment_submissions` | 4 | users_courses; batch [assignments]; batch [list_participants] |
+| `moodle_grading_queue` | 4 | users_courses; batch [assignments filtered by `mod/assign:grade`, own course profile per course]; batch [submission status per assignment] |
+| `moodle_assignment_submissions` | 4 | users_courses; batch [assignments, own course profile]; batch [list_participants] |
+| `moodle_my_courses` | 3 | users_courses; batch [own course profile per course] |
 
 The counts include the site info. They hold when the site batches; the
-tests assert each one against the fake Moodle.
+tests assert each one against the fake Moodle. One batch carries at most
+24 requests, so the role reads add a request with many courses (the
+overview above 20 courses in the term).
 
 ### Shared rules
 
@@ -393,7 +396,11 @@ taken while fixing them:
   `CheckWrite`, `WriteNames`, `WriteDescription` and `DeniedReason`.
 - **`WS.Only`.** A view of a session limited to named functions plus the
   site info; anything else is refused with `moodle.ErrNotForTool` before it
-  is sent. It is meant for limiting each tool to its `Tool.Functions`.
+  is sent. `kit.open` gives every tool the view of its `Tool.Functions`, so
+  a tool cannot reach a function it does not declare; a test runs every
+  tool against the fake Moodle and checks that it called only declared
+  functions and used every one. Only the generic call opens without it;
+  the read-only allowlist bounds it instead.
 - **Input schema validation.** `Registry.Call` checks the arguments
   against the tool's input schema (jsonschema-go) before the handler runs.
   The error names the field and the rule, never the value. Trailing data
@@ -454,6 +461,35 @@ taken while fixing them:
   floor in `scripts/go-coverage-min`. The release tag pattern is anchored
   (`^v[0-9]+\.[0-9]+\.[0-9]+$`), and the release-age check reads its
   module list from the pinned Go image.
+
+### The user's role per course
+
+- **Read per course, from the user's own profile.** `moodle_overview` and
+  `moodle_my_courses` show `role`: `student`, `tutor` (Moodle's non-editing
+  teacher, short name `teacher`), `teacher` (`editingteacher`, `manager`,
+  `coursecreator`) or `unknown` (no role, only roles of the site's own
+  making, or the role could not be read). Several roles give the highest.
+  The source is `core_user_get_course_user_profiles`, asked only for the
+  token's user, one course per request (Moodle keys one call's courses by
+  user id). The requests ride in a batch the tool sends anyway; the answer
+  is checked like every batch answer (another user's profile is a
+  mismatch). A role is never per session: a student may tutor one course.
+- **Fallback.** Without the function, the overview shows `tutor` for a
+  course where Moodle's grading summary shows the user grades (the smaller
+  claim), and `unknown` elsewhere. A role that cannot be read is
+  `unknown`, never taken for `student`, and is not a failed read.
+- **Teacher tools skip student courses.** `moodle_grading_queue` asks for
+  grading summaries only in courses where the role is not `student`; it
+  counts the others in `skipped` and names them with a note in
+  `skippedCourses` (`detail: "full"`). `moodle_assignment_submissions`
+  answers a student's course with a `note` instead of asking Moodle for the
+  participants. With `unknown`, nothing is skipped and Moodle decides.
+- **The generic call stays closed.** `core_user_get_course_user_profiles`
+  is denied there with its own reason (it shows other people's profiles
+  and roles), like the rest of the `core_user_` area.
+- **Server instructions** say that the overview shows the role per course
+  and that the teacher tools are for courses where the user is a tutor or
+  teacher. The tool list is the same for everyone.
 
 ### Not changed
 

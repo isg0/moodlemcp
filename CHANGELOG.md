@@ -56,6 +56,14 @@ development state on `main`.
   releases in CI when `MINISIGN_SECRET_KEY` is set.
 - `tools.ConfirmStore` for hosts with several replicas, and `WS.Only` to
   limit a Moodle session to named functions.
+- `moodle_overview` and `moodle_my_courses` show your `role` per course
+  (`student`, `tutor`, `teacher` or `unknown`), read from your own course
+  profile only. Without that function the overview takes a course where
+  Moodle's grading summary shows you grade for `tutor`.
+- `moodle_grading_queue` skips the courses where you are a student and
+  counts them in `skipped` (named with a note in `skippedCourses` with
+  `detail: "full"`); `moodle_assignment_submissions` answers such a course
+  with a `note`.
 
 ### Changed
 
@@ -78,6 +86,9 @@ development state on `main`.
   of failing.
 - The launcher needs Go 1.27.4 or later for a source build.
 - CI runs `scripts/check.sh`, with the race detector.
+- `moodle_my_courses` takes 3 requests instead of 2 (the roles);
+  `moodle_overview` takes one more above 20 courses in the term, and
+  `moodle_grading_queue` above 23.
 
 ### Fixed
 
@@ -103,6 +114,11 @@ development state on `main`.
 - The generic call refuses user ids other than your own and strips e-mail
   addresses, profile pictures and other people's user ids.
 - The client's read path refuses write functions.
+- Each tool's Moodle session is limited to the functions the tool
+  declares (`WS.Only`); only the generic call is not, and the read-only
+  allowlist bounds it.
+- The generic call stays closed to `core_user_get_course_user_profiles`
+  (other people's profiles and roles).
 - Arguments are checked against each tool's input schema.
 - A write confirmation is bound to its preview, and confirmations stay
   single-use across replicas with a shared `ConfirmStore`.
