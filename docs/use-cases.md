@@ -270,8 +270,9 @@ applied).
 
 Arguments: `course` and `sheet`; `exercise` (default: every exercise of
 the sheet, in order), `format` (`none`, the default, answers in the chat;
-`latex` or `typst` makes a document) and `lang` (default: the sheet's
-language).
+`latex` or `typst` makes a document), `lang` (default: the sheet's
+language) and `solutionStyle` (`worked`, the default, or `compact`; see
+[worked solutions](#worked-solutions)).
 
 The model reads the whole sheet or exercise (outline first), looks for
 how the course solves such problems (script, slides, tutorial slides,
@@ -304,7 +305,8 @@ For tutors and for exam preparation. Arguments: `course`; `topic` and
 `sections` (default: the latest lectures), `kind` (`practice`, the
 default, `exam` or `tutorial`), `count` (1 to 30), `difficulty` (`easy`,
 `medium`, `hard`, `exam level`, or free text), `format` (`none`, `latex`,
-`typst`) and `solutions` (`yes`, the default, `no` or `separate`).
+`typst`), `solutions` (`yes`, the default, `no` or `separate`) and
+`solutionStyle` (`worked`, the default, or `compact`).
 
 The model takes the scope from the course (exam rules, the named parts of
 script and slides, existing sheets and past exams: style, task types,
@@ -335,6 +337,53 @@ With `latex` or `typst` the sheet template is attached:
 
 `solutions: separate` compiles both. Files, compiling and missing
 programs work as for `exercise_solve`; the server writes nothing.
+The sheet's hints are shown with its solutions; to hand out the tasks
+with the hint page but without solutions, add `--input hints=true`
+(Typst) or `\def\showhints{}` inside `-usepretex` (LaTeX).
+
+### Worked solutions
+
+Both prompts above give worked solutions unless `solutionStyle` is
+`compact`. A worked solution is for learning and comparing, not for
+handing in. Per task:
+
+1. **Hints first**: a ladder of 2 to 3 hints, from a nudge to the method,
+   so you can try before reading on. In a PDF they have their own page
+   before the solutions.
+2. **Steps**: what is done, why (the idea and the method, cited "method
+   from: file, section or page") and a **checkpoint**, the intermediate
+   result you can compare your own work against.
+3. **Final answer**, clearly marked, and the **verification line**: tool
+   and version, command, output, `verified` or `unverified` (why).
+4. **Common mistakes** and how to spot them; **another way** if the course
+   teaches one.
+5. **Rubric**: points per step that add up to the task's points, so you can
+   grade your own attempt. In the templates a rubric that does not add up
+   stops the compile.
+6. **Appendix**: the check scripts with their output. The numbers in
+   checkpoints and answers are copied from that output, never retyped.
+
+`compact` keeps the steps in brief, the answer, the verification line and
+the appendix, without hints, mistakes and rubric.
+
+### Review your attempt: `attempt_review`
+
+Arguments: `task` (its text, or the sheet and exercise of the course),
+`attempt` (your own work, pasted, or the path of a file your client can
+read; moodlemcp itself reads only Moodle), and optionally `course` (to
+follow the course's method) and `solution` (a worked solution to compare
+with).
+
+Without a `solution` the model first writes and verifies a worked solution,
+before it judges your attempt, so your attempt does not bend the
+reference. It then goes through the steps: which checkpoints you reach,
+where you agree, where your attempt first diverges and why, and how the
+later steps hold up on their own. Another valid method counts. You get
+rubric points per step with reasons (an estimate, not the course's
+grading) and one concrete next step to practice. The answer keeps "your
+attempt", "worked solution" and "assessment" apart and never says only
+"correct" or "incorrect". For a graded hand-in that is not yet due it says
+what to reconsider but does not write the text to hand in.
 
 ## Not covered yet
 

@@ -93,16 +93,19 @@ func TestTemplatesRead(t *testing.T) {
 		if c["uri"] != uri || c["mimeType"] != mime || float64(len(text)) != sizes[uri] {
 			t.Errorf("%s: uri %v, type %v, %d bytes, listed %v", uri, c["uri"], c["mimeType"], len(text), sizes[uri])
 		}
-		want := []string{"typst compile", "#let exercise", "#let source", "#let verify", "#let result", "Übungsblatt", "```python"}
+		want := []string{"typst compile", "#let exercise", "#let source", "#let verification", "#let answer", "#let hints",
+			"#let checkpoint", "#let rubric", "Übungsblatt", "```python"}
 		switch {
 		case strings.HasSuffix(uri, "sheet.typ"):
-			want = []string{"typst compile --input solutions=false", "#let exercise", "#let solution", "#let verification", "```python"}
+			want = []string{"typst compile --input solutions=false", "#let exercise", "#let solution", "#let verification",
+				"#let hints", "#let checkpoint", "#let rubric", "```python"}
 		case strings.HasSuffix(uri, "sheet.tex"):
 			want = []string{"latexmk -pdf -no-shell-escape", `\hidesolutions`, `\newcommand{\solution}`,
-				`\newcommand{\verification}`, "language=Python"}
+				`\newcommand{\verification}`, `\newenvironment{hints}`, `\newcommand{\checkpoint}`, `\newenvironment{rubric}`, "language=Python"}
 		case mime == "text/x-tex":
 			want = []string{"latexmk -pdf -no-shell-escape", `\newcommand{\exercise}`, `\newcommand{\source}`,
-				`\newcommand{\verify}`, `\newcommand{\result}`, "Übungsblatt", "language=Python"}
+				`\newcommand{\verification}`, `\newcommand{\answer}`, `\newenvironment{hints}`, `\newcommand{\checkpoint}`,
+				`\newenvironment{rubric}`, "Übungsblatt", "language=Python"}
 		}
 		for _, w := range want {
 			if !strings.Contains(text, w) {

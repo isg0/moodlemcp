@@ -17,13 +17,13 @@ import (
 
 // promptNames are the prompts the server offers.
 var promptNames = []string{
-	"exam_rules", "exam_prep", "lecture_prep", "lecture_review", "exercise_help", "exercise_solve", "exercise_create", "forum_digest", "week_plan",
+	"exam_rules", "exam_prep", "lecture_prep", "lecture_review", "exercise_help", "exercise_solve", "exercise_create", "attempt_review", "forum_digest", "week_plan",
 }
 
 // laterTools are tools the prompts name that a registry may lack
-// (moodle_read_file, moodle_search). Once they are
-// in the registry, the test checks them like every other name.
-var laterTools = []string{"moodle_read_file", "moodle_search"}
+// (moodle_search). Once they are in the registry, the test
+// checks them like every other name.
+var laterTools = []string{"moodle_search"}
 
 // promptArgs are arguments that satisfy every prompt's required ones.
 func promptArgs(name string) map[string]any {
@@ -32,6 +32,8 @@ func promptArgs(name string) map[string]any {
 		return map[string]any{"course": "Analysis I", "sheet": "Blatt 3", "exercise": "Aufgabe 2"}
 	case "exercise_solve":
 		return map[string]any{"course": "Analysis I", "sheet": "Blatt 3"}
+	case "attempt_review":
+		return map[string]any{"course": "Analysis I", "task": "Blatt 3, Aufgabe 2", "attempt": "I = e - 1"}
 	case "week_plan":
 		return map[string]any{}
 	default:

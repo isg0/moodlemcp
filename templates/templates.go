@@ -3,13 +3,19 @@
 
 // Package templates holds the document templates the server offers as MCP
 // resources: a worked solution (moodlemcp://templates/solution.typ and
-// solution.tex, for exercise_solve) and an exercise sheet with a switch
-// that shows or hides its solutions (sheet.typ and sheet.tex, for
-// exercise_create). The prompts have the client's model fill one in and
+// solution.tex, for exercise_solve) and an exercise sheet with switches
+// that show or hide its hints and solutions (sheet.typ and sheet.tex, for
+// exercise_create). A worked solution is for learning and comparing: the
+// hint ladder comes first on its own page, then the steps with their
+// checkpoints, the final answer, the verification line, common mistakes,
+// another way and a rubric whose points must add up (else the document
+// does not compile), and an appendix with the check scripts and their
+// executed output. The prompts have the client's model fill one in and
 // compile it on the user's machine; the server only serves the text and
-// writes nothing. Each template compiles as it is (its example body has
-// umlauts, math, a footnote and a code listing), with Typst alone or with
-// a basic TeX installation and no shell escape.
+// writes nothing. Each template compiles as it is (its example has
+// umlauts, math, a footnote and a code listing, and its check scripts
+// print exactly the output shown), with Typst alone or with a basic TeX
+// installation and no shell escape.
 package templates
 
 import _ "embed" // the templates are embedded
@@ -34,9 +40,11 @@ var sheetTypst string
 var sheetLaTeX string
 
 // SheetTypst is the Typst exercise sheet: typst compile sheet.typ, and
-// without solutions typst compile --input solutions=false sheet.typ.
+// without solutions typst compile --input solutions=false sheet.typ (add
+// --input hints=true to keep the hint page).
 func SheetTypst() string { return sheetTypst }
 
 // SheetLaTeX is the LaTeX exercise sheet; without solutions add
-// -usepretex='\def\hidesolutions{}' to the latexmk command.
+// -usepretex='\def\hidesolutions{}' to the latexmk command (with
+// \def\showhints{} in it too to keep the hint page).
 func SheetLaTeX() string { return sheetLaTeX }

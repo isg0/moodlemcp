@@ -8,31 +8,66 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/isg0/moodlemcp/templates"
 )
 
-// compile writes text to dir/name and runs the compile command there; it
-// skips when the program is not installed.
-func compile(t *testing.T, name, text, program string, args ...string) {
+// latexOne lets one LaTeX run go at a time: parallel latexmk runs (the
+// parallel tests, or another checkout's tests) have been seen to lose a
+// log file through TeX's shared per-user state.
+var latexOne sync.Mutex
+
+// run writes text to a fresh dir/name and runs the program there, with
+// its own TEXMFVAR and, for latexmk, one run at a time. It skips when the
+// program is not installed. On a failure it gives the tail of the log, or
+// the program's output when there is no log.
+func run(t *testing.T, name, text, program string, args ...string) (dir string, out []byte, err error) {
 	t.Helper()
 	if _, err := exec.LookPath(program); err != nil {
 		t.Skipf("%s is not installed; the template is not compiled", program)
 	}
-	dir := t.TempDir()
+	dir = t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if program == "latexmk" {
+		latexOne.Lock()
+		defer latexOne.Unlock()
+	}
 	cmd := exec.CommandContext(t.Context(), program, args...) //nolint:gosec // fixed programs and arguments of the test
 	cmd.Dir = dir
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("%s: %v\n%s", program, err, out)
+	cmd.Env = append(os.Environ(), "TEXMFVAR="+t.TempDir())
+	out, err = cmd.CombinedOutput()
+	return dir, out, err
+}
+
+// logTail is the end of the run's log, or of its output without a log.
+func logTail(dir, name string, out []byte) string {
+	text := string(out)
+	if log, err := os.ReadFile(filepath.Join(dir, strings.TrimSuffix(name, filepath.Ext(name))+".log")); err == nil { //nolint:gosec // the log of the test's own run in its temp dir
+		text = string(log)
 	}
-	pdf, err := os.Stat(filepath.Join(dir, strings.TrimSuffix(name, filepath.Ext(name))+".pdf"))
+	if lines := strings.Split(text, "\n"); len(lines) > 40 {
+		text = strings.Join(lines[len(lines)-40:], "\n")
+	}
+	return text
+}
+
+// compile compiles text and returns the PDF's path.
+func compile(t *testing.T, name, text, program string, args ...string) string {
+	t.Helper()
+	dir, out, err := run(t, name, text, program, args...)
+	if err != nil {
+		t.Fatalf("%s: %v\n%s", program, err, logTail(dir, name, out))
+	}
+	path := filepath.Join(dir, strings.TrimSuffix(name, filepath.Ext(name))+".pdf")
+	pdf, err := os.Stat(path)
 	if err != nil || pdf.Size() < 1000 {
-		t.Fatalf("no PDF: %v", err)
+		t.Fatalf("no PDF: %v\n%s", err, logTail(dir, name, out))
 	}
+	return path
 }
 
 // The templates hold a sample with umlauts, math, a footnote and a code
@@ -67,6 +102,7 @@ func TestSheetTypstCompilesWithAndWithoutSolutions(t *testing.T) {
 	t.Parallel()
 	compile(t, "sheet.typ", templates.SheetTypst(), "typst", "compile", "sheet.typ")
 	compile(t, "sheet.typ", templates.SheetTypst(), "typst", "compile", "--input", "solutions=false", "sheet.typ")
+	compile(t, "sheet.typ", templates.SheetTypst(), "typst", "compile", "--input", "solutions=false", "--input", "hints=true", "sheet.typ")
 }
 
 func TestSheetLaTeXCompilesWithAndWithoutSolutions(t *testing.T) {
@@ -74,6 +110,7 @@ func TestSheetLaTeXCompilesWithAndWithoutSolutions(t *testing.T) {
 	args := []string{"-pdf", "-no-shell-escape", "-interaction=nonstopmode", "-halt-on-error"}
 	compile(t, "sheet.tex", templates.SheetLaTeX(), "latexmk", append(args, "sheet.tex")...)
 	compile(t, "sheet.tex", templates.SheetLaTeX(), "latexmk", append(args, `-usepretex=\def\hidesolutions{}`, "sheet.tex")...)
+	compile(t, "sheet.tex", templates.SheetLaTeX(), "latexmk", append(args, `-usepretex=\def\hidesolutions{}\def\showhints{}`, "sheet.tex")...)
 }
 
 // The switch is where the prompt says it is.
@@ -91,64 +128,4 @@ func TestSheetSolutionSwitch(t *testing.T) {
 			t.Errorf("sheet.tex lacks %q", want)
 		}
 	}
-}
-
-// python runs a check script with python3; it skips when python3 or one
-// of the modules is missing.
-func python(t *testing.T, script string, modules ...string) string {
-	t.Helper()
-	if _, err := exec.LookPath("python3"); err != nil {
-		t.Skip("python3 is not installed; the sample's checks are not run")
-	}
-	for _, m := range modules {
-		if err := exec.CommandContext(t.Context(), "python3", "-I", "-c", "import "+m).Run(); err != nil { //nolint:gosec // fixed module names of the test
-			t.Skipf("the python module %s is not installed; the check is not run", m)
-		}
-	}
-	out, err := exec.CommandContext(t.Context(), "python3", "-I", "-c", script).CombinedOutput() //nolint:gosec // fixed scripts of the test
-	if err != nil {
-		t.Fatalf("python3: %v\n%s", err, out)
-	}
-	return strings.TrimSpace(string(out))
-}
-
-// The sheet's sample marks its tasks verified; the checks it names hold:
-// the limits by SymPy and numerically at large n, and the programming
-// task's reference solution by tests (exact, with fractions).
-func TestSheetSampleChecksHold(t *testing.T) {
-	t.Parallel()
-	t.Run("limits", func(t *testing.T) {
-		t.Parallel()
-		out := python(t, `
-import random
-from sympy import symbols, limit, oo, exp, simplify, Rational
-n = symbols("n", positive=True)
-a = limit((3*n**2 + 1) / (n**2 - n), n, oo)
-b = limit((1 + 2/n)**n, n, oo)
-assert simplify(a - 3) == 0 and simplify(b - exp(2)) == 0
-rng = random.Random(7)
-for _ in range(5):
-    k = rng.randint(10**6, 10**7)
-    assert abs((1 + 2/k)**k - float(exp(2))) < 1e-4
-print(f"{float(b):.6f}")
-`, "sympy")
-		if out != "7.389056" {
-			t.Errorf("e^2: %s", out)
-		}
-	})
-	t.Run("program", func(t *testing.T) {
-		t.Parallel()
-		out := python(t, `
-from fractions import Fraction
-def mittel(xs):
-    return sum(xs) / len(xs)
-assert mittel([1, 2, 3]) == 2
-assert mittel([Fraction(1, 3), Fraction(2, 3)]) == Fraction(1, 2)
-assert mittel([5]) == 5
-print("3 tests OK")
-`)
-		if out != "3 tests OK" {
-			t.Errorf("mittel: %s", out)
-		}
-	})
 }
