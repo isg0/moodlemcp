@@ -48,4 +48,25 @@ func TestTimeoutKeepsWhatWasRead(t *testing.T) {
 	if a := e.call("broken", `{}`, tools.Confirm{}); a.Err == "" || a.Value != nil {
 		t.Errorf("other error: %q %s", a.Err, a.Value)
 	}
+	// A write that ran out of time never answers a partial value: the
+	// handler's value is dropped and the call fails.
+	e.pol.Write = true
+	if err := e.reg.Add(&tools.Tool{Name: "w", Group: tools.GroupWrite, InputSchema: map[string]any{"type": "object"},
+		Annotations: tools.Annotations{Destructive: true},
+		Handler: func(_ context.Context, _ tools.Session, _ tools.Policy, r tools.Request) (*tools.Result, error) {
+			if !r.Confirmed {
+				return &tools.Result{Preview: &tools.Preview{Summary: "write x"}}, nil
+			}
+			return &tools.Result{Value: map[string]any{"items": []any{"half written"}}, Requests: 1}, context.DeadlineExceeded
+		}}); err != nil {
+		t.Fatal(err)
+	}
+	p := e.preview("w", `{}`, tools.Confirm{})
+	a = e.call("w", withConfirm(`{}`, p.Token), tools.Confirm{})
+	if a.Err == "" || a.Value != nil || a.Pending != nil {
+		t.Errorf("write with a timeout: %q %s", a.Err, a.Value)
+	}
+	if ev := e.pol.events[len(e.pol.events)-1]; ev.Outcome != tools.OutcomeError {
+		t.Errorf("write event: %+v", ev)
+	}
 }
