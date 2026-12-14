@@ -38,6 +38,18 @@ func hostRules(p Policy, s Session) AdmissionRules {
 	return nil
 }
 
+// CourseFilterPolicy is an optional extension of a Policy: a host that
+// answers the course question for many courses at once (one database
+// query) implements CourseFilter, and the tools ask it instead of
+// CourseAllowed per course. It returns the ids of courseIDs the caller
+// may use (any order); an error fails the tool call with a fixed text
+// ("the course access check failed; try again later"), never the error's
+// own. CourseAllowed must still answer alike: parts of the tools ask it
+// for a single course.
+type CourseFilterPolicy interface {
+	CourseFilter(ctx context.Context, courseIDs []int64) ([]int64, error)
+}
+
 // StaticPolicy is a fixed policy for a single user (the standalone
 // binary): read and discovery tools on, write tools only with Write, every
 // course or only Courses, an optional rate limit and an audit log line per

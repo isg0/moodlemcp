@@ -93,10 +93,37 @@ func (c *call) run(reqs []moodle.Req) ([]moodle.Res, error) {
 
 // allowed checks a course against the policy.
 func (c *call) allowed(courseID int64) error {
-	if courseID <= 0 || !c.p.CourseAllowed(c.ctx, courseID) {
+	if courseID <= 0 {
+		return errNotInScope
+	}
+	ok, err := c.allowedCourses([]int64{courseID})
+	if err != nil {
+		return err
+	}
+	if len(ok) == 0 {
 		return errNotInScope
 	}
 	return nil
+}
+
+// allowedCourses returns the ids the policy allows, in their order: one
+// CourseFilter call when the policy has one (CourseFilterPolicy), else
+// CourseAllowed per id. A failing filter is errCourseCheck.
+func (c *call) allowedCourses(ids []int64) ([]int64, error) {
+	if f, ok := c.p.(CourseFilterPolicy); ok {
+		got, err := f.CourseFilter(c.ctx, slices.Clone(ids))
+		if err != nil {
+			return nil, errCourseCheck
+		}
+		return slices.DeleteFunc(slices.Clone(ids), func(id int64) bool { return !slices.Contains(got, id) }), nil
+	}
+	var out []int64
+	for _, id := range ids {
+		if c.p.CourseAllowed(c.ctx, id) {
+			out = append(out, id)
+		}
+	}
+	return out, nil
 }
 
 // courses returns the given course (checked) or, for 0, every course of
@@ -118,9 +145,19 @@ func (c *call) courses(courseID int64) ([]moodle.Course, error) {
 	if err := moodle.Decode(res, &all); err != nil {
 		return nil, err
 	}
+	var ids []int64
+	for _, co := range all {
+		if courseID == 0 || co.ID == courseID {
+			ids = append(ids, co.ID)
+		}
+	}
+	ok, err := c.allowedCourses(ids)
+	if err != nil {
+		return nil, err
+	}
 	var out []moodle.Course
 	for _, co := range all {
-		if (courseID == 0 || co.ID == courseID) && c.p.CourseAllowed(c.ctx, co.ID) {
+		if slices.Contains(ok, co.ID) {
 			out = append(out, co)
 		}
 	}

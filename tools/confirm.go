@@ -377,6 +377,8 @@ var (
 	errNoToken    = errors.New("no Moodle token is available for this connection")
 	errTooLarge   = errors.New("the answer is too large; narrow the request (one course, a smaller page)")
 	errNotInScope = errors.New("this Moodle course is not part of this connection's access")
+	// errCourseCheck is a failing CourseFilterPolicy.
+	errCourseCheck = errors.New("the course access check failed; try again later")
 )
 
 // lateText is the public text of a timeout.
@@ -400,7 +402,7 @@ func PublicError(err error) string {
 	case errors.Is(err, moodle.ErrNotReadOnly), errors.Is(err, moodle.ErrNotWritable),
 		errors.Is(err, errConfirmUnknown), errors.Is(err, errConfirmOther), errors.Is(err, ErrConfirmFull), errors.Is(err, errConfirmStore), errors.Is(err, errNoToken),
 		errors.Is(err, errPreviewChanged), errors.Is(err, errMaybeWritten),
-		errors.Is(err, errTooLarge), errors.Is(err, errNotInScope), errors.Is(err, errInternal):
+		errors.Is(err, errTooLarge), errors.Is(err, errNotInScope), errors.Is(err, errCourseCheck), errors.Is(err, errInternal):
 		return err.Error()
 	case errors.Is(err, netguard.ErrBlocked):
 		return "the Moodle address is not allowed"
