@@ -117,7 +117,8 @@ func (p *StaticPolicy) AfterCall(ctx context.Context, e Event) {
 }
 
 // StaticSession is a session with a fixed site and token (the standalone
-// binary). String and GoString never print the token.
+// binary). String, GoString and LogValue never print the token, also for
+// a copy of the value.
 type StaticSession struct {
 	SiteURL *url.URL
 	// TokenValue is the user's token; never logged.
@@ -125,20 +126,23 @@ type StaticSession struct {
 }
 
 // ID implements Session.
-func (s *StaticSession) ID() string {
-	if s == nil || s.SiteURL == nil {
+func (s StaticSession) ID() string {
+	if s.SiteURL == nil {
 		return "moodle"
 	}
 	return s.SiteURL.Host
 }
 
 // Site implements Session.
-func (s *StaticSession) Site() *url.URL { return s.SiteURL }
+func (s StaticSession) Site() *url.URL { return s.SiteURL }
 
 // Token implements Session.
-func (s *StaticSession) Token(context.Context) (string, error) { return s.TokenValue, nil }
+func (s StaticSession) Token(context.Context) (string, error) { return s.TokenValue, nil }
 
-func (s *StaticSession) String() string { return "tools.StaticSession{" + s.ID() + "}" }
+func (s StaticSession) String() string { return "tools.StaticSession{" + s.ID() + "}" }
 
 // GoString keeps the token out of %#v.
-func (s *StaticSession) GoString() string { return s.String() }
+func (s StaticSession) GoString() string { return s.String() }
+
+// LogValue keeps the token out of structured logs.
+func (s StaticSession) LogValue() slog.Value { return slog.StringValue(s.String()) }
