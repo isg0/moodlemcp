@@ -366,6 +366,7 @@ type assignItem struct {
 	ID       int64         `json:"id"`
 	CMID     int64         `json:"cmid"`
 	CourseID int64         `json:"courseId"`
+	Course   string        `json:"course,omitempty"`
 	Name     string        `json:"name"`
 	Opens    *stamp        `json:"opens,omitempty"`
 	Due      *stamp        `json:"due,omitempty"`
@@ -413,6 +414,7 @@ func (k *kit) assignmentsTool() *Tool {
 			if len(cs) == 0 {
 				return out, nil
 			}
+			names := courseNames(cs)
 			res, err := c.one(moodle.AssignmentsReq(courseIDs(cs)))
 			if err != nil {
 				return nil, err
@@ -449,7 +451,7 @@ func (k *kit) assignmentsTool() *Tool {
 			for i, a := range list {
 				intro := text(a.Intro, min(2000, max(budget, 0)))
 				budget -= len([]rune(intro))
-				item := assignItem{ID: a.ID, CMID: a.CMID, CourseID: a.Course, Name: a.Name, Opens: c.at(a.AllowFrom),
+				item := assignItem{ID: a.ID, CMID: a.CMID, CourseID: a.Course, Course: names[a.Course], Name: a.Name, Opens: c.at(a.AllowFrom),
 					Due: c.at(a.DueDate), Cutoff: c.at(a.CutoffDate), MaxGrade: a.Grade, Intro: intro}
 				if isFull {
 					item.GradingDue, item.HandInStep = c.at(a.GradingDueDate), bool(a.SubmissionDrafts)
@@ -537,6 +539,7 @@ type calendarEvent struct {
 	Name            string `json:"name"`
 	Type            string `json:"type"`
 	CourseID        int64  `json:"courseId,omitempty"`
+	Course          string `json:"course,omitempty"`
 	Module          string `json:"module,omitempty"`
 	Start           *stamp `json:"start,omitempty"`
 	DurationSeconds int64  `json:"durationSeconds,omitempty"`
@@ -592,6 +595,7 @@ func (k *kit) calendarTool() *Tool {
 			if len(cs) == 0 {
 				return out, nil
 			}
+			names := courseNames(cs)
 			res, err := c.one(moodle.CalendarEventsReq(courseIDs(cs), from, to))
 			if err != nil {
 				return nil, err
@@ -617,7 +621,7 @@ func (k *kit) calendarTool() *Tool {
 					out.Truncated, out.Omitted = true, len(evs)-i
 					break
 				}
-				ev := calendarEvent{Name: e.Name, Type: e.EventType, CourseID: e.CourseID, Module: e.ModuleName,
+				ev := calendarEvent{Name: e.Name, Type: e.EventType, CourseID: e.CourseID, Course: names[e.CourseID], Module: e.ModuleName,
 					Start: c.at(e.TimeStart), DurationSeconds: e.TimeDuration}
 				if isFull {
 					ev.ID, ev.Instance, ev.Description = e.ID, e.Instance, text(e.Description, 2000)
@@ -642,6 +646,7 @@ type quizItem struct {
 	ID       int64  `json:"id"`
 	CMID     int64  `json:"cmid"`
 	CourseID int64  `json:"courseId"`
+	Course   string `json:"course,omitempty"`
 	Name     string `json:"name"`
 	Opens    *stamp `json:"opens,omitempty"`
 	Closes   *stamp `json:"closes,omitempty"`
@@ -678,7 +683,7 @@ func (k *kit) quizzesTool() *Tool {
 			}
 			in.CourseID = id
 			isFull := wantsFull(in.Detail)
-			acts, err := c.byCourses(moodle.FnQuizzes, in.CourseID)
+			acts, names, err := c.byCourses(moodle.FnQuizzes, in.CourseID)
 			if err != nil {
 				return nil, err
 			}
@@ -695,7 +700,7 @@ func (k *kit) quizzesTool() *Tool {
 			out := quizzesOut{Quizzes: []quizItem{}}
 			var probs problems
 			for i, q := range acts {
-				item := quizItem{ID: q.ID, CMID: q.CourseModule, CourseID: q.Course, Name: q.Name, Opens: c.at(q.TimeOpen),
+				item := quizItem{ID: q.ID, CMID: q.CourseModule, CourseID: q.Course, Course: names[q.Course], Name: q.Name, Opens: c.at(q.TimeOpen),
 					Closes: c.at(q.TimeClose), Due: c.at(q.DueDate), TimeLimitSeconds: q.TimeLimit, AttemptsAllowed: q.Attempts, MaxGrade: q.Grade}
 				if isFull {
 					item.Intro = text(q.Intro, 1000)
@@ -721,27 +726,27 @@ func (k *kit) quizzesTool() *Tool {
 
 // byCourses reads one *_by_courses function for a course or every course,
 // keeping only allowed courses.
-func (c *call) byCourses(function string, courseID int64) ([]moodle.Activity, error) {
+func (c *call) byCourses(function string, courseID int64) ([]moodle.Activity, map[int64]string, error) {
 	cs, err := c.courses(courseID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(cs) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	res, err := c.one(moodle.ByCoursesReq(function, courseIDs(cs)))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	acts, err := moodle.Activities(res)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	allowed, err := c.allowedSet(activityCourses(acts))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return slices.DeleteFunc(acts, func(a moodle.Activity) bool { return !allowed[a.Course] }), nil
+	return slices.DeleteFunc(acts, func(a moodle.Activity) bool { return !allowed[a.Course] }), courseNames(cs), nil
 }
 
 // activityCourses are the course ids of activities, in their order.
@@ -908,6 +913,7 @@ func (k *kit) resourcesTool() *Tool {
 
 type groupItem struct {
 	CourseID    int64  `json:"courseId"`
+	Course      string `json:"course,omitempty"`
 	ID          int64  `json:"id,omitempty"`
 	Name        string `json:"name,omitempty"`
 	Description string `json:"description,omitempty"`
@@ -953,18 +959,19 @@ func (k *kit) groupsTool() *Tool {
 			}
 			out := groupsOut{Groups: []groupItem{}, Truncated: omitted > 0, Omitted: omitted}
 			if omitted > 0 {
-				out.Note = capNote(omitted)
+				out.Note = groupsCapNote(omitted)
 			}
 			var probs problems
 			for i, co := range cs {
 				gs, err := moodle.UserGroups(answers[i])
 				if err != nil {
-					out.Groups = append(out.Groups, groupItem{CourseID: co.ID, Error: PublicError(err)})
+					out.Groups = append(out.Groups, groupItem{CourseID: co.ID, Course: co.ShortName, Error: PublicError(err)})
 					probs.add(co.ShortName+" groups", err)
 					continue
 				}
 				for _, g := range gs {
-					out.Groups = append(out.Groups, groupItem{CourseID: co.ID, ID: g.ID, Name: g.Name, Description: text(g.Description, 2000)})
+					out.Groups = append(out.Groups, groupItem{CourseID: co.ID, Course: co.ShortName, ID: g.ID, Name: g.Name,
+						Description: text(g.Description, 2000)})
 				}
 			}
 			out.failed(probs)
@@ -984,6 +991,7 @@ type recordingItem struct {
 
 type roomItem struct {
 	CourseID   int64           `json:"courseId"`
+	Course     string          `json:"course,omitempty"`
 	Name       string          `json:"name"`
 	Recordings []recordingItem `json:"recordings,omitempty"`
 	Error      string          `json:"error,omitempty"`
@@ -1014,7 +1022,7 @@ func (k *kit) recordingsTool() *Tool {
 			}
 			in.CourseID = id
 			isFull := wantsFull(in.Detail)
-			rooms, err := c.byCourses(moodle.FnBBB, in.CourseID)
+			rooms, names, err := c.byCourses(moodle.FnBBB, in.CourseID)
 			if err != nil {
 				return nil, err
 			}
@@ -1031,7 +1039,7 @@ func (k *kit) recordingsTool() *Tool {
 			out := recordingsOut{Rooms: []roomItem{}}
 			var probs problems
 			for i, r := range rooms {
-				room := roomItem{CourseID: r.Course, Name: r.Name}
+				room := roomItem{CourseID: r.Course, Course: names[r.Course], Name: r.Name}
 				if isFull {
 					room.ID, room.CMID = r.ID, r.CourseModule
 				}

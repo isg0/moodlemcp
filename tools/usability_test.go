@@ -5,6 +5,7 @@ package tools_test
 
 import (
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,4 +58,40 @@ func TestCourseByShortName(t *testing.T) {
 	}
 	e.pol.Courses = []int64{testmoodle.CourseDB}
 	e.fails(tools.ToolAssignments, `{"course":"ALGO"}`, "no course of the user has this short name")
+}
+
+// Items of the detail tools name their course by short name next to its
+// id.
+func TestItemsNameTheirCourse(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	short := map[float64]string{float64(testmoodle.CourseAlgo): "ALGO", float64(testmoodle.CourseDB): "DB"}
+	for name, key := range map[string]string{tools.ToolCalendar: "events", tools.ToolQuizzes: "quizzes",
+		tools.ToolAssignments: "assignments", tools.ToolGroups: "groups", tools.ToolRecordings: "rooms"} {
+		its := items(e.ok(name, `{}`), key)
+		if len(its) == 0 {
+			t.Errorf("%s: no %s to check", name, key)
+		}
+		for _, it := range its {
+			if want, ok := short[it["courseId"].(float64)]; ok && it["course"] != want {
+				t.Errorf("%s: %v", name, it)
+			}
+		}
+	}
+}
+
+// moodle_my_groups takes no term: its cap note says to give a course.
+func TestGroupsCapNoteNamesACourse(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.f.Lock(func() {
+		for i := range 60 {
+			e.f.Courses = append(e.f.Courses, map[string]any{"id": 1000 + i, "shortname": "C" + strconv.Itoa(i), "fullname": "Course",
+				"startdate": testmoodle.Now - 10*86400, "enddate": testmoodle.Now + 60*86400})
+		}
+	})
+	note, _ := e.ok(tools.ToolGroups, `{}`)["note"].(string)
+	if !strings.Contains(note, "give a courseId or course") || strings.Contains(note, "term") {
+		t.Errorf("note %q", note)
+	}
 }

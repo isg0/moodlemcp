@@ -234,6 +234,12 @@ func (c *call) termCourses(courseID int64, t termIn, now time.Time, def string, 
 	return out, view, nil
 }
 
+// groupsCapNote is capNote for moodle_my_groups, which takes no term.
+func groupsCapNote(omitted int) string {
+	return "Only the " + strconv.Itoa(maxCourseFanout) + " courses that started last were read; " + strconv.Itoa(omitted) +
+		" that started earlier were left out (give a courseId or course)."
+}
+
 // capNote says which courses a capped answer kept and how to reach the
 // others.
 func capNote(omitted int) string {
