@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"net"
 	"strings"
 	"sync"
 	"time"
@@ -356,11 +357,17 @@ func PublicError(err error) string {
 		return "the Moodle address is not allowed"
 	case errors.Is(err, netguard.ErrTooLarge):
 		return "Moodle sent too much data"
-	case errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "timeout"):
+	case isTimeout(err):
 		return "Moodle did not answer in time"
 	case errors.Is(err, context.Canceled):
 		return "the call was canceled"
 	default:
 		return "Moodle could not be reached; try again later"
 	}
+}
+
+// isTimeout tells whether an error is a deadline or a network timeout.
+func isTimeout(err error) bool {
+	var ne net.Error
+	return errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout())
 }
