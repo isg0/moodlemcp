@@ -347,10 +347,11 @@ func PublicError(err error) string {
 		return ""
 	case errors.As(err, &ie):
 		return ie.Error()
+	case errors.As(err, &me):
+		// Before ErrAuth: a refused token's *Error names the likely cause.
+		return me.Msg
 	case errors.Is(err, moodle.ErrAuth):
 		return moodle.ErrAuth.Error()
-	case errors.As(err, &me):
-		return me.Msg
 	case errors.Is(err, moodle.ErrNotReadOnly), errors.Is(err, moodle.ErrNotWritable),
 		errors.Is(err, errConfirmUnknown), errors.Is(err, errConfirmOther), errors.Is(err, errConfirmFull), errors.Is(err, errNoToken),
 		errors.Is(err, errPreviewChanged), errors.Is(err, errMaybeWritten),

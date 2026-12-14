@@ -460,7 +460,8 @@ func TestPolicyHooksAndErrors(t *testing.T) {
 	}
 	bad := &tools.StaticSession{SiteURL: e.sess.SiteURL, TokenValue: "wrong-token-0000"}
 	a, _ := e.reg.Call(context.Background(), bad, e.pol, tools.ToolListFunctions, nil, tools.Confirm{})
-	if a.Err != moodle.ErrAuth.Error() {
+	// A refused token names its likely cause, not only that it was refused.
+	if !strings.Contains(a.Err, "refused the token: it is wrong, was reset or has expired") {
 		t.Errorf("bad token: %q", a.Err)
 	}
 	empty := &tools.StaticSession{SiteURL: e.sess.SiteURL}
