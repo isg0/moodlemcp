@@ -212,6 +212,32 @@ development state on `main`.
   time zone, the write mode, the number of tools offered and where the
   token came from (`credentialSource`, never the token). Hosts name the
   source with the optional `TokenSourceSession`.
+- The `exercise_solve` prompt solves one exercise of a sheet, or the
+  whole sheet in order, completely: it reads the sheet and the course's
+  own method (script, slides, tutorial slides, published solutions),
+  solves every subtask in the course's method, notation and language
+  (or `lang`), cites each step, checks the results (units, plausibility,
+  a numeric check) and states open assumptions; it names the course's
+  rule on AI use in one line if it finds one. With `format` `latex` or
+  `typst` the model fills in a solution template and compiles it on your
+  machine (`latexmk -pdf -no-shell-escape ...` or `typst compile`), into a
+  new folder by default and never over an existing file. The templates
+  are MCP resources (`moodlemcp://templates/solution.tex` and
+  `solution.typ`, attached to the prompt too); the server serves their
+  text and writes nothing.
+- The `exercise_create` prompt makes new exercises or a whole sheet for
+  tutors and for exam preparation (`kind` practice, exam or tutorial;
+  `topic`, `sections`, `count`, `difficulty`): scoped by the course's exam
+  rules, script, slides, sheets and past exams, in the course's style,
+  never a copy of an existing task, each with points, time, the skill it
+  trains and where the course teaches the method. Every task is verified
+  by an executed computation, test run or complete proof, with a
+  verification line (tool, version, command, result, verified or
+  unverified); never by reasoning alone. Both prompts list the check tools
+  per task family (exact fractions, SymPy, NumPy/SciPy, R, PARI/GP, Z3,
+  Lean 4, test runners, pint). With `format` the sheet comes from the
+  sheet template (`moodlemcp://templates/sheet.typ` and `sheet.tex`), whose
+  switch shows or hides the solutions (`solutions` yes, no or separate).
 
 ### Changed
 

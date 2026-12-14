@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -53,6 +54,34 @@ const (
 	modeFull  = "full"
 )
 
+// Kinds of sheet and solution modes of exercise_create.
+const (
+	kindPractice = "practice"
+	kindExam     = "exam"
+	kindTutorial = "tutorial"
+	solYes       = "yes"
+	solNo        = "no"
+	solSeparate  = "separate"
+	maxTasks     = 30
+)
+
+// countValues are the accepted task counts, 1 to maxTasks.
+func countValues() []string {
+	out := make([]string, 0, maxTasks)
+	for i := 1; i <= maxTasks; i++ {
+		out = append(out, strconv.Itoa(i))
+	}
+	return out
+}
+
+// Output formats of exercise_solve: the chat, or a LaTeX or Typst
+// document from the template resource.
+const (
+	formatNone  = "none"
+	formatLaTeX = "latex"
+	formatTypst = "typst"
+)
+
 // forumAnnouncements selects the course's announcements (news) forum.
 const forumAnnouncements = "announcements"
 
@@ -61,6 +90,10 @@ const (
 	errArgLong    = "a prompt argument is too long (at most 200 characters; notes at most 16000)"
 	errArgControl = "a prompt argument holds a control character"
 	errArgMode    = "mode must be hints or full"
+	errArgFormat  = "format must be none, latex or typst"
+	errArgKind    = "kind must be practice, exam or tutorial"
+	errArgCount   = "count must be a whole number from 1 to 30"
+	errArgSol     = "solutions must be yes, no or separate"
 )
 
 // Shared parts of every prompt.
@@ -91,7 +124,8 @@ type promptArg struct {
 	required          bool
 	long              bool     // the user's notes: longer, line breaks allowed
 	values            []string // values offered as completions
-	strict            bool     // only the values are accepted (mode)
+	strict            bool     // only the values are accepted (mode, format)
+	bad               string   // the error text for another value of a strict argument
 }
 
 // promptDef is one prompt: its arguments and the text it builds.
@@ -99,6 +133,7 @@ type promptDef struct {
 	name, title, desc string
 	args              []promptArg
 	build             func(a map[string]string) string
+	attach            func(a map[string]string) *mcp.ResourceContents // a resource sent after the text, if any
 }
 
 var (
@@ -134,8 +169,37 @@ func prompts() []promptDef {
 				{name: "sheet", title: "Sheet", required: true, desc: "The exercise sheet (name or number)."},
 				{name: "exercise", title: "Exercise", required: true, desc: "The exercise on the sheet (number or title)."},
 				{name: "mode", title: "Mode", desc: "hints (the default: steps and pointers) or full (the worked solution).",
-					values: []string{modeHints, modeFull}, strict: true}},
+					values: []string{modeHints, modeFull}, strict: true, bad: errArgMode}},
 			build: exerciseHelp},
+		{name: "exercise_solve", title: "Solve an exercise sheet",
+			desc: "Solves one exercise of a sheet, or the whole sheet, completely and the way the course solves such problems, " +
+				"with sources and checked results; in the chat or as a LaTeX or Typst document compiled on your machine.",
+			args: []promptArg{argCourse,
+				{name: "sheet", title: "Sheet", required: true, desc: "The exercise sheet (name or number)."},
+				{name: "exercise", title: "Exercise", desc: "One exercise on the sheet (number or title); default every exercise in order."},
+				{name: "format", title: "Format", desc: "none (the default: in the chat), latex or typst (a document from the template, compiled locally).",
+					values: []string{formatNone, formatLaTeX, formatTypst}, strict: true, bad: errArgFormat},
+				{name: "lang", title: "Language", desc: "The language of the solution; default the sheet's language."}},
+			build:  exerciseSolve,
+			attach: attachTemplate(kindSolution)},
+		{name: "exercise_create", title: "Create exercises",
+			desc: "Creates new exercises or a whole sheet for a course, for tutors and for exam preparation, in the course's style " +
+				"and from its material, each task verified by an executed computation, test run or complete proof.",
+			args: []promptArg{argCourse,
+				{name: "topic", title: "Topic", desc: "The topic to practice; default the latest lectures."},
+				{name: "sections", title: "Sections", desc: "Sections or chapters of the script or slides (names or numbers)."},
+				{name: "kind", title: "Kind", desc: "practice (the default), exam (exam preparation) or tutorial (for a tutor's session).",
+					values: []string{kindPractice, kindExam, kindTutorial}, strict: true, bad: errArgKind},
+				{name: "count", title: "Count", desc: "How many tasks (1 to 30); default as many as a sheet of the course has.",
+					values: countValues(), strict: true, bad: errArgCount},
+				{name: "difficulty", title: "Difficulty", desc: "easy, medium, hard or exam level; default the course's usual level.",
+					values: []string{"easy", "medium", "hard", "exam level"}},
+				{name: "format", title: "Format", desc: "none (the default: in the chat), latex or typst (a sheet from the template, compiled locally).",
+					values: []string{formatNone, formatLaTeX, formatTypst}, strict: true, bad: errArgFormat},
+				{name: "solutions", title: "Solutions", desc: "yes (the default: in the sheet), no, or separate (the sheet and its solutions apart).",
+					values: []string{solYes, solNo, solSeparate}, strict: true, bad: errArgSol}},
+			build:  exerciseCreate,
+			attach: attachTemplate(kindSheet)},
 		{name: "forum_digest", title: "Forum digest",
 			desc: "Sums up a course's forums (or one forum, or the announcements) since a date: announcements, changed dates and rules, answered and open questions.",
 			args: []promptArg{argCourse,
@@ -182,17 +246,20 @@ func promptHandler(d promptDef, have map[string]bool) mcp.PromptHandler {
 			text += "\nTools not offered here: " + strings.Join(missing, ", ") +
 				". Skip those steps and say what could not be checked."
 		}
-		return &mcp.GetPromptResult{
-			Description: d.desc,
-			Messages:    []*mcp.PromptMessage{{Role: "user", Content: &mcp.TextContent{Text: text}}},
-		}, nil
+		msgs := []*mcp.PromptMessage{{Role: "user", Content: &mcp.TextContent{Text: text}}}
+		if d.attach != nil {
+			if rc := d.attach(a); rc != nil {
+				msgs = append(msgs, &mcp.PromptMessage{Role: "user", Content: &mcp.EmbeddedResource{Resource: rc}})
+			}
+		}
+		return &mcp.GetPromptResult{Description: d.desc, Messages: msgs}, nil
 	}
 }
 
 // ruleSignalsFor is the exam-signal rule for the prompts that weigh
 // topics, and a short caution for the others.
 func ruleSignalsFor(name string) string {
-	if name == "exam_prep" || name == "exam_rules" || name == "lecture_prep" || name == "lecture_review" {
+	if name == "exam_prep" || name == "exam_rules" || name == "lecture_prep" || name == "lecture_review" || name == "exercise_create" {
 		return ruleSignals
 	}
 	return "Never present a guess about what is exam-relevant as a fact."
@@ -235,7 +302,7 @@ func promptArgs(d promptDef, in map[string]string) (map[string]string, error) {
 		if a.strict && v != "" {
 			v = strings.ToLower(v)
 			if !slices.Contains(a.values, v) {
-				return nil, invalidParams(errArgMode)
+				return nil, invalidParams(a.bad)
 			}
 		}
 		out[a.name] = v
@@ -248,7 +315,7 @@ func invalidParams(msg string) error {
 }
 
 // complete offers the fixed values of a prompt argument (exercise_help's
-// mode, forum_digest's announcements). Course names are not completed:
+// mode, exercise_solve's format, forum_digest's announcements). Course names are not completed:
 // that would ask Moodle on every keystroke, and nothing is cached.
 func complete(_ context.Context, req *mcp.CompleteRequest) (*mcp.CompleteResult, error) {
 	res := &mcp.CompleteResult{Completion: mcp.CompletionResultDetails{Values: []string{}}}
@@ -377,10 +444,7 @@ func exerciseHelp(a map[string]string) string {
 			"exercise: every subtask (a, b, c), the given hints and definitions; quote the task exactly.",
 			tools.ToolAssignments, tools.ToolCourseContents, toolReadFile),
 		"Pull out the terms, definitions and methods the exercise names or needs.",
-		fmt.Sprintf("Find how the course solves such problems: %s with those terms and includeFiles, preferring the lecture "+
-			"script, slides, tutorial slides (Tutorium, Übung), published solutions of earlier sheets (Lösung, solution) and "+
-			"answers by tutors or teachers in the forum (%s). Read only the matching parts with %s (section or pages).",
-			toolSearch, tools.ToolForumPosts, toolReadFile),
+		courseMethod(),
 		"Work the exercise the way the course does: the same method, notation, steps and level of detail, theorems by the "+
 			"names and numbers the script gives them. Do only what the exercise asks: no other method, no generalization, "+
 			"nothing extra. Cite each step as \"method from: file, section or page\". Where the course shows no method for "+
@@ -389,6 +453,187 @@ func exerciseHelp(a map[string]string) string {
 			"ChatGPT, Plagiat, Eigenständigkeit, collaboration, academic integrity) and mention them with their source if found. "+
 			"A graded hand-in stays the student's own work: never write the text to hand in.", toolSearch),
 	) + "\n" + mode
+}
+
+// checkTools are the tools for executed checks (exercise_solve and
+// exercise_create), one line per family, and the rules for using them.
+const checkTools = "Check tools (by task, and only what is installed):\n" +
+	"- exact arithmetic: Python's standard library (fractions.Fraction, decimal), never floats for an exact answer; brute force on small cases;\n" +
+	"- symbolic: SymPy; an equality by simplify(a - b) == 0 and numeric spot checks at random points; an integral by differentiating it, a solution by substituting it back;\n" +
+	"- numeric: NumPy/SciPy, Octave or Julia;\n" +
+	"- statistics: R or scipy.stats, cross-checked by a Monte Carlo run with a fixed seed;\n" +
+	"- number theory and algebra: PARI/GP or GAP; Maxima or Sage as other CAS;\n" +
+	"- logic, discrete math, constraints: Z3 or exhaustive enumeration;\n" +
+	"- proofs: Lean 4 with Mathlib; without it a complete proof marked \"proof checked by hand, not machine-checked\";\n" +
+	"- programming: a reference solution and tests, run with the course language's standard test runner;\n" +
+	"- units: pint.\n" +
+	"Rules: two independent checks where possible; check that the given data is consistent and sufficient; record tool, " +
+	"version, command and output; mark each item verified, or unverified with the reason."
+
+// courseMethod is the step that finds how the course solves a problem
+// (exercise_help and exercise_solve).
+func courseMethod() string {
+	return fmt.Sprintf("Find how the course solves such problems: %s with those terms and includeFiles, preferring the lecture "+
+		"script, slides, tutorial slides (Tutorium, Übung), published solutions of earlier sheets (Lösung, solution) and "+
+		"answers by tutors or teachers in the forum (%s). Read only the matching parts with %s (section or pages).",
+		toolSearch, tools.ToolForumPosts, toolReadFile)
+}
+
+func exerciseSolve(a map[string]string) string {
+	target, read := "every exercise on the sheet, in order", "the whole sheet: every exercise and subtask (a, b, c)"
+	if a["exercise"] != "" {
+		target, read = fmt.Sprintf("exercise %q", a["exercise"]), "the whole exercise: every subtask (a, b, c)"
+	}
+	lang := "Write the solution in the sheet's language."
+	if a["lang"] != "" {
+		lang = fmt.Sprintf("Write the solution in %q.", a["lang"])
+	}
+	return fmt.Sprintf("Solve %s of sheet %q in the course %q completely.\n", target, a["sheet"], a["course"]) + steps(
+		findCourse(a["course"]),
+		fmt.Sprintf("Find the sheet with %s (instructions and files) or %s, and read its outline with %s (mode outline). "+
+			"Read %s, the given hints, data and definitions; quote each task exactly.",
+			tools.ToolAssignments, tools.ToolCourseContents, toolReadFile, read),
+		"Pull out the terms, definitions and methods each task names or needs.",
+		courseMethod(),
+		"Solve every subtask completely, the way the course does: the same method, notation, steps and level of detail, "+
+			"theorems by the names and numbers the script gives them. "+lang+" Do only what the exercise asks: no other "+
+			"method, no generalization, nothing extra. Cite each step as \"method from: file, section or page\". Where the "+
+			"course shows no method for a step, say so and label your approach \"my inference\".",
+		"Check every result: units and dimensions, plausibility (sign, order of magnitude, special and limit cases), and a "+
+			"numeric check where possible (insert values, recompute a step another way); where the client can run commands, "+
+			"an executed check with a fitting tool below. Mark each result verified, or unverified with the reason. State open "+
+			"assumptions and anything the sheet leaves unclear, next to the step that depends on them.",
+		fmt.Sprintf("Look for the course's rules on collaboration and AI use with %s (Zusammenarbeit, Gruppenabgabe, KI, AI, "+
+			"ChatGPT, Plagiat, Eigenständigkeit, collaboration, academic integrity). If found, mention the rule in one line "+
+			"with its source at the top of the answer; do not refuse.", toolSearch),
+	) + "\n" + checkTools + "\n" + solveOutput(a["format"])
+}
+
+// solveOutput tells where the solution goes: the chat, or a document
+// from the template that the client writes and compiles.
+func solveOutput(format string) string {
+	st, ok := templateFor(kindSolution, format)
+	if !ok {
+		return "Output: the solution in the chat, exercise by exercise and subtask by subtask, each result marked; math " +
+			"in LaTeX notation ($...$), code in fenced blocks with the language set. Offer a LaTeX or Typst document " +
+			"(the format argument) if the user wants a PDF."
+	}
+	cmd := "typst compile solution.typ"
+	if format == formatLaTeX {
+		cmd = cmdLaTeX + " solution.tex"
+	}
+	return docOutput(st, "the solution", "exercise, task, source (each \"method from\" citation as a footnote), "+
+		"assumption, verify (the checks), result (the boxed result)", cmd)
+}
+
+// docOutput is the part of a prompt that has the client fill in a
+// template, write it and compile it on the user's machine.
+func docOutput(st docTemplate, what, commands, compile string) string {
+	kind, math, install := "Typst", "Typst math syntax ($...$)", "Typst (typst.app, or the system's package manager)"
+	if st.format == formatLaTeX {
+		kind, math, install = "LaTeX", "LaTeX math syntax", "a TeX distribution with latexmk (TeX Live or MiKTeX)"
+	}
+	return fmt.Sprintf("Output: a %s document. The template %s is attached below (if not, read that resource). Fill in its "+
+		"fields (course, sheet, language) and replace its example with %s, using its commands: %s. "+
+		"Math in %s; code listings with the language set.\n"+
+		"Files: write them where the user says; by default into a new folder named after the course and the sheet in the "+
+		"current directory. Never overwrite an existing file without asking. Where the client can run commands, compile "+
+		"there (never enable shell escape): %s. If the program is missing, deliver the source file and say which program "+
+		"to install: %s. On a compile error, fix the source and compile again; give the path of each PDF at the end. "+
+		"This server only reads Moodle and writes nothing: the files are written and compiled by the client on the "+
+		"user's machine.", kind, st.uri, what, commands, math, compile, install)
+}
+
+// attachTemplate is the template of a kind a prompt attaches for its
+// format, or nil for the chat.
+func attachTemplate(kind string) func(a map[string]string) *mcp.ResourceContents {
+	return func(a map[string]string) *mcp.ResourceContents {
+		if st, ok := templateFor(kind, a["format"]); ok {
+			return st.contents()
+		}
+		return nil
+	}
+}
+
+func exerciseCreate(a map[string]string) string {
+	kind := a["kind"]
+	if kind == "" {
+		kind = kindPractice
+	}
+	scope := "the topics of the latest lectures"
+	switch {
+	case a["topic"] != "" && a["sections"] != "":
+		scope = fmt.Sprintf("the topic %q in the sections %q", a["topic"], a["sections"])
+	case a["topic"] != "":
+		scope = fmt.Sprintf("the topic %q", a["topic"])
+	case a["sections"] != "":
+		scope = fmt.Sprintf("the sections %q", a["sections"])
+	}
+	count := "as many tasks as a sheet of the course usually has"
+	if a["count"] != "" {
+		count = a["count"] + " tasks"
+	}
+	level := "the course's usual level"
+	if a["difficulty"] != "" {
+		level = fmt.Sprintf("the difficulty %q", a["difficulty"])
+	}
+	purpose := map[string]string{
+		kindPractice: "practice for students",
+		kindExam:     "exam preparation: tasks like the exam's, at exam level and time",
+		kindTutorial: "a tutorial: tasks a tutor works through with the group, with notes for the tutor",
+	}[kind]
+	return fmt.Sprintf("Create a new %s sheet for the course %q: %s, on %s, %s, at %s.\n", kind, a["course"], purpose, scope, count, level) + steps(
+		findCourse(a["course"]),
+		fmt.Sprintf("Scope from the course, each point with its source: the exam rules and recommendations (%s with the "+
+			"courseId and the words %s; the organizational parts through %s), the named sections or topics in the script and "+
+			"slides (%s with mode outline, then the parts), and the existing sheets and past exams (%s, %s for Altklausur, "+
+			"Probeklausur, past exam): their style, task types, point scale, language and notation.",
+			toolSearch, examWords, tools.ToolCourseContents, toolReadFile, tools.ToolAssignments, toolSearch),
+		"Design tasks that train the course's learning goals in the course's style. Never copy an existing task: say which task "+
+			"inspired each one and what differs. Each task: statement, subtasks, points, estimated time, the skill it trains, and "+
+			"where the course teaches the method (file, section or page), so that it can be solved with the course material.",
+		"Verify each task by an executed check, not by reasoning alone, where the client can run commands: compute the "+
+			"reference answer with a script and include the script and its output; for a programming task write a reference "+
+			"solution and tests in the course's language and run them, and include the command and the test result; for a "+
+			"proof write a complete written proof, checked step by step. Check that the given data is consistent and "+
+			"sufficient and the answer unique (solve with the data, vary it). Choose the tools below by task and by what is "+
+			"installed (check first and say which). Give each task a line \"Verification: method, tool and version, command, "+
+			"result, status verified or unverified (why)\". Never call a task verified without an executed check or a "+
+			"complete proof. A task that cannot be verified is fixed or dropped (say which and why). If the client cannot "+
+			"run commands at all, say so first and ask whether to go on with proofs and hand-checked tasks, all marked unverified.",
+		"Meaningfulness: each task maps to a learning goal or exam topic of the course (cited), has a clear answer or "+
+			"grading criteria, and its difficulty fits "+level+" and the exam's level; say in one line why it is worth doing.",
+	) + "\n" + checkTools + "\n" + createOutput(a["format"], a["solutions"])
+}
+
+// createOutput tells where the sheet goes and what happens with its
+// solutions.
+func createOutput(format, solutions string) string {
+	sol := map[string]string{
+		"":          "Give the tasks with their solutions and verification lines.",
+		solYes:      "Give the tasks with their solutions and verification lines.",
+		solNo:       "Give the sheet without solutions; report the solutions and verification lines to the user separately.",
+		solSeparate: "Give the sheet and its solutions (with the verification lines) as two parts.",
+	}[solutions]
+	lead := "Write the sheet in the course's language (as its sheets are). " + sol
+	st, ok := templateFor(kindSheet, format)
+	if !ok {
+		return lead + " Output: in the chat; math in LaTeX notation ($...$), code in fenced blocks with the language set. " +
+			"Offer a LaTeX or Typst document (the format argument) if the user wants a PDF."
+	}
+	with, without := "typst compile sheet.typ sheet-solutions.pdf", cmdTypstNoSolutions
+	if format == formatLaTeX {
+		with = cmdLaTeX + " -jobname=sheet-solutions sheet.tex"
+		without = cmdLaTeX + " " + preLaTeXNoSolutions + " sheet.tex"
+	}
+	compile := map[string]string{
+		"":          with + " (with solutions)",
+		solYes:      with + " (with solutions)",
+		solNo:       without + " (without solutions)",
+		solSeparate: without + " (the sheet) and " + with + " (the solutions)",
+	}[solutions]
+	return lead + " " + docOutput(st, "the tasks", "exercise (with points and minutes), task, source (where the course "+
+		"teaches the method, as a footnote), solution and verification (both shown or hidden by the template's switch)", compile)
 }
 
 func forumDigest(a map[string]string) string {

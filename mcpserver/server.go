@@ -154,6 +154,7 @@ func newServer(reg *tools.Registry, allowed []*tools.Tool, s tools.Session, p to
 		SupportedProtocolVersions: SupportedVersions(),
 		Capabilities: &mcp.ServerCapabilities{
 			Tools: &mcp.ToolCapabilities{}, Prompts: &mcp.PromptCapabilities{}, Completions: &mcp.CompletionCapabilities{},
+			Resources: &mcp.ResourceCapabilities{},
 		},
 		CompletionHandler: complete,
 		SchemaCache:       o.Schemas,
@@ -166,6 +167,7 @@ func newServer(reg *tools.Registry, allowed []*tools.Tool, s tools.Session, p to
 		srv.AddTool(sdkTool(t), handler(reg, s, p, t, o.Log))
 	}
 	addPrompts(srv, allowed)
+	addResources(srv)
 	return srv
 }
 

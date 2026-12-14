@@ -229,7 +229,7 @@ fi
 
 # 4. A build from this checkout, cached under a digest of its source.
 [ -f "$root/go.mod" ] || die "no prebuilt binary and no source in $root"
-key=$(cd "$root" && find . -path ./dist -prune -o -path ./.git -prune -o -type f \( -name '*.go' -o -name go.mod -o -name go.sum \) -print |
+key=$(cd "$root" && find . -path ./dist -prune -o -path ./.git -prune -o -type f \( -name '*.go' -o -name go.mod -o -name go.sum -o -name '*.typ' -o -name '*.tex' \) -print |
 	LC_ALL=C sort | while IFS= read -r f; do printf '%s %s\n' "$(sha256 "$f")" "$f"; done | sha256_stdin | cut -c1-16)
 bin=$cache/src-$key/$name
 if [ ! -x "$bin" ]; then
