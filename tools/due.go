@@ -190,7 +190,7 @@ func (c *call) due(q dueQuery) (dueResult, error) {
 			probs.add("quizzes", err)
 		} else {
 			for _, qz := range qs {
-				if _, ok := names[qz.Course]; ok && (in(qz.TimeClose) || qz.TimeClose == 0 && in(qz.TimeOpen)) {
+				if _, ok := names[qz.Course]; ok && (in(qz.TimeClose) || qz.TimeClose == 0 && in(qz.TimeOpen) || openNow(qz, q.now)) {
 					quizzes = append(quizzes, qz)
 				}
 			}
@@ -251,8 +251,14 @@ func (c *call) due(q dueQuery) (dueResult, error) {
 	}
 	for i, qz := range quizzes {
 		due := quizDue(qz)
+		if qz.TimeClose == 0 && qz.TimeOpen <= q.now.Unix() {
+			due = 0 // open, with no deadline
+		}
 		it := dueItem{Kind: "quiz", ID: qz.ID, CMID: qz.CourseModule, CourseID: qz.Course, Course: names[qz.Course], Name: qz.Name,
 			Due: minuteAt(due), Status: statusUnknown, NeedsAction: true}
+		if due == 0 {
+			it.Opens = minuteAt(qz.TimeOpen)
+		}
 		if qz.Grade > 0 {
 			it.Points = ptr(qz.Grade)
 		}
@@ -262,6 +268,9 @@ func (c *call) due(q dueQuery) (dueResult, error) {
 			} else {
 				quizState(&it, atts, qz, q.now)
 			}
+		}
+		if !it.NeedsAction && !in(qz.TimeClose) && !(qz.TimeClose == 0 && in(qz.TimeOpen)) {
+			continue // open now, outside the window, nothing left to do
 		}
 		if q.full {
 			it.Opens, it.Allowed = minuteAt(qz.TimeOpen), ptr(qz.Attempts)
@@ -318,6 +327,14 @@ func (c *call) due(q dueQuery) (dueResult, error) {
 	})
 	return dueResult{items: keep, extra: res[3:], probs: probs, omitted: omitted, truncated: truncated,
 		completeUntil: completeUntil}, nil
+}
+
+// openNow tells whether a quiz with a date is open at now: opened (or
+// without an open date) and not closed (or without a close date). A quiz
+// without any date is not a deadline; moodle_quizzes lists it.
+func openNow(qz moodle.Activity, now time.Time) bool {
+	t := now.Unix()
+	return (qz.TimeOpen > 0 || qz.TimeClose > 0) && qz.TimeOpen <= t && (qz.TimeClose == 0 || t < qz.TimeClose)
 }
 
 // quizDue is a quiz's deadline: its close time, else its open time.
@@ -451,7 +468,7 @@ func (k *kit) dueTool() *Tool {
 	t := readTool(k, ToolDue, "What is due",
 		"Everything with a deadline in a window (default the next 7 days, plus overdue work of the last 14 days that is still open): "+
 			"assignments (exercise sheets) with the user's submission state (not_submitted, draft, submitted, graded, reopened, closed), "+
-			"quizzes with the user's attempts, and other timeline activities, with points and counts. Answers \"what do I have to "+
+			"quizzes (also those open now that close later and still need an attempt) with the user's attempts, and other timeline activities, with points and counts. Answers \"what do I have to "+
 			"hand in this week\" and \"which sheets are still drafts\" in one call. For a course the user teaches, an assignment shows "+
 			"status teaching with the submitted and needs-grading counts (the deadlines the user set).",
 		obj(termProps(termCurrent, map[string]any{
