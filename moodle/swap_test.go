@@ -98,11 +98,17 @@ func TestSwappedAnswersWithoutIDs(t *testing.T) {
 		t.Errorf("rechecked %d", ws.Rechecked)
 	}
 
-	// Mixed functions: each answer has its function's shape.
-	f.Lock(func() { f.Reorder = swapFirst })
+	// Mixed functions: each answer has its function's shape. The out of
+	// step batch above turned batching off for that session; a fresh one
+	// batches again.
+	ws = open(t, f)
+	f.Lock(func() { f.Reorder = swapFirst; f.Reordered = 0 })
 	res, err = ws.Run(context.Background(), []moodle.Req{moodle.RecordingsReq(91), moodle.QuizBestGradeReq(71), moodle.GradeItemsReq(12, testmoodle.UserID)})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if f.Reordered != 1 || ws.Rechecked == 0 {
+		t.Errorf("not batched: %d batches reordered, %d rechecked", f.Reordered, ws.Rechecked)
 	}
 	recs, err := moodle.Recordings(res[0])
 	if err != nil || len(recs) != 1 {
