@@ -60,9 +60,21 @@ type Course struct {
 	Progress   *float64 `json:"progress"`
 	Completed  Bool     `json:"completed"`
 	LastAccess int64    `json:"lastaccess"`
-	Hidden     Hidden   `json:"hidden"`
-	ShowGrades *Bool    `json:"showgrades"`
+	// Hidden: the user hid the course from the dashboard (a flag of the
+	// user's own, not the course's visibility).
+	Hidden Hidden `json:"hidden"`
+	// Visible is the course's visibility: 0 means hidden from students
+	// (only roles that may see hidden courses enter it); nil when the
+	// answer has none. See Invisible.
+	Visible    *Bool `json:"visible"`
+	ShowGrades *Bool `json:"showgrades"`
 }
+
+// Invisible tells whether the course is hidden from students (visible 0,
+// or a value that is not 1: the careful choice). Moodle refuses most reads
+// of such a course to a student; a course without the field reads
+// visible.
+func (c Course) Invisible() bool { return c.Visible != nil && !bool(*c.Visible) }
 
 // UsersCoursesReq lists the courses the user is enrolled in.
 func UsersCoursesReq(userID int64) Req {
@@ -379,12 +391,27 @@ func CalendarEvents(r Res) ([]CalendarEvent, error) {
 	return out.Events, err
 }
 
+// MaxActionEvents is the most action events Moodle answers at once
+// (limitnum 1 to 50, calendar/classes/local/api.php in 4.5 and 5.3).
+const MaxActionEvents = 50
+
 // ActionEventsReq reads the user's action events (deadlines to act on)
-// from a time on, at most limit.
+// whose timesort lies from..to (both inclusive), sorted by timesort then
+// id, at most limit (1 to MaxActionEvents). ActionEventsAfterReq reads the
+// next page.
 func ActionEventsReq(from, to time.Time, limit int) Req {
 	return Req{Function: FnActionEvents, Params: url.Values{
 		"timesortfrom": {itoa(from.Unix())}, "timesortto": {itoa(to.Unix())}, "limitnum": {strconv.Itoa(limit)},
 	}}
+}
+
+// ActionEventsAfterReq reads the page after the event afterID (the last
+// of the page before): events of a later timesort, or of the same
+// timesort with a higher id (Moodle's aftereventid).
+func ActionEventsAfterReq(from, to time.Time, limit int, afterID int64) Req {
+	r := ActionEventsReq(from, to, limit)
+	r.Params.Set("aftereventid", itoa(afterID))
+	return r
 }
 
 // ActionEvent is an event with something to do (hand in, attempt).
@@ -396,9 +423,13 @@ type ActionEvent struct {
 	Instance   int64  `json:"instance"`
 	EventType  string `json:"eventtype"`
 	TimeStart  int64  `json:"timestart"`
-	Overdue    Bool   `json:"overdue"`
-	URL        string `json:"url"`
-	Course     *struct {
+	// TimeSort is the time Moodle sorts and pages the action events by
+	// (the due or close time an action is about); the window of
+	// ActionEventsReq and aftereventid apply to it.
+	TimeSort int64  `json:"timesort"`
+	Overdue  Bool   `json:"overdue"`
+	URL      string `json:"url"`
+	Course   *struct {
 		ID       int64  `json:"id"`
 		FullName string `json:"fullname"`
 	} `json:"course"`
@@ -688,6 +719,16 @@ const MaxParticipants = 1000
 // ParticipantsReq lists a course's members with full name and roles only,
 // at most MaxParticipants.
 func ParticipantsReq(courseID int64) Req { return ParticipantsUpToReq(courseID, MaxParticipants) }
+
+// ParticipantsPageReq reads one page of a course's members (full name and
+// roles only): limit members from the from-th on (Moodle's limitfrom and
+// limitnumber options, 4.5 and 5.3).
+func ParticipantsPageReq(courseID int64, from, limit int) Req {
+	r := ParticipantsUpToReq(courseID, limit)
+	r.Params.Set("options[2][name]", "limitfrom")
+	r.Params.Set("options[2][value]", strconv.Itoa(from))
+	return r
+}
 
 // ParticipantsUpToReq is ParticipantsReq with another limit: a caller
 // that asks for one more than it shows (MaxParticipants+1) can tell a

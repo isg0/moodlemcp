@@ -60,7 +60,7 @@ func TestPublicAddr(t *testing.T) {
 		"2001:10::1":             false, // ORCHID
 		"2001:20::1":             false, // ORCHIDv2
 		"2001:2f:ffff::1":        false, // end of ORCHIDv2
-		"2001:30::1":             true,  // just past ORCHIDv2
+		"2001:30::1":             false, // past ORCHIDv2, still in 2001::/23
 		"100:0:0:1::1":           true,  // outside the discard-only /64
 		"::ffff:0:7f00:1":        false, // IPv4-translated 127.0.0.1
 		"::ffff:0:a9fe:a9fe":     false, // IPv4-translated metadata address
@@ -68,8 +68,9 @@ func TestPublicAddr(t *testing.T) {
 		"2001:2:0:ffff::1":       false,
 		"3fff::1":                false, // documentation (RFC 9637)
 		"3fff:fff:ffff::1":       false,
-		"2001:3::1":              true, // just past benchmarking
-		"3fff:1000::1":           true, // just past 3fff::/20
+		"2001:3::1":              false, // AMT, in 2001::/23
+		"2001:200::1":            true,  // just past 2001::/23
+		"3fff:1000::1":           true,  // just past 3fff::/20
 	}
 	for in, want := range cases {
 		if got := PublicAddr(netip.MustParseAddr(in)); got != want {

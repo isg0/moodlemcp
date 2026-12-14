@@ -25,7 +25,7 @@ func (f *Fake) seed() {
 		{"id": CourseDB, "shortname": "DB", "fullname": "Databases", "idnumber": "DB-W26", "summary": "",
 			"startdate": Now - 60*day, "enddate": Now + 60*day, "category": 5, "progress": nil, "completed": "0",
 			"lastaccess": Now - 2*day, "hidden": false, "showgrades": true},
-		{"id": 99, "shortname": "OLD", "fullname": "Hidden old course", "category": 1, "hidden": true},
+		{"id": 99, "shortname": "OLD", "fullname": "Hidden old course", "category": 1, "hidden": true, "visible": 0},
 	}
 	f.Contents = map[int64][]map[string]any{
 		CourseAlgo: {
@@ -175,6 +175,7 @@ func (f *Fake) seed() {
 	f.QuizAttempts = map[int64][]map[string]any{71: {{"state": "finished", "timestart": LastWeek, "timefinish": LastWeek + 600, "sumgrades": 7.5}}}
 	f.Gradable = map[int64]bool{}
 	f.AssignParticipants = map[int64][]map[string]any{}
+	f.ActivityGroups = map[int64][]map[string]any{}
 	// The user studies in every seeded course; SeedTeacher adds a course
 	// the user tutors.
 	// A user who keeps the default zone on a site set to UTC (Moodle
@@ -198,7 +199,8 @@ func (f *Fake) SeedTeacher() {
 		f.Gradable[CourseTeach] = true
 		f.Roles[CourseTeach] = []string{"teacher"}
 		f.Assignments[CourseTeach] = []map[string]any{
-			{"id": 81, "cmid": 801, "course": CourseTeach, "name": "Exercise 5", "duedate": Now - 2*day, "gradingduedate": Now + 5*day, "grade": 20},
+			{"id": 81, "cmid": 801, "course": CourseTeach, "name": "Exercise 5", "duedate": Now - 2*day, "gradingduedate": Now + 5*day, "grade": 20,
+				"teamsubmission": 1},
 			{"id": 82, "cmid": 802, "course": CourseTeach, "name": "Exercise 6", "duedate": Now + 4*day, "grade": 20},
 			{"id": 83, "cmid": 803, "course": CourseTeach, "name": "Exercise 15", "duedate": Now + 40*day, "grade": 20},
 		}
@@ -211,6 +213,7 @@ func (f *Fake) SeedTeacher() {
 		f.Status[81] = summary(4, 1, 2, 1)
 		f.Status[82] = summary(4, 0, 0, 0)
 		f.Status[83] = summary(4, 0, 0, 0)
+		f.ActivityGroups[801] = []map[string]any{{"id": 1, "name": "Tutorial A"}, {"id": 2, "name": "Tutorial B"}}
 		f.AssignParticipants[81] = []map[string]any{
 			{"id": 201, "fullname": "Alex Able", "email": "alex@example.org", "submitted": true, "requiregrading": true,
 				"grantedextension": false, "submissionstatus": "submitted", "groupid": 1, "groupname": "Tutorial A"},

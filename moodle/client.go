@@ -90,14 +90,18 @@ type Client struct {
 func New(api Doer) *Client { return &Client{api: api} }
 
 // pages are paths of Moodle pages people copy from the address bar; the
-// base address is what comes before them.
-var pages = []string{"/login/index.php", "/course/view.php", "/my/courses.php", "/index.php", "/my"}
+// base address is what comes before them. ParseSite strips them in a loop
+// ("/my/index.php" is "/index.php" after "/my").
+var pages = []string{
+	"/login/index.php", "/course/view.php", "/course/index.php", "/my/courses.php", "/user/profile.php",
+	"/user/preferences.php", "/calendar/view.php", "/grade/report/overview/index.php", "/index.php", "/my",
+}
 
 // ParseSite normalizes a site URL: https (a bare host gets https://; plain
 // http only with allowHTTP, for tests), no user information, query or
 // fragment, no trailing slash. The address of a Moodle page (/my,
-// /login/index.php, /course/view.php?id=5, /index.php) gives the base
-// address before it. The addresses it resolves to are checked when the
+// /my/index.php, /login/index.php, /course/view.php?id=5, /index.php and
+// other common pages) gives the base address before it. The addresses it resolves to are checked when the
 // Doer dials.
 func ParseSite(raw string, allowHTTP bool) (*url.URL, error) {
 	raw = strings.TrimSpace(raw)
@@ -116,11 +120,15 @@ func ParseSite(raw string, allowHTTP bool) (*url.URL, error) {
 		return nil, bad
 	}
 	u.Path = strings.TrimRight(u.Path, "/")
-	for _, p := range pages {
-		if strings.HasSuffix(u.Path, p) {
-			u.Path = strings.TrimSuffix(u.Path, p)
-			u.RawQuery, u.Fragment = "", ""
-			break
+	for stripped := true; stripped; {
+		stripped = false
+		for _, p := range pages {
+			if strings.HasSuffix(u.Path, p) {
+				u.Path = strings.TrimRight(strings.TrimSuffix(u.Path, p), "/")
+				u.RawQuery, u.Fragment = "", ""
+				stripped = true
+				break
+			}
 		}
 	}
 	if u.RawQuery != "" || u.Fragment != "" {
@@ -192,6 +200,16 @@ func digitRun(s string) int {
 	return n
 }
 
+// maxBody caps one answer the client reads, whatever the Doer does: a
+// host's Doer may not cap the body (netguard's does, at its MaxBytes).
+const maxBody = 32 << 20
+
+// Fixed texts of the site's state.
+const (
+	textRedirect    = "the address redirects; open the site in a browser and use the address it ends on"
+	textMaintenance = "the Moodle site is unavailable right now (maintenance mode); try again later"
+)
+
 func (c *Client) post(ctx context.Context, target string, form url.Values) ([]byte, error) {
 	// The body holds the token: never re-send it to a redirect.
 	ctx = netguard.WithoutRedirects(ctx)
@@ -206,12 +224,14 @@ func (c *Client) post(ctx context.Context, target string, form url.Values) ([]by
 		return nil, netFailure(ctx, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(resp.Body)
+	body, err := readBody(resp)
 	if err != nil {
 		return nil, err
 	}
 	switch {
-	case resp.StatusCode == http.StatusNotFound || (resp.StatusCode >= 300 && resp.StatusCode < 400):
+	case resp.StatusCode >= 300 && resp.StatusCode < 400:
+		return nil, &Error{Msg: textRedirect, Code: ErrNotMoodle.Code, err: ErrNotMoodle}
+	case resp.StatusCode == http.StatusNotFound:
 		return nil, ErrNotMoodle
 	case resp.StatusCode >= 500:
 		// Maintenance (climaintenance answers 503 with a web page), an
@@ -224,17 +244,30 @@ func (c *Client) post(ctx context.Context, target string, form url.Values) ([]by
 	return body, nil
 }
 
+// readBody reads an answer up to maxBody (netguard.ErrTooLarge past it),
+// with room for its announced length made at once.
+func readBody(resp *http.Response) ([]byte, error) {
+	var buf bytes.Buffer
+	if n := resp.ContentLength; n > 0 && n <= maxBody {
+		buf.Grow(int(n) + 1) // one more: ReadFrom wants room to see the end
+	}
+	if _, err := buf.ReadFrom(io.LimitReader(resp.Body, maxBody+1)); err != nil {
+		return nil, err
+	}
+	if buf.Len() > maxBody {
+		return nil, netguard.ErrTooLarge
+	}
+	return buf.Bytes(), nil
+}
+
 // refused reads a 4xx answer other than 404. A web service exception is
 // passed on for Call to read like any other; a web page is a firewall,
 // a rate limit or a login page in front of the site (a fixed text, never
 // the page).
 func refused(status int, body []byte) ([]byte, error) {
 	t := bytes.TrimSpace(body)
-	if len(t) > 0 && t[0] == '{' {
-		var we wsError
-		if json.Unmarshal(t, &we) == nil && (we.Exception != "" || we.ErrorCode != "") {
-			return body, nil
-		}
+	if _, ok := exception(t); ok {
+		return body, nil
 	}
 	if len(t) > 0 && t[0] == '<' {
 		return nil, &Error{Msg: fmt.Sprintf("the site refused the request (HTTP %d); a firewall or login page may be in front of Moodle", status),
@@ -277,6 +310,11 @@ var serviceOff = map[string]bool{
 	"accessexception": true, "servicenotavailable": true, "webservicenotavailable": true, "enablewsdescription": true,
 }
 
+// notRefusals are codes of exceptions that do not refuse the request
+// for the user: a bad request or a broken answer (Moodle's or this
+// client's fault), not a decision that the user may not see it.
+var notRefusals = map[string]bool{"invalidparameter": true, "invalidresponse": true, "codingerror": true}
+
 // wsFailure turns a web service error answer into an error. Moodle's own
 // message is never passed on (it may quote input); only the code is.
 func wsFailure(function string, we wsError) error {
@@ -288,19 +326,25 @@ func wsFailure(function string, we wsError) error {
 		return &Error{Msg: refusedKey, Code: code, err: ErrAuth}
 	case function == SiteInfoFunction && serviceOff[we.ErrorCode]:
 		return &Error{Msg: refusedService, Code: code, err: ErrAuth}
+	case we.ErrorCode == "sitemaintenance":
+		// The site is in maintenance mode (webservice/lib.php): it is
+		// unavailable, it did not refuse this request.
+		return &Error{Msg: textMaintenance, Code: code}
 	}
 	if code == "invalidrecord" && strings.Contains(we.Message, "external_functions") {
 		// Not a missing course or module: the site has no such function.
 		code = "functionmissing"
 	}
-	return &Error{Msg: "Moodle refused " + function + " (" + code + ")", Code: code, answered: true}
+	return &Error{Msg: "Moodle refused " + function + " (" + code + ")", Code: code, answered: !notRefusals[code]}
 }
 
 // Refused tells whether Moodle itself answered a request with a web
 // service exception that refuses it (no permission, a hidden course, a
 // missing record) or does not offer its function: the site and the token
 // work, Moodle just has nothing to give for it. A web page, a transport
-// error, a refused token or an unreadable answer is not a refusal.
+// error, a refused token, an unreadable answer, maintenance mode and the
+// exceptions of a bad request or answer (invalidparameter,
+// invalidresponse, codingerror) are not a refusal.
 func Refused(err error) bool {
 	var me *Error
 	return FeatureOff(err) || (errors.As(err, &me) && me.answered)
@@ -334,11 +378,8 @@ func (c *Client) Call(ctx context.Context, base *url.URL, token, function string
 		return err
 	}
 	t := bytes.TrimSpace(body)
-	if len(t) > 0 && t[0] == '{' {
-		var we wsError
-		if json.Unmarshal(t, &we) == nil && (we.Exception != "" || we.ErrorCode != "") {
-			return wsFailure(function, we)
-		}
+	if we, ok := exception(t); ok {
+		return wsFailure(function, we)
 	}
 	if len(t) > 0 && t[0] == '<' {
 		// A web page, not the web service: a wrong address, or a login,
@@ -349,6 +390,20 @@ func (c *Client) Call(ctx context.Context, base *url.URL, token, function string
 		return unreadable(function, err)
 	}
 	return nil
+}
+
+// exception reads a web service exception answer. Only an object that
+// names "exception" or "errorcode" somewhere is decoded as one; any other
+// answer is not read twice.
+func exception(t []byte) (wsError, bool) {
+	var we wsError
+	if len(t) == 0 || t[0] != '{' || (!bytes.Contains(t, []byte(`"exception"`)) && !bytes.Contains(t, []byte(`"errorcode"`))) {
+		return we, false
+	}
+	if json.Unmarshal(t, &we) != nil || (we.Exception == "" && we.ErrorCode == "") {
+		return we, false
+	}
+	return we, true
 }
 
 // safeCode keeps an error code to letters, digits and underscores.

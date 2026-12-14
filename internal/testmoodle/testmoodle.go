@@ -148,8 +148,16 @@ type Fake struct {
 	Gradable map[int64]bool
 	// AssignParticipants answer mod_assign_list_participants per
 	// assignment id; an assignment without an entry is refused as Moodle
-	// refuses a user without mod/assign:viewgrades.
+	// refuses a user without mod/assign:viewgrades. A participant's
+	// "groupid" is the group it belongs to: the groupid filter reads it
+	// always, the answer names it (groupid, groupname) only for a team
+	// submission assignment ("teamsubmission" 1 in Assignments), as
+	// Moodle does. skip and limit page the list.
 	AssignParticipants map[int64][]map[string]any
+	// ActivityGroups answer core_group_get_activity_allowed_groups per
+	// course module id (id, name, description; courseid is added); a
+	// module without an entry and not in Modules is not found.
+	ActivityGroups map[int64][]map[string]any
 	// Reorder, when set, changes the answers of each batch before they
 	// are sent (a Moodle that answers out of step, for tests of the
 	// answer checks); Reordered counts the batches it changed.
@@ -241,6 +249,7 @@ func allFunctions() []string {
 		"mod_assign_submit_for_grading", "mod_forum_add_discussion_post", "mod_forum_add_discussion",
 		"core_course_get_updates_since", "mod_quiz_get_user_quiz_attempts", "mod_quiz_get_user_attempts",
 		"mod_assign_list_participants", "core_user_get_course_user_profiles", "tool_mobile_get_config",
+		"core_group_get_activity_allowed_groups",
 	}
 }
 
@@ -588,7 +597,13 @@ func (f *Fake) answerBase(fn string, form url.Values) any {
 		if id("userid") != UserID {
 			return map[string]any{"exception": "required_capability_exception", "errorcode": "nopermissions"}
 		}
-		return nonNil(f.Courses)
+		out := make([]map[string]any, 0, len(f.Courses))
+		for _, c := range f.Courses {
+			c = maps.Clone(c)
+			c["visible"] = visible(c)
+			out = append(out, c)
+		}
+		return out
 	case "core_course_get_contents":
 		secs := nonNil(f.Contents[id("courseid")])
 		if form.Get("options[0][name]") == "cmid" {
@@ -644,7 +659,7 @@ func (f *Fake) answerBase(fn string, form url.Values) any {
 		}
 		return map[string]any{"events": out, "warnings": []any{}}
 	case "core_calendar_get_action_events_by_timesort":
-		return map[string]any{"events": nonNil(f.ActionEvents), "firstid": 1, "lastid": 2}
+		return f.actionEvents(form)
 	case "mod_forum_get_forums_by_courses":
 		want := map[int64]bool{}
 		for _, c := range list("courseids") {
@@ -671,15 +686,18 @@ func (f *Fake) answerBase(fn string, form url.Values) any {
 		return p
 	case "core_enrol_get_enrolled_users": //nolint:misspell // British on purpose: Moodle function name
 		ps := nonNil(f.Participants[id("courseid")])
+		from, limit := 0, 0
 		for i := 0; form.Get("options["+strconv.Itoa(i)+"][name]") != ""; i++ {
-			// Moodle's limitnumber option (0: no limit).
-			if form.Get("options["+strconv.Itoa(i)+"][name]") == "limitnumber" {
-				if n := id("options[" + strconv.Itoa(i) + "][value]"); n > 0 && int(n) < len(ps) {
-					ps = ps[:n]
-				}
+			// Moodle's limitfrom and limitnumber options (SQL limits;
+			// limitnumber 0: no limit).
+			switch form.Get("options[" + strconv.Itoa(i) + "][name]") {
+			case "limitfrom":
+				from = int(id("options[" + strconv.Itoa(i) + "][value]"))
+			case "limitnumber":
+				limit = int(id("options[" + strconv.Itoa(i) + "][value]"))
 			}
 		}
-		return ps
+		return page(ps, from, limit)
 	case "core_course_get_updates_since":
 		return map[string]any{"instances": nonNil(f.Updates[id("courseid")]), "warnings": []any{}}
 	case "mod_quiz_get_user_quiz_attempts":
@@ -693,16 +711,15 @@ func (f *Fake) answerBase(fn string, form url.Values) any {
 			return map[string]any{"exception": "required_capability_exception", "errorcode": "nopermissions",
 				"message": "Sorry, but you do not currently have permissions to do that (View grades)."}
 		}
-		if g := id("groupid"); g > 0 {
-			var in []map[string]any
-			for _, p := range ps {
-				if toInt(p["groupid"]) == g {
-					in = append(in, p)
-				}
-			}
-			ps = in
+		return f.assignParticipants(ps, id("assignid"), id("groupid"), int(id("skip")), int(id("limit")))
+	case "core_group_get_activity_allowed_groups":
+		gs, ok := f.ActivityGroups[id("cmid")]
+		cm, known := f.Modules[id("cmid")]
+		if !ok && !known {
+			return noRecord()
 		}
-		return nonNil(ps)
+		out := withIDs(gs, "courseid", toInt(cm["course"]), "description", "", "descriptionformat", 1, "idnumber", "")
+		return map[string]any{"groups": out, "canaccessallgroups": false, "warnings": []any{}}
 	case "core_user_get_course_user_profiles":
 		return f.profiles(form)
 	case "core_user_get_users_by_field":
@@ -775,7 +792,7 @@ func (f *Fake) write(fn string, form url.Values) any {
 	case "mod_assign_submit_for_grading":
 		return []any{}
 	case "mod_forum_add_discussion_post":
-		return map[string]any{"postid": 9001, "warnings": []any{}, "post": map[string]any{"id": 9001}}
+		return f.addedPost(form)
 	default:
 		return map[string]any{"discussionid": 7001, "warnings": []any{}}
 	}
@@ -808,8 +825,10 @@ func (f *Fake) profiles(form url.Values) any {
 	out := []map[string]any{}
 	for _, u := range users {
 		i := slices.IndexFunc(f.Courses, func(c map[string]any) bool { return toInt(c["id"]) == courseOf[u] })
-		if i < 0 || f.Courses[i]["hidden"] == true {
-			// Moodle's require_login: a course the user may not enter.
+		if i < 0 || (visible(f.Courses[i]) == 0 && !slices.ContainsFunc(f.Roles[courseOf[u]], seesHidden)) {
+			// Moodle's require_login: a course the user may not enter
+			// (not enrolled, or hidden from a user without
+			// moodle/course:viewhiddencourses).
 			return map[string]any{"exception": "require_login_exception", "errorcode": "requireloginerror",
 				"message": "Course or activity not accessible."}
 		}
@@ -821,6 +840,188 @@ func (f *Fake) profiles(form url.Values) any {
 			"enrolledcourses": []map[string]any{}, "roles": roles})
 	}
 	return out
+}
+
+// actionEvents answers core_calendar_get_action_events_by_timesort as
+// Moodle's event vault does (calendar/classes/local/api.php and
+// event_vault.php, the same in 4.5 and 5.3): limitnum must be 1 to 50
+// (default 20); the events whose timesort (a seeded event without one
+// sorts by its timestart) lies in timesortfrom..timesortto (both
+// inclusive, no upper bound without timesortto), sorted by timesort then
+// id, at most limitnum of them; with aftereventid (an event of the list),
+// only those after it: a later timesort, or the same timesort and a
+// higher id. firstid and
+// lastid name the first and the last event (null without events). Every
+// event carries its timesort.
+func (f *Fake) actionEvents(form url.Values) any {
+	num := func(k string, def int64) int64 {
+		if !form.Has(k) {
+			return def
+		}
+		n, _ := strconv.ParseInt(form.Get(k), 10, 64)
+		return n
+	}
+	limit := num("limitnum", 20)
+	if limit < 1 || limit > 50 {
+		return map[string]any{"exception": "moodle_exception", "errorcode": "Limit must be between 1 and 50 (inclusive)",
+			"message": "error/Limit must be between 1 and 50 (inclusive)"}
+	}
+	from, to := num("timesortfrom", 0), num("timesortto", -1)
+	sortOf := func(e map[string]any) int64 {
+		if v, ok := e["timesort"]; ok {
+			return toInt(v)
+		}
+		return toInt(e["timestart"])
+	}
+	evs := make([]map[string]any, 0, len(f.ActionEvents))
+	for _, e := range f.ActionEvents {
+		e = maps.Clone(e)
+		e["timesort"] = sortOf(e)
+		evs = append(evs, e)
+	}
+	slices.SortStableFunc(evs, func(a, b map[string]any) int {
+		if c := toInt(a["timesort"]) - toInt(b["timesort"]); c != 0 {
+			return int(max(min(c, 1), -1))
+		}
+		return int(max(min(toInt(a["id"])-toInt(b["id"]), 1), -1))
+	})
+	var after map[string]any
+	if id := num("aftereventid", 0); id > 0 {
+		if i := slices.IndexFunc(evs, func(e map[string]any) bool { return toInt(e["id"]) == id }); i >= 0 {
+			after = evs[i]
+		}
+	}
+	out := []map[string]any{}
+	for _, e := range evs {
+		ts, id := toInt(e["timesort"]), toInt(e["id"])
+		switch {
+		case ts < from, to >= 0 && ts > to:
+			continue
+		case after != nil && toInt(after["timesort"]) >= from && !afterEvent(ts, id, after):
+			continue
+		}
+		if int64(len(out)) == limit {
+			break
+		}
+		out = append(out, e)
+	}
+	ans := map[string]any{"events": out, "firstid": nil, "lastid": nil}
+	if len(out) > 0 {
+		ans["firstid"], ans["lastid"] = out[0]["id"], out[len(out)-1]["id"]
+	}
+	return ans
+}
+
+// afterEvent tells whether an event (timesort ts, id) comes after the
+// event after: a later timesort, or the same and a higher id.
+func afterEvent(ts, id int64, after map[string]any) bool {
+	ats := toInt(after["timesort"])
+	return ts > ats || (ts == ats && id > toInt(after["id"]))
+}
+
+// addedPost answers mod_forum_add_discussion_post as Moodle does: the
+// new post id, warnings, the post as the forum's post exporter sends it
+// (mod/forum/classes/local/exporters/post.php and author.php, 4.5 and
+// 5.3) and the two success messages.
+func (f *Fake) addedPost(form url.Values) any {
+	parent, _ := strconv.ParseInt(form.Get("postid"), 10, 64)
+	var discussion int64
+	for d, p := range f.Posts {
+		posts, _ := p["posts"].([]map[string]any)
+		if slices.ContainsFunc(posts, func(x map[string]any) bool { return toInt(x["id"]) == parent }) {
+			discussion = d
+		}
+	}
+	const id = 9001
+	site := f.URL()
+	post := map[string]any{
+		"id": id, "subject": form.Get("subject"), "replysubject": "Re: " + form.Get("subject"), "label": "",
+		"message": form.Get("message"), "messageformat": 1,
+		"author": map[string]any{"id": UserID, "fullname": "Sam Student", "isdeleted": false, "groups": []any{},
+			"urls": map[string]any{"profile": site + "/user/view.php?id=42", "profileimage": site + "/pix/u/f1.png"}},
+		"discussionid": discussion, "hasparent": true, "parentid": parent, "timecreated": Now, "timemodified": Now,
+		"unread": nil, "isdeleted": false, "isprivatereply": false, "haswordcount": false, "wordcount": nil, "charcount": nil,
+		"capabilities": map[string]any{"view": true, "edit": true, "delete": true, "split": false, "reply": true,
+			"selfenrol": false, "export": false, "controlreadstatus": false, "canreplyprivately": false},
+		"urls": map[string]any{"view": site + "/mod/forum/discuss.php?d=" + strconv.FormatInt(discussion, 10) + "#p9001",
+			"viewisolated": site + "/mod/forum/discuss.php?d=" + strconv.FormatInt(discussion, 10) + "&parent=9001",
+			"viewparent":   nil, "edit": site + "/mod/forum/post.php?edit=9001", "delete": site + "/mod/forum/post.php?delete=9001",
+			"split": nil, "reply": site + "/mod/forum/post.php?reply=9001", "export": nil, "markasread": nil,
+			"markasunread": nil, "discuss": site + "/mod/forum/discuss.php?d=" + strconv.FormatInt(discussion, 10)},
+		"attachments": []any{}, "messageinlinefiles": []any{}, "tags": []any{},
+		"html": map[string]any{"rating": nil, "taglist": nil, "authorsubheading": "<div>by Sam Student</div>"},
+	}
+	return map[string]any{"postid": id, "warnings": []any{}, "post": post, "messages": []map[string]any{
+		{"type": "success", "message": "Your post was successfully added."},
+		{"type": "success", "message": "You have 30 mins to edit it if you want to make any changes."},
+	}}
+}
+
+// page is rows from the from-th on, at most limit of them (0: all).
+func page(rows []map[string]any, from, limit int) []map[string]any {
+	rows = rows[min(max(from, 0), len(rows)):]
+	if limit > 0 && limit < len(rows) {
+		rows = rows[:limit]
+	}
+	return rows
+}
+
+// assignParticipants answers mod_assign_list_participants: the members of
+// group (0: all), a page of them (skip, limit 0: all), with the group
+// named only for a team submission assignment.
+func (f *Fake) assignParticipants(ps []map[string]any, assignID, group int64, skip, limit int) []map[string]any {
+	team := false
+	for _, as := range f.Assignments {
+		for _, a := range as {
+			if toInt(a["id"]) == assignID {
+				team = toInt(a["teamsubmission"]) == 1
+			}
+		}
+	}
+	var in []map[string]any
+	for _, p := range ps {
+		if group > 0 && toInt(p["groupid"]) != group {
+			continue
+		}
+		p = maps.Clone(p)
+		if !team {
+			delete(p, "groupid")
+			delete(p, "groupname")
+		}
+		in = append(in, p)
+	}
+	return page(nonNil(in), skip, limit)
+}
+
+// visible is a course's visibility as the course list sends it
+// (FnUsersCourses): the seeded value, else 1. A seed without one that hides the course
+// from the dashboard (hidden true) is taken as hidden from students too:
+// the seeds that predate the field meant a course the user may not enter.
+func visible(c map[string]any) int64 {
+	switch v := c["visible"].(type) {
+	case nil:
+		if c["hidden"] == true {
+			return 0
+		}
+		return 1
+	case bool:
+		if v {
+			return 1
+		}
+		return 0
+	}
+	return toInt(c["visible"])
+}
+
+// seesHidden tells whether a role holds moodle/course:viewhiddencourses
+// in Moodle's default archetypes: the teacher roles, the manager and the
+// course creator.
+func seesHidden(role string) bool {
+	switch role {
+	case "teacher", "editingteacher", "manager", "coursecreator":
+		return true
+	}
+	return false
 }
 
 // usersByField answers core_user_get_users_by_field for the field id:

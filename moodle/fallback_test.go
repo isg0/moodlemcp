@@ -66,10 +66,10 @@ func TestRiskyRequestsGoLast(t *testing.T) {
 	}
 	var order []string
 	f.Lock(func() { order = f.BatchOrders[len(f.BatchOrders)-1] })
-	// Moodle answered the 18 safe requests and stopped at the first
-	// risky one.
-	if len(order) != 19 {
-		t.Errorf("the batch stopped after %d requests, want 19", len(order))
+	// Moodle answered the two opening canaries, the 18 safe requests and
+	// the canary before the first risky one, and stopped at that one.
+	if len(order) != 22 {
+		t.Errorf("the batch stopped after %d requests, want 22", len(order))
 	}
 }
 

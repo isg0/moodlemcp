@@ -23,7 +23,7 @@ var declared = map[string][]string{
 	SiteInfoFunction: {"sitename", "siteurl", "username", "fullname", "lang", "userid", "release", "version",
 		"functions", "functions.name", "functions.version"},
 	FnUsersCourses: {"id", "shortname", "fullname", "idnumber", "summary", "startdate", "enddate", "category", "progress",
-		"completed", "lastaccess", "hidden", "showgrades"},
+		"completed", "lastaccess", "hidden", "visible", "showgrades"},
 	FnContents: {"id", "name", "section", "summary", "visible", "uservisible", "availabilityinfo", "modules", "modules.id",
 		"modules.name", "modules.instance", "modules.modname", "modules.url", "modules.description", "modules.visible",
 		"modules.uservisible", "modules.availabilityinfo", "modules.dates", "modules.dates.label", "modules.dates.timestamp",
@@ -58,7 +58,7 @@ var declared = map[string][]string{
 	FnCalendarEvents: {"events", "events.id", "events.name", "events.description", "events.courseid", "events.modulename",
 		"events.instance", "events.eventtype", "events.timestart", "events.timeduration"},
 	FnActionEvents: {"events", "events.id", "events.name", "events.location", "events.modulename", "events.instance",
-		"events.eventtype", "events.timestart", "events.overdue", "events.url", "events.course", "events.course.id",
+		"events.eventtype", "events.timestart", "events.timesort", "events.overdue", "events.url", "events.course", "events.course.id",
 		"events.course.fullname", "events.action", "events.action.name", "events.action.url", "events.action.actionable"},
 	FnForums: {"id", "course", "type", "name", "intro", "cmid", "numdiscussions"},
 	FnDiscussions: {"discussions", "discussions.id", "discussions.discussion", "discussions.name", "discussions.subject",
@@ -71,7 +71,9 @@ var declared = map[string][]string{
 	FnParticipants:  {"fullname", "roles", "roles.shortname", "roles.name"},
 	FnQuizBestGrade: {"hasgrade", "grade"},
 	FnUserGroups:    {"groups", "groups.id", "groups.name", "groups.description", "groups.courseid"},
-	FnBBBRecordings: {"status", "tabledata", "tabledata.data"},
+	// group_description, the same structure as the user's groups.
+	FnActivityGroups: {"groups", "groups.id", "groups.name", "groups.description", "groups.courseid"},
+	FnBBBRecordings:  {"status", "tabledata", "tabledata.data"},
 	FnUpdatesSince: {"instances", "instances.contextlevel", "instances.id", "instances.updates", "instances.updates.name",
 		"instances.updates.timeupdated", "instances.updates.itemids"},
 	FnQuizAttempts:     {"attempts", "attempts.quiz", "attempts.userid", "attempts.state", "attempts.timestart"},
@@ -88,6 +90,17 @@ var declared = map[string][]string{
 	// tool_mobile\external::get_config_returns.
 	FnUserByField:  {"id", "timezone"},
 	FnMobileConfig: {"settings", "settings.name", "settings.value"},
+	// The write functions' answers: status and warnings of the manual
+	// completion (completion/classes/external.php), the warnings list of
+	// saving and handing in (mod/assign/externallib.php), the post id,
+	// post export and messages of a reply and the discussion id of a new
+	// discussion (mod/forum/externallib.php).
+	FnCompletionManually: {"status", "warnings"},
+	FnSaveSubmission:     {"item", "itemid", "warningcode", "message"},
+	FnSubmitForGrading:   {"item", "itemid", "warningcode", "message"},
+	FnAddPost: {"postid", "warnings", "post", "post.id", "post.discussionid", "post.parentid", "post.subject",
+		"post.author", "post.author.id", "messages", "messages.type", "messages.message"},
+	FnAddDiscussion: {"discussionid", "warnings"},
 	// No opening or closing time: get_bigbluebuttonbns_by_courses declares none.
 	FnBBB: {"bigbluebuttonbns", "bigbluebuttonbns.id", "bigbluebuttonbns.coursemodule", "bigbluebuttonbns.course",
 		"bigbluebuttonbns.name", "bigbluebuttonbns.intro"},
@@ -159,6 +172,7 @@ func TestDecodedFieldsAreDeclared(t *testing.T) {
 		{FnPosts, "", DiscussionPosts{}},
 		{FnParticipants, "", Participant{}},
 		{FnUserGroups, "groups.", Group{}},
+		{FnActivityGroups, "groups.", Group{}},
 		{FnUpdatesSince, "instances.", UpdatedInstance{}},
 		{FnQuizAttempts, "attempts.", QuizAttempt{}},
 		{FnQuizAttemptsOld, "attempts.", QuizAttempt{}},

@@ -5,12 +5,9 @@
 package moodle
 
 import (
-	"bytes"
 	"encoding/json"
-	"maps"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -152,33 +149,16 @@ func Problems(secs []Section) []string {
 	return nil
 }
 
-// DecodeSections reads a core_course_get_contents answer. Besides the
-// lenient fields it takes the sections as an object keyed by position
-// (PHP's json_encode of a list with gaps), and an unreadable answer names
-// where it broke.
+// DecodeSections reads a core_course_get_contents answer: a list of
+// sections (external_multiple_structure, which Moodle always sends as a
+// JSON list) with the lenient fields; an unreadable answer names where it
+// broke.
 func DecodeSections(r Res) ([]Section, error) {
 	if r.Err != nil {
 		return nil, r.Err
 	}
-	raw := bytes.TrimSpace(r.Raw)
-	if len(raw) > 0 && raw[0] == '{' {
-		var keyed map[string]Section
-		if err := json.Unmarshal(raw, &keyed); err != nil {
-			return nil, unreadable(r.Function, err)
-		}
-		keys := slices.SortedFunc(maps.Keys(keyed), func(a, b string) int {
-			x, _ := strconv.Atoi(a)
-			y, _ := strconv.Atoi(b)
-			return x - y
-		})
-		secs := make([]Section, 0, len(keys))
-		for _, k := range keys {
-			secs = append(secs, keyed[k])
-		}
-		return secs, nil
-	}
 	var secs []Section
-	if err := json.Unmarshal(raw, &secs); err != nil {
+	if err := json.Unmarshal(r.Raw, &secs); err != nil {
 		return nil, unreadable(r.Function, err)
 	}
 	return secs, nil

@@ -145,10 +145,12 @@ func TestTwoEarlyStopsSwitchToSingleCalls(t *testing.T) {
 			t.Errorf("answer %d: %v", i, r.Err)
 		}
 	}
-	// Two batches (each stopped by a missing module), then three single
-	// calls; a third batch would have been one request.
-	if n := f.Requests - before; n != 5 {
-		t.Errorf("%d HTTP requests, want 5", n)
+	// Two batches (each stopped by a missing module, the second after a
+	// best grade, which no id confirms and which is asked again on its
+	// own), then three single calls; a third batch would have been one
+	// request.
+	if n := f.Requests - before; n != 6 {
+		t.Errorf("%d HTTP requests, want 6", n)
 	}
 	if !ws.Batching() {
 		t.Error("early stops turned batching off for the whole session")

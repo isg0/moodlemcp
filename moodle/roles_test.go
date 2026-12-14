@@ -27,7 +27,7 @@ func TestRoleOf(t *testing.T) {
 		// Several roles: the highest.
 		{[]string{"student", "teacher"}, moodle.RoleTutor},
 		{[]string{"teacher", "student", "editingteacher"}, moodle.RoleTeacher},
-		{[]string{"own-tutor-role", "student"}, moodle.RoleStudent},
+		{[]string{"own-tutor-role", "student"}, moodle.RoleUnknown},
 		{[]string{" Student "}, moodle.RoleStudent},
 	} {
 		if got := moodle.RoleOf(c.names); got != c.want {
