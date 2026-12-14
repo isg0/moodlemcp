@@ -43,7 +43,10 @@ development state on `main`.
   empty).
 - `moodle_list_functions` starts with the site, the user (name and id),
   the number of callable functions and whether batching is on.
-- Teacher tools filter by a group's name (`group`) as well as `groupId`.
+- Teacher tools filter by a group's name (`group`) as well as `groupId`:
+  the name is matched in the assignment's activity (exactly, as a whole
+  word, then as a part) and Moodle filters by the group's id; a name that
+  matches no group or several is refused.
 - `moodle_assignments` without a `courseId` filters by term.
 - `--allow-remote` (config `allowRemote`) for an HTTP bind other computers
   can reach.
@@ -56,14 +59,46 @@ development state on `main`.
   releases in CI when `MINISIGN_SECRET_KEY` is set.
 - `tools.ConfirmStore` for hosts with several replicas, and `WS.Only` to
   limit a Moodle session to named functions.
+- Every curated read tool that takes a `courseId` also takes `course`, the
+  course's short name (`"ALGO"`, any case, one of your own courses); a
+  short name several courses share is refused with their short names and
+  ids. Calendar events, quizzes, assignments, groups and recordings carry
+  the course's short name (`course`) next to `courseId`, and write
+  previews name it.
+- `since` of `moodle_whats_new` takes the minute stamps the answers show
+  (`2026-12-10T08:00+01:00`) as well as a date.
+- `moodle_course_participants` with `roles` reads further pages up to 5000
+  members and filters them; without `roles` its note says only the first
+  1000 were read, in Moodle's order.
+- Write previews warn when you posted the same text in that discussion or
+  forum in the last 24 hours, and when saving a submission hands it in at
+  once (an assignment without a separate hand-in step).
+- The answer of `moodle_call_readonly` counts dropped credential fields
+  (`redactedKeys`) and, when cut at the output cap, the bytes left out
+  (`omittedBytes`, with a `note`).
+- For hosts: `ToolFilterPolicy` decides per tool (with
+  `Registry.AllowedContext` for the list), `ZoneContextSession` names the
+  zone with a context and an error, and `tools.OpenCall` gives a
+  host-added tool the built-in tools' session (limited to its functions),
+  course check, zone and partial answers. Host extensions are found through
+  any depth of `Unwrap`. `mcpserver.NewServerContext` passes the request
+  context to the tool checks. A write handler sets `Result.Accepted` (false:
+  Moodle refused it) and `Result.Zone` (the zone of the preview's expiry).
+- For hosts: calls of an unknown tool or one the policy refuses send an
+  audit event (`OutcomeRefused`); a confirmed write that may have been
+  applied is `OutcomeUnknown`, one Moodle refused `OutcomeRefused`; a
+  declined write's event carries the preview hash.
+- The launchers run a `dist/` binary only when its version is the wanted
+  one; a leftover build of another version is passed over with a note.
 - `moodle_overview` and `moodle_my_courses` show your `role` per course
   (`student`, `tutor`, `teacher` or `unknown`), read from your own course
   profile only. Without that function the overview takes a course where
   Moodle's grading summary shows you grade for `tutor`.
-- `moodle_grading_queue` skips the courses where you are a student and
-  counts them in `skipped` (named with a note in `skippedCourses` with
-  `detail: "full"`); `moodle_assignment_submissions` answers such a course
-  with a `note`.
+- `moodle_grading_queue` follows Moodle's own capability filter (also for a
+  role above the course) and counts in `skipped` only the courses where
+  you are surely a student and Moodle lists nothing (named with a note in
+  `skippedCourses` with `detail: "full"`); `moodle_assignment_submissions`
+  answers such a course with a `note`.
 - When Moodle runs out of time, `moodle_due`, `moodle_overview`,
   `moodle_grade_summary`, `moodle_admission_progress` and
   `moodle_whats_new` answer what they read, marked `incomplete`, with
@@ -83,12 +118,17 @@ development state on `main`.
   offset (`2026-12-15T00:00+01:00`), and every answer with times names the
   zone (`timezone`, with `timezoneNote` when it fell back to the site's
   zone or UTC). A host can name the zone instead (`tools.ZoneSession`). The
-  zone database is built in (`time/tzdata`, about 420 KB).
+  binary links the zone database (`time/tzdata`, about 420 KB); a host
+  that imports the packages decides itself.
 - `moodle_quizzes` shows a quiz's due date (`due`, Moodle 5.x).
 - The hand-in preview shows the submission statement it accepts.
-- `moodle_due` and `moodle_overview` add `completeUntil` (with a `note`)
-  when the timeline holds more events than one call reads: everything up
-  to it is complete; ask with a shorter `days` window for the rest.
+- `moodle_due` and `moodle_overview` read two timeline pages (100 events)
+  in the batch they send anyway, and add `completeUntil` (with a `note`)
+  when both are full: everything before it is complete; the note says to
+  ask with a shorter `days` window, or with fewer `overdueDays` or a
+  `courseId` when it lies before now.
+- `moodle_due` also lists an assignment due before the window when your
+  extension falls in the window.
 - `moodle_course_participants` takes `roles` (only these roles).
 - `moodle_due` lists quizzes that are open now and still to take, also
   when they close after the window or never.
@@ -110,6 +150,35 @@ development state on `main`.
   an optional `CourseFilterPolicy` checks many courses in one call.
 
 ### Changed
+
+- Course id arguments say to take the id from `moodle_overview`.
+- The write answer keeps Moodle's ids and status only, not a new post's
+  whole export.
+- The server instructions: use the teacher tools for courses where you
+  are a tutor or teacher, not where the role is student; with `unknown`,
+  try them. The confirmation question says "This will be sent:".
+- Only write tools claim `idempotentHint`. The confirm token's `expires`
+  is a minute stamp in your zone.
+- Argument errors of a date name the form ("use YYYY-MM-DD", "use a date
+  YYYY-MM-DD or a date-time …").
+- `moodle_assignment_submissions` says whether no assignment or both
+  arguments were given.
+- The refusal of the announcements forum says "moodlemcp does not post to
+  the announcements forum; post it in Moodle".
+- A redirect says "the address redirects; open the site in a browser and
+  use the address it ends on"; a site in maintenance mode says "the Moodle
+  site is unavailable right now (maintenance mode); try again later".
+- A missing token file says it does not exist, an unreadable one that it
+  cannot be read; "(plugin: …)" hints show only when moodlemcp runs from
+  the plugin and the value came from a plugin setting.
+- `role` is `student` only when every role in the course is student; a
+  role of the site's own making beside it reads `unknown`.
+- Term `past`: a course you hid from the dashboard is past only when its
+  dates have passed; while it runs, `term: "all"` or dates reach it.
+- For hosts (pre-1.0): `ServeStdio` is gone; a `ConfirmKey` needs a
+  `ConfirmStore`; `Session.ID` must be unique per user and connection;
+  `time/tzdata` moved from the tools package to the binary; servers of
+  changing callers are cached (64, by session and allowed tool set).
 
 - Development: the release-age check (every Go module at least 14 days old)
   is a step of `scripts/check.sh` in shell, so bun is no longer needed;
@@ -135,8 +204,9 @@ development state on `main`.
 - The launcher needs Go 1.27.4 or later for a source build.
 - CI runs `scripts/check.sh`, with the race detector.
 - `moodle_my_courses` takes 3 requests instead of 2 (the roles);
-  `moodle_overview` takes one more above 20 courses in the term, and
-  `moodle_grading_queue` above 23.
+  `moodle_overview` takes one more above 18 courses in the term, and
+  `moodle_grading_queue` above 21 (a batch holds at most 22 requests
+  besides its check requests).
 - `moodle_my_courses` reads the roles of at most 60 courses, the ones that
   started last; the others show `unknown`, counted in `rolesOmitted` with a
   `note`.
@@ -201,6 +271,43 @@ development state on `main`.
   pass a percent minimum.
 - Batching recovers: after an out-of-step batch it switches to single
   calls (four at a time), and a batch that is too large is split.
+- Check requests open and close every batch and stand before every risky
+  request, so a batch answered back to front is caught; after an early
+  stop, answers no id confirms are asked again one by one. A function the
+  site does not offer is answered without sending it. A batch lost on the
+  way goes one by one, a timed-out batch is split once, an answer over the
+  size cap resends only the open requests, and a batch holds at most eight
+  course contents.
+- Maintenance mode, invalid parameters and coding errors no longer read as
+  a refusal; a batch refused for a missing function turns batching off
+  without noting the batch function as missing.
+- A site address with `/my/index.php` and other common pages (profile,
+  preferences, calendar, grade overview) is cut back to the base address.
+- `moodle_call_readonly` answers keep course ids (only people lose theirs)
+  and fit the output cap, escaping included.
+- The write confirmation no longer fails when the preview's times are
+  shown in another zone: the preview hash counts times as Unix seconds.
+- A panicking tool no longer ends the server: the call answers the fixed
+  internal error. `AfterCall` gets a live context after a timeout.
+- Days start at their first real instant where summer time starts at
+  midnight (America/Santiago, America/Havana); old numeric profile zones
+  map as Moodle maps them, and a site that keeps the server's zone gets a
+  note of its own.
+- Quizzes: an abandoned attempt counts as made; an attempt in its grace
+  period still needs action.
+- A course hidden from students (not only from your dashboard) is asked
+  for its role last, so Moodle's refusal no longer ends a batch early.
+- Admission: a scale sheet has an unknown result and adds no points;
+  points count from the grade minimum; a sheet past its cut-off is lost
+  only when Moodle lets you neither submit nor edit, nothing is submitted
+  (yours or your group's) and the assignment takes submissions; a combined
+  minimum with unpublished sheets is unknown, not missed; a numbered
+  sheet or a homework is never the exam; `Übungsbonus` is a bonus sheet;
+  a group no sheet matches is unknown with a note; a failed status read or
+  host rule read is named in `errors`.
+- The grading queue lists a refused item's error once.
+- The launcher removes its download directory; two starts building at
+  once no longer move each other's file away.
 - An unknown hidden flag reads as hidden.
 - Timeouts are recognized by their type, not by the error text.
 - The rate limiter forgets quiet keys and allows at least one call.
@@ -249,10 +356,30 @@ development state on `main`.
 - netguard blocks IPv4-translated (`::ffff:0:0:0/96`), benchmarking
   (`2001:2::/48`) and documentation (`3fff::/20`) IPv6 ranges.
 - The release tag pattern in CI is anchored.
+- `moodle_call_readonly` gives the grade report functions your own user id
+  when none is given and refuses 0, empty and null ones, which Moodle reads
+  as every user a teacher may see.
+- `--allow-private-site` allows private addresses only for the site's own
+  addresses, and plain http only for an `http://` site to its own
+  non-public addresses; before, it opened every address (cloud metadata
+  included).
+- The token file is checked before it is opened: a pipe or device is
+  refused without waiting on it.
+- A write confirmation is bound to the user's token as well (an HMAC under
+  the `ConfirmKey`), so on a host whose session id users share one user
+  cannot confirm another's write.
+- Redaction also replaces a secret written escaped for a URL or HTML, and
+  every `moodlews…` and `wstoken` parameter name, nested ones too.
+- The client reads at most 32 MB of an answer whatever HTTP client a host
+  gives it.
+- netguard also blocks `192.88.99.0/24`, all of `2001::/23` and
+  `5f00::/16`.
 - The launchers accept a signed `SHA256SUMS` only when its trusted comment
   names the release they download, so an old signature cannot be
   replayed; they download into a new private directory per run and refuse
   a `MOODLEMCP_GITLAB_URL` without `https://`. `launch.ps1` follows
   redirects over https only, at most 5, and never with a token.
 - A tagged release fails unless the tag, the plugin version and a dated
-  CHANGELOG heading agree, and unless it is signed.
+  CHANGELOG heading agree, and unless it is signed and the repository
+  holds `scripts/minisign.pub`. Only `vX.Y.Z` tags are published; a
+  pre-release version builds from source.

@@ -155,7 +155,8 @@ The server command is `scripts/launch.sh`. In order, it uses:
    source.
 
 Plugin MCP servers have one command for every OS, so Windows relies on
-`sh` from Git for Windows. `scripts/launch.ps1` serves PowerShell clients.
+`sh` from Git for Windows. `scripts/launch.ps1` serves PowerShell clients;
+no test runs it, so its use as a stdio server is unproven.
 
 CI builds linux, darwin and windows binaries for amd64 and arm64
 (CGO off, `-trimpath`) with `SHA256SUMS`:
@@ -590,3 +591,78 @@ agent can act on local times naturally".
   only when the assignment requires one). Scale grade items stay where
   they are: `gradereport_user_get_grade_items` fills `scaleid` with the
   outcome id and declares no grade type, so it cannot tell them.
+
+## Addendum 2026-12-14: other users' data, roles, confirmations and hosts
+
+Where a bullet changes an
+earlier decision, it names it.
+
+- **The generic call never reads other users' grades.** In Moodle's source
+  (4.5.17, 5.3.2) `gradereport_user_get_grade_items` and
+  `gradereport_user_get_grades_table` read a missing or 0 `userid` as
+  every user the caller may see. The generic call sends the caller's own
+  id when the argument is missing and refuses 0, empty and null. Every
+  other allowlisted function was checked: it reads a missing id as the
+  caller or requires one (`core_group_get_activity_allowed_groups` has an
+  optional `userid`, 0 meaning the caller, and the same scan covers it).
+- **Who is a person in a generic answer.** An object with a profile
+  picture or profile link, or one under `author`, `user`, `users`,
+  `contacts`, `participants`, `members` or `teachers` (and `*author`
+  keys); never one with `shortname`, `category` or `courseid`, so course
+  lists keep their ids. User id keys read in Moodle's source (`grader`,
+  `overrideby`, `relateduserid` and others) go unless they hold the
+  caller's own id. The answer counts dropped credential keys
+  (`redactedKeys`) and is cut from the output cap in bytes
+  (`omittedBytes`, `note`). Discovery says `read (curated tools only)` when
+  the policy turns the generic call off.
+- **Roles: student only when every role is student.** A role of the site's
+  own making beside student reads `unknown`; roles above the course are
+  not seen. This replaces "Teacher tools skip student courses" of the
+  first 2026-12-14 addendum: `moodle_grading_queue` follows Moodle's
+  capability filter (`mod/assign:grade`, which also sees a role above the
+  course) and counts a course as skipped only where the role is surely
+  student and Moodle lists nothing. A group given by name is resolved to
+  its id with `core_group_get_activity_allowed_groups`; Moodle names
+  groups in the participant list only for team submissions.
+- **Course visibility.** `visible` of `core_enrol_get_users_courses`
+  (hidden from students) is read apart from `hidden` (the user's
+  dashboard). A course hidden from students has its role asked last in a
+  batch; a dashboard-hidden course that still runs is neither current nor
+  past.
+- **Confirmations are bound to the user's token.** The binding is an HMAC
+  under the `ConfirmKey` over tool, arguments, `Session.ID` and the token,
+  so the token never shows in a request state and a host whose session id
+  users share cannot let one user confirm another's write. A `ConfirmKey`
+  without a `ConfirmStore` is refused (fail closed). The preview hash
+  counts times as Unix seconds and leaves the display zone out.
+- **Host extensions.** One lookup walks `Unwrap()` of the policy and the
+  session as deep as they go; access extensions (`UnscopedPolicy`,
+  `CourseFilterPolicy`, `ToolFilterPolicy`) are taken from the policy chain
+  only, so a session never widens access. `tools.OpenCall` gives a
+  host-added tool the session limited to its functions, the course check,
+  the zone and partial answers. `Registry.Call` recovers from a panic and
+  audits refused and unknown calls. `mcpserver` keeps servers of changing
+  callers in an LRU of 64 by session and allowed tool set.
+- **Batches.** Check requests open and close every batch and stand before
+  every risky request; after an early stop, answers no id confirms are
+  asked again one by one. Maintenance mode, invalid parameters and coding
+  errors are not refusals; a redirect has its own text.
+- **Scale sheets** are told apart by their formatted range, which Moodle
+  fills with the scale's words (`grade_format_gradevalue_real`), and have
+  an unknown admission result. This replaces "Scale grade items stay where
+  they are" of the time-zone addendum.
+- **Time.** `time/tzdata` moved from the tools package to
+  `cmd/moodlemcp`: the binary embeds it, a host that imports the packages
+  decides (this replaces "`time/tzdata` is embedded" above). Days start at
+  their first real instant where summer time starts at midnight; old
+  numeric profile zones map to a zone as Moodle's `core_date` maps them.
+- **`course` by short name.** Every curated read tool that takes a
+  `courseId` also takes `course`, matched without case against the user's
+  own courses, at one request more than an id.
+- **Network and launcher.** `--allow-private-site` allows private addresses
+  only for the site's own addresses and plain http only to them. A `dist/`
+  binary runs only when its version is the wanted one. A release tag fails
+  without `scripts/minisign.pub`. `launch.ps1` stays untested.
+- **Not changed.** No proxy setting: moodlemcp ignores the environment's
+  proxy and needs a direct connection. The output cap stays at 80 000
+  bytes (about 20 000 tokens).
