@@ -71,11 +71,15 @@ const (
 	termAll     = "all"
 )
 
-// termIn are the term arguments a tool embeds.
+// termIn are the term arguments a tool embeds. Semester and Teacher
+// narrow the courses further (semester.go); a tool offers them in its
+// schema only where filterProps added them.
 type termIn struct {
 	Term     string `json:"term,omitempty"`
 	TermFrom string `json:"termFrom,omitempty"`
 	TermTo   string `json:"termTo,omitempty"`
+	Semester string `json:"semester,omitempty"`
+	Teacher  string `json:"teacher,omitempty"`
 }
 
 // datePattern is a date YYYY-MM-DD; sincePattern is that date or a date
@@ -97,6 +101,13 @@ func termProps(def string, props map[string]any) map[string]any {
 	return props
 }
 
+// filterProps adds the semester and teacher arguments.
+func filterProps(props map[string]any) map[string]any {
+	props["semester"] = strProp("WiSe 2026/27, SoSe 2026, WS26, Fall 2026...; replaces term", 2, 40)
+	props["teacher"] = strProp("teacher's name or part of it", 2, 100)
+	return props
+}
+
 // termView is how the answer names the filter it used.
 type termView struct {
 	Name string `json:"name"`
@@ -113,8 +124,17 @@ type termView struct {
 	// ExcludedNames (detail full) names them.
 	Excluded      int      `json:"excluded,omitempty"`
 	ExcludedNames []string `json:"excludedNames,omitempty"`
+	// Semester is the semester filter's label ("WiSe 2026/27");
+	// SemesterMatch says how the kept courses matched it: by a name
+	// (course or category) naming it, by their start date, or both.
+	Semester      string `json:"semester,omitempty"`
+	SemesterMatch string `json:"semesterMatch,omitempty"`
+	// Teachers are the kept courses' teachers (Moodle's course contacts)
+	// when the teacher filter was given.
+	Teachers []courseTeachers `json:"teachers,omitempty"`
 	// Note says how to reach the other courses: when the current term
-	// has none, or when the course cap left some out (capNote).
+	// has none, or when the course cap left some out (capNote); and how
+	// the semester filter matched.
 	Note string `json:"note,omitempty"`
 }
 
@@ -124,6 +144,13 @@ const emptyTermNote = "No course of the user is current (started and not ended; 
 // filter returns the term filter of the arguments; def is the tool's
 // default term.
 func (t termIn) filter(now time.Time, def string) (func(moodle.Course) bool, termView, error) {
+	if t.Semester != "" {
+		if t.Term != "" || t.TermFrom != "" || t.TermTo != "" {
+			return nil, termView{}, inputError("give semester or term or termFrom and termTo, not several")
+		}
+		// The semester itself is matched by narrow.
+		return func(moodle.Course) bool { return true }, termView{Name: "semester"}, nil
+	}
 	if t.TermFrom != "" || t.TermTo != "" {
 		from, err1 := time.Parse(time.DateOnly, t.TermFrom)
 		to, err2 := time.Parse(time.DateOnly, t.TermTo)
@@ -205,6 +232,10 @@ func (c *call) termCourses(courseID int64, t termIn, now time.Time, def string, 
 	if err != nil {
 		return nil, view, err
 	}
+	narrowing, err := courseFilterOf(t.Semester, t.Teacher)
+	if err != nil {
+		return nil, view, err
+	}
 	cs, err := c.courses(courseID)
 	if err != nil {
 		return nil, view, err
@@ -216,6 +247,14 @@ func (c *call) termCourses(courseID int64, t termIn, now time.Time, def string, 
 	for _, co := range cs {
 		if keep(co) {
 			out = append(out, co)
+		}
+	}
+	out, _, err = c.narrow(out, narrowing, &view)
+	if err != nil {
+		return nil, view, err
+	}
+	for _, co := range cs {
+		if slices.ContainsFunc(out, func(o moodle.Course) bool { return o.ID == co.ID }) {
 			continue
 		}
 		view.Excluded++
@@ -223,13 +262,13 @@ func (c *call) termCourses(courseID int64, t termIn, now time.Time, def string, 
 			view.ExcludedNames = append(view.ExcludedNames, cmp.Or(co.ShortName, co.FullName))
 		}
 	}
-	if len(out) == 0 && view.Name == termCurrent && view.Excluded > 0 {
+	if len(out) == 0 && view.Name == termCurrent && view.Excluded > 0 && !narrowing.active() {
 		view.Note = emptyTermNote
 	}
 	out, view.Omitted = capCourses(out)
 	view.Truncated = view.Omitted > 0
 	if view.Truncated {
-		view.Note = capNote(view.Omitted)
+		view.Note = joinNote(capNote(view.Omitted), view.Note)
 	}
 	return out, view, nil
 }

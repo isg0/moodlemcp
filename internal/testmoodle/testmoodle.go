@@ -190,7 +190,18 @@ type Fake struct {
 	// Stall names functions whose requests get no answer until the
 	// client gives up (a single call, or a batch that holds one).
 	Stall []string
+	// Filter holds the data of the course filter, forum and notification
+	// functions (fake_filter.go).
+	Filter FilterData
 }
+
+// laneAnswers answer the functions a file fake_<feature>.go adds, by name;
+// laneSeeds seed their data after seed. Each file registers its own in an
+// init, so features never edit the same lines here.
+var (
+	laneAnswers = map[string]func(f *Fake, form url.Values) any{}
+	laneSeeds   []func(f *Fake)
+)
 
 // Zone are the time zone values of the fake: "99" is Moodle's "the
 // default" (the user's: the site's zone; the site's: the server's).
@@ -234,7 +245,7 @@ const DebugSecret = "debuginfo-should-not-leak SELECT * FROM mdl_user WHERE id =
 func AllFunctions() []string { return DefaultLine().Functions() }
 
 func allFunctions() []string {
-	return []string{
+	out := []string{
 		"core_webservice_get_site_info", "tool_mobile_call_external_functions",
 		"core_enrol_get_users_courses", "core_course_get_contents", "core_course_get_course_module", //nolint:misspell // British on purpose: Moodle function name
 		"core_course_get_course_module_by_instance", "mod_assign_get_assignments", "mod_assign_get_submission_status",
@@ -251,6 +262,8 @@ func allFunctions() []string {
 		"mod_assign_list_participants", "core_user_get_course_user_profiles", "tool_mobile_get_config",
 		"core_group_get_activity_allowed_groups",
 	}
+	names := slices.Sorted(maps.Keys(laneAnswers))
+	return append(out, names...)
 }
 
 // New starts a fake site of the default line (DefaultLine) with the
@@ -266,6 +279,9 @@ func NewLine(t testing.TB, line Line) *Fake {
 	f := &Fake{Line: line, Functions: line.Functions(), Missing: map[string]bool{}, Calls: map[string]int{}, Extra: map[string]any{},
 		Params: map[string]url.Values{}}
 	f.seed()
+	for _, seed := range laneSeeds {
+		seed(f)
+	}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(func() {
 		f.Server.Close()
@@ -766,6 +782,9 @@ func (f *Fake) answerBase(fn string, form url.Values) any {
 			}
 		}
 		return map[string]any{listName: out, "warnings": []any{}}
+	}
+	if answer, ok := laneAnswers[fn]; ok {
+		return answer(f, form)
 	}
 	if v, ok := f.Extra[fn]; ok {
 		return v

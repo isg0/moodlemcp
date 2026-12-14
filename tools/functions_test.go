@@ -17,11 +17,11 @@ import (
 // toolRuns are typical calls of every tool (each also runs with detail
 // full where the tool takes it); write tools run confirmed.
 var toolRuns = map[string][]string{
-	tools.ToolOverview:       {`{"days":30}`, `{"term":"all"}`},
-	tools.ToolDue:            {`{"days":30}`, `{"courseId":14}`},
+	tools.ToolOverview:       {`{"days":30}`, `{"term":"all"}`, `{"semester":"WS26","teacher":"Müller"}`},
+	tools.ToolDue:            {`{"days":30}`, `{"courseId":14}`, `{"teacher":"Hopper"}`},
 	tools.ToolGradeSum:       {`{}`, `{"courseId":12}`},
 	tools.ToolAdmission:      {`{}`, `{"courseId":12,"rule":{"combined":{"value":50,"unit":"percent"}}}`},
-	tools.ToolWhatsNew:       {`{}`, `{"courseId":12,"hours":336}`},
+	tools.ToolWhatsNew:       {`{}`, `{"courseId":12,"hours":336}`, `{"semester":"WiSe 2026/27"}`},
 	tools.ToolMyCourses:      {`{}`, `{"includeHidden":true}`},
 	tools.ToolCourseContents: {`{"courseId":12}`, `{"courseId":12,"moduleId":502}`, `{"course":"ALGO"}`},
 	tools.ToolAssignments:    {`{}`, `{"courseId":12}`},
@@ -33,6 +33,7 @@ var toolRuns = map[string][]string{
 	tools.ToolResources:      {`{}`, `{"courseId":12}`},
 	tools.ToolGroups:         {`{}`, `{"courseId":12}`},
 	tools.ToolRecordings:     {`{}`, `{"courseId":12}`},
+	tools.ToolNotifications:  {`{}`, `{"unread":true}`},
 	tools.ToolGradingQ:       {`{}`, `{"courseId":14,"group":"Tutorial B"}`},
 	tools.ToolSubmissions:    {`{"courseId":14,"assignmentId":81}`, `{"courseId":12,"assignment":"Sheet 1"}`, `{"courseId":14,"assignmentId":81,"group":"Tutorial B"}`},
 	tools.ToolListFunctions:  {`{}`},
