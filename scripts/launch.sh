@@ -18,7 +18,8 @@
 #      from the project's GitLab package registry and checked against the
 #      SHA256SUMS of that release; when the plugin holds a signing key
 #      (scripts/minisign.pub), SHA256SUMS must also carry a valid minisign
-#      signature (SHA256SUMS.minisig). The project is public, so no token is
+#      signature (SHA256SUMS.minisig) whose trusted comment names this
+#      release ("moodlemcp <version> SHA256SUMS"). The project is public, so no token is
 #      needed; MOODLEMCP_GITLAB_TOKEN is sent only to another GitLab
 #      (MOODLEMCP_GITLAB_URL, for a private fork), and never across a
 #      redirect. MOODLEMCP_VERSION=source skips the download.
@@ -132,12 +133,21 @@ if [ -n "$version" ] && [ "$version" != source ]; then
 			token=$MOODLEMCP_GITLAB_TOKEN
 		fi
 	fi
+	case $gitlab in
+	https://*) ;;
+	*) die "MOODLEMCP_GITLAB_URL must start with https://" ;;
+	esac
 	if ! command -v curl >/dev/null 2>&1; then
 		say "curl is missing, so release $version cannot be downloaded; building from source instead"
 	elif [ -f "$sigkey" ] && ! command -v minisign >/dev/null 2>&1; then
 		say "the plugin has a signing key but minisign is missing, so release $version cannot be checked; building from source instead"
 	else
 		mkdir -p "$dir"
+		# Every run downloads into its own new private directory in the
+		# system's temp directory (TMPDIR), which the system cleans; only
+		# checked files are moved out of it, so nothing another run or
+		# another user left behind is ever used.
+		tmp=$(mktemp -d) || die "could not make a download directory in the temp directory"
 		base=$gitlab/api/v4/projects/$project/packages/generic/moodlemcp/$version
 		# A token goes to curl on stdin, never on its command line, and
 		# never follows a redirect.
@@ -148,19 +158,31 @@ if [ -n "$version" ] && [ "$version" != source ]; then
 				curl -fsSL --proto =https --proto-redir =https --max-redirs 5 -o "$2" "$base/$1"
 			fi
 		}
-		sums=$dir/SHA256SUMS.partial
-		if get SHA256SUMS "$sums" && get "$name" "$bin.partial" && { [ ! -f "$sigkey" ] || get SHA256SUMS.minisig "$sums.minisig"; }; then
-			if [ -f "$sigkey" ] && ! minisign -V -q -p "$sigkey" -m "$sums" -x "$sums.minisig" >/dev/null 2>&1; then
-				die "the SHA256SUMS of release $version has no valid signature from the plugin's key; refusing it"
+		sums=$tmp/SHA256SUMS
+		if get SHA256SUMS "$sums" && get "$name" "$tmp/$name" && { [ ! -f "$sigkey" ] || get SHA256SUMS.minisig "$sums.minisig"; }; then
+			if [ -f "$sigkey" ]; then
+				# The trusted comment is signed too: it must name this
+				# release, so an older signed SHA256SUMS cannot stand in
+				# for a newer one (scripts/sign.sh writes exactly this).
+				checked=$(minisign -V -p "$sigkey" -m "$sums" -x "$sums.minisig" 2>/dev/null) ||
+					die "the SHA256SUMS of release $version has no valid signature from the plugin's key; refusing it"
+				trusted=$(printf '%s\n' "$checked" | tr -d '\r' | sed -n 's/^Trusted comment: //p' | head -n 1)
+				[ "$trusted" = "moodlemcp $version SHA256SUMS" ] ||
+					die "the signed SHA256SUMS is not the one of release $version; refusing it"
+			else
+				say "the plugin has no signing key: release $version is checked against its SHA256SUMS only"
 			fi
-			[ -f "$sigkey" ] || say "the plugin has no signing key: release $version is checked against its SHA256SUMS only"
-			if verify "$bin.partial" "$sums"; then
-				chmod 700 "$bin.partial"
+			if verify "$tmp/$name" "$sums"; then
+				chmod 700 "$tmp/$name"
+				# Into the cache directory under a name of this run first
+				# (a copy when the temp directory is on another file
+				# system), then renamed into place.
+				mv -f "$tmp/$name" "$dir/.$name.$$"
+				listed "$sums" >"$dir/.$name.sha256.$$"
 				# The digest first, then the binary: an interrupted update
 				# leaves a mismatch, which the next start downloads again.
-				listed "$sums" >"$bin.sha256.partial"
-				mv -f "$bin.sha256.partial" "$bin.sha256"
-				mv -f "$bin.partial" "$bin"
+				mv -f "$dir/.$name.sha256.$$" "$bin.sha256"
+				mv -f "$dir/.$name.$$" "$bin"
 				exec "$bin" "$@"
 			fi
 			say "the download of $name $version does not match its SHA256SUMS; not using it"

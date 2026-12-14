@@ -6,7 +6,8 @@
 # lint, tests with the race detector and the coverage floor (and the
 # tests again against the fake Moodle's 5.3 line),
 # vulnerabilities, licenses and the release-age policy.
-# Usage: scripts/check.sh [fmt|lint|test|vuln|deps]... (default: all)
+# Usage: scripts/check.sh [fmt|lint|test|vuln|licenses|age|deps]...
+# (default: all; deps is licenses and age)
 # GOLANGCI_LINT names a golangci-lint binary to use instead of the pinned
 # devtools module (CI: the golangci-lint image of the same version).
 # GO_RACE=off runs the tests without the race detector; by default they
@@ -26,7 +27,7 @@ run_fmt() {
 	diff=$($golangci fmt --diff ./...)
 	# golangci-lint fmt runs gofmt and goimports (.golangci.yml).
 	[ -z "$diff" ] || { printf '%s\n' "$diff"; echo "run: $golangci fmt ./..."; return 1; }
-	sh -n scripts/launch.sh scripts/check.sh scripts/release.sh scripts/sign.sh
+	sh -n scripts/launch.sh scripts/check.sh scripts/release.sh scripts/release-check.sh scripts/sign.sh
 }
 
 run_lint() {
@@ -68,24 +69,38 @@ run_vuln() {
 	$tools osv-scanner scan source --lockfile go.mod --lockfile devtools/go.mod --lockfile devtools/golangci/go.mod
 }
 
-run_deps() {
-	step "deps: licenses and release age"
+# licenses: every module's license is on the allowlist.
+run_licenses() {
+	step "deps: licenses"
 	# segmentio/asm is MIT-0 ("MIT No Attribution", checked by hand), which
 	# go-licenses cannot classify; it comes in through the MCP Go SDK.
 	$tools go-licenses check ./... --ignore github.com/isg0/moodlemcp --ignore github.com/segmentio/asm \
 		--allowed_licenses=MIT,ISC,BSD-2-Clause,BSD-3-Clause,Apache-2.0 2>/dev/null
 	echo "licenses: ok"
-	if command -v bun >/dev/null; then
-		bun scripts/check-go-release-age.ts . devtools devtools/golangci
-	else
-		echo "bun is not installed: release-age check skipped"
+}
+
+# age: every Go module at least 14 days old. It needs bun; with
+# GO_LIST_DIR set it reads the module lists from there instead of running
+# go (CI: the deps:modules job writes them on the pinned Go image).
+run_age() {
+	step "deps: release age"
+	if ! command -v bun >/dev/null 2>&1; then
+		echo "ERROR: bun is not installed, so the release-age check cannot run (https://bun.sh)." >&2
+		echo "Install bun, or leave the step out: scripts/check.sh fmt lint test vuln licenses" >&2
+		return 1
 	fi
+	bun scripts/check-go-release-age.ts . devtools devtools/golangci
+}
+
+run_deps() {
+	run_licenses
+	run_age
 }
 
 steps=${*:-fmt lint test vuln deps}
 for s in $steps; do
 	case $s in
-	fmt | lint | test | vuln | deps) "run_$s" ;;
+	fmt | lint | test | vuln | licenses | age | deps) "run_$s" ;;
 	*) echo "unknown step $s" >&2; exit 2 ;;
 	esac
 done

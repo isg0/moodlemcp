@@ -5,9 +5,11 @@
 # (the plugin itself runs launch.sh through sh, which Git for Windows
 # provides). Same order: MOODLEMCP_BIN, a checked prebuilt in dist\, a
 # checked release (MOODLEMCP_VERSION, else the plugin's own version;
-# re-checked before every start; signed SHA256SUMS when the plugin holds
-# scripts\minisign.pub; MOODLEMCP_GITLAB_TOKEN only for another GitLab in
-# MOODLEMCP_GITLAB_URL; MOODLEMCP_VERSION=source skips it), else a build
+# re-checked before every start; signed SHA256SUMS, whose trusted comment
+# names the release, when the plugin holds scripts\minisign.pub; https
+# only, also across redirects; MOODLEMCP_GITLAB_TOKEN only for another
+# GitLab in MOODLEMCP_GITLAB_URL and never across a redirect;
+# MOODLEMCP_VERSION=source skips it), else a build
 # from source with Go 1.27.4 or later. Writes nothing to stdout, never
 # prints a token.
 $ErrorActionPreference = 'Stop'
@@ -58,6 +60,7 @@ if ($version -and $version -ne 'source') {
 	}
 	$defaultGitlab = 'https://gitlab.com'
 	$gitlab = if ($env:MOODLEMCP_GITLAB_URL) { $env:MOODLEMCP_GITLAB_URL } else { $defaultGitlab }
+	if (-not $gitlab.StartsWith('https://', [StringComparison]::OrdinalIgnoreCase)) { Say 'MOODLEMCP_GITLAB_URL must start with https://'; exit 1 }
 	$project = if ($env:MOODLEMCP_GITLAB_PROJECT) { $env:MOODLEMCP_GITLAB_PROJECT } else { 'isg0%2Fmoodlemcp' }
 	$token = $null
 	if ($env:MOODLEMCP_GITLAB_TOKEN) {
@@ -71,39 +74,89 @@ if ($version -and $version -ne 'source') {
 	} else {
 		New-Item -ItemType Directory -Force -Path $dir | Out-Null
 		$base = "$gitlab/api/v4/projects/$project/packages/generic/moodlemcp/$version"
-		$sums = Join-Path $dir 'SHA256SUMS.partial'
-		# A token never follows a redirect.
+		# Windows PowerShell 5.1 may not offer TLS 1.2 by default.
+		[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+		Add-Type -AssemblyName System.Net.Http
+		# Redirects are followed by hand: https only, at most 5, and a
+		# token never follows one.
 		function Get-File($file, $out) {
-			if ($token) {
-				$r = Invoke-WebRequest -UseBasicParsing -Headers @{ 'PRIVATE-TOKEN' = $token } -MaximumRedirection 0 -Uri "$base/$file" -OutFile $out -PassThru
-				if ($r.StatusCode -ne 200) { throw 'not 200' }
-			} else {
-				Invoke-WebRequest -UseBasicParsing -Uri "$base/$file" -OutFile $out
-			}
+			$handler = New-Object System.Net.Http.HttpClientHandler
+			$handler.AllowAutoRedirect = $false
+			$client = New-Object System.Net.Http.HttpClient($handler)
+			$client.Timeout = [TimeSpan]::FromMinutes(5)
+			try {
+				$uri = [Uri]"$base/$file"
+				for ($hop = 0; $hop -le 5; $hop++) {
+					$req = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Get, $uri)
+					if ($token) { [void]$req.Headers.TryAddWithoutValidation('PRIVATE-TOKEN', $token) }
+					$resp = $client.SendAsync($req).GetAwaiter().GetResult()
+					try {
+						$code = [int]$resp.StatusCode
+						if ($code -ge 300 -and $code -lt 400) {
+							if ($token) { throw 'a redirect with a token' }
+							$next = $resp.Headers.Location
+							if (-not $next) { throw 'a redirect without a location' }
+							if (-not $next.IsAbsoluteUri) { $next = New-Object Uri($uri, $next) }
+							if ($next.Scheme -ne 'https') { throw 'a redirect away from https' }
+							$uri = $next
+							continue
+						}
+						if ($code -ne 200) { throw "HTTP $code" }
+						$fs = [IO.File]::Create($out)
+						try { $resp.Content.CopyToAsync($fs).GetAwaiter().GetResult() } finally { $fs.Dispose() }
+						return
+					} finally { $resp.Dispose() }
+				}
+				throw 'too many redirects'
+			} finally { $client.Dispose() }
 		}
-		$ok = $false
+		# Every run downloads into its own new directory; only checked
+		# files are moved out of it, and it is removed on every way out.
+		$tmp = Join-Path $dir ('download.' + [Guid]::NewGuid().ToString('N'))
+		New-Item -ItemType Directory -Path $tmp | Out-Null
+		$sums = Join-Path $tmp 'SHA256SUMS'
+		$part = Join-Path $tmp $name
+		$run = $false
 		try {
-			Get-File 'SHA256SUMS' $sums
-			Get-File $name "$bin.partial"
-			if ($hasKey) { Get-File 'SHA256SUMS.minisig' "$sums.minisig" }
-			$ok = $true
-		} catch { Say "could not download $name $version from GitLab; building from source instead (Go 1.27.4 or later; MOODLEMCP_VERSION names another release)" }
-		if ($ok) {
-			if ($hasKey) {
-				& minisign -V -q -p $sigKey -m $sums -x "$sums.minisig" *> $null
-				if ($LASTEXITCODE -ne 0) { Say "the SHA256SUMS of release $version has no valid signature from the plugin's key; refusing it"; exit 1 }
-			} else {
-				Say "the plugin has no signing key: release $version is checked against its SHA256SUMS only"
+			$ok = $false
+			try {
+				Get-File 'SHA256SUMS' $sums
+				Get-File $name $part
+				if ($hasKey) { Get-File 'SHA256SUMS.minisig' "$sums.minisig" }
+				$ok = $true
+			} catch { Say "could not download $name $version from GitLab; building from source instead (Go 1.27.4 or later; MOODLEMCP_VERSION names another release)" }
+			if ($ok) {
+				if ($hasKey) {
+					# The trusted comment is signed too: it must name this
+					# release, so an older signed SHA256SUMS cannot stand in
+					# for a newer one (scripts/sign.sh writes exactly this).
+					# Windows PowerShell 5.1 turns a native tool's stderr into
+					# errors, which 'Stop' would throw.
+					$ErrorActionPreference = 'Continue'
+					$checked = & minisign -V -p $sigKey -m $sums -x "$sums.minisig" 2> $null
+					$code = $LASTEXITCODE
+					$ErrorActionPreference = 'Stop'
+					if ($code -ne 0) { Say "the SHA256SUMS of release $version has no valid signature from the plugin's key; refusing it"; exit 1 }
+					$trusted = $checked | ForEach-Object { "$_".TrimEnd("`r") } | Where-Object { $_.StartsWith('Trusted comment: ') } | Select-Object -First 1
+					if (-not $trusted -or $trusted.Substring('Trusted comment: '.Length) -cne "moodlemcp $version SHA256SUMS") {
+						Say "the signed SHA256SUMS is not the one of release $version; refusing it"; exit 1
+					}
+				} else {
+					Say "the plugin has no signing key: release $version is checked against its SHA256SUMS only"
+				}
+				if (Test-Sum $part $sums) {
+					# The digest first, then the binary: an interrupted update
+					# leaves a mismatch, which the next start downloads again.
+					Set-Content -NoNewline -Path "$tmp\$name.sha256" -Value (Get-Sum $part)
+					Move-Item -Force "$tmp\$name.sha256" "$bin.sha256"
+					Move-Item -Force $part $bin
+					$run = $true
+				} else {
+					Say "the download of $name $version does not match its SHA256SUMS; not using it"
+				}
 			}
-			if (Test-Sum "$bin.partial" $sums) {
-				# The digest first, then the binary: an interrupted update
-				# leaves a mismatch, which the next start downloads again.
-				Set-Content -NoNewline -Path "$bin.sha256" -Value (Get-Sum "$bin.partial")
-				Move-Item -Force "$bin.partial" $bin
-				& $bin @args; exit $LASTEXITCODE
-			}
-			Say "the download of $name $version does not match its SHA256SUMS; not using it"
-		}
+		} finally { Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $tmp }
+		if ($run) { & $bin @args; exit $LASTEXITCODE }
 	}
 }
 
