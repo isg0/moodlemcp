@@ -167,9 +167,9 @@ func TestCapsKeepTheClosestAndSayTruncated(t *testing.T) {
 		t.Errorf("status cap: %v %v", v["statusTruncated"], v["statusOmitted"])
 	}
 
-	// The timeline answers at most 50 events.
+	// The due read takes two pages of the timeline, 100 events.
 	e.f.Lock(func() {
-		for i := range 50 {
+		for i := range 100 {
 			e.f.ActionEvents = append(e.f.ActionEvents, map[string]any{"id": 2000 + i, "name": "Task", "modulename": "workshop",
 				"timestart": testmoodle.Now + 86400, "course": map[string]any{"id": testmoodle.CourseAlgo}})
 		}
