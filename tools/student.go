@@ -74,7 +74,7 @@ func (k *kit) overviewTool() *Tool {
 				return nil, inputError("days: 1 to 60")
 			}
 			now := k.now().UTC()
-			cs, view, err := c.termCourses(0, in.termIn, now, termCurrent)
+			cs, view, err := c.termCourses(0, in.termIn, now, termCurrent, isFull)
 			if err != nil {
 				return nil, err
 			}
@@ -210,7 +210,7 @@ func (k *kit) gradeSummaryTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
-			cs, view, err := c.termCourses(in.CourseID, in.termIn, k.now().UTC(), termCurrent)
+			cs, view, err := c.termCourses(in.CourseID, in.termIn, k.now().UTC(), termCurrent, isFull)
 			if err != nil {
 				return nil, err
 			}
@@ -392,7 +392,7 @@ func (k *kit) admissionTool() *Tool {
 				}
 				inRule = &r
 			}
-			cs, view, err := c.termCourses(in.CourseID, in.termIn, k.now().UTC(), termCurrent)
+			cs, view, err := c.termCourses(in.CourseID, in.termIn, k.now().UTC(), termCurrent, isFull)
 			if err != nil {
 				return nil, err
 			}

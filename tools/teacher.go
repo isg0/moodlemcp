@@ -97,7 +97,7 @@ func (k *kit) gradingQueueTool() *Tool {
 				return nil, inputError("groupId needs courseId")
 			}
 			now := k.now().UTC()
-			cs, view, err := c.termCourses(in.CourseID, in.termIn, now, termCurrent)
+			cs, view, err := c.termCourses(in.CourseID, in.termIn, now, termCurrent, isFull)
 			if err != nil {
 				return nil, err
 			}

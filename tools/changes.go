@@ -97,7 +97,7 @@ func (k *kit) whatsNewTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
-			cs, view, err := c.termCourses(in.CourseID, in.termIn, now, termCurrent)
+			cs, view, err := c.termCourses(in.CourseID, in.termIn, now, termCurrent, isFull)
 			if err != nil {
 				return nil, err
 			}

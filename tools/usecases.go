@@ -99,7 +99,17 @@ type termView struct {
 	// started longest ago.
 	Truncated bool `json:"truncated,omitempty"`
 	Omitted   int  `json:"omitted,omitempty"`
+	// Excluded counts the user's courses the term left out;
+	// ExcludedNames (detail full) names them.
+	Excluded      int      `json:"excluded,omitempty"`
+	ExcludedNames []string `json:"excludedNames,omitempty"`
+	// Note says how to reach the other courses when the current term has
+	// none.
+	Note string `json:"note,omitempty"`
 }
+
+const emptyTermNote = "No course of the user is current (started, not ended, started at most 210 days ago). " +
+	"Year-long or older courses need term \"all\" or termFrom and termTo (YYYY-MM-DD)."
 
 // filter returns the term filter of the arguments; def is the tool's
 // default term.
@@ -154,8 +164,9 @@ func dayFrom(d time.Time) time.Time { return d.Add(-zoneAhead) }
 func dayTo(d time.Time) time.Time { return d.Add(24*time.Hour + zoneBehind - time.Second) }
 
 // termCourses are the courses of a call: the one given (checked, any
-// term) or the user's courses in the term.
-func (c *call) termCourses(courseID int64, t termIn, now time.Time, def string) ([]moodle.Course, termView, error) {
+// term) or the user's courses in the term. The view counts (and with
+// full names) the courses the term left out.
+func (c *call) termCourses(courseID int64, t termIn, now time.Time, def string, full bool) ([]moodle.Course, termView, error) {
 	keep, view, err := t.filter(now, def)
 	if err != nil {
 		return nil, view, err
@@ -167,11 +178,19 @@ func (c *call) termCourses(courseID int64, t termIn, now time.Time, def string) 
 	if courseID > 0 {
 		return cs, termView{Name: "course"}, nil
 	}
-	out := cs[:0]
+	out := make([]moodle.Course, 0, len(cs))
 	for _, co := range cs {
 		if keep(co) {
 			out = append(out, co)
+			continue
 		}
+		view.Excluded++
+		if full {
+			view.ExcludedNames = append(view.ExcludedNames, cmp.Or(co.ShortName, co.FullName))
+		}
+	}
+	if len(out) == 0 && view.Name == termCurrent && view.Excluded > 0 {
+		view.Note = emptyTermNote
 	}
 	out, view.Omitted = capCourses(out)
 	view.Truncated = view.Omitted > 0

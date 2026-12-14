@@ -449,7 +449,7 @@ func (k *kit) dueTool() *Tool {
 				back = *in.OverdueDays
 			}
 			now := k.now().UTC()
-			cs, view, err := c.termCourses(in.CourseID, in.termIn, now, termCurrent)
+			cs, view, err := c.termCourses(in.CourseID, in.termIn, now, termCurrent, isFull)
 			if err != nil {
 				return nil, err
 			}

@@ -27,8 +27,9 @@ var (
 	oNullNum  = map[string]any{"type": []string{"number", "null"}}
 	oStored   = map[string]any{"type": "boolean", "const": false}
 	oStrList  = oArr(oStr)
-	oTermView = oObj(map[string]any{"name": oStr, "from": oTime, "to": oTime, "truncated": oBool, "omitted": oInt}, "name")
-	oWindow   = oObj(map[string]any{"from": oTime, "to": oTime}, "from", "to")
+	oTermView = oObj(map[string]any{"name": oStr, "from": oTime, "to": oTime, "truncated": oBool, "omitted": oInt,
+		"excluded": oInt, "excludedNames": oStrList, "note": oStr}, "name")
+	oWindow = oObj(map[string]any{"from": oTime, "to": oTime}, "from", "to")
 )
 
 var oDueItem = oObj(map[string]any{

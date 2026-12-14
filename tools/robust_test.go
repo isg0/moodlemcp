@@ -228,3 +228,29 @@ func TestSubmissionsAtTheLimit(t *testing.T) {
 		t.Errorf("Moodle's limit reached, not truncated: %v", v["truncated"])
 	}
 }
+
+// The term says which enrolled courses it left out, and an empty current
+// term says how to see the others.
+func TestTermSaysWhatItLeftOut(t *testing.T) {
+	e := newEnv(t)
+	term := obj(e.ok(tools.ToolOverview, `{}`)["term"])
+	if term["excluded"] != float64(1) || term["excludedNames"] != nil || term["note"] != nil {
+		t.Errorf("concise: %v", term)
+	}
+	term = obj(e.ok(tools.ToolDue, `{"detail":"full"}`)["term"])
+	if n := list(term["excludedNames"]); len(n) != 1 || n[0] != "OLD" {
+		t.Errorf("full: %v", term)
+	}
+	if term := obj(e.ok(tools.ToolDue, `{"courseId":12}`)["term"]); term["excluded"] != nil {
+		t.Errorf("a course has no term: %v", term)
+	}
+	// A year-long course started 300 days ago is not current.
+	e.f.Lock(func() {
+		e.f.Courses = []map[string]any{{"id": 12, "shortname": "ALGO", "startdate": testmoodle.Now - 300*86400,
+			"enddate": testmoodle.Now + 60*86400}}
+	})
+	term = obj(e.ok(tools.ToolGradeSum, `{}`)["term"])
+	if note, _ := term["note"].(string); term["excluded"] != float64(1) || !strings.Contains(note, `"all"`) || !strings.Contains(note, "termFrom") {
+		t.Errorf("empty current term: %v", term)
+	}
+}
