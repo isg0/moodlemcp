@@ -9,8 +9,10 @@ import (
 	"encoding/json"
 	"errors"
 	"html"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/isg0/moodlemcp/moodle"
@@ -33,7 +35,7 @@ func writeTool[In any](k *kit, name, title, desc string, schema map[string]any, 
 ) *Tool {
 	t := &Tool{
 		Name: name, Title: title, Description: desc + " " + writeNote, Group: GroupWrite,
-		InputSchema: schema, Annotations: writeAnn, Functions: fns,
+		InputSchema: schema, Annotations: writeAnn, Functions: append(slices.Clone(fns), moodle.FnUsersCourses),
 	}
 	t.Handler = func(ctx context.Context, s Session, p Policy, r Request) (*Result, error) {
 		var in In
@@ -55,8 +57,12 @@ func writeTool[In any](k *kit, name, title, desc string, schema map[string]any, 
 		if err := c.ws.Need(req.Function); err != nil {
 			return &Result{Requests: c.ws.Requests}, err
 		}
+		var zone *time.Location
+		if c.zone.done {
+			zone = c.zone.loc
+		}
 		if !r.Confirmed {
-			return &Result{Preview: pv, Requests: c.ws.Requests}, nil
+			return &Result{Preview: pv, Requests: c.ws.Requests, Zone: zone}, nil
 		}
 		// A confirmed call hands back its preview too, so the
 		// event names the write's course whatever the outcome.
@@ -67,8 +73,12 @@ func writeTool[In any](k *kit, name, title, desc string, schema map[string]any, 
 		if err != nil {
 			return &Result{Preview: pv, Requests: c.ws.Requests}, afterSend(err)
 		}
-		res := c.result(writeAnswer(req.Function, pv.Summary, raw))
+		answer := writeAnswer(req.Function, pv.Summary, raw)
+		res := c.result(answer)
 		res.Preview = pv
+		if accepted, _ := answer["accepted"].(bool); !accepted {
+			res.Accepted = &accepted
+		}
 		return res, nil
 	}
 	return t
@@ -104,7 +114,9 @@ var sentCodes = map[string]bool{
 
 // writeAnswer is the answer of a sent write. accepted is false when Moodle
 // answered with status false or with warnings (their codes are listed;
-// their messages may quote input and are dropped).
+// their messages may quote input and are dropped). Of Moodle's answer
+// only the ids (postid, discussionid) and status are kept: the rest
+// (a new post's whole export) repeats what was sent.
 func writeAnswer(function, summary string, raw json.RawMessage) map[string]any {
 	w := warnings(raw)
 	var obj map[string]json.RawMessage
@@ -115,9 +127,16 @@ func writeAnswer(function, summary string, raw json.RawMessage) map[string]any {
 		out["moodleWarnings"] = w
 	}
 	if isObj {
-		delete(obj, "warnings")
-		if len(obj) > 0 {
-			out["answer"] = obj
+		kept := map[string]json.RawMessage{}
+		for k, v := range obj {
+			var n json.Number
+			isID := strings.HasSuffix(k, "id") && json.Unmarshal(v, &n) == nil
+			if k == "status" || isID {
+				kept[k] = v
+			}
+		}
+		if len(kept) > 0 {
+			out["answer"] = kept
 		}
 	}
 	return out
@@ -154,6 +173,22 @@ func moodleCode(s string) string {
 		}
 	}
 	return moodle.Clip(b.String(), 60)
+}
+
+// courseLabel names a course in a preview: its short name and id
+// ("ALGO (id 12)"), or the id alone when the user's courses cannot be
+// read. One request more; the course is checked before.
+func (c *call) courseLabel(id int64) string {
+	if c.ws.Has(moodle.FnUsersCourses) {
+		if cs, err := c.courses(id); err == nil {
+			for _, co := range cs {
+				if co.ID == id && strings.TrimSpace(co.ShortName) != "" {
+					return moodle.Clip(strings.TrimSpace(co.ShortName), 100) + " (id " + itoa(id) + ")"
+				}
+			}
+		}
+	}
+	return itoa(id)
 }
 
 // cmOf reads one activity and checks its course.
@@ -202,7 +237,7 @@ func (k *kit) markDoneTool() *Tool {
 				verb = "not done"
 			}
 			return &Preview{
-				Summary: "Mark the activity \"" + cm.Name + "\" (" + cm.ModName + ") in course " + itoa(cm.Course) + " as " + verb + ".",
+				Summary: "Mark the activity \"" + cm.Name + "\" (" + cm.ModName + ") in course " + c.courseLabel(cm.Course) + " as " + verb + ".",
 				Details: map[string]any{"cmid": cm.ID, "activity": cm.Name, "type": cm.ModName, "courseId": cm.Course, "done": done},
 			}, moodle.CompletionReq(cm.ID, done), nil
 		})
@@ -226,7 +261,7 @@ func (k *kit) saveSubmissionTool() *Tool {
 			"assignmentId": intProp("assignment id (id of moodle_assignments)", 1, 0),
 			"text":         strProp("the submission's online text, plain text", 1, maxSubmissionChars),
 		}, "assignmentId", "text"),
-		[]string{moodle.FnModuleByInstance, moodle.FnSubmissionStatus, moodle.FnSaveSubmission},
+		[]string{moodle.FnModuleByInstance, moodle.FnSubmissionStatus, moodle.FnAssignments, moodle.FnSaveSubmission},
 		func(c *call, in saveIn) (*Preview, moodle.Req, error) {
 			body := strings.TrimSpace(in.Text)
 			if in.AssignmentID < 1 || body == "" || utf8.RuneCountInString(body) > maxSubmissionChars || !utf8.ValidString(body) {
@@ -236,13 +271,19 @@ func (k *kit) saveSubmissionTool() *Tool {
 			if err != nil {
 				return nil, moodle.Req{}, err
 			}
-			st, err := c.submissionState(in.AssignmentID)
+			as, err := c.assignState(in.AssignmentID, cm.Course)
 			if err != nil {
 				return nil, moodle.Req{}, err
 			}
+			st := as.status
 			details := map[string]any{"assignmentId": in.AssignmentID, "assignment": cm.Name, "courseId": cm.Course,
 				"text": body, "characters": utf8.RuneCountInString(body)}
 			warn := "Replaces the online text of your current submission."
+			if as.drafts != nil && !*as.drafts {
+				// mod_assign save_submission: without drafts the
+				// saved submission is submitted at once.
+				warn = "This assignment has no separate hand-in step: saving hands the text in for grading. " + warn
+			}
 			if st != nil {
 				details["currentStatus"] = statusOf(st, c.location())
 				if la := st.LastAttempt; la != nil && (bool(la.Locked) || (st.Own() != nil && st.Own().Status == "submitted" && !bool(la.CanEdit))) {
@@ -250,27 +291,10 @@ func (k *kit) saveSubmissionTool() *Tool {
 				}
 			}
 			return &Preview{
-				Summary: "Save the online text of your submission to \"" + cm.Name + "\" in course " + itoa(cm.Course) + ".",
+				Summary: "Save the online text of your submission to \"" + cm.Name + "\" in course " + c.courseLabel(cm.Course) + ".",
 				Details: details, Warning: warn,
 			}, moodle.SaveSubmissionReq(in.AssignmentID, plainToHTML(body)), nil
 		})
-}
-
-// submissionState reads the user's submission status when the site offers
-// it (nil without).
-func (c *call) submissionState(assignID int64) (*moodle.SubmissionStatus, error) {
-	if !c.ws.Has(moodle.FnSubmissionStatus) {
-		return nil, nil
-	}
-	res, err := c.one(moodle.SubmissionStatusReq(assignID))
-	if err != nil {
-		return nil, err
-	}
-	var st moodle.SubmissionStatus
-	if err := moodle.Decode(res, &st); err != nil {
-		return nil, err
-	}
-	return &st, nil
 }
 
 // statementOf is the submission statement a hand-in accepts: its text
@@ -281,42 +305,57 @@ type statementOf struct {
 	unread bool
 }
 
-// submitState reads the user's submission status and the assignment's
-// submission statement in one batch. The status is needed (its error
-// ends the preview); the statement is shown when Moodle gives one
-// (mod_assign_get_assignments sends it with requiresubmissionstatement).
-func (c *call) submitState(assignID, courseID int64) (*moodle.SubmissionStatus, statementOf, error) {
+// assignView is what a write preview knows of an assignment: the user's
+// submission status (nil when the site does not offer it), the
+// submission statement and whether the hand-in is a separate step (nil
+// when unread).
+type assignView struct {
+	status    *moodle.SubmissionStatus
+	statement statementOf
+	drafts    *bool
+}
+
+// assignState reads the user's submission status and the assignment's
+// settings in one batch. The status is needed (its error ends the
+// preview); the statement (mod_assign_get_assignments sends it with
+// requiresubmissionstatement) and submissiondrafts are shown when
+// Moodle gives them.
+func (c *call) assignState(assignID, courseID int64) (assignView, error) {
 	var reqs []moodle.Req
 	if c.ws.Has(moodle.FnSubmissionStatus) {
 		reqs = append(reqs, moodle.SubmissionStatusReq(assignID))
 	}
-	withStatement := c.ws.Has(moodle.FnAssignments)
-	if withStatement {
+	withSettings := c.ws.Has(moodle.FnAssignments)
+	if withSettings {
 		reqs = append(reqs, moodle.AssignmentsReq([]int64{courseID}))
 	}
 	res, err := c.batch(reqs)
 	if err != nil {
-		return nil, statementOf{}, err
+		return assignView{}, err
 	}
-	var st *moodle.SubmissionStatus
+	var out assignView
 	if c.ws.Has(moodle.FnSubmissionStatus) {
-		st = &moodle.SubmissionStatus{}
-		if err := moodle.Decode(res[0], st); err != nil {
-			return nil, statementOf{}, err
+		out.status = &moodle.SubmissionStatus{}
+		if err := moodle.Decode(res[0], out.status); err != nil {
+			return assignView{}, err
 		}
 		res = res[1:]
 	}
-	var stm statementOf
-	if withStatement {
+	if withSettings {
 		byCourse, err := moodle.AssignmentsByCourse(res[0])
-		stm.unread = err != nil
+		out.statement.unread = err != nil
 		for _, a := range byCourse[courseID] {
-			if a.ID == assignID && bool(a.RequireStatement) {
-				stm.text = text(a.Statement, 2000)
+			if a.ID != assignID {
+				continue
+			}
+			drafts := bool(a.SubmissionDrafts)
+			out.drafts = &drafts
+			if bool(a.RequireStatement) {
+				out.statement.text = text(a.Statement, 2000)
 			}
 		}
 	}
-	return st, stm, nil
+	return out, nil
 }
 
 // moodle_submit_assignment
@@ -339,10 +378,11 @@ func (k *kit) submitTool() *Tool {
 			if err != nil {
 				return nil, moodle.Req{}, err
 			}
-			st, statement, err := c.submitState(in.AssignmentID, cm.Course)
+			as, err := c.assignState(in.AssignmentID, cm.Course)
 			if err != nil {
 				return nil, moodle.Req{}, err
 			}
+			st, statement := as.status, as.statement
 			details := map[string]any{"assignmentId": in.AssignmentID, "assignment": cm.Name, "courseId": cm.Course,
 				"acceptSubmissionStatement": true}
 			switch {
@@ -362,7 +402,7 @@ func (k *kit) submitTool() *Tool {
 				details["currentStatus"] = statusOf(st, c.location())
 			}
 			return &Preview{
-				Summary: "Hand in your submission to \"" + cm.Name + "\" in course " + itoa(cm.Course) + " for grading, accepting the submission statement.",
+				Summary: "Hand in your submission to \"" + cm.Name + "\" in course " + c.courseLabel(cm.Course) + " for grading, accepting the submission statement.",
 				Details: details,
 				Warning: "Final on most sites: after handing in you can no longer change the submission.",
 			}, moodle.SubmitReq(in.AssignmentID), nil
@@ -395,7 +435,7 @@ func (k *kit) forumPostTool() *Tool {
 			"subject":       strProp("subject (required for a new discussion; default for a reply: Re: <subject>)", 1, 255),
 			"message":       strProp("the message, plain text", 1, maxPostMessage),
 		}, "message"),
-		[]string{moodle.FnPosts, moodle.FnForums, moodle.FnAddPost, moodle.FnAddDiscussion},
+		[]string{moodle.FnPosts, moodle.FnForums, moodle.FnDiscussions, moodle.FnAddPost, moodle.FnAddDiscussion},
 		func(c *call, in forumPostIn) (*Preview, moodle.Req, error) {
 			msg := strings.TrimSpace(in.Message)
 			if msg == "" || utf8.RuneCountInString(msg) > maxPostMessage || !utf8.ValidString(msg) {
@@ -403,15 +443,38 @@ func (k *kit) forumPostTool() *Tool {
 			}
 			switch {
 			case in.DiscussionID > 0 && in.ForumID == 0:
-				return c.planReply(in, msg)
+				return c.planReply(in, msg, k.now())
 			case in.ForumID > 0 && in.DiscussionID == 0 && in.ReplyToPostID == 0:
-				return c.planDiscussion(in, msg)
+				return c.planDiscussion(in, msg, k.now())
 			}
 			return nil, moodle.Req{}, inputError("give discussionId (to reply) or forumId with courseId (to start a discussion), not both")
 		})
 }
 
-func (c *call) planReply(in forumPostIn, msg string) (*Preview, moodle.Req, error) {
+// postWarning is the warning of every forum post preview.
+const postWarning = "Public to everyone in the forum and permanent; subscribers get it by e-mail."
+
+// duplicateWarning leads a post preview's warning when the user posted
+// the same text there recently: a send whose outcome was unknown may
+// have gone through.
+const duplicateWarning = "You posted this same text here in the last 24 hours; an earlier send may have gone through, so check the forum before sending it again. "
+
+// duplicateWindow is how far back a post counts as a recent duplicate.
+const duplicateWindow = 24 * 60 * 60
+
+// sameText: two forum messages read the same (HTML and spacing aside).
+func sameText(moodleHTML, plain string) bool {
+	return strings.Join(strings.Fields(moodle.HTMLText(moodleHTML)), " ") ==
+		strings.Join(strings.Fields(moodle.HTMLText(plainToHTML(plain))), " ")
+}
+
+// recentDuplicate: one of the user's own posts, created within
+// duplicateWindow before now, has the text msg.
+func (c *call) recentDuplicate(userID, created int64, message, msg string, now time.Time) bool {
+	return userID != 0 && userID == c.ws.Info.UserID && created >= now.Unix()-duplicateWindow && sameText(message, msg)
+}
+
+func (c *call) planReply(in forumPostIn, msg string, now time.Time) (*Preview, moodle.Req, error) {
 	res, err := c.one(moodle.PostsReq(in.DiscussionID))
 	if err != nil {
 		return nil, moodle.Req{}, err
@@ -437,15 +500,33 @@ func (c *call) planReply(in forumPostIn, msg string) (*Preview, moodle.Req, erro
 	if subject == "" {
 		subject = trimSubject("Re: " + strings.TrimPrefix(parent.Subject, "Re: "))
 	}
+	warn := postWarning
+	// The author's id is not in moodle.Post: the forum's post exporter
+	// sends it (author.id, null when hidden).
+	var authors struct {
+		Posts []struct {
+			Author struct {
+				ID *int64 `json:"id"`
+			} `json:"author"`
+		} `json:"posts"`
+	}
+	if json.Unmarshal(res.Raw, &authors) == nil && len(authors.Posts) == len(dp.Posts) {
+		for i, p := range dp.Posts {
+			if id := authors.Posts[i].Author.ID; id != nil && c.recentDuplicate(*id, p.TimeCreated, p.Message, msg, now) {
+				warn = duplicateWarning + postWarning
+				break
+			}
+		}
+	}
 	return &Preview{
-		Summary: "Reply to \"" + parent.Subject + "\" by " + parent.Author.FullName + " in course " + itoa(dp.CourseID) + " under your name.",
+		Summary: "Reply to \"" + parent.Subject + "\" by " + parent.Author.FullName + " in course " + c.courseLabel(dp.CourseID) + " under your name.",
 		Details: map[string]any{"courseId": dp.CourseID, "forumId": dp.ForumID, "discussionId": in.DiscussionID,
 			"replyToPostId": parent.ID, "subject": subject, "message": msg},
-		Warning: "Public to everyone in the forum and permanent; subscribers get it by e-mail.",
+		Warning: warn,
 	}, moodle.AddPostReq(parent.ID, subject, plainToHTML(msg)), nil
 }
 
-func (c *call) planDiscussion(in forumPostIn, msg string) (*Preview, moodle.Req, error) {
+func (c *call) planDiscussion(in forumPostIn, msg string, now time.Time) (*Preview, moodle.Req, error) {
 	subject := trimSubject(in.Subject)
 	if in.CourseID < 1 || subject == "" {
 		return nil, moodle.Req{}, inputError("a new discussion needs courseId and a subject")
@@ -464,16 +545,51 @@ func (c *call) planDiscussion(in forumPostIn, msg string) (*Preview, moodle.Req,
 	for _, f := range forums {
 		if f.ID == in.ForumID && f.Course == in.CourseID {
 			if f.Type == "news" {
-				return nil, moodle.Req{}, inputError("this is the course's announcements forum; students cannot post there")
+				return nil, moodle.Req{}, inputError("moodlemcp does not post to the announcements forum; post it in Moodle")
+			}
+			warn := postWarning
+			if c.discussionDuplicate(f.ID, msg, now) {
+				warn = duplicateWarning + postWarning
 			}
 			return &Preview{
-				Summary: "Start the discussion \"" + subject + "\" in forum \"" + f.Name + "\" of course " + itoa(in.CourseID) + " under your name.",
+				Summary: "Start the discussion \"" + subject + "\" in forum \"" + f.Name + "\" of course " + c.courseLabel(in.CourseID) + " under your name.",
 				Details: map[string]any{"courseId": in.CourseID, "forumId": f.ID, "forum": f.Name, "subject": subject, "message": msg},
-				Warning: "Public to everyone in the forum and permanent; subscribers get it by e-mail.",
+				Warning: warn,
 			}, moodle.AddDiscussionReq(f.ID, subject, plainToHTML(msg)), nil
 		}
 	}
 	return nil, moodle.Req{}, inputError("this forum is not in that course")
+}
+
+// discussionDuplicate: the forum's latest discussions hold one the user
+// started recently with the text msg. Best effort: without the function
+// or on a failed read there is no warning.
+func (c *call) discussionDuplicate(forumID int64, msg string, now time.Time) bool {
+	if !c.ws.Has(moodle.FnDiscussions) {
+		return false
+	}
+	res, err := c.one(moodle.DiscussionsReq(forumID, 0, 20))
+	if err != nil {
+		return false
+	}
+	// userid is not in moodle.Discussion (mod_forum_get_forum_discussions
+	// sends it: the user who started the discussion).
+	var page struct {
+		Discussions []struct {
+			UserID  int64  `json:"userid"`
+			Created int64  `json:"created"`
+			Message string `json:"message"`
+		} `json:"discussions"`
+	}
+	if json.Unmarshal(res.Raw, &page) != nil {
+		return false
+	}
+	for _, d := range page.Discussions {
+		if c.recentDuplicate(d.UserID, d.Created, d.Message, msg, now) {
+			return true
+		}
+	}
+	return false
 }
 
 // plainToHTML turns plain text into safe HTML: escaped, paragraphs and
