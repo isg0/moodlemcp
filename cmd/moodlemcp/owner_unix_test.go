@@ -23,6 +23,7 @@ func (f fakeInfo) IsDir() bool        { return false }
 func (f fakeInfo) Sys() any           { return f.sys }
 
 func TestTokenFileOwner(t *testing.T) {
+	t.Parallel()
 	me := uint32(os.Getuid()) //nolint:gosec // a uid fits
 	if !ownedByMe(fakeInfo{&syscall.Stat_t{Uid: me}}) {
 		t.Error("my own file refused")
