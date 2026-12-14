@@ -10,7 +10,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -679,5 +681,130 @@ func TestLaunchPS1StdioRoundTrip(t *testing.T) {
 	_ = in.Close()
 	if err := cmd.Wait(); err != nil {
 		t.Errorf("exit: %v %s", err, errb.String())
+	}
+}
+
+// pathOf is a PATH holding only the basic tools check.sh needs and the
+// given stand-ins, so a test decides which linters "are installed".
+func pathOf(t *testing.T, scripts map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, tool := range []string{"sh", "dirname", "cat", "grep", "head", "awk"} {
+		if p, err := exec.LookPath(tool); err == nil {
+			if err := os.Symlink(p, filepath.Join(dir, tool)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for name, body := range scripts {
+		writeExec(t, filepath.Join(dir, name), body)
+	}
+	return dir
+}
+
+// scripts/check.sh scripts fails on a shellcheck finding and skips, with
+// a line, every linter that is not installed.
+func TestCheckScriptScriptsStep(t *testing.T) {
+	t.Parallel()
+	launcherOS(t)
+	root := scriptRoot(t, "check.sh", "launch.sh")
+	for _, tc := range []struct {
+		name    string
+		tools   map[string]string
+		wantOK  bool
+		want    []string
+		notWant []string
+	}{
+		{"nothing installed", nil, true,
+			[]string{"skipped shellcheck: not installed", "skipped the PowerShell parse check and PSScriptAnalyzer: pwsh is not installed"}, nil},
+		{"shellcheck finds something", map[string]string{"shellcheck": "#!/bin/sh\necho \"SC2086 in $*\"\nexit 1\n"}, false,
+			[]string{"SC2086 in scripts/check.sh scripts/launch.sh"}, []string{"shellcheck: ok"}},
+		{"shellcheck clean", map[string]string{"shellcheck": "#!/bin/sh\nexit 0\n"}, true,
+			[]string{"shellcheck: ok", "pwsh is not installed"}, nil},
+	} {
+		out, errs, err := runScript(t, root, "check.sh", scriptEnv("PATH="+pathOf(t, tc.tools), "GO_COVERAGE_MIN=0"), "scripts")
+		if tc.wantOK != (err == nil) {
+			t.Errorf("%s: %v\nstdout %s\nstderr %s", tc.name, err, out, errs)
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(out, w) {
+				t.Errorf("%s: no %q in:\n%s", tc.name, w, out)
+			}
+		}
+		for _, w := range tc.notWant {
+			if strings.Contains(out, w) {
+				t.Errorf("%s: %q in:\n%s", tc.name, w, out)
+			}
+		}
+	}
+}
+
+// With pwsh and the pinned PSScriptAnalyzer, the step parses launch.ps1
+// and fails on a syntax error or an analyzer warning; the shipped files
+// pass.
+func TestCheckScriptScriptsStepPowerShell(t *testing.T) {
+	t.Parallel()
+	pwsh := pwshPath(t)
+	check, err := os.ReadFile(filepath.Join(repoRoot(t), "scripts", "check.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin := regexp.MustCompile(`(?m)^PSSA_VERSION=(\S+)$`).FindSubmatch(check)
+	if pin == nil {
+		t.Fatal("check.sh pins no PSSA_VERSION")
+	}
+	installed, err := exec.CommandContext(t.Context(), pwsh, "-NoProfile", "-NonInteractive", "-Command", //nolint:gosec // test: fixed command
+		"(Get-Module -ListAvailable PSScriptAnalyzer).Version -join ' '").Output()
+	if err != nil || !slices.Contains(strings.Fields(string(installed)), string(pin[1])) {
+		t.Skipf("PSScriptAnalyzer %s is not installed (CONTRIBUTING.md, Development setup)", pin[1])
+	}
+	shipped, err := os.ReadFile(filepath.Join(repoRoot(t), "scripts", "launch.ps1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "PATH=" + pathOf(t, map[string]string{"shellcheck": "#!/bin/sh\nexit 0\n"}) + string(os.PathListSeparator) + filepath.Dir(pwsh)
+	for _, tc := range []struct {
+		name, add string
+		wantOK    bool
+		want      string
+	}{
+		{"shipped", "", true, "PSScriptAnalyzer: ok"},
+		{"syntax error", "\n$x = (\n", false, "launch.ps1:"},
+		{"analyzer warning", "\nfunction Get-Thing { Write-Host 'x' }\n", false, "PSAvoidUsingWriteHost"},
+	} {
+		root := scriptRoot(t, "check.sh", "PSScriptAnalyzerSettings.psd1")
+		if err := os.WriteFile(filepath.Join(root, "scripts", "launch.ps1"), append(slices.Clone(shipped), tc.add...), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, errs, err := runScript(t, root, "check.sh", scriptEnv(path, "GO_COVERAGE_MIN=0"), "scripts")
+		if tc.wantOK != (err == nil) || !strings.Contains(out, tc.want) {
+			t.Errorf("%s: %v want %q\nstdout %s\nstderr %s", tc.name, err, tc.want, out, errs)
+		}
+	}
+}
+
+// scripts/check.sh doctor never fails: it names each missing program, the
+// step that needs it and how to install it.
+func TestCheckScriptDoctor(t *testing.T) {
+	t.Parallel()
+	launcherOS(t)
+	root := scriptRoot(t, "check.sh")
+	out, errs, err := runScript(t, root, "check.sh", scriptEnv("PATH="+pathOf(t, map[string]string{
+		"shellcheck": "#!/bin/sh\necho 'ShellCheck - shell script analysis tool'\necho 'version: 0.12.0'\n",
+	}), "GO_COVERAGE_MIN=0"), "doctor")
+	if err != nil {
+		t.Fatalf("doctor failed: %v\n%s\n%s", err, out, errs)
+	}
+	for _, w := range []string{
+		"found    shellcheck                 0.12.0    scripts",
+		"MISSING  go ",
+		"MISSING  pwsh ",
+		"install: Go 1.27.4 or later",
+		"MISSING  PSScriptAnalyzer 1.25.0",
+		"Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser",
+	} {
+		if !strings.Contains(out, w) {
+			t.Errorf("no %q in:\n%s", w, out)
+		}
 	}
 }

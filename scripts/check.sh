@@ -5,10 +5,12 @@
 # The quality gate, the same steps as CI (CI runs this script): format,
 # lint, tests with the race detector and the coverage floor (and the
 # tests again against the fake Moodle's 5.3 line),
+# the scripts (shellcheck, a PowerShell parse check, PSScriptAnalyzer),
 # vulnerabilities, secrets and misconfigurations (gitleaks over every
 # commit, trivy), licenses and the release-age policy.
-# Usage: scripts/check.sh [fmt|lint|test|vuln|secrets|licenses|age|deps]...
-# (default: all; deps is licenses and age)
+# Usage: scripts/check.sh [fmt|lint|test|scripts|vuln|secrets|licenses|age|deps|doctor]...
+# (default: all but doctor; deps is licenses and age; doctor lists the
+# programs the steps need and never fails)
 # GOLANGCI_LINT names a golangci-lint binary to use instead of the pinned
 # devtools module (CI: the golangci-lint image of the same version).
 # GO_RACE=off runs the tests without the race detector; by default they
@@ -21,7 +23,11 @@ tools="go tool -modfile=$root/devtools/go.mod"
 cov="$root/.cache/coverage"
 # Coverage floor: raise it when coverage rises, never lower it.
 GO_COVERAGE_MIN=${GO_COVERAGE_MIN:-$(cat "$root/scripts/go-coverage-min")}
+# The PSScriptAnalyzer version the scripts step runs (its rules change
+# between versions); CONTRIBUTING.md, Development setup, installs it.
+PSSA_VERSION=1.25.0
 step() { printf '\n== %s\n' "$*"; }
+have() { command -v "$1" >/dev/null 2>&1; }
 
 run_fmt() {
 	step "fmt: gofmt and goimports"
@@ -62,6 +68,47 @@ run_test() {
 	# line (docs/moodle-versions.md).
 	step "test: again against the fake Moodle 5.3"
 	MOODLEMCP_TEST_MOODLE=5.3 go test $race -count=1 ./cmd/... ./mcpserver/... ./moodle/... ./tools/...
+}
+
+# scripts: shellcheck on the POSIX scripts; a parse check and
+# PSScriptAnalyzer (scripts/PSScriptAnalyzerSettings.psd1) on the
+# PowerShell files. A missing tool is skipped with a line, so the step
+# runs where only some of them are installed (CI has shellcheck, not
+# PowerShell); `scripts/check.sh doctor` says what is missing.
+run_scripts() {
+	step "scripts: shellcheck, PowerShell parse check, PSScriptAnalyzer $PSSA_VERSION"
+	if have shellcheck; then
+		shellcheck scripts/*.sh
+		echo "shellcheck: ok"
+	else
+		echo "skipped shellcheck: not installed (CONTRIBUTING.md, Development setup)"
+	fi
+	if ! have pwsh; then
+		echo "skipped the PowerShell parse check and PSScriptAnalyzer: pwsh is not installed (CONTRIBUTING.md, Development setup)"
+		return 0
+	fi
+	# shellcheck disable=SC2016 # PowerShell code: pwsh expands it
+	PSSA_VERSION=$PSSA_VERSION pwsh -NoProfile -NonInteractive -Command '
+		$ErrorActionPreference = "Stop"
+		$files = "scripts/launch.ps1", "scripts/PSScriptAnalyzerSettings.psd1"
+		$bad = $false
+		foreach ($f in $files) {
+			$errs = $null
+			$null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f).Path, [ref]$null, [ref]$errs)
+			foreach ($e in $errs) { "${f}:$($e.Extent.StartLineNumber): $($e.Message)"; $bad = $true }
+		}
+		if ($bad) { exit 1 }
+		"PowerShell parse check: ok"
+		$m = Get-Module -ListAvailable PSScriptAnalyzer | Where-Object { "$($_.Version)" -eq $env:PSSA_VERSION } | Select-Object -First 1
+		if (-not $m) {
+			"skipped PSScriptAnalyzer: version $env:PSSA_VERSION is not installed (CONTRIBUTING.md, Development setup)"
+			exit 0
+		}
+		Import-Module $m.Path
+		$found = foreach ($f in $files) { Invoke-ScriptAnalyzer -Path $f -Settings scripts/PSScriptAnalyzerSettings.psd1 }
+		if ($found) { $found | Format-Table -AutoSize -Wrap RuleName, Severity, ScriptName, Line, Message | Out-String -Width 160; exit 1 }
+		"PSScriptAnalyzer: ok"
+	'
 }
 
 run_vuln() {
@@ -137,10 +184,60 @@ run_deps() {
 	run_age
 }
 
-steps=${*:-fmt lint test vuln secrets deps}
+# doctor: every program a step needs, found or missing, its version and
+# how to install it (CONTRIBUTING.md, Development setup). It only reports:
+# a missing program fails, or is skipped by, the step that needs it.
+row() { # status name version steps [install]
+	printf '  %-8s %-26s %-9s %s\n' "$1" "$2" "$3" "$4"
+	[ -z "${5:-}" ] || printf '           install: %s\n' "$5"
+}
+# ver command...: the first version number the command prints, or "".
+ver() { "$@" 2>/dev/null | grep -Eo '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -n 1 || true; }
+tool() { # name steps install command...
+	name=$1 needs=$2 install=$3
+	shift 3
+	if have "$1"; then
+		v=$(ver "$@")
+		row found "$name" "${v:-?}" "$needs"
+	else
+		row MISSING "$name" - "$needs" "$install"
+	fi
+}
+run_doctor() {
+	step "doctor: the programs the steps need"
+	tool go "every step" "Go 1.27.4 or later from https://go.dev/dl/ or your package manager" go env GOVERSION
+	cc=
+	for c in "${CC:-}" gcc clang; do
+		if [ -n "$c" ] && have "$c"; then cc=$c && break; fi
+	done
+	tool "${cc:-gcc}" "test: the race detector (else tests run without it)" \
+		"Arch: pacman -S gcc; Debian/Ubuntu: apt install gcc; Fedora: dnf install gcc; macOS: xcode-select --install" "${cc:-gcc}" --version
+	tool git "the repo, secrets" "your package manager" git --version
+	tool curl "test: the launch.sh download tests (skipped without)" "your package manager" curl --version
+	tool minisign "test: the signing tests (skipped without); releases" \
+		"Arch: pacman -S minisign; Debian/Ubuntu: apt install minisign; macOS: brew install minisign; others: https://jedisct1.github.io/minisign/" minisign -v
+	tool gitleaks secrets "Arch: pacman -S gitleaks; macOS: brew install gitleaks; Windows: winget install Gitleaks.Gitleaks; others: https://github.com/gitleaks/gitleaks" gitleaks version
+	tool trivy secrets "Arch: pacman -S trivy; macOS: brew install trivy; Windows: winget install AquaSecurity.Trivy; others: https://trivy.dev" trivy --version
+	tool shellcheck "scripts (skipped without)" \
+		"Arch: pacman -S shellcheck; Debian/Ubuntu: apt install shellcheck; macOS: brew install shellcheck; Windows: winget install koalaman.shellcheck" shellcheck --version
+	pwsh_hint="https://learn.microsoft.com/powershell/scripting/install/installing-powershell; macOS: brew install powershell; Windows: winget install Microsoft.PowerShell"
+	tool pwsh "scripts, test: the launch.ps1 tests (skipped without)" "$pwsh_hint" pwsh -NoProfile -Version
+	pssa_hint="pwsh -Command 'Install-Module PSScriptAnalyzer -RequiredVersion $PSSA_VERSION -Scope CurrentUser'"
+	if ! have pwsh; then
+		row MISSING "PSScriptAnalyzer $PSSA_VERSION" - "scripts (skipped without)" "pwsh first ($pwsh_hint), then $pssa_hint"
+		return 0
+	fi
+	installed=$(pwsh -NoProfile -NonInteractive -Command '(Get-Module -ListAvailable PSScriptAnalyzer).Version -join " "' 2>/dev/null || true)
+	case " $installed " in
+	*" $PSSA_VERSION "*) row found "PSScriptAnalyzer" "$PSSA_VERSION" "scripts" ;;
+	*) row MISSING "PSScriptAnalyzer $PSSA_VERSION" "${installed:--}" "scripts (skipped without)" "$pssa_hint" ;;
+	esac
+}
+
+steps=${*:-fmt lint test scripts vuln secrets deps}
 for s in $steps; do
 	case $s in
-	fmt | lint | test | vuln | secrets | licenses | age | deps) "run_$s" ;;
+	fmt | lint | test | scripts | vuln | secrets | licenses | age | deps | doctor) "run_$s" ;;
 	*) echo "unknown step $s" >&2; exit 2 ;;
 	esac
 done

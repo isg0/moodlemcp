@@ -62,6 +62,17 @@ go:lint:
     # fmt: gofmt and goimports through golangci-lint, and sh -n on the scripts.
     - sh scripts/check.sh fmt lint
 
+# shellcheck on the POSIX scripts (the Alpine package of the pinned Go
+# image's branch). PowerShell is not in this image, so the step says that
+# it skips the launch.ps1 parse check and PSScriptAnalyzer; they run in
+# scripts/check.sh on a machine with pwsh, like the launch.ps1 tests.
+scripts:lint:
+  stage: check
+  image: $GO_IMAGE
+  script:
+    - apk add --no-cache shellcheck >/dev/null
+    - sh scripts/check.sh scripts
+
 deps:vulnerabilities:
   stage: security
   image: $GO_IMAGE
