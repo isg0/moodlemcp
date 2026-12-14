@@ -146,9 +146,6 @@ func TestComputePerSheetAndGroups(t *testing.T) {
 	if st.State != Reachable {
 		t.Fatalf("term open: %v", st.State)
 	}
-	if !IsTracker("Übungsschein erreicht") || IsTracker("Sheet 1") || !IsBonus("Bonus: extra") || IsBonus("Sheet") {
-		t.Error("tracker or bonus")
-	}
 	if st := Compute(&Rule{Combined: &Min{Value: 1, Unit: Points}}, nil); st.State != Unknown {
 		t.Errorf("no sheets, more can come: %v", st.State)
 	}
@@ -179,6 +176,7 @@ func TestIsTrackerAndBonus(t *testing.T) {
 	}
 	for title, want := range map[string]bool{
 		"Bonusblatt":                         true,
+		"Bonus: extra":                       true,
 		"Blatt 13 (Bonus)":                   true,
 		"Bonus exercise sheet":               true,
 		"Zusatzblatt - Bonus":                true,
