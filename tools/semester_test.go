@@ -52,7 +52,7 @@ func TestSemesterFilter(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	semesterCourses(e)
-	v := e.ok(tools.ToolOverview, `{"semester":"Wintersemester 2026/27","detail":"full"}`)
+	v := e.ok(tools.ToolOverview, `{"semester":"Wintersemester 2026/27"}`)
 	if got, want := shortNames(v, "courses"), []string{"ALGO", "DB", "LOGIC"}; !slices.Equal(got, want) {
 		t.Errorf("courses %v, want %v", got, want)
 	}
