@@ -195,6 +195,9 @@ type Assignment struct {
 	// RequireStatement: handing in needs the submission statement.
 	SubmissionDrafts Bool `json:"submissiondrafts"`
 	RequireStatement Bool `json:"requiresubmissionstatement"`
+	// Statement is the submission statement's HTML, which Moodle sends
+	// only when the assignment requires it (VALUE_OPTIONAL in 4.5 and 5.3).
+	Statement string `json:"submissionstatement"`
 }
 
 // AssignmentsReq reads the assignments of courses.

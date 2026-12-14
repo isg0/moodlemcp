@@ -60,7 +60,8 @@ func (f *Fake) seed() {
 		CourseAlgo: {
 			{"id": 61, "cmid": 504, "course": CourseAlgo, "name": "Sheet 1", "duedate": DueSoon, "allowsubmissionsfromdate": LastWeek,
 				"cutoffdate": DueSoon + day, "gradingduedate": DueLater, "grade": 10, "intro": "<p>Solve <i>all</i> tasks.</p>",
-				"submissiondrafts": 1, "requiresubmissionstatement": 1, "introattachments": []any{}},
+				"submissiondrafts": 1, "requiresubmissionstatement": 1, "introattachments": []any{},
+				"submissionstatement": "<p>This submission is my own work.</p>", "submissionstatementformat": 1},
 			{"id": 62, "cmid": 506, "course": CourseAlgo, "name": "Sheet 2", "duedate": DueLater, "grade": 10, "intro": "", "submissiondrafts": 1},
 		},
 		CourseDB: {{"id": 63, "cmid": 601, "course": CourseDB, "name": "DB sheet", "duedate": DueLater, "grade": 20, "intro": ""}},

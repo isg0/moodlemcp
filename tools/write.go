@@ -273,6 +273,52 @@ func (c *call) submissionState(assignID int64) (*moodle.SubmissionStatus, error)
 	return &st, nil
 }
 
+// statementOf is the submission statement a hand-in accepts: its text
+// (empty when the assignment needs none or Moodle gives none), or unread
+// when the assignments read failed.
+type statementOf struct {
+	text   string
+	unread bool
+}
+
+// submitState reads the user's submission status and the assignment's
+// submission statement in one batch. The status is needed (its error
+// ends the preview); the statement is shown when Moodle gives one
+// (mod_assign_get_assignments sends it with requiresubmissionstatement).
+func (c *call) submitState(assignID, courseID int64) (*moodle.SubmissionStatus, statementOf, error) {
+	var reqs []moodle.Req
+	if c.ws.Has(moodle.FnSubmissionStatus) {
+		reqs = append(reqs, moodle.SubmissionStatusReq(assignID))
+	}
+	withStatement := c.ws.Has(moodle.FnAssignments)
+	if withStatement {
+		reqs = append(reqs, moodle.AssignmentsReq([]int64{courseID}))
+	}
+	res, err := c.batch(reqs)
+	if err != nil {
+		return nil, statementOf{}, err
+	}
+	var st *moodle.SubmissionStatus
+	if c.ws.Has(moodle.FnSubmissionStatus) {
+		st = &moodle.SubmissionStatus{}
+		if err := moodle.Decode(res[0], st); err != nil {
+			return nil, statementOf{}, err
+		}
+		res = res[1:]
+	}
+	var stm statementOf
+	if withStatement {
+		byCourse, err := moodle.AssignmentsByCourse(res[0])
+		stm.unread = err != nil
+		for _, a := range byCourse[courseID] {
+			if a.ID == assignID && bool(a.RequireStatement) {
+				stm.text = text(a.Statement, 2000)
+			}
+		}
+	}
+	return st, stm, nil
+}
+
 // moodle_submit_assignment
 
 type submitIn struct {
@@ -284,7 +330,7 @@ func (k *kit) submitTool() *Tool {
 		"Hands the user's saved submission of an assignment in for grading, accepting the submission statement. "+
 			"On most sites this is final: the submission can no longer be edited.",
 		obj(map[string]any{"assignmentId": intProp("assignment id (id of moodle_assignments)", 1, 0)}, "assignmentId"),
-		[]string{moodle.FnModuleByInstance, moodle.FnSubmissionStatus, moodle.FnSubmitForGrading},
+		[]string{moodle.FnModuleByInstance, moodle.FnSubmissionStatus, moodle.FnAssignments, moodle.FnSubmitForGrading},
 		func(c *call, in submitIn) (*Preview, moodle.Req, error) {
 			if in.AssignmentID < 1 {
 				return nil, moodle.Req{}, inputError("assignmentId must be a positive number")
@@ -293,12 +339,18 @@ func (k *kit) submitTool() *Tool {
 			if err != nil {
 				return nil, moodle.Req{}, err
 			}
-			st, err := c.submissionState(in.AssignmentID)
+			st, statement, err := c.submitState(in.AssignmentID, cm.Course)
 			if err != nil {
 				return nil, moodle.Req{}, err
 			}
 			details := map[string]any{"assignmentId": in.AssignmentID, "assignment": cm.Name, "courseId": cm.Course,
 				"acceptSubmissionStatement": true}
+			switch {
+			case statement.unread:
+				details["submissionStatementUnread"] = true
+			case statement.text != "":
+				details["submissionStatement"] = statement.text
+			}
 			if st != nil {
 				sub := st.Own()
 				if sub == nil || sub.Status == "new" {
