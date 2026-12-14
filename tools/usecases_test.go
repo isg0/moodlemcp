@@ -152,7 +152,7 @@ func TestDue(t *testing.T) {
 		byName[it["name"].(string)] = it
 	}
 	s1 := byName["Sheet 1"]
-	if s1["status"] != "draft" || s1["needsAction"] != true || s1["handInStep"] != true || s1["points"] != float64(10) ||
+	if s1["status"] != "draft" || s1["needsAction"] != true || s1["handInStep"] != true || s1["maxPoints"] != float64(10) || s1["points"] != nil ||
 		!strings.HasSuffix(s1["url"].(string), "/mod/assign/view.php?id=504") {
 		t.Errorf("sheet 1: %v", s1)
 	}

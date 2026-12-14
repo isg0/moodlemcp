@@ -28,11 +28,12 @@ type dueItem struct {
 	// reopened, closed (the cut-off passed), teaching (the user grades
 	// it), unknown (not readable; it needs action until known); quizzes not_attempted, in_progress, attempted; other
 	// activities open.
-	Status      string   `json:"status"`
-	NeedsAction bool     `json:"needsAction"`
-	Overdue     bool     `json:"overdue,omitempty"`
-	Points      *float64 `json:"points,omitempty"`
-	Grade       string   `json:"grade,omitempty"`
+	Status      string `json:"status"`
+	NeedsAction bool   `json:"needsAction"`
+	Overdue     bool   `json:"overdue,omitempty"`
+	// MaxPoints is the item's maximum grade.
+	MaxPoints *float64 `json:"maxPoints,omitempty"`
+	Grade     string   `json:"grade,omitempty"`
 	// Teacher counts (status teaching).
 	Participants *int64 `json:"participants,omitempty"`
 	Submitted    *int64 `json:"submitted,omitempty"`
@@ -235,7 +236,7 @@ func (c *call) due(q dueQuery) (dueResult, error) {
 		it := dueItem{Kind: "assignment", ID: a.ID, CMID: a.CMID, CourseID: a.Course, Course: names[a.Course], Name: a.Name,
 			Due: minuteAt(a.DueDate), Status: statusUnknown, NeedsAction: true}
 		if a.Grade > 0 {
-			it.Points = ptr(a.Grade)
+			it.MaxPoints = ptr(a.Grade)
 		}
 		var st moodle.StatusWithSummary
 		if err := moodle.Decode(answers[i], &st); err != nil {
@@ -260,7 +261,7 @@ func (c *call) due(q dueQuery) (dueResult, error) {
 			it.Opens = minuteAt(qz.TimeOpen)
 		}
 		if qz.Grade > 0 {
-			it.Points = ptr(qz.Grade)
+			it.MaxPoints = ptr(qz.Grade)
 		}
 		if attemptsFn != "" {
 			if atts, err := moodle.QuizAttempts(answers[len(assigns)+i]); err != nil {
