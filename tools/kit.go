@@ -30,7 +30,16 @@ type call struct {
 	ws  *moodle.WS
 	p   Policy
 	s   Session
+	// partial: the tool answers what it read when time runs out (see
+	// run); late is then the timeout that cut a run short.
+	partial bool
+	late    error
 }
+
+// partialTools answer what they read before the tool budget ran out:
+// every failed read is in their errors list, so a cut-short answer says
+// what it misses. The registry marks such an answer incomplete.
+var partialTools = map[string]bool{ToolDue: true, ToolOverview: true, ToolGradeSum: true, ToolAdmission: true, ToolWhatsNew: true}
 
 // open checks the token with the site info and starts one call's
 // session, limited to fns (the tool's Functions) when given: a request
@@ -68,11 +77,19 @@ func (c *call) one(r moodle.Req) (moodle.Res, error) {
 }
 
 // run runs requests (batched when the site allows) and returns the answers.
+// For a tool of partialTools, a timeout is not an error of the run: the
+// answers not read carry it, c.late keeps it, and the tool goes on with
+// what it has (later runs end at once, their answers carrying it too).
 func (c *call) run(reqs []moodle.Req) ([]moodle.Res, error) {
 	if len(reqs) == 0 {
 		return nil, nil
 	}
-	return c.ws.Run(c.ctx, reqs)
+	res, err := c.ws.Run(c.ctx, reqs)
+	if err != nil && c.partial && isTimeout(err) && len(res) == len(reqs) {
+		c.late = err
+		return res, nil
+	}
+	return res, err
 }
 
 // allowed checks a course against the policy.
