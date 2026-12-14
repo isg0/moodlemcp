@@ -130,6 +130,10 @@ development state on `main`.
   and Moodle refuses.
 - Every `moodle_overview` course has a `role`; one whose role was not read
   is `unknown` instead of empty.
+- Tools no longer promise fields Moodle never sends (checked against
+  Moodle's declared answers in 4.5 and 5.3): `moodle_calendar_events` has
+  no `location`, `moodle_recordings` no room opening or closing times and
+  `moodle_forum_posts` no attachment type.
 
 ### Security
 

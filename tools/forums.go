@@ -175,8 +175,7 @@ type postAttachment struct {
 	Name string `json:"name"`
 	URL  string `json:"url"`
 	// Detail full.
-	Size int64  `json:"size,omitempty"`
-	MIME string `json:"mime,omitempty"`
+	Size int64 `json:"size,omitempty"`
 }
 
 type postItem struct {
@@ -202,7 +201,7 @@ type postsOut struct {
 
 func (k *kit) postsTool() *Tool {
 	t := readTool(k, ToolForumPosts, "Forum posts",
-		"The posts of one forum discussion, oldest first: id, parent, subject, author, message as text, times and attachments (name and link without token; detail full adds size and type), at most 200.",
+		"The posts of one forum discussion, oldest first: id, parent, subject, author, message as text, times and attachments (name and link without token; detail full adds the size), at most 200.",
 		obj(map[string]any{"discussionId": intProp("Moodle discussion id", 1, 0), "detail": detailProp}, "discussionId"),
 		[]string{moodle.FnPosts},
 		func(c *call, in postsIn) (any, error) {
@@ -241,7 +240,7 @@ func (k *kit) postsTool() *Tool {
 				for _, a := range p.Attachments {
 					pa := postAttachment{Name: a.FileName, URL: moodle.RedactURL(a.URL)}
 					if isFull {
-						pa.Size, pa.MIME = a.FileSize, a.MimeType
+						pa.Size = a.FileSize
 					}
 					post.Attachments = append(post.Attachments, pa)
 				}
