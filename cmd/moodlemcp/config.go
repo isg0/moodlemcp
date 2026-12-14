@@ -76,7 +76,7 @@ func readConfigFile(path string, c *config) error {
 
 // configKeys are the config file's keys, in the help's order.
 var configKeys = []string{"site", "tokenFile", "allowWrite", "courses", "http", "allowRemote", "ratePerMinute",
-	"allowPrivateSite", "logLevel"}
+	"allowPrivateSite", "logLevel", "tools", "denyTools"}
 
 // configKeyText is the fixed text of a config value of the wrong type,
 // by lower-case key.
@@ -90,6 +90,8 @@ var configKeyText = map[string]string{
 	"rateperminute":    `"ratePerMinute" must be a whole number, at least 1`,
 	"allowprivatesite": `"allowPrivateSite" must be true or false`,
 	"loglevel":         `"logLevel" must be a text: debug, info, warn or error`,
+	"tools":            `"tools" must be a list of tool or group names, such as ["moodle_due", "discovery"]`,
+	"denytools":        `"denyTools" must be a list of tool or group names, such as ["write"]`,
 }
 
 // errConfigRead is a config file that exists but cannot be read.
