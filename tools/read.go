@@ -481,7 +481,7 @@ func (k *kit) assignmentsTool() *Tool {
 // statusOf is the user's submission status as the write previews show
 // it, its times in loc (named under timezone).
 func statusOf(st *moodle.SubmissionStatus, loc *time.Location) map[string]any {
-	out := map[string]any{"submission": "none", "timezone": loc.String()}
+	out := map[string]any{"submission": "none", "timezone": zoneName(loc.String())}
 	if sub := st.Own(); sub != nil {
 		out["submission"] = sub.Status
 		out["modified"] = minuteAt(sub.TimeModified, loc)
