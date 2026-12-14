@@ -43,12 +43,14 @@ type overviewCounts struct {
 }
 
 type overviewOut struct {
-	Term    termView         `json:"term"`
-	Window  dueWindow        `json:"window"`
-	Counts  overviewCounts   `json:"counts"`
-	Courses []overviewCourse `json:"courses"`
-	Next    []dueItem        `json:"next"`
-	Stored  bool             `json:"stored"`
+	Term       termView         `json:"term"`
+	Window     dueWindow        `json:"window"`
+	Counts     overviewCounts   `json:"counts"`
+	Courses    []overviewCourse `json:"courses"`
+	Next       []dueItem        `json:"next"`
+	Errors     []string         `json:"errors,omitempty"`
+	Incomplete bool             `json:"incomplete,omitempty"`
+	Stored     bool             `json:"stored"`
 }
 
 func (k *kit) overviewTool() *Tool {
@@ -80,19 +82,22 @@ func (k *kit) overviewTool() *Tool {
 			if len(cs) > 0 {
 				extra = append(extra, moodle.CourseGradesReq(c.ws.Info.UserID))
 			}
-			items, more, err := c.due(dueQuery{courses: cs, from: from, to: to, now: now, full: isFull, extra: extra})
+			items, more, probs, err := c.due(dueQuery{courses: cs, from: from, to: to, now: now, full: isFull, extra: extra})
 			if err != nil {
 				return nil, err
 			}
 			grades := map[int64]string{}
 			if len(more) > 0 {
-				if gs, err := moodle.CourseGrades(more[0]); err == nil {
+				if gs, err := moodle.CourseGrades(more[0]); err != nil {
+					probs.add("course grades", err)
+				} else {
 					for _, g := range gs {
 						grades[g.CourseID] = moodle.HTMLText(string(g.Grade))
 					}
 				}
 			}
-			out := overviewOut{Term: view, Window: dueWindow{From: from, To: to}, Courses: []overviewCourse{}, Next: []dueItem{}}
+			out := overviewOut{Term: view, Window: dueWindow{From: from, To: to}, Courses: []overviewCourse{}, Next: []dueItem{},
+				Errors: probs, Incomplete: probs.any()}
 			for _, co := range cs {
 				oc := overviewCourse{ID: co.ID, ShortName: co.ShortName, FullName: co.FullName, Grade: grades[co.ID]}
 				if oc.Grade == "-" {
@@ -183,9 +188,11 @@ type gradeCourse struct {
 }
 
 type gradeSumOut struct {
-	Term    termView      `json:"term"`
-	Courses []gradeCourse `json:"courses"`
-	Stored  bool          `json:"stored"`
+	Term       termView      `json:"term"`
+	Courses    []gradeCourse `json:"courses"`
+	Errors     []string      `json:"errors,omitempty"`
+	Incomplete bool          `json:"incomplete,omitempty"`
+	Stored     bool          `json:"stored"`
 }
 
 func (k *kit) gradeSummaryTool() *Tool {
@@ -210,10 +217,12 @@ func (k *kit) gradeSummaryTool() *Tool {
 				return nil, err
 			}
 			out := gradeSumOut{Term: view, Courses: []gradeCourse{}}
+			var probs problems
 			for i, co := range cs {
 				gc := gradeCourse{CourseID: co.ID, Course: co.ShortName}
 				if errs[i] != nil {
 					gc.Error = PublicError(errs[i])
+					probs.add(co.ShortName+" grades", errs[i])
 					out.Courses = append(out.Courses, gc)
 					continue
 				}
@@ -259,6 +268,7 @@ func (k *kit) gradeSummaryTool() *Tool {
 				}
 				out.Courses = append(out.Courses, gc)
 			}
+			out.Errors, out.Incomplete = probs, probs.any()
 			return out, nil
 		})
 	t.OutputSchema = gradeSumSchema
@@ -304,9 +314,11 @@ type admissionCourse struct {
 }
 
 type admissionOut struct {
-	Term    termView          `json:"term"`
-	Courses []admissionCourse `json:"courses"`
-	Stored  bool              `json:"stored"`
+	Term       termView          `json:"term"`
+	Courses    []admissionCourse `json:"courses"`
+	Errors     []string          `json:"errors,omitempty"`
+	Incomplete bool              `json:"incomplete,omitempty"`
+	Stored     bool              `json:"stored"`
 }
 
 const noRuleNote = "No admission rule is known for this course. Ask the user for it (for example 50 percent of all sheet points, " +
@@ -390,9 +402,14 @@ func (k *kit) admissionTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
+			var probs problems
 			assigns := map[int64]moodle.Assignment{}
 			if len(head) > 0 {
-				if byCourse, err := moodle.AssignmentsByCourse(head[0]); err == nil {
+				if byCourse, err := moodle.AssignmentsByCourse(head[0]); err != nil {
+					// Without them due dates and maximums of sheets without a
+					// grade item are missing.
+					probs.add("assignments", err)
+				} else {
 					for _, list := range byCourse {
 						for _, a := range list {
 							assigns[a.ID] = a
@@ -420,6 +437,7 @@ func (k *kit) admissionTool() *Tool {
 				}
 				if errs[i] != nil {
 					ac.Error = PublicError(errs[i])
+					probs.add(co.ShortName+" grades", errs[i])
 					ac.State, ac.Sheets, ac.Combined.State = admission.Unknown, []sheetLine{}, admission.Unknown
 					out.Courses = append(out.Courses, ac)
 					continue
@@ -448,6 +466,7 @@ func (k *kit) admissionTool() *Tool {
 				}
 				out.Courses = append(out.Courses, ac)
 			}
+			out.Errors, out.Incomplete = probs, probs.any()
 			return out, nil
 		})
 	t.OutputSchema = admissionSchema

@@ -47,7 +47,7 @@ var dueSchema = oObj(map[string]any{
 	"counts": oObj(map[string]any{"total": oInt, "needsAction": oInt, "notSubmitted": oInt, "drafts": oInt, "submitted": oInt,
 		"overdue": oInt, "assignments": oInt, "quizzes": oInt, "other": oInt, "teaching": oInt},
 		"total", "needsAction", "notSubmitted", "drafts", "submitted", "overdue", "assignments", "quizzes", "other", "teaching"),
-	"items": oArr(oDueItem), "stored": oStored,
+	"items": oArr(oDueItem), "errors": oStrList, "incomplete": oBool, "stored": oStored,
 }, "term", "window", "counts", "items", "stored")
 
 var overviewSchema = oObj(map[string]any{
@@ -56,7 +56,7 @@ var overviewSchema = oObj(map[string]any{
 		"courses", "due", "needsAction", "overdue", "teaching"),
 	"courses": oArr(oObj(map[string]any{"id": oInt, "shortName": oStr, "fullName": oStr, "due": oInt, "needsAction": oInt,
 		"grade": oStr, "progress": oNum, "start": oTime, "end": oTime}, "id", "shortName", "fullName", "due", "needsAction")),
-	"next": oArr(oDueItem), "stored": oStored,
+	"next": oArr(oDueItem), "errors": oStrList, "incomplete": oBool, "stored": oStored,
 }, "term", "window", "counts", "courses", "next", "stored")
 
 var gradeSumSchema = oObj(map[string]any{
@@ -68,7 +68,7 @@ var gradeSumSchema = oObj(map[string]any{
 			"percentage": oStr, "average": oStr, "feedback": oStr, "gradedAt": oTime,
 			"role": map[string]any{"type": "string", "enum": []string{"bonus", "exam"}}}, "name")),
 	}, "courseId", "course", "graded", "items", "points", "maxGraded", "maxAll")),
-	"stored": oStored,
+	"errors": oStrList, "incomplete": oBool, "stored": oStored,
 }, "term", "courses", "stored")
 
 var oState = map[string]any{"type": "string", "enum": []string{"reached", "reachable", "missed", "unknown", "no_rule"}}
@@ -102,7 +102,7 @@ var admissionSchema = oObj(map[string]any{
 			"expected": oBool}, "achieved", "max", "result")),
 		"excluded": oStrList, "estimated": oBool, "incomplete": oBool, "note": oStr, "error": oStr,
 	}, "courseId", "course", "ruleSource", "state", "combined", "sheets")),
-	"stored": oStored,
+	"errors": oStrList, "incomplete": oBool, "stored": oStored,
 }, "term", "courses", "stored")
 
 var whatsNewSchema = oObj(map[string]any{
@@ -112,7 +112,7 @@ var whatsNewSchema = oObj(map[string]any{
 		"courseId": oInt, "course": oStr, "cmid": oInt, "name": oStr, "type": oStr, "changes": oStrList, "at": oTime,
 		"discussions": oArr(oObj(map[string]any{"subject": oStr, "author": oStr, "replies": oInt, "modified": oTime}, "subject", "replies")),
 	}, "courseId", "course", "cmid", "name", "type", "changes")),
-	"errors": oStrList, "stored": oStored,
+	"errors": oStrList, "incomplete": oBool, "stored": oStored,
 }, "since", "term", "counts", "activities", "stored")
 
 var gradingQSchema = oObj(map[string]any{

@@ -232,3 +232,27 @@ func round2(v float64) float64 {
 	}
 	return float64(int64(v*100+0.5)) / 100
 }
+
+// maxProblems caps the errors list of one answer.
+const maxProblems = 20
+
+// problems collect what a tool could not read, as fixed texts that name
+// the course or item. An answer with any problem is incomplete: a failed
+// read must never look like "nothing there".
+type problems []string
+
+// add notes a failed read of what.
+func (p *problems) add(what string, err error) { p.note(what + ": " + PublicError(err)) }
+
+// note adds a problem text.
+func (p *problems) note(text string) {
+	switch {
+	case len(*p) < maxProblems:
+		*p = append(*p, text)
+	case len(*p) == maxProblems:
+		*p = append(*p, "more reads failed")
+	}
+}
+
+// any tells whether a read failed.
+func (p problems) any() bool { return len(p) > 0 }
