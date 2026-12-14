@@ -27,14 +27,17 @@ Apache-2.0.
 ## Before you open a merge request
 
 ```sh
-scripts/check.sh   # formatting, lint, tests with the coverage floor, vulnerabilities, licenses, release age
+scripts/check.sh            # formatting and shell syntax, lint, tests with the race detector and the coverage floor, vulnerabilities, licenses, release age
+scripts/check.sh fmt lint test   # the offline steps only
 ```
 
-It has to pass. New behavior needs a test. A new dependency must have a
+It has to pass; CI runs the same script. You need Go 1.27.4 or later. New
+behavior needs a test. The coverage floor is in `scripts/go-coverage-min`:
+raise it when coverage rises, never lower it. A new dependency must have a
 license on the allowlist that `scripts/check.sh` checks.
 
 - **Write in American English:** code, comments, docs and commit messages.
 - **Use Conventional Commits:** `feat(moodle): …`, `fix(netguard): …`,
   `docs: …`.
-- **Add a line to the "Unreleased" section of [CHANGELOG.md](CHANGELOG.md)**
-  for anything a user would notice.
+- **Add a line to the unreleased section at the top of
+  [CHANGELOG.md](CHANGELOG.md)** for anything a user would notice.

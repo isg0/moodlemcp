@@ -46,12 +46,13 @@ The app will import `tools` and `mcpserver`, implement `Session` (its
 sealed stored token, the connection id) and `Policy` (grant scope, unit
 courses, its limiter, its audit table), and mount
 `mcpserver.HTTPHandler(reg, resolver, opts)` at `/mcp/moodle`. Its
-replicas must share `tools.Options.ConfirmKey`.
+replicas must share `tools.Options.ConfirmKey` and one
+`tools.Options.ConfirmStore` (see the addendum of 2026-12-14).
 
 ### Curated tools, plus discovery instead of one tool per function
 
-The server has 15 read tools that cover what a student asks about. They
-shape Moodle's answers (text instead of HTML, no ids of other users, files
+The server has 16 read tools that cover what a student asks about, and
+two teacher tools (see the addenda). They shape Moodle's answers (text instead of HTML, no ids of other users, files
 without tokens) and batch their requests.
 
 Three discovery tools cover the long tail: `moodle_list_functions`,
@@ -66,8 +67,9 @@ The write tools are a separate group (`GroupWrite`) that a Policy must
 enable; the binary enables it only with `--allow-write`. Every write tool:
 
 - is marked `destructiveHint`;
-- only calls functions on `moodle.WriteFunctions`, through
-  `WS.Write`, never through the generic call;
+- only calls functions on the write allowlist (`moodle.CheckWrite`,
+  `moodle.WriteNames`), through `WS.Write`, never through the generic
+  call or the read path, which refuses them;
 - checks its own preconditions before showing a preview: the course scope,
   manual completion, an editable submission, a forum that is not the
   announcements forum.
@@ -124,8 +126,9 @@ revisions accept. Legacy SSE is not offered.
   `os.UserConfigDir()/moodlemcp/config.json`.
 - The config file never holds a token. A token file is refused when group
   or others can read it.
-- stdio is the default. HTTP needs `MOODLEMCP_HTTP_TOKEN`, binds
-  127.0.0.1 by default, refuses credentials in the URL and refuses
+- stdio is the default. HTTP needs `MOODLEMCP_HTTP_TOKEN` (at least 32
+  characters), binds only to loopback unless `--allow-remote` is given,
+  checks the `Host` header, refuses credentials in the URL and refuses
   cross-site requests.
 - `moodlemcp check` reads only the site info.
 
@@ -145,9 +148,9 @@ The server command is `scripts/launch.sh`. In order, it uses:
 
 1. `MOODLEMCP_BIN`;
 2. a prebuilt binary in `dist/`, checked against `SHA256SUMS`;
-3. a checked download from the GitLab Package Registry (with
-   `MOODLEMCP_VERSION`; the project is public, so a GitLab token is sent
-   only when one is set, for a private fork);
+3. a checked download from the GitLab Package Registry
+   (`MOODLEMCP_VERSION`, else the plugin's own version; see the addendum
+   of 2026-12-14);
 4. a build from the plugin's own source, cached under a digest of the
    source.
 
@@ -335,3 +338,126 @@ stored. Ids and e-mail addresses are not decoded.
 3. Optionally import `github.com/isg0/moodlemcp/admission` and replace its own
    copy of the computation. Its per-task points (partly graded sheets)
    would have to move there first.
+
+## Addendum 2026-12-14: fewer tools, complete answers, enforcement in code
+
+A review of the whole repository found silent failures, leaks and gaps
+between what the docs promised and what the code enforced. The decisions
+taken while fixing them:
+
+### Fewer, fuller tools
+
+- **`moodle_grade_items` is folded into `moodle_grade_summary`.** With a
+  `courseId` and `detail: "full"`, the summary gives every field the old
+  tool gave: item, type, module, grade, range, percentage, letter, weight,
+  feedback, graded date, role, average, rank and number of users.
+- **`moodle_site_info` is folded into `moodle_list_functions`.** Its answer
+  starts with the site (name, address, release, version, language), the
+  user (name, user name, id), the number of callable functions and whether
+  batching is on, also when a filter is given.
+- **Tool count.** 25 tools: 16 read, 2 teach, 3 discovery, 4 write. A
+  read-only policy lists 21.
+- **Shared sentences live in the server instructions.** What every tool
+  description used to repeat (everything is read live and stored nowhere;
+  the definition of the current term) is said once in
+  `mcpserver.DefaultInstructions`; descriptions keep short hints.
+- **`detail` on every read tool**, concise by default, and an output schema
+  for every read and teach tool, generated from the Go answer types with
+  `jsonschema.For`.
+- **The full JSON text copy stays** next to `structuredContent`, for
+  clients of older revisions.
+
+### Answers that say what they lack
+
+- A failed sub-request (an error answer, an unreadable answer, a dropped
+  batch answer) goes into the answer's `errors` list with a fixed text and
+  sets `incomplete: true`; it never reads as "nothing there".
+- Lists are sorted by what is due closest to now before any cap, and a
+  capped list sets `truncated` and counts what it `omitted`. The term view
+  counts the enrolled courses it left out (`excluded`) and explains an
+  empty current term in a `note`.
+- **Output trimming.** An answer above `Options.MaxOutputBytes` loses
+  entries of its largest list until it fits and is marked `truncated`; it
+  fails only if it does not fit even then. Answers are marshaled without
+  HTML escaping.
+- **Partial results.** When a read handler returns a value together with a
+  timeout, the registry answers that value with `incomplete: true` and a
+  note in `errors` instead of failing the call. Writes never do this.
+
+### Enforcement moved into the code
+
+- **The read path refuses writes.** `WS.Call`, `WS.One` and `WS.Run` refuse
+  any function on the write allowlist or with a write verb in its name
+  (`moodle.ErrWriteFunction`); only `WS.Write` sends writes. The allowlist
+  maps are unexported and read through `IsReadOnly`, `ReadOnlyNames`,
+  `CheckWrite`, `WriteNames`, `WriteDescription` and `DeniedReason`.
+- **`WS.Only`.** A view of a session limited to named functions plus the
+  site info; anything else is refused with `moodle.ErrNotForTool` before it
+  is sent. It is meant for limiting each tool to its `Tool.Functions`.
+- **Input schema validation.** `Registry.Call` checks the arguments
+  against the tool's input schema (jsonschema-go) before the handler runs.
+  The error names the field and the rule, never the value. Trailing data
+  after the JSON object is refused.
+- **The generic call** refuses a user id argument other than the caller's
+  own (any case, at any depth, such as `userids[0]`) and strips e-mail
+  addresses, profile picture links and other people's user ids from its
+  answers. Names stay.
+- **Redaction** also covers private keys (`privatetoken`,
+  `userprivateaccesskey`, any key holding `token`, `privatekey`,
+  `accesskey`, `password`, `secret` or `sesskey`) and `token=`-style
+  credentials in plain text.
+
+### Writes
+
+- **`ConfirmStore`.** Pending confirm tokens and used MRTR nonces live in a
+  `tools.ConfirmStore` (`Options.ConfirmStore`). The default is in memory
+  and capped (`MaxPendingConfirmations`); a full store refuses new
+  confirmations rather than forget used ones. Hosts with several replicas
+  must share one store as well as the `ConfirmKey`.
+- **Preview-bound confirmation.** The binding includes a hash of the
+  preview's summary, details and warning. If Moodle's data changed so that
+  the preview differs, the confirmation is refused and a new preview is
+  needed.
+- **Honest results.** A write answers `accepted: false` with Moodle's
+  warning codes when Moodle answered with warnings or `status: false`. An
+  error after the request left (a timeout, an unreadable answer) says "the
+  write may have been applied; check Moodle before trying again".
+
+### Standalone and distribution
+
+- **Stricter settings.** `--courses` and the `courses` key take positive
+  ids only, and a set but empty list is an error. `--rate` below 1, an
+  unknown `--log-level` and an `MOODLEMCP_ALLOW_WRITE` other than
+  true/false/1/0 are errors. On Unix the token file must also belong to the
+  current user. Startup errors name the plugin setting to change.
+- **HTTP.** A non-loopback bind needs `--allow-remote`; the `Host` header
+  must name the bind address or a loopback name (DNS rebinding); a bearer
+  token needs at least 32 characters. A resolver may return
+  `mcpserver.HTTPError{Status}` to choose the status (401 by default).
+- **The launcher downloads by default.** Without `MOODLEMCP_VERSION`, it
+  downloads the plugin's own version (`version` in
+  `.claude-plugin/plugin.json`), so plugin users need no Go;
+  `MOODLEMCP_VERSION=source` builds from source. The version is validated
+  (digits and dots, an optional suffix). Only `MOODLEMCP_GITLAB_TOKEN` is
+  sent, only to a non-default GitLab and never across a redirect. The
+  cached binary keeps the digest it was checked against and is checked
+  again before every start.
+- **Optional minisign signatures.** When the plugin holds
+  `scripts/minisign.pub`, a release's `SHA256SUMS` must carry a valid
+  `SHA256SUMS.minisig`, or the launcher refuses it. Without a key it
+  checks digests only and says so. CI signs with `scripts/sign.sh` only
+  when the `MINISIGN_SECRET_KEY` variable exists. The key itself, and the
+  GitLab project settings (protected tags, no duplicate package uploads),
+  are the maintainer's job.
+- **CI calls `scripts/check.sh`**, so CI and the local gate run the same
+  steps with one coverage package list, the race detector and the coverage
+  floor in `scripts/go-coverage-min`. The release tag pattern is anchored
+  (`^v[0-9]+\.[0-9]+\.[0-9]+$`), and the release-age check reads its
+  module list from the pinned Go image.
+
+### Not changed
+
+- **No site-info caching.** Every call reads the site info again, because
+  the server is stateless and stores nothing.
+- **The `teach` group stays on** in `StaticPolicy`. Tutors and teachers keep
+  every tool; a host can still hide the group.

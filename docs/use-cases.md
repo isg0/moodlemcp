@@ -39,8 +39,9 @@ names. Every read tool takes `detail`.
 **Failures and caps.** A read that fails (an error answer, a function the
 site lacks) never looks like "nothing there": the answer lists it in
 `errors` and sets `incomplete`. A capped list (60 assignments or quizzes,
-60 courses, 50 timeline events) keeps what is due closest to now and sets
-`truncated` with the number `omitted`.
+60 courses, 50 timeline events) sets `truncated` with the number
+`omitted`. Assignments and quizzes keep what is due closest to now, courses
+the ones that started last.
 
 ## Students
 
@@ -141,7 +142,9 @@ groups.
 - **Hosts can switch them off.** The teacher tools are their own group,
   `teach`, so a host's `Policy` can hide them (`ToolAllowed`). The
   standalone binary allows them. `mod_assign_list_participants` stays off
-  the generic read-only call (`moodle_call_readonly`).
+  the generic read-only call (`moodle_call_readonly`), which also refuses
+  any user id other than the caller's own and strips e-mail addresses,
+  profile pictures and other people's user ids from its answers.
 - **Course limits apply.** `--courses` and a host's `CourseAllowed` limit
   every tool, the new ones included.
 
