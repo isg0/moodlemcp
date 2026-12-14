@@ -277,6 +277,15 @@ type contentSection struct {
 	Activities  []contentActivity `json:"activities"`
 	Summary     string            `json:"summary,omitempty"`
 	Restriction string            `json:"restriction,omitempty"`
+	// Detail full (sectiondates.go): the section's first and last minute
+	// from the weekly course format or from dates in its name
+	// (DatesFrom), Current when now is within them, Highlighted when the
+	// teacher highlighted the section (Moodle's marker).
+	Starts      *stamp `json:"starts,omitempty"`
+	Ends        *stamp `json:"ends,omitempty"`
+	DatesFrom   string `json:"datesFrom,omitempty"`
+	Current     bool   `json:"current,omitempty"`
+	Highlighted bool   `json:"highlighted,omitempty"`
 }
 
 type contentsOut struct {
@@ -291,7 +300,7 @@ type contentsOut struct {
 
 func (k *kit) contentsTool() *Tool {
 	t := readTool(k, ToolCourseContents, "Course contents",
-		"The sections and activities of a course: each activity's course module id (cmid), type, name, link, description as text, dates, completion state, restriction and files (name and link without token; with detail full also path, size, type and change date). With moduleId only that activity.",
+		"The sections and activities of a course: each activity's course module id (cmid), type, name, link, description as text, dates, completion state, restriction and files (name and link without token; with detail full also path, size, type and change date, and section dates with the current and the highlighted section). With moduleId only that activity.",
 		obj(map[string]any{
 			"courseId":    courseIDProp,
 			"course":      courseNameProp,
@@ -299,7 +308,7 @@ func (k *kit) contentsTool() *Tool {
 			"includeText": boolProp("include section summaries and activity descriptions (default true)"),
 			"detail":      detailProp(),
 		}),
-		[]string{moodle.FnUsersCourses, moodle.FnContents},
+		[]string{moodle.FnUsersCourses, moodle.FnContents, moodle.FnCoursesByField},
 		func(c *call, in contentsIn) (any, error) {
 			id, err := c.courseByName(in.CourseID, in.Course)
 			if err != nil {
@@ -324,6 +333,11 @@ func (k *kit) contentsTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
+			var info *moodle.CourseInfo
+			var infoErr error
+			if isFull {
+				info, infoErr = c.courseInfo(in.CourseID)
+			}
 			withText := in.IncludeText == nil || *in.IncludeText
 			budget := textBudget
 			clip := func(h string) string {
@@ -335,6 +349,9 @@ func (k *kit) contentsTool() *Tool {
 				return t
 			}
 			out := contentsOut{CourseID: in.CourseID, Sections: []contentSection{}, LeftOut: moodle.Problems(secs)}
+			if infoErr != nil {
+				out.LeftOut = append(out.LeftOut, "course format, start and highlighted section (section dates only from names): "+PublicError(infoErr))
+			}
 			for _, s := range secs {
 				sec := contentSection{ID: s.ID, Number: s.Section, Name: s.Name, Activities: []contentActivity{}}
 				for _, m := range s.Modules {
@@ -365,6 +382,9 @@ func (k *kit) contentsTool() *Tool {
 				sec.Summary = clip(s.Summary)
 				if s.AvailabilityInfo != "" {
 					sec.Restriction = text(s.AvailabilityInfo, 1000)
+				}
+				if isFull {
+					c.datedSection(&sec, s, info, k.now())
 				}
 				out.Sections = append(out.Sections, sec)
 			}
