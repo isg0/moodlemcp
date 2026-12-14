@@ -4,6 +4,7 @@
 package tools_test
 
 import (
+	"encoding/json"
 	"regexp"
 	"slices"
 	"strconv"
@@ -325,5 +326,34 @@ func TestConciseAnswersAreLean(t *testing.T) {
 	c = items(e.ok(tools.ToolAdmission, `{"courseId":12,"detail":"full",`+rule+`}`), "courses")[0]
 	if c["rule"] == nil || c["perSheet"] == nil || len(list(c["sheets"])) != 4 {
 		t.Errorf("full admission: %v", c)
+	}
+}
+
+// Tool texts stay short: the shared sentences (live, nothing stored, what
+// a term is) live in the server instructions, not in every description.
+func TestToolTextsLeaveSharedSentencesOut(t *testing.T) {
+	e := newEnv(t)
+	for _, tl := range e.reg.Tools() {
+		if tl.Group != tools.GroupRead && tl.Group != tools.GroupTeach {
+			continue
+		}
+		if strings.Contains(tl.Description, "nothing is stored") {
+			t.Errorf("%s repeats the live note", tl.Name)
+		}
+		props := obj(tl.InputSchema["properties"])
+		if term := obj(props["term"]); term != nil {
+			d, _ := term["description"].(string)
+			if strings.Contains(d, "210") || len(d) > 80 {
+				t.Errorf("%s: long term text %q", tl.Name, d)
+			}
+			if tl.Name == tools.ToolOverview && strings.Contains(d, "courseId") {
+				t.Errorf("%s has no courseId: %q", tl.Name, d)
+			}
+		}
+	}
+	adm, _ := e.reg.Lookup(tools.ToolAdmission)
+	raw, _ := json.Marshal(adm.InputSchema)
+	if len(raw) > 2600 {
+		t.Errorf("admission input schema: %d bytes", len(raw))
 	}
 }

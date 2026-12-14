@@ -345,21 +345,21 @@ var minSchema = map[string]any{"type": "object", "additionalProperties": false, 
 		"unit":  map[string]any{"type": "string", "enum": []string{"percent", "points"}},
 	}}
 
-const expectedSheetsDesc = "how many sheets the term has, so sheets not yet published count as open; without it more sheets " +
-	"can come, so a shortfall shows unknown (not missed) and a share reached shows reachable"
-
+// ruleSchema turns a spoken rule into JSON: "50 percent of all points"
+// is combined, "half of each sheet, one may fail" is perSheet with
+// allowedFails, "12 sheets" is expectedSheets.
 var ruleSchema = map[string]any{"type": "object", "additionalProperties": false,
-	"description": "the course's admission rule as the user stated it (the same JSON as the host app's rule); at least one minimum",
+	"description": "the admission rule as the user stated it; at least one minimum",
 	"properties": map[string]any{
-		"combined":       withDesc(minSchema, "minimum over all counted sheets, in percent of their maximum or in points"),
-		"perSheet":       withDesc(minSchema, "minimum on every sheet"),
-		"allowedFails":   intProp("sheets that may miss the per-sheet minimum (without one: may stay at 0 points)", 0, admission.MaxSheets),
-		"expectedSheets": intProp(expectedSheetsDesc, 1, admission.MaxSheets),
-		"groups": map[string]any{"type": "array", "maxItems": 6, "description": "minimums per exercise type; a sheet belongs to the first group with a keyword in its title",
+		"combined":       withDesc(minSchema, "minimum over all sheets together"),
+		"perSheet":       withDesc(minSchema, "minimum on each sheet"),
+		"allowedFails":   intProp("sheets that may miss the per-sheet minimum (without one: score 0)", 0, admission.MaxSheets),
+		"expectedSheets": intProp("sheets the term will have; unpublished ones count as open", 1, admission.MaxSheets),
+		"groups": map[string]any{"type": "array", "maxItems": 6, "description": "minimums per exercise type, matched by title keyword",
 			"items": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"name", "match", "min"},
 				"properties": map[string]any{
-					"name":  strProp("group name", 1, 60),
-					"match": map[string]any{"type": "array", "minItems": 1, "maxItems": 8, "items": strProp("title keyword", 1, 40)},
+					"name":  map[string]any{"type": "string", "minLength": 1, "maxLength": 60},
+					"match": map[string]any{"type": "array", "minItems": 1, "maxItems": 8, "items": map[string]any{"type": "string", "minLength": 1, "maxLength": 40}},
 					"min":   minSchema,
 				}}},
 	}}

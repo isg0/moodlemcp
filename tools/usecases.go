@@ -79,13 +79,14 @@ type termIn struct {
 	TermTo   string `json:"termTo,omitempty"`
 }
 
+// termProps adds the term arguments. The texts are short hints: the
+// server instructions define the terms once.
 func termProps(def string, props map[string]any) map[string]any {
 	props["term"] = map[string]any{"type": "string", "enum": []string{termCurrent, termPast, termFuture, termAll},
-		"description": "which courses (default " + def + "): current = started, not ended and started at most 210 days ago " +
-			"(this semester); past, future or all. Ignored when courseId is given"}
+		"description": "which courses (default " + def + ")"}
 	props["termFrom"] = map[string]any{"type": "string", "format": "date",
-		"description": "with termTo: the courses that start between these dates (YYYY-MM-DD, each the whole day in any time zone), for an exact semester; overrides term"}
-	props["termTo"] = map[string]any{"type": "string", "format": "date", "description": "end of the termFrom window (YYYY-MM-DD)"}
+		"description": "with termTo: courses starting between the dates; overrides term"}
+	props["termTo"] = map[string]any{"type": "string", "format": "date", "description": "end of the termFrom window"}
 	return props
 }
 
