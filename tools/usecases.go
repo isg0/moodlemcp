@@ -142,11 +142,11 @@ func (t termIn) filter(now time.Time, def string) (func(moodle.Course) bool, ter
 		name = def
 	}
 	n := now.Unix()
-	current := func(c moodle.Course) bool {
-		if bool(c.Hidden) || c.StartDate > n {
-			return false
-		}
-		if c.EndDate > 0 && c.EndDate < n {
+	// running is the time rule of the current term. A course the user
+	// hid from the dashboard is never current; it is past unless its dates
+	// show it running (then only term all or dates reach it).
+	running := func(c moodle.Course) bool {
+		if c.StartDate > n || c.EndDate > 0 && c.EndDate < n {
 			return false
 		}
 		if c.StartDate == 0 || n-c.StartDate <= termDays*86400 {
@@ -156,11 +156,16 @@ func (t termIn) filter(now time.Time, def string) (func(moodle.Course) bool, ter
 	}
 	switch name {
 	case termCurrent:
-		return current, termView{Name: name}, nil
+		return func(c moodle.Course) bool { return !bool(c.Hidden) && running(c) }, termView{Name: name}, nil
 	case termFuture:
 		return func(c moodle.Course) bool { return c.StartDate > n }, termView{Name: name}, nil
 	case termPast:
-		return func(c moodle.Course) bool { return !current(c) && c.StartDate <= n }, termView{Name: name}, nil
+		return func(c moodle.Course) bool {
+			if bool(c.Hidden) {
+				return c.StartDate == 0 || !running(c) && c.StartDate <= n
+			}
+			return !running(c) && c.StartDate <= n
+		}, termView{Name: name}, nil
 	case termAll:
 		return func(moodle.Course) bool { return true }, termView{Name: name}, nil
 	}
