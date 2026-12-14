@@ -22,12 +22,16 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -66,13 +70,18 @@ func run(ctx context.Context, args []string, getenv env, stdin io.Reader, stdout
 		usage(stdout)
 		return 0
 	default:
-		_, _ = fmt.Fprintf(stderr, "moodlemcp: unknown command %q\n", cmd)
-		usage(stderr)
+		_, _ = fmt.Fprintf(stderr, "moodlemcp: unknown command %q (run \"moodlemcp help\")\n", cmd)
 		return 2
 	}
 	cfg, err := loadConfig(args, getenv, stderr)
 	if errors.Is(err, flag.ErrHelp) {
+		usage(stdout)
 		return 0
+	}
+	var perr *parseError
+	if errors.As(err, &perr) {
+		_, _ = fmt.Fprintf(stderr, "moodlemcp: %v (run \"moodlemcp help\")\n", perr.err)
+		return 2
 	}
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "moodlemcp:", err)
@@ -93,15 +102,51 @@ func run(ctx context.Context, args []string, getenv env, stdin io.Reader, stdout
 	return app.serveStdio(ctx, stdin, stdout)
 }
 
+// usage is the one help screen: "moodlemcp help", --help and -h.
 func usage(w io.Writer) {
-	_, _ = fmt.Fprint(w, `usage: moodlemcp [serve|check|version] [flags]
+	_, _ = fmt.Fprint(w, `usage: moodlemcp [serve|check|version|help] [flags]
 
-  serve     serve MCP over stdio (default) or, with --http, Streamable HTTP
-  check     check the Moodle site and token; prints the site, the user and the functions
+Commands:
+  serve     serve MCP over stdio (the default) or, with --http, Streamable HTTP
+  check     check the Moodle site and the token; prints the site, the user and the functions
   version   print the version
+  help      print this help
 
-Run "moodlemcp serve -h" for the flags.
+Flags (serve and check):
 `)
+	fs := flag.NewFlagSet("moodlemcp", flag.ContinueOnError)
+	defineFlags(fs)
+	fs.SetOutput(w)
+	fs.PrintDefaults()
+	_, _ = fmt.Fprintf(w, `
+Environment (flags win over the environment, the environment over the config file):
+  MOODLE_URL             the Moodle site URL (plugin: the Moodle site URL setting)
+  MOODLE_TOKEN           the Moodle token (plugin: the Moodle token setting)
+  MOODLE_TOKEN_FILE      a file that holds the token, readable only by you (plugin: the Moodle token file setting)
+  MOODLEMCP_ALLOW_WRITE  true or false: offer the write tools (plugin: the Allow writes setting)
+  MOODLEMCP_HTTP_TOKEN   the bearer token clients must send in HTTP mode (at least %d characters)
+
+Config file: %s
+  JSON with the keys site, tokenFile, allowWrite, courses, http, allowRemote,
+  ratePerMinute, allowPrivateSite and logLevel. It never holds a token.
+`, minBearer, configPathText())
+}
+
+// configPathText is the default config file path for the help screen.
+func configPathText() string {
+	if p := defaultConfigPath(); p != "" {
+		return p
+	}
+	return "moodlemcp/config.json in the user config directory"
+}
+
+// defaultConfigPath is os.UserConfigDir()/moodlemcp/config.json, or "".
+func defaultConfigPath() string {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "moodlemcp", "config.json")
 }
 
 type app struct {
@@ -116,11 +161,14 @@ type app struct {
 func newApp(cfg *config, log *slog.Logger) (*app, error) {
 	site, err := moodle.ParseSite(cfg.Site, cfg.AllowPrivateSite)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w %s", err, pluginSite)
 	}
 	token, err := cfg.token()
 	if err != nil {
 		return nil, err
+	}
+	if runtime.GOOS == "windows" && cfg.tokenValue == "" {
+		log.Warn("on Windows the token file's permissions and owner are not checked: keep it in your own profile folder")
 	}
 	nopts := netguard.Options{Timeout: 20 * time.Second, MaxBytes: 10 << 20}
 	if cfg.AllowPrivateSite {
@@ -157,8 +205,8 @@ func (a *app) serveStdio(ctx context.Context, stdin io.Reader, stdout io.Writer)
 
 func (a *app) serveHTTP(ctx context.Context, stderr io.Writer) int {
 	bearer := a.cfg.HTTPToken
-	if len(bearer) < 24 {
-		_, _ = fmt.Fprintln(stderr, "moodlemcp: HTTP mode needs MOODLEMCP_HTTP_TOKEN, a bearer token of at least 24 characters (for example: openssl rand -hex 32)")
+	if len(bearer) < minBearer {
+		_, _ = fmt.Fprintf(stderr, "moodlemcp: HTTP mode needs MOODLEMCP_HTTP_TOKEN, a bearer token of at least %d characters (for example: openssl rand -hex 32)\n", minBearer)
 		return 2
 	}
 	host, _, err := net.SplitHostPort(a.cfg.HTTP)
@@ -166,11 +214,17 @@ func (a *app) serveHTTP(ctx context.Context, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "moodlemcp: --http must be host:port, such as 127.0.0.1:8765")
 		return 2
 	}
-	if ip, err := netip.ParseAddr(host); host != "localhost" && (err != nil || !ip.IsLoopback()) {
+	if !loopbackHost(host) {
+		if !a.cfg.AllowRemote {
+			_, _ = fmt.Fprintln(stderr, "moodlemcp: --http on an address other computers can reach needs --allow-remote; use 127.0.0.1:port to stay on this computer")
+			return 2
+		}
 		a.log.Warn("listening beyond this computer: anyone who reaches the port and has the bearer token can use your Moodle", "addr", a.cfg.HTTP)
 	}
+	opts := a.options()
+	opts.AllowedHosts = allowedHosts(a.cfg.HTTP)
 	mux := http.NewServeMux()
-	mux.Handle("/mcp", mcpserver.HTTPHandler(a.reg, mcpserver.BearerResolver(bearer, a.sess, a.pol), a.options()))
+	mux.Handle("/mcp", mcpserver.HTTPHandler(a.reg, mcpserver.BearerResolver(bearer, a.sess, a.pol), opts))
 	srv := &http.Server{Addr: a.cfg.HTTP, Handler: mux, ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 2 * time.Minute}
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", a.cfg.HTTP)
@@ -196,6 +250,35 @@ func (a *app) serveHTTP(ctx context.Context, stderr io.Writer) int {
 	}
 }
 
+// loopbackHost tells a host that only this computer reaches.
+func loopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.IsLoopback()
+}
+
+// allowedHosts are the Host headers the HTTP server answers to: the bind
+// host and the loopback names, against DNS rebinding. A wildcard bind
+// (only with --allow-remote) has no fixed name, so no list.
+func allowedHosts(addr string) []string {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil || host == "" {
+		return nil
+	}
+	if ip, err := netip.ParseAddr(host); err == nil && ip.IsUnspecified() {
+		return nil
+	}
+	out := []string{strings.ToLower(host)}
+	for _, h := range []string{"localhost", "127.0.0.1", "::1"} {
+		if !slices.Contains(out, h) {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
 func (a *app) check(ctx context.Context, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -208,15 +291,30 @@ func (a *app) check(ctx context.Context, stdout, stderr io.Writer) int {
 	for _, f := range info.Functions {
 		counts[moodle.Classify(f.Name)]++
 	}
-	write := "off (start with --allow-write to enable)"
+	write := "off (turn on with --allow-write, MOODLEMCP_ALLOW_WRITE=true or the plugin's Allow writes setting)"
 	if a.cfg.AllowWrite {
 		write = "on: every write asks for confirmation"
 	}
+	batching := "on"
+	if !info.Has(moodle.BatchFunction) {
+		batching = "off (slower)"
+	}
 	clean := func(s string) string { return moodle.RedactString(s, a.sess.TokenValue) }
-	_, _ = fmt.Fprintf(stdout, "Site:      %s (%s), Moodle %s\nUser:      %s (%s, id %d)\nFunctions: %d available: %d readable by the generic call, %d writable by the write tools, %d denied\nBatching:  %v\nWrites:    %s\n",
+	_, _ = fmt.Fprintf(stdout, "Site:      %s (%s), Moodle %s\nUser:      %s (%s, id %d)\nFunctions: %d available: %d readable by the generic call, %d writable by the write tools, %d denied\nBatching:  %s\nWrites:    %s\n",
 		clean(info.SiteName), a.sess.SiteURL.Host, clean(info.Release), clean(info.FullName), clean(info.Username), info.UserID,
 		len(info.Functions), counts[moodle.AccessRead], counts[moodle.AccessWrite], counts[moodle.AccessDenied],
-		info.Has(moodle.BatchFunction), write)
+		batching, write)
+	missing := map[string][]string{}
+	for _, t := range a.reg.Allowed(a.pol) {
+		for _, f := range t.Functions {
+			if !info.Has(f) && !slices.Contains(missing[f], t.Name) {
+				missing[f] = append(missing[f], t.Name)
+			}
+		}
+	}
+	for _, f := range slices.Sorted(maps.Keys(missing)) {
+		_, _ = fmt.Fprintf(stdout, "Missing:   %s (the token cannot call it; %s answer with less or not at all)\n", f, strings.Join(missing[f], ", "))
+	}
 	return 0
 }
 
@@ -229,6 +327,7 @@ type config struct {
 	HTTP             string  `json:"http"`
 	RatePerMinute    int     `json:"ratePerMinute"`
 	AllowPrivateSite bool    `json:"allowPrivateSite"`
+	AllowRemote      bool    `json:"allowRemote"`
 	LogLevel         string  `json:"logLevel"`
 
 	tokenValue string // from MOODLE_TOKEN; never from a file setting
@@ -236,16 +335,41 @@ type config struct {
 }
 
 func (c *config) logLevel() slog.Level {
-	switch strings.ToLower(c.LogLevel) {
-	case "debug":
-		return slog.LevelDebug
-	case "warn":
-		return slog.LevelWarn
-	case "error":
-		return slog.LevelError
-	}
-	return slog.LevelInfo
+	l, _ := parseLevel(c.LogLevel)
+	return l
 }
+
+// parseLevel reads a log level: debug, info, warn or error ("" is info).
+func parseLevel(s string) (slog.Level, bool) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "debug":
+		return slog.LevelDebug, true
+	case "", "info":
+		return slog.LevelInfo, true
+	case "warn":
+		return slog.LevelWarn, true
+	case "error":
+		return slog.LevelError, true
+	}
+	return slog.LevelInfo, false
+}
+
+// minBearer is the shortest bearer token HTTP mode accepts.
+const minBearer = mcpserver.MinBearerLength
+
+// The plugin settings named in startup errors.
+const (
+	pluginSite       = "(plugin: the Moodle site URL setting)"
+	pluginToken      = "(plugin: the Moodle token setting)"      //nolint:gosec // a setting's name, not a credential
+	pluginTokenFile  = "(plugin: the Moodle token file setting)" //nolint:gosec // a setting's name, not a credential
+	pluginAllowWrite = "(plugin: the Allow writes setting)"
+)
+
+// parseError is a command-line error; run adds a pointer to the help.
+type parseError struct{ err error }
+
+func (e *parseError) Error() string { return e.err.Error() }
+func (e *parseError) Unwrap() error { return e.err }
 
 func (c *config) String() string { return "moodlemcp config for " + c.Site }
 
@@ -263,49 +387,96 @@ func (l *courseList) Set(v string) error {
 		if part == "" {
 			continue
 		}
-		var id int64
-		if _, err := fmt.Sscan(part, &id); err != nil || id < 1 {
-			return errors.New("course ids are positive numbers")
+		id, err := strconv.ParseInt(part, 10, 64)
+		if err != nil || id < 1 {
+			return errCourseIDs
 		}
 		*l = append(*l, id)
+	}
+	if len(*l) == 0 {
+		return errNoCourses
 	}
 	return nil
 }
 
+var (
+	errCourseIDs = errors.New("course ids are positive whole numbers, such as --courses 12,345")
+	errNoCourses = errors.New("the course list is empty: name at least one course id, or leave the courses setting out for every course")
+)
+
+// checkCourses refuses a set but empty or invalid course restriction from
+// the config file: an empty list would otherwise mean every course.
+func checkCourses(ids []int64) error {
+	if len(ids) == 0 {
+		return errNoCourses
+	}
+	for _, id := range ids {
+		if id < 1 {
+			return errCourseIDs
+		}
+	}
+	return nil
+}
+
+// flagValues are the command-line flags.
+type flagValues struct {
+	site, tokenFile, httpAddr, cfgPath, logLevel *string
+	allowWrite, private, remote                  *bool
+	rate                                         *int
+	courses                                      courseList
+}
+
+func defineFlags(fs *flag.FlagSet) *flagValues {
+	v := &flagValues{
+		site:       fs.String("site", "", "Moodle site URL, such as https://moodle.example.org (env MOODLE_URL)"),
+		tokenFile:  fs.String("token-file", "", "file holding the Moodle token, readable by you only (env MOODLE_TOKEN_FILE; or MOODLE_TOKEN)"),
+		allowWrite: fs.Bool("allow-write", false, "offer the write tools; each write still needs a confirmation (env MOODLEMCP_ALLOW_WRITE)"),
+		httpAddr:   fs.String("http", "", "serve Streamable HTTP on this address, such as 127.0.0.1:8765, instead of stdio (needs MOODLEMCP_HTTP_TOKEN)"),
+		rate:       fs.Int("rate", 0, "most tool calls per minute, at least 1 (default 60; config ratePerMinute)"),
+		private:    fs.Bool("allow-private-site", false, "allow a Moodle on plain http or a private address (a local test site only)"),
+		remote:     fs.Bool("allow-remote", false, "let --http listen on an address other computers can reach (config allowRemote)"),
+		cfgPath:    fs.String("config", "", "config file (default: "+configPathText()+")"),
+		logLevel:   fs.String("log-level", "", "debug, info, warn or error (stderr; default info)"),
+	}
+	fs.Var(&v.courses, "courses", "only these Moodle course ids, comma-separated (turns the generic read-only call off)")
+	return v
+}
+
 // loadConfig reads flags, then the environment, then the config file.
-func loadConfig(args []string, getenv env, stderr io.Writer) (*config, error) {
+func loadConfig(args []string, getenv env, _ io.Writer) (*config, error) {
 	fs := flag.NewFlagSet("moodlemcp", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	var (
-		site       = fs.String("site", "", "Moodle site URL, such as https://moodle.example.org (env MOODLE_URL)")
-		tokenFile  = fs.String("token-file", "", "file holding the Moodle token, readable by you only (env MOODLE_TOKEN_FILE; or MOODLE_TOKEN)")
-		allowWrite = fs.Bool("allow-write", false, "offer the write tools; each write still needs a confirmation (env MOODLEMCP_ALLOW_WRITE)")
-		httpAddr   = fs.String("http", "", "serve Streamable HTTP on this address, such as 127.0.0.1:8765, instead of stdio (needs MOODLEMCP_HTTP_TOKEN)")
-		rate       = fs.Int("rate", 0, "most tool calls per minute (default 60; config ratePerMinute)")
-		private    = fs.Bool("allow-private-site", false, "allow a Moodle on plain http or a private address (a local test site only)")
-		cfgPath    = fs.String("config", "", "config file (default: the user config dir's moodlemcp/config.json)")
-		logLevel   = fs.String("log-level", "", "debug, info, warn or error (stderr)")
-		courses    courseList
-	)
-	fs.Var(&courses, "courses", "only these Moodle course ids, comma-separated (turns the generic read-only call off)")
+	fs.SetOutput(io.Discard)
+	fs.Usage = func() {}
+	v := defineFlags(fs)
 	if err := fs.Parse(args); err != nil {
-		return nil, err
+		if errors.Is(err, flag.ErrHelp) {
+			return nil, err
+		}
+		return nil, &parseError{err}
 	}
 	if fs.NArg() > 0 {
-		return nil, fmt.Errorf("unexpected argument %q", fs.Arg(0))
+		return nil, &parseError{fmt.Errorf("unexpected argument %q", fs.Arg(0))}
 	}
+	site, tokenFile, allowWrite, httpAddr, rate := v.site, v.tokenFile, v.allowWrite, v.httpAddr, v.rate
+	private, cfgPath, logLevel, courses := v.private, v.cfgPath, v.logLevel, v.courses
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
 
 	c := &config{}
 	path, explicit := *cfgPath, *cfgPath != ""
 	if !explicit {
-		if dir, err := os.UserConfigDir(); err == nil {
-			path = dir + string(os.PathSeparator) + "moodlemcp" + string(os.PathSeparator) + "config.json"
-		}
+		path = defaultConfigPath()
 	}
 	if path != "" {
-		if err := readConfigFile(path, c); err != nil && (explicit || !absent(err)) {
+		err := readConfigFile(path, c)
+		switch {
+		case err == nil:
+		case absent(err) && explicit:
+			return nil, fmt.Errorf("the config file %s does not exist (--config)", path)
+		case absent(err):
+		case errors.Is(err, errConfigRead):
+			return nil, fmt.Errorf("cannot read the config file %s", path)
+		default:
 			return nil, err
 		}
 	}
@@ -317,10 +488,13 @@ func loadConfig(args []string, getenv env, stderr io.Writer) (*config, error) {
 		c.TokenFile = v
 	}
 	switch strings.ToLower(strings.TrimSpace(getenv("MOODLEMCP_ALLOW_WRITE"))) {
-	case "1", "true", "yes", "on":
+	case "":
+	case "1", "true":
 		c.AllowWrite = true
-	case "0", "false", "no", "off":
+	case "0", "false":
 		c.AllowWrite = false
+	default:
+		return nil, errors.New("MOODLEMCP_ALLOW_WRITE must be true or false (or 1 or 0) " + pluginAllowWrite)
 	}
 	c.tokenValue = strings.TrimSpace(getenv("MOODLE_TOKEN"))
 	c.HTTPToken = strings.TrimSpace(getenv("MOODLEMCP_HTTP_TOKEN"))
@@ -337,10 +511,16 @@ func loadConfig(args []string, getenv env, stderr io.Writer) (*config, error) {
 		c.HTTP = *httpAddr
 	}
 	if set["rate"] {
+		if *rate < 1 {
+			return nil, &parseError{errors.New("--rate must be at least 1 (tool calls per minute)")}
+		}
 		c.RatePerMinute = *rate
 	}
 	if set["allow-private-site"] {
 		c.AllowPrivateSite = *private
+	}
+	if set["allow-remote"] {
+		c.AllowRemote = *v.remote
 	}
 	if set["log-level"] {
 		c.LogLevel = *logLevel
@@ -348,11 +528,14 @@ func loadConfig(args []string, getenv env, stderr io.Writer) (*config, error) {
 	if set["courses"] {
 		c.Courses = slices.Clone(courses)
 	}
+	if _, ok := parseLevel(c.LogLevel); !ok {
+		return nil, errors.New("the log level must be debug, info, warn or error (--log-level, config logLevel)")
+	}
 	if c.RatePerMinute == 0 {
 		c.RatePerMinute = 60
 	}
 	if c.Site == "" {
-		return nil, errors.New("no Moodle site: pass --site, set MOODLE_URL or put \"site\" in the config file")
+		return nil, errors.New("no Moodle site: pass --site, set MOODLE_URL or put \"site\" in the config file " + pluginSite)
 	}
 	return c, nil
 }

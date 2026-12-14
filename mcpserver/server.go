@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,8 +38,12 @@ const (
 	Version20250326 = "2025-03-26"
 )
 
-// Versions are the protocol revisions served, newest first.
-var Versions = []string{Version20260728, Version20251125, Version20250618, Version20250326}
+// versions are the protocol revisions served, newest first.
+var versions = []string{Version20260728, Version20251125, Version20250618, Version20250326}
+
+// SupportedVersions returns the protocol revisions served, newest first
+// (a copy).
+func SupportedVersions() []string { return slices.Clone(versions) }
 
 // Options configure the servers.
 type Options struct {
@@ -55,6 +60,11 @@ type Options struct {
 	Log *slog.Logger
 	// Schemas caches tool schemas across the per-request servers.
 	Schemas *mcp.SchemaCache
+	// AllowedHosts are the host names (no port) HTTPHandler answers to,
+	// compared without case; a request with another Host header gets 403.
+	// Set it for a server on a loopback address: a web page that rebinds its
+	// own DNS name to 127.0.0.1 then cannot reach it. Empty: any host.
+	AllowedHosts []string
 }
 
 func (o *Options) defaults() {
@@ -82,7 +92,10 @@ func (o *Options) defaults() {
 const DefaultInstructions = "Live access to the user's own Moodle through the Moodle web service, with the user's token. " +
 	"Start with moodle_overview (this semester's courses and deadlines); moodle_due, moodle_grade_summary, " +
 	"moodle_admission_progress and moodle_whats_new answer the common questions in one call each, and teachers use " +
-	"moodle_grading_queue and moodle_assignment_submissions. Everything is read live and nothing is stored. " +
+	"moodle_grading_queue and moodle_assignment_submissions. " +
+	"Every tool reads live from Moodle and stores nothing; only the write tools change anything. " +
+	"Term: \"current\" (the default) means courses that have started, have not ended and started at most 210 days ago; " +
+	"use term \"all\" or termFrom/termTo (YYYY-MM-DD) for year-long courses or an exact semester. A courseId bypasses the term. " +
 	"Prefer the curated tools; moodle_list_functions and moodle_describe_function show what else the site offers, " +
 	"and moodle_call_readonly runs allowlisted read-only functions. Write tools (when enabled) change Moodle under " +
 	"the user's name: never call one unless the user asked for exactly that, and show the user the preview; when " +
@@ -95,7 +108,7 @@ func NewServer(reg *tools.Registry, s tools.Session, p tools.Policy, o Options) 
 	ttl := int(o.ListTTL / time.Millisecond)
 	srv := mcp.NewServer(&mcp.Implementation{Name: o.Name, Title: "Moodle", Version: o.Version}, &mcp.ServerOptions{
 		Instructions:              o.Instructions,
-		SupportedProtocolVersions: Versions,
+		SupportedProtocolVersions: SupportedVersions(),
 		Capabilities:              &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 		SchemaCache:               o.Schemas,
 		Logger:                    o.Log,
@@ -104,19 +117,25 @@ func NewServer(reg *tools.Registry, s tools.Session, p tools.Policy, o Options) 
 		},
 	})
 	for _, t := range reg.Allowed(p) {
-		srv.AddTool(sdkTool(t), handler(reg, s, p, t))
+		srv.AddTool(sdkTool(t), handler(reg, s, p, t, o.Log))
 	}
 	return srv
 }
 
+// sdkTool is the MCP view of a tool. The title is only in Tool.Title, and
+// destructiveHint (meaningful only for a tool that changes something) only
+// on tools that are not read-only.
 func sdkTool(t *tools.Tool) *mcp.Tool {
-	destructive, open := t.Annotations.Destructive, t.Annotations.OpenWorld
+	open := t.Annotations.OpenWorld
+	ann := &mcp.ToolAnnotations{
+		ReadOnlyHint: t.Annotations.ReadOnly, IdempotentHint: t.Annotations.Idempotent, OpenWorldHint: &open,
+	}
+	if !t.Annotations.ReadOnly {
+		destructive := t.Annotations.Destructive
+		ann.DestructiveHint = &destructive
+	}
 	out := &mcp.Tool{
-		Name: t.Name, Title: t.Title, Description: t.Description, InputSchema: t.InputSchema,
-		Annotations: &mcp.ToolAnnotations{
-			Title: t.Title, ReadOnlyHint: t.Annotations.ReadOnly, DestructiveHint: &destructive,
-			IdempotentHint: t.Annotations.Idempotent, OpenWorldHint: &open,
-		},
+		Name: t.Name, Title: t.Title, Description: t.Description, InputSchema: t.InputSchema, Annotations: ann,
 	}
 	if t.OutputSchema != nil {
 		out.OutputSchema = t.OutputSchema
@@ -124,8 +143,13 @@ func sdkTool(t *tools.Tool) *mcp.Tool {
 	return out
 }
 
-// confirmID is the id of the confirmation input request.
+// confirmID is the id of the confirmation input request and the name of
+// its boolean field.
 const confirmID = "confirm"
+
+// actionAccept is the elicitation action of a submitted form. The SDK
+// (v1.9.0) has no constant for it; the spec names it "accept".
+const actionAccept = "accept"
 
 // mrtrMode tells whether a call can confirm through MRTR: protocol
 // 2026-07-28 or later and a client that answers form elicitations.
@@ -141,15 +165,18 @@ func mrtrMode(req *mcp.CallToolRequest) bool {
 	return e.Form != nil || e.URL == nil // an empty object means form
 }
 
-func handler(reg *tools.Registry, s tools.Session, p tools.Policy, t *tools.Tool) mcp.ToolHandler {
+func handler(reg *tools.Registry, s tools.Session, p tools.Policy, t *tools.Tool, log *slog.Logger) mcp.ToolHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		c := tools.Confirm{Mode: tools.ModeToken}
 		if t.Group == tools.GroupWrite && mrtrMode(req) {
 			c.Mode, c.State = tools.ModeMRTR, req.Params.RequestState
 			if resp, ok := req.Params.InputResponses[confirmID]; ok {
 				c.Answered = true
-				if er, ok := resp.(*mcp.ElicitResult); ok && er.Action == "accept" {
-					v, _ := er.Content["confirm"].(bool)
+				if er, ok := resp.(*mcp.ElicitResult); ok && er.Action == actionAccept {
+					v, isBool := er.Content[confirmID].(bool)
+					if !isBool {
+						log.DebugContext(ctx, "the confirmation answer is not a boolean; taken as no", "tool", t.Name)
+					}
 					c.Accepted = v
 				}
 			}

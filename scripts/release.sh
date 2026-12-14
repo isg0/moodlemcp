@@ -6,7 +6,7 @@
 # (pure Go, CGO off) into dist/, with SHA256SUMS.
 # Usage: scripts/release.sh [version]   (default: git describe)
 set -eu
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 version=${1:-$(git describe --tags --always --dirty 2>/dev/null || echo dev)}
 mkdir -p dist

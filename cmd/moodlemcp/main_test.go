@@ -262,7 +262,7 @@ func TestServeHTTP(t *testing.T) {
 	if code, _, errs := runCmd(t, []string{"--allow-private-site", "--http", addr}, e, ""); code != 2 || !strings.Contains(errs, "MOODLEMCP_HTTP_TOKEN") {
 		t.Fatalf("no bearer: %d %s", code, errs)
 	}
-	e["MOODLEMCP_HTTP_TOKEN"] = "http-bearer-0123456789abcdef"
+	e["MOODLEMCP_HTTP_TOKEN"] = "http-bearer-0123456789abcdef-0123456789"
 	if code, _, _ := runCmd(t, []string{"--allow-private-site", "--http", "nonsense"}, e, ""); code != 2 {
 		t.Error("bad address accepted")
 	}

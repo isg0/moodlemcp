@@ -8,7 +8,10 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -18,15 +21,28 @@ import (
 
 // Resolver maps an authenticated HTTP request to the caller's Moodle
 // session and policy. A host checks its own credentials here (the app: the
-// bearer token of an AI grant) and returns an error to refuse the call
-// with 401; the error text is not shown.
+// bearer token of an AI grant) and returns an error to refuse the call:
+// an *HTTPError chooses the status, any other error is a 401. The error
+// text is never shown.
 type Resolver func(r *http.Request) (tools.Session, tools.Policy, error)
 
-type callerKey struct{}
+// HTTPError is a Resolver's refusal with its own HTTP status, such as 403
+// for a revoked grant or 429 for a rate limit. A status outside 400-599
+// counts as 401.
+type HTTPError struct{ Status int }
 
-type caller struct {
-	s tools.Session
-	p tools.Policy
+func (e *HTTPError) Error() string { return "refused with HTTP status " + strconv.Itoa(e.Status) }
+
+// MinBearerLength is the shortest bearer token BearerResolver accepts.
+const MinBearerLength = 32
+
+type serverKey struct{}
+
+// serverFromContext is the caller's server, set once the resolver let the
+// request in; nil otherwise, which the SDK refuses.
+func serverFromContext(r *http.Request) *mcp.Server {
+	srv, _ := r.Context().Value(serverKey{}).(*mcp.Server)
+	return srv
 }
 
 // maxBody caps one request body.
@@ -34,56 +50,80 @@ const maxBody = 1 << 20
 
 // HTTPHandler serves Streamable HTTP, stateless: each POST is answered on
 // its own (2026-07-28 needs no session; the initialize of earlier
-// revisions gets a temporary one), JSON responses, no GET stream. resolve
+// revisions gets a temporary one), JSON responses, no GET stream. The Host
+// header is checked against Options.AllowedHosts when set, then resolve
 // runs for every request before the MCP layer.
 func HTTPHandler(reg *tools.Registry, resolve Resolver, o Options) http.Handler {
 	o.defaults()
-	mcpHandler := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
-		c, _ := r.Context().Value(callerKey{}).(*caller)
-		if c == nil { // not reached: the wrapper below always sets it
-			return mcp.NewServer(&mcp.Implementation{Name: o.Name, Version: o.Version}, nil)
-		}
-		return NewServer(reg, c.s, c.p, o)
-	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, Logger: o.Log, MaxRequestBodyBytes: maxBody})
+	mcpHandler := mcp.NewStreamableHTTPHandler(serverFromContext,
+		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, Logger: o.Log, MaxRequestBodyBytes: maxBody})
 	protect := http.NewCrossOriginProtection()
+	hosts := map[string]bool{}
+	for _, h := range o.AllowedHosts {
+		hosts[strings.ToLower(strings.Trim(h, "[]"))] = true
+	}
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
+		if len(hosts) > 0 && !hosts[hostName(r.Host)] {
+			httpError(w, http.StatusForbidden, "this server does not answer to that host name")
+			return
+		}
 		if tokenInURL(r) {
 			httpError(w, http.StatusUnauthorized, "send credentials in the Authorization header, never in the URL")
 			return
 		}
 		s, p, err := resolve(r)
 		if err != nil || s == nil || p == nil {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="moodlemcp"`)
-			httpError(w, http.StatusUnauthorized, "missing or invalid bearer token")
+			refuse(w, err)
 			return
 		}
-		ctx := context.WithValue(r.Context(), callerKey{}, &caller{s: s, p: p})
+		ctx := context.WithValue(r.Context(), serverKey{}, NewServer(reg, s, p, o))
 		mcpHandler.ServeHTTP(w, r.WithContext(ctx))
 	})
 	return protect.Handler(inner)
 }
 
+// hostName is the lower-case host of a Host header, without port or
+// IPv6 brackets.
+func hostName(host string) string {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	return strings.ToLower(strings.Trim(host, "[]"))
+}
+
+// refuse answers a resolver's refusal with a fixed text for its status.
+func refuse(w http.ResponseWriter, err error) {
+	status := http.StatusUnauthorized
+	var he *HTTPError
+	if errors.As(err, &he) && he.Status >= 400 && he.Status <= 599 {
+		status = he.Status
+	}
+	if status == http.StatusUnauthorized {
+		w.Header().Set("WWW-Authenticate", `Bearer realm="moodlemcp"`)
+		httpError(w, status, "missing or invalid bearer token")
+		return
+	}
+	httpError(w, status, strings.ToLower(http.StatusText(status)))
+}
+
 // BearerResolver accepts one fixed bearer token (compared in constant
 // time) and serves every caller with the same session and policy: the
-// standalone binary.
+// standalone binary. A token shorter than MinBearerLength refuses every
+// request.
 func BearerResolver(token string, s tools.Session, p tools.Policy) Resolver {
 	want := sha256.Sum256([]byte(token))
 	return func(r *http.Request) (tools.Session, tools.Policy, error) {
 		got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		sum := sha256.Sum256([]byte(got))
-		if !ok || token == "" || subtle.ConstantTimeCompare(sum[:], want[:]) != 1 {
+		if !ok || len(token) < MinBearerLength || subtle.ConstantTimeCompare(sum[:], want[:]) != 1 {
 			return nil, nil, errUnauthorized
 		}
 		return s, p, nil
 	}
 }
 
-type httpErr string
-
-func (e httpErr) Error() string { return string(e) }
-
-const errUnauthorized = httpErr("unauthorized")
+var errUnauthorized = errors.New("unauthorized")
 
 // tokenParams are query parameters that would carry a credential.
 var tokenParams = []string{"token", "access_token", "accesstoken", "auth", "authorization", "key", "api_key", "apikey", "bearer", "wstoken"}

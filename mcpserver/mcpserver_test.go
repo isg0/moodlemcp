@@ -26,7 +26,7 @@ import (
 	"github.com/isg0/moodlemcp/tools"
 )
 
-const bearer = "test-bearer-0123456789abcdef"
+const bearer = "test-bearer-0123456789abcdef-0123456789"
 
 type fixture struct {
 	t    *testing.T
