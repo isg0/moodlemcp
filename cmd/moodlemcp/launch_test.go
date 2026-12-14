@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -230,6 +231,31 @@ func (r *release) serve(w http.ResponseWriter, req *http.Request) {
 	_, _ = w.Write([]byte(body))
 }
 
+// set serves body as file name; "" removes it.
+func (r *release) set(name, body string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if body == "" {
+		delete(r.files, name)
+		return
+	}
+	r.files[name] = body
+}
+
+// setRedirect sends SHA256SUMS through a redirect from now on.
+func (r *release) setRedirect() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.redirect = true
+}
+
+// seen returns the request paths and the PRIVATE-TOKEN headers so far.
+func (r *release) seen() ([]string, []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.paths), slices.Clone(r.tokens)
+}
+
 func (r *release) requests() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -255,8 +281,8 @@ func TestLauncherDownload(t *testing.T) {
 	name := "moodlemcp-" + plat
 	const gitlabToken = "glpat-test-0123456789"
 	rel := newRelease(t, "1.2.3", gitlabToken)
-	rel.files["SHA256SUMS"] = sumsFor(name, fakeBinary)
-	rel.files[name] = fakeBinary
+	rel.set("SHA256SUMS", sumsFor(name, fakeBinary))
+	rel.set(name, fakeBinary)
 
 	root := fakeRoot(t) // no source: a failed download cannot fall back to a build
 	data := t.TempDir()
@@ -267,12 +293,13 @@ func TestLauncherDownload(t *testing.T) {
 	if _, errs, err := launch(t, root, append(base, "GITLAB_TOKEN="+gitlabToken), "x"); err == nil || !strings.Contains(errs, "could not download") {
 		t.Errorf("without a token: %v %s", err, errs)
 	}
-	for _, tok := range rel.tokens {
+	_, tokens := rel.seen()
+	for _, tok := range tokens {
 		if tok != "" {
 			t.Errorf("GITLAB_TOKEN was sent")
 		}
 	}
-	rel.files[name] = "#!/bin/sh\necho tampered\n"
+	rel.set(name, "#!/bin/sh\necho tampered\n")
 	_, errs, err := launch(t, root, append(base, "MOODLEMCP_GITLAB_TOKEN="+gitlabToken), "x")
 	if err == nil || !strings.Contains(errs, "does not match") {
 		t.Errorf("a tampered download: %v %s", err, errs)
@@ -280,10 +307,10 @@ func TestLauncherDownload(t *testing.T) {
 	if strings.Contains(errs, gitlabToken) {
 		t.Error("the launcher printed the GitLab token")
 	}
-	rel.files[name] = fakeBinary
+	rel.set(name, fakeBinary)
 	out, errs, err := launch(t, root, append(base, "MOODLEMCP_GITLAB_TOKEN="+gitlabToken), "serve")
 	if err != nil || out != "prebuilt serve\n" {
-		t.Fatalf("download: %v %q %s (paths %v)", err, out, errs, rel.paths)
+		t.Fatalf("download: %v %q %s", err, out, errs)
 	}
 	if !strings.Contains(errs, "no signing key") {
 		t.Errorf("no word about the missing signature: %s", errs)
@@ -295,7 +322,8 @@ func TestLauncherDownload(t *testing.T) {
 	}
 	// A public project's registry needs no token.
 	pub := newRelease(t, "1.2.3", "")
-	pub.files = rel.files
+	pub.set("SHA256SUMS", sumsFor(name, fakeBinary))
+	pub.set(name, fakeBinary)
 	if out, errs, err := launch(t, root, pub.env(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3"), "public"); err != nil || out != "prebuilt public\n" {
 		t.Errorf("public download without a token: %v %q %s", err, out, errs)
 	}
@@ -308,8 +336,8 @@ func TestLauncherDefaultsToThePluginVersion(t *testing.T) {
 	needCurl(t)
 	name := "moodlemcp-" + plat
 	rel := newRelease(t, "4.5.6", "")
-	rel.files["SHA256SUMS"] = sumsFor(name, fakeBinary)
-	rel.files[name] = fakeBinary
+	rel.set("SHA256SUMS", sumsFor(name, fakeBinary))
+	rel.set(name, fakeBinary)
 	root := fakeRoot(t)
 	_ = os.MkdirAll(filepath.Join(root, ".claude-plugin"), 0o750)
 	plugin := "{\n  \"name\": \"moodlemcp\",\n  \"version\": \"4.5.6\",\n  \"userConfig\": {}\n}\n"
@@ -317,8 +345,9 @@ func TestLauncherDefaultsToThePluginVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, errs, err := launch(t, root, rel.env(root, t.TempDir()), "serve")
-	if err != nil || out != "prebuilt serve\n" || !strings.Contains(strings.Join(rel.paths, " "), "/moodlemcp/4.5.6/") {
-		t.Fatalf("plugin version: %v %q %s %v", err, out, errs, rel.paths)
+	paths, _ := rel.seen()
+	if err != nil || out != "prebuilt serve\n" || !strings.Contains(strings.Join(paths, " "), "/moodlemcp/4.5.6/") {
+		t.Fatalf("plugin version: %v %q %s %v", err, out, errs, paths)
 	}
 	// MOODLEMCP_VERSION=source skips the download (here: no source).
 	n := rel.requests()
@@ -326,7 +355,8 @@ func TestLauncherDefaultsToThePluginVersion(t *testing.T) {
 		t.Errorf("source: %v %s", err, errs)
 	}
 	// A failed download says how to go on.
-	rel.files = map[string]string{}
+	rel.set("SHA256SUMS", "")
+	rel.set(name, "")
 	_, errs, _ = launch(t, root, rel.env(root, t.TempDir()), "x")
 	if !strings.Contains(errs, "Go 1.27.4") || !strings.Contains(errs, "MOODLEMCP_VERSION") {
 		t.Errorf("fallback message: %s", errs)
@@ -359,7 +389,7 @@ func TestLauncherRefusesABadVersion(t *testing.T) {
 		}
 	}
 	if rel.requests() != 0 {
-		t.Errorf("a bad version was requested: %v", rel.paths)
+		t.Errorf("a bad version was requested: %d requests", rel.requests())
 	}
 }
 
@@ -370,21 +400,24 @@ func TestLauncherTokenNeverFollowsARedirect(t *testing.T) {
 	name := "moodlemcp-" + plat
 	const tok = "glpat-redirect-0123456789"
 	rel := newRelease(t, "1.2.3", tok)
-	rel.files["SHA256SUMS"] = sumsFor(name, fakeBinary)
-	rel.files[name] = fakeBinary
-	rel.redirect = true
+	rel.set("SHA256SUMS", sumsFor(name, fakeBinary))
+	rel.set(name, fakeBinary)
+	rel.setRedirect()
 	root := fakeRoot(t)
 	_, errs, err := launch(t, root, rel.env(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3", "MOODLEMCP_GITLAB_TOKEN="+tok), "x")
 	if err == nil || !strings.Contains(errs, "could not download") {
 		t.Errorf("redirect with a token: %v %s", err, errs)
 	}
-	for _, p := range rel.paths {
+	paths, _ := rel.seen()
+	for _, p := range paths {
 		if strings.HasPrefix(p, "/moved/") {
 			t.Error("the token followed a redirect")
 		}
 	}
 	pub := newRelease(t, "1.2.3", "")
-	pub.files, pub.redirect = rel.files, true
+	pub.set("SHA256SUMS", sumsFor(name, fakeBinary))
+	pub.set(name, fakeBinary)
+	pub.setRedirect()
 	if out, errs, err := launch(t, root, pub.env(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3"), "p"); err != nil || out != "prebuilt p\n" {
 		t.Errorf("public redirect: %v %q %s", err, out, errs)
 	}
@@ -397,8 +430,8 @@ func TestLauncherRechecksTheCache(t *testing.T) {
 	needCurl(t)
 	name := "moodlemcp-" + plat
 	rel := newRelease(t, "1.2.3", "")
-	rel.files["SHA256SUMS"] = sumsFor(name, fakeBinary)
-	rel.files[name] = fakeBinary
+	rel.set("SHA256SUMS", sumsFor(name, fakeBinary))
+	rel.set(name, fakeBinary)
 	root := fakeRoot(t)
 	data := t.TempDir()
 	env := rel.env(root, data, "MOODLEMCP_VERSION=1.2.3")
@@ -428,8 +461,8 @@ func TestLauncherChecksTheSignature(t *testing.T) {
 	needCurl(t)
 	name := "moodlemcp-" + plat
 	rel := newRelease(t, "1.2.3", "")
-	rel.files["SHA256SUMS"] = sumsFor(name, fakeBinary)
-	rel.files[name] = fakeBinary
+	rel.set("SHA256SUMS", sumsFor(name, fakeBinary))
+	rel.set(name, fakeBinary)
 	root := fakeRoot(t)
 	if err := os.WriteFile(filepath.Join(root, "scripts", "minisign.pub"), []byte("untrusted comment: test\nRWTEST\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -443,16 +476,16 @@ func TestLauncherChecksTheSignature(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := "PATH=" + fake + string(os.PathListSeparator) + os.Getenv("PATH")
-	rel.files["SHA256SUMS.minisig"] = "bad"
+	rel.set("SHA256SUMS.minisig", "bad")
 	_, errs, err := launch(t, root, rel.env(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3", path), "x")
 	if err == nil || !strings.Contains(errs, "no valid signature") {
 		t.Errorf("bad signature: %v %s", err, errs)
 	}
-	delete(rel.files, "SHA256SUMS.minisig")
+	rel.set("SHA256SUMS.minisig", "")
 	if _, errs, err := launch(t, root, rel.env(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3", path), "x"); err == nil || !strings.Contains(errs, "could not download") {
 		t.Errorf("no signature: %v %s", err, errs)
 	}
-	rel.files["SHA256SUMS.minisig"] = "good"
+	rel.set("SHA256SUMS.minisig", "good")
 	out, errs, err := launch(t, root, rel.env(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3", path), "s")
 	if err != nil || out != "prebuilt s\n" || strings.Contains(errs, "no signing key") {
 		t.Errorf("good signature: %v %q %s", err, out, errs)

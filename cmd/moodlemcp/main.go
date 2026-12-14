@@ -360,8 +360,8 @@ const minBearer = mcpserver.MinBearerLength
 // The plugin settings named in startup errors.
 const (
 	pluginSite       = "(plugin: the Moodle site URL setting)"
-	pluginToken      = "(plugin: the Moodle token setting)"
-	pluginTokenFile  = "(plugin: the Moodle token file setting)"
+	pluginToken      = "(plugin: the Moodle token setting)"      //nolint:gosec // a setting's name, not a credential
+	pluginTokenFile  = "(plugin: the Moodle token file setting)" //nolint:gosec // a setting's name, not a credential
 	pluginAllowWrite = "(plugin: the Allow writes setting)"
 )
 
