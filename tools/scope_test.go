@@ -17,10 +17,12 @@ import (
 // course limit, and no opt-in to unscoped reads.
 type hostPolicy struct{ courses []int64 }
 
-func (hostPolicy) ToolAllowed(*tools.Tool) bool                     { return true }
-func (hostPolicy) BeforeCall(context.Context, *tools.Tool) error    { return nil }
-func (h hostPolicy) CourseAllowed(_ context.Context, id int64) bool { return slices.Contains(h.courses, id) }
-func (hostPolicy) AfterCall(context.Context, tools.Event)           {}
+func (hostPolicy) ToolAllowed(*tools.Tool) bool                  { return true }
+func (hostPolicy) BeforeCall(context.Context, *tools.Tool) error { return nil }
+func (h hostPolicy) CourseAllowed(_ context.Context, id int64) bool {
+	return slices.Contains(h.courses, id)
+}
+func (hostPolicy) AfterCall(context.Context, tools.Event) {}
 
 // unscopedHost opts in to the generic call.
 type unscopedHost struct{ hostPolicy }
