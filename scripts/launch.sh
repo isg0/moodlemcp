@@ -11,18 +11,26 @@
 #   1. MOODLEMCP_BIN: a binary you name yourself.
 #   2. A prebuilt binary for this OS and CPU in the plugin's dist/
 #      directory, checked against dist/SHA256SUMS.
-#   3. The cache (CLAUDE_PLUGIN_DATA, else the user cache dir), filled by 4 or 5.
-#   4. A download from the project's GitLab package registry, only when
-#      MOODLEMCP_VERSION names a released version. The project is public, so
-#      no token is needed; a GitLab token (MOODLEMCP_GITLAB_TOKEN or
-#      GITLAB_TOKEN) is sent only when set, for a private fork. The binary is
-#      checked against the SHA256SUMS of that release.
-#   5. A build from the plugin's own source with a local Go toolchain.
+#   3. A released binary: MOODLEMCP_VERSION, else the plugin's own version
+#      (the "version" of .claude-plugin/plugin.json). Cached under
+#      CLAUDE_PLUGIN_DATA (else the user cache dir) with the digest it was
+#      checked against, and checked again before every start. Downloaded
+#      from the project's GitLab package registry and checked against the
+#      SHA256SUMS of that release; when the plugin holds a signing key
+#      (scripts/minisign.pub), SHA256SUMS must also carry a valid minisign
+#      signature (SHA256SUMS.minisig). The project is public, so no token is
+#      needed; MOODLEMCP_GITLAB_TOKEN is sent only to another GitLab
+#      (MOODLEMCP_GITLAB_URL, for a private fork), and never across a
+#      redirect. MOODLEMCP_VERSION=source skips the download.
+#   4. A build from the plugin's own source with a local Go toolchain
+#      (Go 1.27.4 or later), cached under a digest of the source.
 set -eu
 
-root=${CLAUDE_PLUGIN_ROOT:-$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)}
-gitlab=${MOODLEMCP_GITLAB_URL:-https://gitlab.com}
+root=${CLAUDE_PLUGIN_ROOT:-$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)}
+default_gitlab=https://gitlab.com
+gitlab=${MOODLEMCP_GITLAB_URL:-$default_gitlab}
 project=${MOODLEMCP_GITLAB_PROJECT:-isg0%2Fmoodlemcp}
+gohint="install Go 1.27.4 or later (https://go.dev/dl/), set MOODLEMCP_VERSION to a released version, or set MOODLEMCP_BIN"
 
 say() { printf 'moodlemcp launcher: %s\n' "$*" >&2; }
 die() { say "$*"; exit 1; }
@@ -66,9 +74,14 @@ sha256_stdin() {
 	fi
 }
 
+# listed SUMS: the digest SUMS lists for $name.
+listed() {
+	awk -v n="$name" '{f=$2; sub(/^\*/, "", f)} f == n {print $1; exit}' "$1"
+}
+
 # verify FILE SUMS: the file's digest must be the one SUMS lists for $name.
 verify() {
-	want=$(awk -v n="$name" '{f=$2; sub(/^\*/, "", f)} f == n {print $1}' "$2")
+	want=$(listed "$2")
 	[ -n "$want" ] || return 1
 	[ "$(sha256 "$1")" = "$want" ]
 }
@@ -91,51 +104,82 @@ fi
 umask 077
 mkdir -p "$cache"
 
-# 4. A released binary from the GitLab package registry.
-token=${MOODLEMCP_GITLAB_TOKEN:-${GITLAB_TOKEN:-}}
-if [ -n "${MOODLEMCP_VERSION:-}" ]; then
-	bin=$cache/release-$MOODLEMCP_VERSION/$name
-	if [ -x "$bin" ]; then
-		exec "$bin" "$@"
+# 3. A released binary: MOODLEMCP_VERSION, else the plugin's version.
+version=${MOODLEMCP_VERSION:-}
+if [ -z "$version" ] && [ -f "$root/.claude-plugin/plugin.json" ]; then
+	version=$(sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$root/.claude-plugin/plugin.json" | head -n 1)
+fi
+if [ -n "$version" ] && [ "$version" != source ]; then
+	# Digits and dots, an optional -suffix; never a path.
+	printf '%s\n' "$version" | grep -Eq '^[0-9]+(\.[0-9]+)*(-[0-9A-Za-z.-]+)?$' ||
+		die "MOODLEMCP_VERSION (or the plugin version) must be a release such as 1.2.3, or \"source\""
+	dir=$cache/release-$version
+	bin=$dir/$name
+	# A cached release runs only while it still has the digest it was
+	# checked against when it was downloaded.
+	if [ -f "$bin" ] && [ -f "$bin.sha256" ]; then
+		if [ "$(sha256 "$bin")" = "$(cat "$bin.sha256")" ]; then
+			exec "$bin" "$@"
+		fi
+		say "the cached $name $version no longer matches its digest; downloading it again"
 	fi
-	if command -v curl >/dev/null 2>&1; then
-		dir=$cache/release-$MOODLEMCP_VERSION
-		tmp=$cache/download-$MOODLEMCP_VERSION.partial
-		mkdir -p "$tmp"
-		base=$gitlab/api/v4/projects/$project/packages/generic/moodlemcp/$MOODLEMCP_VERSION
-		# A token goes to curl on stdin, never on its command line.
+	sigkey=$root/scripts/minisign.pub
+	token=
+	if [ -n "${MOODLEMCP_GITLAB_TOKEN:-}" ]; then
+		if [ "$gitlab" = "$default_gitlab" ]; then
+			say "MOODLEMCP_GITLAB_TOKEN is only sent to the GitLab in MOODLEMCP_GITLAB_URL; downloading without it"
+		else
+			token=$MOODLEMCP_GITLAB_TOKEN
+		fi
+	fi
+	if ! command -v curl >/dev/null 2>&1; then
+		say "curl is missing, so release $version cannot be downloaded; building from source instead"
+	elif [ -f "$sigkey" ] && ! command -v minisign >/dev/null 2>&1; then
+		say "the plugin has a signing key but minisign is missing, so release $version cannot be checked; building from source instead"
+	else
+		mkdir -p "$dir"
+		base=$gitlab/api/v4/projects/$project/packages/generic/moodlemcp/$version
+		# A token goes to curl on stdin, never on its command line, and
+		# never follows a redirect.
 		get() {
 			if [ -n "$token" ]; then
-				printf 'header = "PRIVATE-TOKEN: %s"\n' "$token" | curl -fsSL --proto =https -K - -o "$2" "$base/$1"
+				printf 'header = "PRIVATE-TOKEN: %s"\n' "$token" | curl -fsSL --proto =https --max-redirs 0 -K - -o "$2" "$base/$1"
 			else
-				curl -fsSL --proto =https -o "$2" "$base/$1"
+				curl -fsSL --proto =https --proto-redir =https --max-redirs 5 -o "$2" "$base/$1"
 			fi
 		}
-		if get SHA256SUMS "$tmp/SHA256SUMS" && get "$name" "$tmp/$name"; then
-			if verify "$tmp/$name" "$tmp/SHA256SUMS"; then
-				chmod 700 "$tmp/$name"
-				mv "$tmp" "$dir"
-				exec "$dir/$name" "$@"
+		sums=$dir/SHA256SUMS.partial
+		if get SHA256SUMS "$sums" && get "$name" "$bin.partial" && { [ ! -f "$sigkey" ] || get SHA256SUMS.minisig "$sums.minisig"; }; then
+			if [ -f "$sigkey" ] && ! minisign -V -q -p "$sigkey" -m "$sums" -x "$sums.minisig" >/dev/null 2>&1; then
+				die "the SHA256SUMS of release $version has no valid signature from the plugin's key; refusing it"
 			fi
-			say "the download of $name $MOODLEMCP_VERSION does not match its SHA256SUMS; not using it"
+			[ -f "$sigkey" ] || say "the plugin has no signing key: release $version is checked against its SHA256SUMS only"
+			if verify "$bin.partial" "$sums"; then
+				chmod 700 "$bin.partial"
+				# The digest first, then the binary: an interrupted update
+				# leaves a mismatch, which the next start downloads again.
+				listed "$sums" >"$bin.sha256.partial"
+				mv -f "$bin.sha256.partial" "$bin.sha256"
+				mv -f "$bin.partial" "$bin"
+				exec "$bin" "$@"
+			fi
+			say "the download of $name $version does not match its SHA256SUMS; not using it"
 		else
-			say "could not download $name $MOODLEMCP_VERSION from GitLab; building from source instead"
+			say "could not download $name $version from GitLab; building from source instead (Go 1.27.4 or later; MOODLEMCP_VERSION names another release)"
 		fi
-	else
-		say "MOODLEMCP_VERSION is set but curl is missing; building from source instead"
 	fi
 fi
 
-# 3 and 5. A build from this checkout, cached under a digest of its source.
+# 4. A build from this checkout, cached under a digest of its source.
 [ -f "$root/go.mod" ] || die "no prebuilt binary and no source in $root"
 key=$(cd "$root" && find . -path ./dist -prune -o -path ./.git -prune -o -type f \( -name '*.go' -o -name go.mod -o -name go.sum \) -print |
 	LC_ALL=C sort | while IFS= read -r f; do printf '%s %s\n' "$(sha256 "$f")" "$f"; done | sha256_stdin | cut -c1-16)
 bin=$cache/src-$key/$name
 if [ ! -x "$bin" ]; then
-	command -v go >/dev/null 2>&1 || die "no prebuilt binary for $os/$arch and no Go toolchain to build one: install Go (https://go.dev/dl/) or set MOODLEMCP_BIN"
+	command -v go >/dev/null 2>&1 || die "no prebuilt binary for $os/$arch and no Go toolchain to build one: $gohint"
 	say "building moodlemcp from source (once per version) into $cache"
 	mkdir -p "$cache/src-$key"
-	(cd "$root" && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=src-$key" -o "$bin.tmp" ./cmd/moodlemcp) >&2 || die "the build failed"
+	(cd "$root" && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=src-$key" -o "$bin.tmp" ./cmd/moodlemcp) >&2 || die "the build failed (it needs Go 1.27.4 or later; or $gohint)"
 	mv "$bin.tmp" "$bin"
 fi
 exec "$bin" "$@"

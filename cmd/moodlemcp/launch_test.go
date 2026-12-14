@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"io/fs"
 	"net/http"
@@ -14,8 +15,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -41,16 +44,18 @@ func repoRoot(t *testing.T) string {
 	return root
 }
 
-// cleanEnv is the environment without the launcher's own settings.
+// cleanEnv is the environment without the launcher's own settings. Its
+// GitLab is an unreachable local address, so a test that forgets to name
+// its own registry fails instead of downloading from the network.
 func cleanEnv(extra ...string) []string {
-	var out []string
+	out := []string{"MOODLEMCP_GITLAB_URL=https://127.0.0.1:9"}
 	for _, kv := range os.Environ() {
 		if strings.HasPrefix(kv, "MOODLEMCP_") || strings.HasPrefix(kv, "CLAUDE_PLUGIN_") || strings.HasPrefix(kv, "GITLAB_TOKEN=") {
 			continue
 		}
 		out = append(out, kv)
 	}
-	return append(out, extra...)
+	return append(out, extra...) // a later entry wins (os/exec keeps the last)
 }
 
 func launch(t *testing.T, root string, env []string, args ...string) (string, string, error) {
@@ -171,47 +176,103 @@ func TestLauncherPrebuiltIsChecked(t *testing.T) {
 	}
 }
 
-func TestLauncherDownload(t *testing.T) {
-	plat := launcherOS(t)
+// release is a local GitLab package registry for the launcher tests: no
+// test ever downloads from the network.
+type release struct {
+	t       *testing.T
+	srv     *httptest.Server
+	ca      string
+	version string
+	token   string // required PRIVATE-TOKEN; "" for a public project
+	mu      sync.Mutex
+	files   map[string]string // by file name
+	paths   []string
+	tokens  []string // PRIVATE-TOKEN of every request
+	// redirect sends SHA256SUMS through a redirect when set.
+	redirect bool
+}
+
+func newRelease(t *testing.T, version, token string) *release {
+	t.Helper()
+	r := &release{t: t, version: version, token: token, files: map[string]string{}}
+	r.srv = httptest.NewTLSServer(http.HandlerFunc(r.serve))
+	t.Cleanup(r.srv.Close)
+	r.ca = filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(r.ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: r.srv.Certificate().Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func (r *release) serve(w http.ResponseWriter, req *http.Request) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.paths = append(r.paths, req.URL.EscapedPath())
+	r.tokens = append(r.tokens, req.Header.Get("PRIVATE-TOKEN"))
+	if r.token != "" && req.Header.Get("PRIVATE-TOKEN") != r.token {
+		http.Error(w, "401", http.StatusUnauthorized)
+		return
+	}
+	base := "/api/v4/projects/isg0%2Fmoodlemcp/packages/generic/moodlemcp/" + r.version + "/"
+	p := req.URL.EscapedPath()
+	if p == base+"SHA256SUMS" && r.redirect {
+		http.Redirect(w, req, "/moved/SHA256SUMS", http.StatusFound)
+		return
+	}
+	if p == "/moved/SHA256SUMS" {
+		p = base + "SHA256SUMS"
+	}
+	body, ok := r.files[strings.TrimPrefix(p, base)]
+	if !ok || !strings.HasPrefix(p, base) {
+		http.NotFound(w, req)
+		return
+	}
+	_, _ = w.Write([]byte(body))
+}
+
+func (r *release) requests() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.paths)
+}
+
+// env is a launcher environment that downloads from this registry.
+func (r *release) env(root, data string, extra ...string) []string {
+	return cleanEnv(append([]string{"CLAUDE_PLUGIN_ROOT=" + root, "CLAUDE_PLUGIN_DATA=" + data,
+		"MOODLEMCP_GITLAB_URL=" + r.srv.URL, "CURL_CA_BUNDLE=" + r.ca}, extra...)...)
+}
+
+func needCurl(t *testing.T) {
+	t.Helper()
 	if _, err := exec.LookPath("curl"); err != nil {
 		t.Skip("no curl")
 	}
+}
+
+func TestLauncherDownload(t *testing.T) {
+	plat := launcherOS(t)
+	needCurl(t)
 	name := "moodlemcp-" + plat
 	const gitlabToken = "glpat-test-0123456789"
-	body := fakeBinary
-	sums := sumsFor(name, fakeBinary)
-	var paths []string
-	public := false
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		paths = append(paths, r.URL.EscapedPath())
-		if tok := r.Header.Get("PRIVATE-TOKEN"); tok != gitlabToken && (!public || tok != "") {
-			http.Error(w, "401", http.StatusUnauthorized)
-			return
-		}
-		base := "/api/v4/projects/isg0%2Fmoodlemcp/packages/generic/moodlemcp/1.2.3/"
-		switch r.URL.EscapedPath() {
-		case base + "SHA256SUMS":
-			_, _ = w.Write([]byte(sums))
-		case base + name:
-			_, _ = w.Write([]byte(body))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-	ca := filepath.Join(t.TempDir(), "ca.pem")
-	_ = os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0o600)
+	rel := newRelease(t, "1.2.3", gitlabToken)
+	rel.files["SHA256SUMS"] = sumsFor(name, fakeBinary)
+	rel.files[name] = fakeBinary
 
 	root := fakeRoot(t) // no source: a failed download cannot fall back to a build
 	data := t.TempDir()
-	base := cleanEnv("CLAUDE_PLUGIN_ROOT="+root, "CLAUDE_PLUGIN_DATA="+data, "MOODLEMCP_GITLAB_URL="+srv.URL,
-		"CURL_CA_BUNDLE="+ca, "MOODLEMCP_VERSION=1.2.3")
+	base := rel.env(root, data, "MOODLEMCP_VERSION=1.2.3")
 
-	// A private project refuses a download without a token.
-	if _, errs, err := launch(t, root, base, "x"); err == nil || !strings.Contains(errs, "could not download") {
+	// A private project refuses a download without a token; the generic
+	// GITLAB_TOKEN is never sent.
+	if _, errs, err := launch(t, root, append(base, "GITLAB_TOKEN="+gitlabToken), "x"); err == nil || !strings.Contains(errs, "could not download") {
 		t.Errorf("without a token: %v %s", err, errs)
 	}
-	body = "#!/bin/sh\necho tampered\n"
+	for _, tok := range rel.tokens {
+		if tok != "" {
+			t.Errorf("GITLAB_TOKEN was sent")
+		}
+	}
+	rel.files[name] = "#!/bin/sh\necho tampered\n"
 	_, errs, err := launch(t, root, append(base, "MOODLEMCP_GITLAB_TOKEN="+gitlabToken), "x")
 	if err == nil || !strings.Contains(errs, "does not match") {
 		t.Errorf("a tampered download: %v %s", err, errs)
@@ -219,21 +280,202 @@ func TestLauncherDownload(t *testing.T) {
 	if strings.Contains(errs, gitlabToken) {
 		t.Error("the launcher printed the GitLab token")
 	}
-	body = fakeBinary
-	out, errs, err := launch(t, root, append(base, "GITLAB_TOKEN="+gitlabToken), "serve")
+	rel.files[name] = fakeBinary
+	out, errs, err := launch(t, root, append(base, "MOODLEMCP_GITLAB_TOKEN="+gitlabToken), "serve")
 	if err != nil || out != "prebuilt serve\n" {
-		t.Fatalf("download: %v %q %s (paths %v)", err, out, errs, paths)
+		t.Fatalf("download: %v %q %s (paths %v)", err, out, errs, rel.paths)
+	}
+	if !strings.Contains(errs, "no signing key") {
+		t.Errorf("no word about the missing signature: %s", errs)
 	}
 	// Now cached: no token needed.
-	n := len(paths)
-	if out, _, err := launch(t, root, base, "again"); err != nil || out != "prebuilt again\n" || len(paths) != n {
+	n := rel.requests()
+	if out, _, err := launch(t, root, base, "again"); err != nil || out != "prebuilt again\n" || rel.requests() != n {
 		t.Errorf("cached release: %v %q", err, out)
 	}
 	// A public project's registry needs no token.
-	public = true
-	pub := cleanEnv("CLAUDE_PLUGIN_ROOT="+root, "CLAUDE_PLUGIN_DATA="+t.TempDir(), "MOODLEMCP_GITLAB_URL="+srv.URL,
-		"CURL_CA_BUNDLE="+ca, "MOODLEMCP_VERSION=1.2.3")
-	if out, errs, err := launch(t, root, pub, "public"); err != nil || out != "prebuilt public\n" {
+	pub := newRelease(t, "1.2.3", "")
+	pub.files = rel.files
+	if out, errs, err := launch(t, root, pub.env(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3"), "public"); err != nil || out != "prebuilt public\n" {
 		t.Errorf("public download without a token: %v %q %s", err, out, errs)
 	}
+}
+
+// Without MOODLEMCP_VERSION the launcher fetches the plugin's own release,
+// so a plugin install needs no Go.
+func TestLauncherDefaultsToThePluginVersion(t *testing.T) {
+	plat := launcherOS(t)
+	needCurl(t)
+	name := "moodlemcp-" + plat
+	rel := newRelease(t, "4.5.6", "")
+	rel.files["SHA256SUMS"] = sumsFor(name, fakeBinary)
+	rel.files[name] = fakeBinary
+	root := fakeRoot(t)
+	_ = os.MkdirAll(filepath.Join(root, ".claude-plugin"), 0o750)
+	plugin := "{\n  \"name\": \"moodlemcp\",\n  \"version\": \"4.5.6\",\n  \"userConfig\": {}\n}\n"
+	if err := os.WriteFile(filepath.Join(root, ".claude-plugin", "plugin.json"), []byte(plugin), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, errs, err := launch(t, root, rel.env(root, t.TempDir()), "serve")
+	if err != nil || out != "prebuilt serve\n" || !strings.Contains(strings.Join(rel.paths, " "), "/moodlemcp/4.5.6/") {
+		t.Fatalf("plugin version: %v %q %s %v", err, out, errs, rel.paths)
+	}
+	// MOODLEMCP_VERSION=source skips the download (here: no source).
+	n := rel.requests()
+	if _, errs, err := launch(t, root, rel.env(root, t.TempDir(), "MOODLEMCP_VERSION=source"), "x"); err == nil || rel.requests() != n || !strings.Contains(errs, "no source") {
+		t.Errorf("source: %v %s", err, errs)
+	}
+	// A failed download says how to go on.
+	rel.files = map[string]string{}
+	_, errs, _ = launch(t, root, rel.env(root, t.TempDir()), "x")
+	if !strings.Contains(errs, "Go 1.27.4") || !strings.Contains(errs, "MOODLEMCP_VERSION") {
+		t.Errorf("fallback message: %s", errs)
+	}
+}
+
+// The shipped plugin manifest names the version the launcher downloads.
+func TestPluginManifestHasAVersion(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(repoRoot(t), ".claude-plugin", "plugin.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m struct {
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal(raw, &m); err != nil || !regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`).MatchString(m.Version) {
+		t.Errorf("plugin.json version: %q %v", m.Version, err)
+	}
+}
+
+func TestLauncherRefusesABadVersion(t *testing.T) {
+	launcherOS(t)
+	needCurl(t)
+	rel := newRelease(t, "1.0.0", "")
+	root := fakeRoot(t)
+	for _, v := range []string{"../../etc", "1.2/3", "v1.2.3", "1.2.3;id", "1.2.3 x", "-1", "1..2/x"} {
+		_, errs, err := launch(t, root, rel.env(root, t.TempDir(), "MOODLEMCP_VERSION="+v), "x")
+		if err == nil || !strings.Contains(errs, "must be a release") {
+			t.Errorf("version %q: %v %s", v, err, errs)
+		}
+	}
+	if rel.requests() != 0 {
+		t.Errorf("a bad version was requested: %v", rel.paths)
+	}
+}
+
+// A token never follows a redirect; a public download may.
+func TestLauncherTokenNeverFollowsARedirect(t *testing.T) {
+	plat := launcherOS(t)
+	needCurl(t)
+	name := "moodlemcp-" + plat
+	const tok = "glpat-redirect-0123456789"
+	rel := newRelease(t, "1.2.3", tok)
+	rel.files["SHA256SUMS"] = sumsFor(name, fakeBinary)
+	rel.files[name] = fakeBinary
+	rel.redirect = true
+	root := fakeRoot(t)
+	_, errs, err := launch(t, root, rel.env(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3", "MOODLEMCP_GITLAB_TOKEN="+tok), "x")
+	if err == nil || !strings.Contains(errs, "could not download") {
+		t.Errorf("redirect with a token: %v %s", err, errs)
+	}
+	for _, p := range rel.paths {
+		if strings.HasPrefix(p, "/moved/") {
+			t.Error("the token followed a redirect")
+		}
+	}
+	pub := newRelease(t, "1.2.3", "")
+	pub.files, pub.redirect = rel.files, true
+	if out, errs, err := launch(t, root, pub.env(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3"), "p"); err != nil || out != "prebuilt p\n" {
+		t.Errorf("public redirect: %v %q %s", err, out, errs)
+	}
+}
+
+// A cached release is checked again before every start; a changed binary
+// is downloaded again, and an old cache directory is replaced in place.
+func TestLauncherRechecksTheCache(t *testing.T) {
+	plat := launcherOS(t)
+	needCurl(t)
+	name := "moodlemcp-" + plat
+	rel := newRelease(t, "1.2.3", "")
+	rel.files["SHA256SUMS"] = sumsFor(name, fakeBinary)
+	rel.files[name] = fakeBinary
+	root := fakeRoot(t)
+	data := t.TempDir()
+	env := rel.env(root, data, "MOODLEMCP_VERSION=1.2.3")
+	// A cache directory from an older launcher: a binary without a digest.
+	dir := filepath.Join(data, "bin", "release-1.2.3")
+	_ = os.MkdirAll(dir, 0o700)
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\necho stale\n"), 0o700); err != nil { //nolint:gosec // executable
+		t.Fatal(err)
+	}
+	if out, errs, err := launch(t, root, env, "a"); err != nil || out != "prebuilt a\n" {
+		t.Fatalf("over an old cache: %v %q %s", err, out, errs)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\necho changed\n"), 0o700); err != nil { //nolint:gosec // executable
+		t.Fatal(err)
+	}
+	n := rel.requests()
+	out, errs, err := launch(t, root, env, "b")
+	if err != nil || out != "prebuilt b\n" || rel.requests() == n || !strings.Contains(errs, "no longer matches") {
+		t.Errorf("changed cache: %v %q %s", err, out, errs)
+	}
+}
+
+// With a signing key in the plugin, SHA256SUMS must carry a valid
+// minisign signature. minisign is a stand-in script here.
+func TestLauncherChecksTheSignature(t *testing.T) {
+	plat := launcherOS(t)
+	needCurl(t)
+	name := "moodlemcp-" + plat
+	rel := newRelease(t, "1.2.3", "")
+	rel.files["SHA256SUMS"] = sumsFor(name, fakeBinary)
+	rel.files[name] = fakeBinary
+	root := fakeRoot(t)
+	if err := os.WriteFile(filepath.Join(root, "scripts", "minisign.pub"), []byte("untrusted comment: test\nRWTEST\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The stand-in accepts a signature file that says "good" for the
+	// plugin's key.
+	fake := t.TempDir()
+	stub := "#!/bin/sh\nkey= sig=\nwhile [ $# -gt 0 ]; do case $1 in -p) key=$2; shift ;; -x) sig=$2; shift ;; esac; shift; done\n" +
+		"grep -q RWTEST \"$key\" && grep -q good \"$sig\"\n"
+	if err := os.WriteFile(filepath.Join(fake, "minisign"), []byte(stub), 0o700); err != nil { //nolint:gosec // executable stub
+		t.Fatal(err)
+	}
+	path := "PATH=" + fake + string(os.PathListSeparator) + os.Getenv("PATH")
+	rel.files["SHA256SUMS.minisig"] = "bad"
+	_, errs, err := launch(t, root, rel.env(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3", path), "x")
+	if err == nil || !strings.Contains(errs, "no valid signature") {
+		t.Errorf("bad signature: %v %s", err, errs)
+	}
+	delete(rel.files, "SHA256SUMS.minisig")
+	if _, errs, err := launch(t, root, rel.env(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3", path), "x"); err == nil || !strings.Contains(errs, "could not download") {
+		t.Errorf("no signature: %v %s", err, errs)
+	}
+	rel.files["SHA256SUMS.minisig"] = "good"
+	out, errs, err := launch(t, root, rel.env(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3", path), "s")
+	if err != nil || out != "prebuilt s\n" || strings.Contains(errs, "no signing key") {
+		t.Errorf("good signature: %v %q %s", err, out, errs)
+	}
+	// A key but no minisign: no download at all.
+	n := rel.requests()
+	if _, errs, err := launch(t, root, rel.env(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3", "PATH="+toolsOnly(t)), "x"); err == nil ||
+		!strings.Contains(errs, "minisign is missing") || rel.requests() != n {
+		t.Errorf("no minisign: %v %s", err, errs)
+	}
+}
+
+// toolsOnly is a PATH with the tools the launcher needs, without minisign.
+func toolsOnly(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, tool := range []string{"sh", "uname", "cut", "awk", "sed", "head", "grep", "mkdir", "chmod", "mv", "cat", "dirname",
+		"curl", "sha256sum", "shasum", "openssl", "find", "sort", "env"} {
+		if p, err := exec.LookPath(tool); err == nil {
+			if err := os.Symlink(p, filepath.Join(dir, tool)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return dir
 }

@@ -6,7 +6,7 @@
 # coverage floor, vulnerabilities, licenses and the release-age policy.
 # Usage: scripts/check.sh [fmt|lint|test|vuln|deps]... (default: all)
 set -eu
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 golangci="go tool -modfile=$root/devtools/golangci/go.mod golangci-lint"
 tools="go tool -modfile=$root/devtools/go.mod"
