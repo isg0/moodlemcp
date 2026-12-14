@@ -90,14 +90,18 @@ type Client struct {
 func New(api Doer) *Client { return &Client{api: api} }
 
 // pages are paths of Moodle pages people copy from the address bar; the
-// base address is what comes before them.
-var pages = []string{"/login/index.php", "/course/view.php", "/my/courses.php", "/index.php", "/my"}
+// base address is what comes before them. ParseSite strips them in a loop
+// ("/my/index.php" is "/index.php" after "/my").
+var pages = []string{
+	"/login/index.php", "/course/view.php", "/course/index.php", "/my/courses.php", "/user/profile.php",
+	"/user/preferences.php", "/calendar/view.php", "/grade/report/overview/index.php", "/index.php", "/my",
+}
 
 // ParseSite normalizes a site URL: https (a bare host gets https://; plain
 // http only with allowHTTP, for tests), no user information, query or
 // fragment, no trailing slash. The address of a Moodle page (/my,
-// /login/index.php, /course/view.php?id=5, /index.php) gives the base
-// address before it. The addresses it resolves to are checked when the
+// /my/index.php, /login/index.php, /course/view.php?id=5, /index.php and
+// other common pages) gives the base address before it. The addresses it resolves to are checked when the
 // Doer dials.
 func ParseSite(raw string, allowHTTP bool) (*url.URL, error) {
 	raw = strings.TrimSpace(raw)
@@ -116,11 +120,15 @@ func ParseSite(raw string, allowHTTP bool) (*url.URL, error) {
 		return nil, bad
 	}
 	u.Path = strings.TrimRight(u.Path, "/")
-	for _, p := range pages {
-		if strings.HasSuffix(u.Path, p) {
-			u.Path = strings.TrimSuffix(u.Path, p)
-			u.RawQuery, u.Fragment = "", ""
-			break
+	for stripped := true; stripped; {
+		stripped = false
+		for _, p := range pages {
+			if strings.HasSuffix(u.Path, p) {
+				u.Path = strings.TrimRight(strings.TrimSuffix(u.Path, p), "/")
+				u.RawQuery, u.Fragment = "", ""
+				stripped = true
+				break
+			}
 		}
 	}
 	if u.RawQuery != "" || u.Fragment != "" {
