@@ -18,11 +18,14 @@ import (
 var roleEnums = map[string][]string{"role": {moodle.RoleStudent, moodle.RoleTutor, moodle.RoleTeacher, moodle.RoleUnknown}}
 
 // roleReqs are the requests for the user's role in each course, in course
-// order.
+// order. The role of a hidden course is Risky: Moodle refuses it to a
+// user who may not enter the course, which would end a batch early.
 func (c *call) roleReqs(cs []moodle.Course) []moodle.Req {
 	reqs := make([]moodle.Req, 0, len(cs))
 	for _, co := range cs {
-		reqs = append(reqs, moodle.CourseRoleReq(c.ws.Info.UserID, co.ID))
+		r := moodle.CourseRoleReq(c.ws.Info.UserID, co.ID)
+		r.Risky = bool(co.Hidden)
+		reqs = append(reqs, r)
 	}
 	return reqs
 }

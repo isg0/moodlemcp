@@ -158,11 +158,15 @@ func (k *kit) overviewTool() *Tool {
 }
 
 // gradeBatch reads the grade items of every course in one batch, with
-// more requests in front (the answers of more come first).
+// more requests in front (the answers of more come first). The grades of
+// a course that does not show them are Risky: Moodle likely refuses them,
+// which would end a batch early.
 func (c *call) gradeBatch(cs []moodle.Course, more ...moodle.Req) ([]moodle.Res, [][]moodle.GradeItem, []error, error) {
 	reqs := append([]moodle.Req{}, more...)
 	for _, co := range cs {
-		reqs = append(reqs, moodle.GradeItemsReq(co.ID, c.ws.Info.UserID))
+		r := moodle.GradeItemsReq(co.ID, c.ws.Info.UserID)
+		r.Risky = co.ShowGrades != nil && !bool(*co.ShowGrades)
+		reqs = append(reqs, r)
 	}
 	res, err := c.batch(reqs)
 	if err != nil {
