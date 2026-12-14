@@ -91,9 +91,18 @@ func TestToolsNeverPassOnDebugInfo(t *testing.T) {
 		e.f.Missing[moodle.FnUserGroups] = true
 		e.f.Posts = map[int64]map[string]any{}
 	})
+	refused := 0
 	eachReadCall(t, e, func(tool, args string, a *tools.Answer) {
-		if all := a.Err + string(a.Value); strings.Contains(all, "mdl_user") || strings.Contains(all, "debuginfo") {
+		all := a.Err + string(a.Value)
+		if strings.Contains(all, "mdl_user") || strings.Contains(all, "debuginfo") {
 			t.Errorf("%s %s leaks debuginfo: %s", tool, args, all)
 		}
+		if a.Err != "" || strings.Contains(all, `"error"`) || strings.Contains(all, `"errors"`) {
+			refused++
+		}
 	})
+	// Not vacuous: some calls met an exception that carried debuginfo.
+	if refused == 0 {
+		t.Error("no call met a Moodle exception")
+	}
 }

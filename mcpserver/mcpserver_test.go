@@ -385,6 +385,9 @@ func TestV2WithoutElicitationUsesTokens(t *testing.T) {
 	if r.Result["resultType"] == "input_required" || !strings.Contains(toolText(t, r), "confirmation_required") {
 		t.Fatalf("no elicitation: %s", r.Raw)
 	}
+	if n := len(fx.f.Writes); n != 0 {
+		t.Errorf("%d writes before the confirmation", n)
+	}
 }
 
 // stdio runs the server over in-memory pipes and talks line by line.
