@@ -93,6 +93,7 @@ const DefaultInstructions = "Live access to the user's own Moodle through the Mo
 	"Start with moodle_overview (this semester's courses and deadlines); moodle_due, moodle_grade_summary, " +
 	"moodle_admission_progress and moodle_whats_new answer the common questions in one call each, and teachers use " +
 	"moodle_grading_queue and moodle_assignment_submissions. " +
+	"The overview shows the user's role per course; use the teacher tools only for courses where the user is a tutor or teacher. " +
 	"Every tool reads live from Moodle and stores nothing; only the write tools change anything. " +
 	"Term: \"current\" (the default) means courses that have started, have not ended and started at most 210 days ago; " +
 	"use term \"all\" or termFrom/termTo (YYYY-MM-DD) for year-long courses or an exact semester. A courseId bypasses the term. " +

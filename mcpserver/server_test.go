@@ -80,6 +80,7 @@ func TestInstructionsCarryTheSharedRules(t *testing.T) {
 		"Every tool reads live from Moodle and stores nothing; only the write tools change anything.",
 		`Term: "current" (the default) means courses that have started, have not ended and started at most 210 days ago; use term "all" or termFrom/termTo (YYYY-MM-DD) for year-long courses or an exact semester. A courseId bypasses the term.`,
 		"call again with it only after the user agreed to that preview",
+		"The overview shows the user's role per course; use the teacher tools only for courses where the user is a tutor or teacher.",
 	} {
 		if !strings.Contains(mcpserver.DefaultInstructions, want) {
 			t.Errorf("instructions lack %q", want)
