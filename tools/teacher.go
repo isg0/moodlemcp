@@ -491,8 +491,11 @@ func (k *kit) submissionsTool() *Tool {
 			if !slices.Contains(submissionFilters, only) {
 				return nil, inputError("only: not_submitted, draft, submitted, needs_grading or all")
 			}
-			if (in.AssignmentID == 0) == (strings.TrimSpace(in.Assignment) == "") {
-				return nil, inputError("give assignmentId or assignment (a part of its name), not both")
+			switch hasName := strings.TrimSpace(in.Assignment) != ""; {
+			case in.AssignmentID == 0 && !hasName:
+				return nil, inputError("give assignmentId or assignment (a part of its name)")
+			case in.AssignmentID != 0 && hasName:
+				return nil, inputError("give assignmentId or assignment, not both")
 			}
 			id, err := c.courseByName(in.CourseID, in.Course)
 			if err != nil {

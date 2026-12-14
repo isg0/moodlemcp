@@ -126,3 +126,17 @@ func TestParticipantsPagesWithRoles(t *testing.T) {
 		t.Errorf("over 5000: %v %v", v["truncated"], v["note"])
 	}
 }
+
+// moodle_assignment_submissions says which of the two assignment
+// arguments is wrong: none given, or both.
+func TestSubmissionsAssignmentArgs(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.f.SeedTeacher()
+	e.fails(tools.ToolSubmissions, `{"courseId":14}`, "give assignmentId or assignment (a part of its name)")
+	a := e.call(tools.ToolSubmissions, `{"courseId":14}`, tools.Confirm{})
+	if strings.Contains(a.Err, "not both") {
+		t.Errorf("none given: %q", a.Err)
+	}
+	e.fails(tools.ToolSubmissions, `{"courseId":14,"assignmentId":81,"assignment":"x"}`, "give assignmentId or assignment, not both")
+}
