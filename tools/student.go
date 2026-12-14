@@ -46,15 +46,20 @@ type overviewCounts struct {
 }
 
 type overviewOut struct {
-	Term       termView         `json:"term"`
-	Window     dueWindow        `json:"window"`
-	Counts     overviewCounts   `json:"counts"`
-	Courses    []overviewCourse `json:"courses"`
-	Next       []dueItem        `json:"next"`
-	Truncated  bool             `json:"truncated,omitempty"`
-	Errors     []string         `json:"errors,omitempty"`
-	Incomplete bool             `json:"incomplete,omitempty"`
-	Stored     bool             `json:"stored"`
+	Term      termView         `json:"term"`
+	Window    dueWindow        `json:"window"`
+	Counts    overviewCounts   `json:"counts"`
+	Courses   []overviewCourse `json:"courses"`
+	Next      []dueItem        `json:"next"`
+	Truncated bool             `json:"truncated,omitempty"`
+	// Omitted counts the assignments and quizzes the cap left out.
+	Omitted int `json:"omitted,omitempty"`
+	// CompleteUntil and Note: the timeline was cut (see timelineNote).
+	CompleteUntil *stamp   `json:"completeUntil,omitempty"`
+	Note          string   `json:"note,omitempty"`
+	Errors        []string `json:"errors,omitempty"`
+	Incomplete    bool     `json:"incomplete,omitempty"`
+	Stored        bool     `json:"stored"`
 }
 
 func (k *kit) overviewTool() *Tool {
@@ -110,7 +115,10 @@ func (k *kit) overviewTool() *Tool {
 			}
 			roles := c.roles(cs, roleRes)
 			out := overviewOut{Term: view, Window: window(from, to), Courses: []overviewCourse{}, Next: []dueItem{},
-				Truncated: r.truncated, Errors: probs, Incomplete: probs.any()}
+				Truncated: r.truncated, Omitted: r.omitted, CompleteUntil: r.completeUntil, Errors: probs, Incomplete: probs.any()}
+			if r.completeUntil != nil {
+				out.Note = timelineNote
+			}
 			for _, co := range cs {
 				oc := overviewCourse{ID: co.ID, ShortName: co.ShortName, FullName: co.FullName, Role: roles[co.ID], Grade: grades[co.ID]}
 				if oc.Grade == "-" {

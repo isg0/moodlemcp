@@ -123,7 +123,14 @@ type dueResult struct {
 	// truncated is also set when the timeline may hold more events.
 	omitted   int
 	truncated bool
+	// completeUntil is set when the timeline held more events than one
+	// read takes: the time of the last event read.
+	completeUntil *stamp
 }
+
+// timelineNote tells the model how to read past completeUntil.
+const timelineNote = "The timeline holds more events than one call reads: other activities are complete only until " +
+	"completeUntil. Ask again with a shorter days window for the rest."
 
 // maxActionEvents caps the timeline events of one due read.
 const maxActionEvents = 50
@@ -270,6 +277,14 @@ func (c *call) due(q dueQuery) (dueResult, error) {
 		probs.add("timeline", err)
 	}
 	truncated := omitted > 0 || len(evs) >= maxActionEvents
+	var completeUntil *stamp
+	if len(evs) >= maxActionEvents {
+		var last int64
+		for _, e := range evs {
+			last = max(last, e.TimeStart)
+		}
+		completeUntil = minuteAt(last)
+	}
 	if err == nil {
 		for _, e := range evs {
 			if e.ModuleName == "assign" || e.ModuleName == "quiz" || e.Course == nil {
@@ -301,7 +316,8 @@ func (c *call) due(q dueQuery) (dueResult, error) {
 	slices.SortStableFunc(keep, func(a, b dueItem) int {
 		return cmp.Or(cmp.Compare(dueSec(a), dueSec(b)), cmp.Compare(a.Course, b.Course), cmp.Compare(a.Name, b.Name))
 	})
-	return dueResult{items: keep, extra: res[3:], probs: probs, omitted: omitted, truncated: truncated}, nil
+	return dueResult{items: keep, extra: res[3:], probs: probs, omitted: omitted, truncated: truncated,
+		completeUntil: completeUntil}, nil
 }
 
 // quizDue is a quiz's deadline: its close time, else its open time.
@@ -423,9 +439,12 @@ type dueOut struct {
 	CourseNames map[string]string `json:"courseNames,omitempty"`
 	Truncated   bool              `json:"truncated,omitempty"`
 	Omitted     int               `json:"omitted,omitempty"`
-	Errors      []string          `json:"errors,omitempty"`
-	Incomplete  bool              `json:"incomplete,omitempty"`
-	Stored      bool              `json:"stored"`
+	// CompleteUntil and Note: the timeline was cut (see timelineNote).
+	CompleteUntil *stamp   `json:"completeUntil,omitempty"`
+	Note          string   `json:"note,omitempty"`
+	Errors        []string `json:"errors,omitempty"`
+	Incomplete    bool     `json:"incomplete,omitempty"`
+	Stored        bool     `json:"stored"`
 }
 
 func (k *kit) dueTool() *Tool {
@@ -470,7 +489,10 @@ func (k *kit) dueTool() *Tool {
 				return nil, err
 			}
 			out := dueOut{Term: view, Window: window(from, to), Counts: countDue(r.items), Items: nonNilList(r.items),
-				Truncated: r.truncated, Omitted: r.omitted, Errors: r.probs, Incomplete: r.probs.any()}
+				Truncated: r.truncated, Omitted: r.omitted, CompleteUntil: r.completeUntil, Errors: r.probs, Incomplete: r.probs.any()}
+			if r.completeUntil != nil {
+				out.Note = timelineNote
+			}
 			if !isFull {
 				out.CourseNames = conciseItems(out.Items)
 			}
