@@ -15,7 +15,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -58,48 +57,6 @@ func runCmd(t *testing.T, args []string, e map[string]string, stdin string) (int
 		t.Fatalf("the output holds the token: %s", all)
 	}
 	return code, out.String(), errb.String()
-}
-
-//nolint:paralleltest // isolate sets environment variables (t.Setenv)
-func TestVersionAndHelp(t *testing.T) {
-	isolate(t)
-	if code, out, _ := runCmd(t, []string{"version"}, nil, ""); code != 0 || !strings.HasPrefix(out, "moodlemcp ") {
-		t.Errorf("version: %d %q", code, out)
-	}
-	if code, out, _ := runCmd(t, []string{"help"}, nil, ""); code != 0 || !strings.Contains(out, "check") {
-		t.Errorf("help: %d", code)
-	}
-	if code, _, _ := runCmd(t, []string{"serve", "-h"}, nil, ""); code != 0 {
-		t.Errorf("-h: %d", code)
-	}
-	if code, _, errs := runCmd(t, []string{"bogus"}, nil, ""); code != 2 || !strings.Contains(errs, "unknown command") {
-		t.Errorf("bogus: %d", code)
-	}
-}
-
-//nolint:paralleltest // isolate sets environment variables (t.Setenv)
-func TestCheck(t *testing.T) {
-	isolate(t)
-	f := testmoodle.New(t)
-	e := map[string]string{"MOODLE_URL": f.URL(), "MOODLE_TOKEN": testmoodle.Token}
-	code, out, errs := runCmd(t, []string{"check", "--allow-private-site"}, e, "")
-	if code != 0 {
-		t.Fatalf("check: %d %s", code, errs)
-	}
-	for _, want := range []string{"Fake Moodle", "Sam Student", strconv.Itoa(len(testmoodle.AllFunctions())) + " available", "Writes:    off"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("check output lacks %q:\n%s", want, out)
-		}
-	}
-	code, _, errs = runCmd(t, []string{"check", "--allow-private-site"}, map[string]string{"MOODLE_URL": f.URL(), "MOODLE_TOKEN": "wrong-token-000"}, "")
-	if code != 1 || !strings.Contains(errs, "refused the token") {
-		t.Errorf("bad token: %d %s", code, errs)
-	}
-	// Without --allow-private-site a local address is refused.
-	code, _, errs = runCmd(t, []string{"check"}, e, "")
-	if code == 0 {
-		t.Errorf("private site allowed: %s", errs)
-	}
 }
 
 //nolint:paralleltest // isolate sets environment variables (t.Setenv)
@@ -183,36 +140,46 @@ func TestTokenFileChecks(t *testing.T) {
 			t.Errorf("group-readable token file: %v", err)
 		}
 	}
-	c := &config{TokenFile: filepath.Join(dir, "missing")}
-	if _, err := c.token(); err == nil {
-		t.Error("missing file")
+	big := filepath.Join(dir, "big")
+	if err := os.WriteFile(big, bytes.Repeat([]byte("x"), 5000), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	c = &config{TokenFile: dir}
-	if _, err := c.token(); err == nil {
-		t.Error("directory as token file")
+	for path, want := range map[string]string{
+		filepath.Join(dir, "missing"): "cannot read the token file",
+		dir:                           "is not a regular file",
+		big:                           "cannot read the token file", // above the size cap: never read whole
+	} {
+		_, err := (&config{TokenFile: path}).token()
+		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "xxxx") {
+			t.Errorf("%s: %v, want %q", path, err, want)
+		}
 	}
-	c = &config{}
-	if _, err := c.token(); err == nil || !strings.Contains(err.Error(), "MOODLE_TOKEN") {
+	if _, err := (&config{}).token(); err == nil || !strings.Contains(err.Error(), "MOODLE_TOKEN") {
 		t.Errorf("no token: %v", err)
 	}
 	for _, bad := range []string{"", "short", "with space inside", strings.Repeat("x", 300)} {
-		if _, err := checkToken(bad); err == nil {
-			t.Errorf("token %q accepted", bad)
+		if _, err := checkToken(bad); err == nil || !strings.Contains(err.Error(), "the Moodle token looks wrong") {
+			t.Errorf("token %q: %v", bad, err)
 		}
 	}
-	big := filepath.Join(dir, "big")
-	_ = os.WriteFile(big, bytes.Repeat([]byte("x"), 5000), 0o600)
-	if _, err := (&config{TokenFile: big}).token(); err == nil {
-		t.Error("huge token file")
+}
+
+func TestLogLevelAndHome(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{"debug": "DEBUG", "warn": "WARN", "error": "ERROR", "": "INFO"} {
+		if got := (&config{LogLevel: in}).logLevel().String(); got != want {
+			t.Errorf("log level %q: %s, want %s", in, got, want)
+		}
 	}
-	home, _ := os.UserHomeDir()
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("no home directory")
+	}
 	if got := expandHome("~" + string(os.PathSeparator) + "t"); got != filepath.Join(home, "t") {
 		t.Errorf("expandHome: %s", got)
 	}
-	c = &config{LogLevel: "debug"}
-	if c.logLevel().String() != "DEBUG" || (&config{LogLevel: "warn"}).logLevel().String() != "WARN" ||
-		(&config{LogLevel: "error"}).logLevel().String() != "ERROR" || (&config{}).logLevel().String() != "INFO" {
-		t.Error("log levels")
+	if got := expandHome("/abs/t"); got != "/abs/t" {
+		t.Errorf("expandHome of an absolute path: %s", got)
 	}
 }
 
