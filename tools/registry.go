@@ -784,7 +784,7 @@ func (a *argSchema) check(raw json.RawMessage) error {
 			return inputError("invalid arguments: an unknown argument")
 		}
 		if err := rs.Validate(m[name]); err != nil {
-			return inputError("invalid arguments: " + name + " " + rulePhrase(a.raw[name], err))
+			return inputError("invalid arguments: " + rulePhrase(name, a.raw[name], err))
 		}
 	}
 	return nil
@@ -794,10 +794,12 @@ func (a *argSchema) check(raw json.RawMessage) error {
 var ruleWords = []string{"type", "enum", "const", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
 	"minLength", "maxLength", "pattern", "minItems", "maxItems", "uniqueItems", "required", "unexpected additional properties"}
 
-// rulePhrase turns a validation error into a fixed phrase from the
-// property's schema. The error text quotes the value, so only the keyword
-// is taken from it.
-func rulePhrase(prop map[string]any, err error) string {
+// rulePhrase turns a validation error of argument name into a fixed
+// phrase from the argument's schema: the JSON path of the failed rule
+// (roles[], rows[].kind) and what the rule wants, such as the allowed
+// values of an enum. The error text quotes the value, so only the
+// keyword and the schema path are taken from it.
+func rulePhrase(name string, prop map[string]any, err error) string {
 	msg := err.Error()
 	kw, at := "", len(msg)
 	for _, w := range ruleWords {
@@ -805,30 +807,92 @@ func rulePhrase(prop map[string]any, err error) string {
 			kw, at = w, i
 		}
 	}
-	nested := strings.Contains(msg[:at], "/")
-	if nested {
-		switch kw {
-		case "type":
-			return "has an entry of the wrong type"
-		case "required", "unexpected additional properties":
-			return "has an entry with missing or unknown fields"
-		}
-		return "has a value that is not allowed"
+	node, suffix := schemaAt(prop, schemaPath(msg[:at]))
+	return name + suffix + " " + rule(node, kw)
+}
+
+// schemaPath is the schema location of the failed rule in a validation
+// error text ("validating root: validating /items/properties/kind").
+func schemaPath(msg string) string {
+	i := strings.LastIndex(msg, "validating ")
+	if i < 0 {
+		return ""
 	}
-	minV, hasMin := prop["minimum"]
-	maxV, hasMax := prop["maximum"]
+	p := msg[i+len("validating "):]
+	p, _, _ = strings.Cut(p, ":")
+	if p == "root" {
+		return ""
+	}
+	return p
+}
+
+// schemaAt walks a schema along a schema path (items, properties/<name>)
+// and returns the schema there with the JSON path it stands for ([] for
+// list entries, .name for fields). A part it does not know (anyOf and
+// the like) ends the walk there.
+func schemaAt(s map[string]any, path string) (map[string]any, string) {
+	var suffix strings.Builder
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	for i := 0; i < len(parts) && parts[i] != ""; i++ {
+		switch parts[i] {
+		case "items":
+			next, ok := s["items"].(map[string]any)
+			if !ok {
+				return nil, suffix.String()
+			}
+			s = next
+			suffix.WriteString("[]")
+		case "properties":
+			props, _ := s["properties"].(map[string]any)
+			if i+1 >= len(parts) {
+				return nil, suffix.String()
+			}
+			next, ok := props[parts[i+1]].(map[string]any)
+			if !ok {
+				return nil, suffix.String()
+			}
+			suffix.WriteString("." + parts[i+1])
+			s = next
+			i++
+		default:
+			return nil, suffix.String()
+		}
+	}
+	return s, suffix.String()
+}
+
+// listText joins the values of a schema list ([]string or []any).
+func listText(v any) (string, bool) {
+	switch l := v.(type) {
+	case []string:
+		return strings.Join(l, ", "), len(l) > 0
+	case []any:
+		parts := make([]string, 0, len(l))
+		for _, e := range l {
+			parts = append(parts, fmt.Sprint(e))
+		}
+		return strings.Join(parts, ", "), len(l) > 0
+	}
+	return "", false
+}
+
+// rule is the phrase of a failed keyword, with the numbers and values of
+// the schema node (nil: unknown).
+func rule(node map[string]any, kw string) string {
+	minV, hasMin := node["minimum"]
+	maxV, hasMax := node["maximum"]
 	switch kw {
 	case "type":
 		return "has the wrong type"
 	case "enum", "const":
-		if e, ok := prop["enum"].([]string); ok {
-			return "must be one of: " + strings.Join(e, ", ")
+		if vals, ok := listText(node["enum"]); ok {
+			return "must be one of: " + vals
 		}
 		return "has a value that is not allowed"
 	case "exclusiveMinimum":
-		return fmt.Sprintf("must be more than %v", prop["exclusiveMinimum"])
+		return fmt.Sprintf("must be more than %v", node["exclusiveMinimum"])
 	case "exclusiveMaximum":
-		return fmt.Sprintf("must be less than %v", prop["exclusiveMaximum"])
+		return fmt.Sprintf("must be less than %v", node["exclusiveMaximum"])
 	case "minimum", "maximum":
 		switch {
 		case hasMin && hasMax:
@@ -853,8 +917,13 @@ func rulePhrase(prop map[string]any, err error) string {
 		return "has too many entries"
 	case "uniqueItems":
 		return "has an entry twice"
-	case "required", "unexpected additional properties":
-		return "has missing or unknown fields"
+	case "required":
+		if req, ok := listText(node["required"]); ok {
+			return "needs " + req
+		}
+		return "has missing fields"
+	case "unexpected additional properties":
+		return "has an unknown field"
 	}
 	return "is not valid"
 }

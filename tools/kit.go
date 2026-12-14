@@ -201,18 +201,14 @@ func decodeArgs(raw json.RawMessage, v any) error {
 	return nil
 }
 
-// argProblem names what is wrong without quoting the input.
+// argProblem names what is wrong without quoting the input: the field
+// of a type error (a name of the tool's own argument struct), else a
+// fixed text.
 func argProblem(err error) string {
-	var te *json.UnmarshalTypeError
-	if e, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
-		te = e
+	if te, ok := errors.AsType[*json.UnmarshalTypeError](err); ok && te.Field != "" {
 		return te.Field + " has the wrong type"
 	}
-	msg := err.Error()
-	if len(msg) > 120 {
-		msg = msg[:120]
-	}
-	return msg
+	return "unknown or malformed argument"
 }
 
 // wantsFull tells whether a detail argument asks for the full answer.

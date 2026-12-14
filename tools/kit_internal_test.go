@@ -40,3 +40,16 @@ func TestDecodeArgsNamesTheField(t *testing.T) {
 		t.Errorf("unknown field: %v", err)
 	}
 }
+
+func TestArgProblemNeverQuotesTheInput(t *testing.T) {
+	t.Parallel()
+	var in struct {
+		N int `json:"n"`
+	}
+	for _, raw := range []string{`{"MARKEDVALUE":1}`, `{"n":1,"n2":{"MARKEDVALUE"}}`} {
+		err := decodeArgs([]byte(raw), &in)
+		if err == nil || err.Error() != "invalid arguments: unknown or malformed argument" {
+			t.Errorf("%s: %v", raw, err)
+		}
+	}
+}
