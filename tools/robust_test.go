@@ -433,7 +433,7 @@ func TestEveryReadToolHasAnOutputSchemaAndDetail(t *testing.T) {
 		tools.ToolSubmissions: `{"courseId":14,"assignmentId":81}`,
 	}
 	for _, tl := range e.reg.Tools() {
-		if tl.Group != tools.GroupRead && tl.Group != tools.GroupTeach || tl.Name == tools.ToolSiteInfo {
+		if tl.Group != tools.GroupRead && tl.Group != tools.GroupTeach {
 			continue
 		}
 		args, ok := calls[tl.Name]

@@ -223,7 +223,7 @@ func TestServeStdioInProcess(t *testing.T) {
 		done <- run(context.Background(), []string{"--allow-private-site", "--log-level", "debug"}, envOf(e), inR, outW, &errb)
 		_ = outW.Close()
 	}()
-	line := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"moodle_site_info","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"t","version":"1"}}}}` + "\n"
+	line := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"moodle_list_functions","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"t","version":"1"}}}}` + "\n"
 	if _, err := io.WriteString(inW, line); err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +292,7 @@ func TestServeHTTP(t *testing.T) {
 	}
 	b, _ := io.ReadAll(res.Body)
 	_ = res.Body.Close()
-	if res.StatusCode != http.StatusOK || !strings.Contains(string(b), "moodle_site_info") {
+	if res.StatusCode != http.StatusOK || !strings.Contains(string(b), "moodle_list_functions") {
 		t.Errorf("tools/list over HTTP: %d %s", res.StatusCode, b)
 	}
 	cancel()
@@ -336,7 +336,7 @@ func TestBuiltBinaryOverStdio(t *testing.T) {
 		{"2025-06-18", []string{
 			`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`,
 			`{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}`,
-			`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"moodle_site_info","arguments":{}}}`,
+			`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"moodle_list_functions","arguments":{}}}`,
 		}, []string{`"protocolVersion":"2025-06-18"`, "Fake Moodle"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

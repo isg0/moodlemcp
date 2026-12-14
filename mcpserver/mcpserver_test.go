@@ -170,8 +170,15 @@ func TestV2StatelessOverHTTP(t *testing.T) {
 		t.Errorf("list cache hints: %s", r.Raw[:200])
 	}
 	list, _ := r.Result["tools"].([]any)
-	if len(list) != 23 {
-		t.Errorf("read-only server lists %d tools", len(list))
+	readOnly := fx.reg.Allowed(&tools.StaticPolicy{})
+	if len(list) != len(readOnly) {
+		t.Errorf("read-only server lists %d of %d tools", len(list), len(readOnly))
+	}
+	declared := 0
+	for _, tl := range readOnly {
+		if tl.OutputSchema != nil {
+			declared++
+		}
 	}
 	withOutput := 0
 	for _, x := range list {
@@ -184,8 +191,8 @@ func TestV2StatelessOverHTTP(t *testing.T) {
 			withOutput++
 		}
 	}
-	if withOutput != 7 {
-		t.Errorf("%d tools declare an output schema", withOutput)
+	if withOutput != declared || declared == 0 {
+		t.Errorf("%d of %d tools list their output schema", withOutput, declared)
 	}
 	r = fx.callV2(tools.ToolDue, map[string]any{"days": 30}, nil)
 	if sc, _ := r.Result["structuredContent"].(map[string]any); sc == nil || sc["counts"] == nil || r.Result["isError"] == true {
@@ -216,7 +223,7 @@ func TestV2StatelessOverHTTP(t *testing.T) {
 func TestV2HeaderRules(t *testing.T) {
 	fx := newFixture(t, false)
 	// Mcp-Name must match the tool name.
-	r := fx.post(v2("tools/call", "moodle_other"), "tools/call", 1, map[string]any{"name": tools.ToolSiteInfo, "arguments": map[string]any{}, "_meta": meta(false)})
+	r := fx.post(v2("tools/call", "moodle_other"), "tools/call", 1, map[string]any{"name": tools.ToolListFunctions, "arguments": map[string]any{}, "_meta": meta(false)})
 	if r.Error == nil && r.Status == 200 {
 		t.Errorf("Mcp-Name mismatch accepted: %d %s", r.Status, r.Raw)
 	}
@@ -283,7 +290,7 @@ func TestV1HandshakeOverHTTP(t *testing.T) {
 			h := map[string]string{"MCP-Protocol-Version": ver}
 			fx.post(h, "notifications/initialized", 0, map[string]any{})
 			r = fx.post(h, "tools/list", 2, map[string]any{})
-			if l, _ := r.Result["tools"].([]any); len(l) != 27 {
+			if l, _ := r.Result["tools"].([]any); len(l) != len(fx.reg.Allowed(&tools.StaticPolicy{Write: true})) {
 				t.Errorf("tools on %s: %d %s", ver, len(l), r.Raw)
 			}
 			// Writes on an older revision: preview plus confirm token.
@@ -424,7 +431,7 @@ func TestStdioV2AndV1(t *testing.T) {
 	if res, _ := r["result"].(map[string]any); res["supportedVersions"] == nil {
 		t.Fatalf("stdio discover: %v", r)
 	}
-	r = s.send(2, "tools/call", map[string]any{"name": tools.ToolSiteInfo, "arguments": map[string]any{}, "_meta": meta(true)})
+	r = s.send(2, "tools/call", map[string]any{"name": tools.ToolListFunctions, "arguments": map[string]any{}, "_meta": meta(true)})
 	if !strings.Contains(asJSON(r), "Fake Moodle") {
 		t.Fatalf("stdio v2 call: %v", r)
 	}

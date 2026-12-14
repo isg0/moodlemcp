@@ -15,35 +15,31 @@ import (
 
 // Tool names.
 const (
-	ToolSiteInfo       = "moodle_site_info"
-	ToolMyCourses      = "moodle_my_courses"
-	ToolCourseContents = "moodle_course_contents"
-	ToolAssignments    = "moodle_assignments"
-	ToolGradeItems     = "moodle_grade_items"
-	ToolCalendar       = "moodle_calendar_events"
-	ToolForums         = "moodle_forum_discussions"
-	ToolForumPosts     = "moodle_forum_posts"
-	ToolParticipants   = "moodle_course_participants"
-	ToolQuizzes        = "moodle_quizzes"
-	ToolResources      = "moodle_course_resources"
-	ToolGroups         = "moodle_my_groups"
-	ToolRecordings     = "moodle_recordings"
-	ToolListFunctions  = "moodle_list_functions"
-	ToolDescribe       = "moodle_describe_function"
-	ToolCallReadOnly   = "moodle_call_readonly"
-	ToolMarkDone       = "moodle_mark_activity_done"
-	ToolSaveSubmission = "moodle_save_submission"
-	ToolSubmit         = "moodle_submit_assignment"
-	ToolForumPost      = "moodle_forum_post"
-	maxTextPerItem     = 8_000
-	textBudget         = 120_000
-	maxStatusPerCall   = 60
-	defaultPerPage     = 20
-	maxPerPage         = 50
-	maxPostsPerCall    = 200
-	// liveNote is said once in the server instructions; only the
-	// discovery tools still append it.
-	liveNote            = "Live from Moodle, read-only; nothing is stored."
+	ToolMyCourses       = "moodle_my_courses"
+	ToolCourseContents  = "moodle_course_contents"
+	ToolAssignments     = "moodle_assignments"
+	ToolGradeItems      = "moodle_grade_items"
+	ToolCalendar        = "moodle_calendar_events"
+	ToolForums          = "moodle_forum_discussions"
+	ToolForumPosts      = "moodle_forum_posts"
+	ToolParticipants    = "moodle_course_participants"
+	ToolQuizzes         = "moodle_quizzes"
+	ToolResources       = "moodle_course_resources"
+	ToolGroups          = "moodle_my_groups"
+	ToolRecordings      = "moodle_recordings"
+	ToolListFunctions   = "moodle_list_functions"
+	ToolDescribe        = "moodle_describe_function"
+	ToolCallReadOnly    = "moodle_call_readonly"
+	ToolMarkDone        = "moodle_mark_activity_done"
+	ToolSaveSubmission  = "moodle_save_submission"
+	ToolSubmit          = "moodle_submit_assignment"
+	ToolForumPost       = "moodle_forum_post"
+	maxTextPerItem      = 8_000
+	textBudget          = 120_000
+	maxStatusPerCall    = 60
+	defaultPerPage      = 20
+	maxPerPage          = 50
+	maxPostsPerCall     = 200
 	maxCourseFanout     = 60
 	maxEventsPerCall    = 200
 	defaultFutureDays   = 60
@@ -54,7 +50,7 @@ const (
 func builtins(k *kit) []*Tool {
 	return []*Tool{
 		k.overviewTool(), k.dueTool(), k.gradeSummaryTool(), k.admissionTool(), k.whatsNewTool(),
-		k.siteInfoTool(), k.myCoursesTool(), k.contentsTool(), k.assignmentsTool(),
+		k.myCoursesTool(), k.contentsTool(), k.assignmentsTool(),
 		k.calendarTool(), k.forumsTool(), k.postsTool(),
 		k.participantsTool(), k.quizzesTool(), k.resourcesTool(), k.groupsTool(), k.recordingsTool(),
 		k.gradingQueueTool(), k.submissionsTool(),
@@ -87,22 +83,6 @@ func readTool[In any](k *kit, name, title, desc string, schema map[string]any, f
 			return c.result(v), nil
 		},
 	}
-}
-
-// moodle_site_info
-
-func (k *kit) siteInfoTool() *Tool {
-	return readTool(k, ToolSiteInfo, "Moodle site and user",
-		"The Moodle site (name, release) and the signed-in user (name, user id), and how many web service functions the token may call.",
-		obj(map[string]any{}), []string{moodle.SiteInfoFunction},
-		func(c *call, _ struct{}) (any, error) {
-			i := c.ws.Info
-			return map[string]any{
-				"site": i.SiteName, "siteUrl": i.SiteURL, "release": i.Release, "version": i.Version, "lang": i.Lang,
-				"user":      map[string]any{"id": i.UserID, "username": i.Username, "fullName": i.FullName},
-				"functions": len(i.Functions), "batching": c.ws.Batching(), "stored": false,
-			}, nil
-		})
 }
 
 // moodle_my_courses
