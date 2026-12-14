@@ -119,6 +119,22 @@ const DefaultInstructions = "Live access to the user's own Moodle through the Mo
 // NewServer builds the MCP server of one caller: the tools p allows, each
 // calling reg with s and p.
 func NewServer(reg *tools.Registry, s tools.Session, p tools.Policy, o Options) *mcp.Server {
+	return newServer(reg, reg.AllowedContext(context.Background(), p), s, p, o)
+}
+
+// callerKey carries the caller of an HTTP request (caller): a server from
+// the cache serves every caller with its session ID and tool list, so its
+// handlers take the Session and Policy of the request, not the ones it
+// was built with.
+type callerKey struct{}
+
+type caller struct {
+	s tools.Session
+	p tools.Policy
+}
+
+// newServer builds a server with the given tools (allowed by p).
+func newServer(reg *tools.Registry, allowed []*tools.Tool, s tools.Session, p tools.Policy, o Options) *mcp.Server {
 	o.defaults()
 	ttl := int(o.ListTTL / time.Millisecond)
 	srv := mcp.NewServer(&mcp.Implementation{Name: o.Name, Title: "Moodle", Version: o.Version}, &mcp.ServerOptions{
@@ -131,7 +147,7 @@ func NewServer(reg *tools.Registry, s tools.Session, p tools.Policy, o Options) 
 			c.TTLMs, c.CacheScope = ttl, "private"
 		},
 	})
-	for _, t := range reg.Allowed(p) {
+	for _, t := range allowed {
 		srv.AddTool(sdkTool(t), handler(reg, s, p, t, o.Log))
 	}
 	return srv
@@ -182,6 +198,10 @@ func mrtrMode(req *mcp.CallToolRequest) bool {
 
 func handler(reg *tools.Registry, s tools.Session, p tools.Policy, t *tools.Tool, log *slog.Logger) mcp.ToolHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		s, p := s, p
+		if c, ok := ctx.Value(callerKey{}).(caller); ok {
+			s, p = c.s, c.p
+		}
 		c := tools.Confirm{Mode: tools.ModeToken}
 		if t.Group == tools.GroupWrite && mrtrMode(req) {
 			c.Mode, c.State = tools.ModeMRTR, req.Params.RequestState
