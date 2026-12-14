@@ -12,11 +12,21 @@ import (
 // Functions of the task-shaped tools beyond those of the curated tools.
 const (
 	FnUpdatesSince = "core_course_get_updates_since"
-	// FnQuizAttempts replaces FnQuizAttemptsOld (deprecated in Moodle 4.3+).
+	// FnQuizAttempts replaces FnQuizAttemptsOld (Moodle 5.0 added it and
+	// deprecated the old one; 4.5 has only the old one).
 	FnQuizAttempts     = "mod_quiz_get_user_quiz_attempts"
 	FnQuizAttemptsOld  = "mod_quiz_get_user_attempts"
 	FnListParticipants = "mod_assign_list_participants"
 )
+
+// Fallback names the function the tools use in fn's place on a site
+// without fn ("" when none): FnQuizAttemptsOld for FnQuizAttempts.
+func Fallback(fn string) string {
+	if fn == FnQuizAttempts {
+		return FnQuizAttemptsOld
+	}
+	return ""
+}
 
 // GradingSummary is what mod_assign_get_submission_status adds for a user
 // who may view the grades of an assignment (a teacher or tutor): counts

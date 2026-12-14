@@ -307,9 +307,13 @@ func (a *app) check(ctx context.Context, stdout, stderr io.Writer) int {
 	missing := map[string][]string{}
 	for _, t := range a.reg.Allowed(a.pol) {
 		for _, f := range t.Functions {
-			if !info.Has(f) && !slices.Contains(missing[f], t.Name) {
-				missing[f] = append(missing[f], t.Name)
+			if info.Has(f) || slices.Contains(missing[f], t.Name) {
+				continue
 			}
+			if alt := moodle.Fallback(f); alt != "" && info.Has(alt) {
+				continue // the tools use the older function instead
+			}
+			missing[f] = append(missing[f], t.Name)
 		}
 	}
 	for _, f := range slices.Sorted(maps.Keys(missing)) {

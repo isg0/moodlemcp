@@ -134,6 +134,9 @@ development state on `main`.
   Moodle's declared answers in 4.5 and 5.3): `moodle_calendar_events` has
   no `location`, `moodle_recordings` no room opening or closing times and
   `moodle_forum_posts` no attachment type.
+- `moodlemcp check` no longer reports `mod_quiz_get_user_quiz_attempts` as
+  missing on Moodle 4.5, which does not have it: the tools read quiz
+  attempts with `mod_quiz_get_user_attempts` there.
 
 ### Security
 
