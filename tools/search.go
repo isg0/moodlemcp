@@ -1,0 +1,813 @@
+// Copyright 2026 Alexander Butenschön
+// SPDX-License-Identifier: Apache-2.0
+
+package tools
+
+import (
+	"cmp"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/isg0/moodlemcp/doctext"
+	"github.com/isg0/moodlemcp/moodle"
+)
+
+// moodle_search looks for words in the user's courses the way a student
+// asks ("where did they say anything about the exam?"): section names and
+// summaries, activity names and descriptions, pages, labels, the recent
+// discussions of the forums and the names of the course files, read live
+// in one batch and never stored. With includeFiles it also reads inside
+// course files (doctext), within a budget of files and bytes, preferring
+// scripts, slides, tutorial slides, solutions and sheets.
+//
+// Several words find any of them; a hit that holds more of them, or holds
+// them in its name, ranks first. The words the exam prompts search for
+// (exam, Klausur, Prüfung, Zulassung, admission, Bonus, Termin) are plain
+// words of the query, not built in: the prompts name them.
+
+// ToolSearch searches the user's courses.
+const ToolSearch = "moodle_search"
+
+// Kinds of a search hit (and of the kinds argument).
+const (
+	kindSection    = "section"
+	kindActivity   = "activity"
+	kindLabel      = "label"
+	kindPage       = "page"
+	kindDiscussion = "discussion"
+	kindFile       = "file"
+)
+
+var searchKinds = []string{kindSection, kindActivity, kindLabel, kindPage, kindDiscussion, kindFile}
+
+// Limits of moodle_search.
+const (
+	// defaultSearchHits and maxSearchHits cap the hits of an answer.
+	defaultSearchHits = 20
+	maxSearchHits     = 50
+	// maxSearchTerms caps the words of a query.
+	maxSearchTerms = 12
+	// maxSearchForums caps the forums whose discussions are read (news
+	// forums first), searchDiscussions the discussions of each (the
+	// newest).
+	maxSearchForums   = 20
+	searchDiscussions = 25
+	// maxSearchFiles and maxSearchBytes are the budget of includeFiles;
+	// maxFileHits caps the hits of one file.
+	maxSearchFiles = 8
+	maxSearchBytes = 40 << 20
+	maxFileHits    = 3
+	// maxSearchText caps the text of one item that is searched.
+	maxSearchText = 200_000
+	// snippetRunes is the text around a hit (detail full: twice that).
+	snippetRunes = 160
+)
+
+// Weights of a word found in a hit's name or in its text; every further
+// word found adds searchMoreWords.
+const (
+	weightName      = 6
+	weightText      = 2
+	searchMoreWords = 3
+)
+
+// fileHints are the words of file, activity and section names that mark
+// the files includeFiles reads first: scripts, slides, tutorials,
+// solutions, exercise sheets.
+var fileHints = []string{"skript", "script", "folien", "slides", "vorlesung", "lecture", "tutorium", "tutorial", "ubung", "uebung",
+	"exercise", "losung", "loesung", "solution", "blatt", "sheet", "zusammenfassung", "summary"}
+
+// Sort orders.
+const (
+	sortRelevance = "relevance"
+	sortNewest    = "newest"
+)
+
+type searchIn struct {
+	termIn
+	Query        string   `json:"query"`
+	CourseID     int64    `json:"courseId,omitempty"`
+	Kinds        []string `json:"kinds,omitempty"`
+	Sort         string   `json:"sort,omitempty"`
+	IncludeFiles bool     `json:"includeFiles,omitempty"`
+	Limit        int      `json:"limit,omitempty"`
+	Detail       string   `json:"detail,omitempty"`
+}
+
+// filePart is where in a file a text hit is: the outline entry (its index
+// for moodle_read_file's section) and the page, slide, sheet or line
+// range (for pages).
+type filePart struct {
+	Section int    `json:"section,omitempty"`
+	Title   string `json:"title,omitempty"`
+	Unit    string `json:"unit"`
+	From    int    `json:"from"`
+	To      int    `json:"to"`
+}
+
+type searchHit struct {
+	CourseID int64  `json:"courseId"`
+	Course   string `json:"course"`
+	Section  string `json:"section,omitempty"`
+	Kind     string `json:"kind"`
+	Name     string `json:"name"`
+	// Activity is the activity a file belongs to.
+	Activity string `json:"activity,omitempty"`
+	CMID     int64  `json:"cmid,omitempty"`
+	Link     string `json:"link,omitempty"`
+	// FileURL is the file's link for moodle_read_file.
+	FileURL string    `json:"fileUrl,omitempty"`
+	Part    *filePart `json:"part,omitempty"`
+	Snippet string    `json:"snippet,omitempty"`
+	Added   *stamp    `json:"added,omitempty"`
+	// Modified is the last change Moodle reports (a file, a page, a
+	// discussion's last post).
+	Modified *stamp `json:"modified,omitempty"`
+	// Detail full: the activity type, the words found and the score.
+	Type    string   `json:"type,omitempty"`
+	Matched []string `json:"matched,omitempty"`
+	Score   int      `json:"score,omitempty"`
+
+	sortTime int64
+}
+
+// searchFiles says what includeFiles read.
+type searchFiles struct {
+	Read    int      `json:"read"`
+	MB      float64  `json:"mb"`
+	Skipped int      `json:"skipped"`
+	Names   []string `json:"names,omitempty"`
+}
+
+type searchOut struct {
+	zoned
+	answerMeta
+	readErrors
+	Query string      `json:"query"`
+	Words []string    `json:"words"`
+	Sort  string      `json:"sort"`
+	Term  termView    `json:"term"`
+	Hits  []searchHit `json:"hits"`
+	// Found counts the hits before the limit.
+	Found int          `json:"found"`
+	Files *searchFiles `json:"files,omitempty"`
+	Note  string       `json:"note,omitempty"`
+	// DiscussionsOmitted counts the forums whose discussions were not
+	// read (more than maxSearchForums).
+	DiscussionsOmitted int  `json:"discussionsOmitted,omitempty"`
+	Stored             bool `json:"stored"`
+}
+
+func (k *kit) searchTool() *Tool {
+	// The term without termFrom and termTo (semester names a term), and
+	// short texts: the tool list is the budget (about 1.2 KB a tool).
+	props := map[string]any{
+		"query":    strProp("words; any of them, best first", 2, 300),
+		"courseId": courseIDProp,
+		"term":     map[string]any{"type": "string", "enum": []string{termCurrent, termPast, termFuture, termAll}},
+		"kinds": map[string]any{"type": "array",
+			"items": map[string]any{"type": "string", "enum": searchKinds}},
+		"sort":         map[string]any{"type": "string", "enum": []string{sortRelevance, sortNewest}},
+		"includeFiles": boolProp("search inside files too (budget 8)"),
+		"limit":        map[string]any{"type": "integer", "minimum": 1, "maximum": maxSearchHits},
+		"detail":       detailProp(),
+	}
+	t := readTool(k, ToolSearch, "Search the courses",
+		"Search the user's courses for words: sections, activities, pages, labels, recent forum discussions, file names. "+
+			"Hits link their source, with dates; sort newest for the latest.",
+		obj(filterProps(props), "query"),
+		[]string{moodle.FnUsersCourses, moodle.FnContents, moodle.FnPages, moodle.FnResources, moodle.FnFolders, moodle.FnURLs,
+			moodle.FnQuizzes, moodle.FnAssignments, moodle.FnForums, moodle.FnDiscussions, moodle.FnCoursesByField},
+		func(c *call, in searchIn) (any, error) { return c.search(k, in) })
+	t.OutputSchema = outSchema[searchOut]()
+	return t
+}
+
+// Errors of moodle_search (fixed texts).
+var errSearchQuery = inputError("query: one or more words of at least 2 letters")
+
+// searchTerm is one word or quoted phrase of a query, folded both ways
+// (umlauts without marks and written out).
+type searchTerm struct {
+	raw          string
+	plain, trans string
+	// short words (under 4 letters) match only at the start of a word.
+	short bool
+}
+
+// parseQuery splits a query into words and "quoted phrases" (commas and
+// spaces separate), each once, at most maxSearchTerms.
+func parseQuery(q string) []searchTerm {
+	var parts []string
+	for i, chunk := range strings.Split(q, `"`) {
+		if i%2 == 1 {
+			parts = append(parts, strings.TrimSpace(chunk))
+			continue
+		}
+		parts = append(parts, strings.FieldsFunc(chunk, func(r rune) bool { return r == ',' || r == ';' || unicode.IsSpace(r) })...)
+	}
+	var out []searchTerm
+	seen := map[string]bool{}
+	for _, p := range parts {
+		plain := foldSearch(p, false).s
+		plain = strings.Join(strings.Fields(plain), " ")
+		if utf8.RuneCountInString(plain) < 2 || seen[plain] || len(out) == maxSearchTerms {
+			continue
+		}
+		seen[plain] = true
+		trans := strings.Join(strings.Fields(foldSearch(p, true).s), " ")
+		out = append(out, searchTerm{raw: p, plain: plain, trans: trans, short: utf8.RuneCountInString(plain) < 4})
+	}
+	return out
+}
+
+// folded is a text in lower case without marks, and for each byte of it
+// the rune of the original text it came from.
+type folded struct {
+	s  string
+	at []int
+}
+
+// searchFolds take umlauts and other letters with marks to their base
+// letters; with translit umlauts are written out (ü: ue).
+var searchFolds = map[rune]string{
+	'ä': "a", 'ö': "o", 'ü': "u", 'ß': "ss", 'é': "e", 'è': "e", 'ê': "e", 'ë': "e", 'á': "a", 'à': "a", 'â': "a", 'å': "a",
+	'ó': "o", 'ò': "o", 'ô': "o", 'í': "i", 'ì': "i", 'î': "i", 'ï': "i", 'ú': "u", 'ù': "u", 'û': "u", 'ç': "c", 'ñ': "n",
+	'ø': "o", 'æ': "ae", 'œ': "oe",
+}
+
+var searchTranslit = map[rune]string{'ä': "ae", 'ö': "oe", 'ü': "ue"}
+
+func foldSearch(s string, translit bool) folded {
+	var b strings.Builder
+	at := make([]int, 0, len(s))
+	i := 0
+	for _, r := range s {
+		r = unicode.ToLower(r)
+		out, ok := searchTranslit[r]
+		if !translit || !ok {
+			out, ok = searchFolds[r]
+		}
+		if !ok {
+			out = string(r)
+		}
+		b.WriteString(out)
+		for range len(out) {
+			at = append(at, i)
+		}
+		i++
+	}
+	return folded{s: b.String(), at: at}
+}
+
+// find is the rune of the original text where a term starts, -1 when the
+// text does not hold it.
+func (t searchTerm) find(plain, trans folded) int {
+	for _, p := range []struct {
+		text folded
+		term string
+	}{{plain, t.plain}, {trans, t.trans}} {
+		from := 0
+		for {
+			i := strings.Index(p.text.s[from:], p.term)
+			if i < 0 {
+				break
+			}
+			i += from
+			if !t.short || wordStart(p.text.s, i) {
+				return p.text.at[i]
+			}
+			from = i + 1
+		}
+	}
+	return -1
+}
+
+// wordStart tells whether byte i of s starts a word.
+func wordStart(s string, i int) bool {
+	if i == 0 {
+		return true
+	}
+	r, _ := utf8.DecodeLastRuneInString(s[:i])
+	return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+}
+
+// scored is what matching found in an item: the score, the words found
+// and the snippet around the first word found in the text.
+type scored struct {
+	score   int
+	matched []string
+	snippet string
+}
+
+// match scores an item: its name and its text (plain).
+func match(terms []searchTerm, name, text string, snippetLen int) scored {
+	text = moodle.Clip(text, maxSearchText)
+	n0, n1 := foldSearch(name, false), foldSearch(name, true)
+	t0, t1 := foldSearch(text, false), foldSearch(text, true)
+	var s scored
+	first := -1
+	for _, t := range terms {
+		inName := t.find(n0, n1) >= 0
+		at := t.find(t0, t1)
+		switch {
+		case inName:
+			s.score += weightName
+		case at >= 0:
+			s.score += weightText
+		default:
+			continue
+		}
+		s.matched = append(s.matched, t.raw)
+		if at >= 0 && (first < 0 || at < first) {
+			first = at
+		}
+	}
+	if len(s.matched) > 1 {
+		s.score += searchMoreWords * (len(s.matched) - 1)
+	}
+	if first >= 0 {
+		s.snippet = snippetAt(text, first, snippetLen)
+	}
+	return s
+}
+
+// snippetAt is about n runes of text around rune at, cut at spaces.
+func snippetAt(text string, at, n int) string {
+	runes := []rune(text)
+	from := max(0, at-n/3)
+	to := min(len(runes), from+n)
+	if from > 0 {
+		if sp := strings.IndexFunc(string(runes[from:at]), unicode.IsSpace); sp >= 0 {
+			from += utf8.RuneCountInString(string(runes[from:at])[:sp]) + 1
+		}
+	}
+	if to < len(runes) {
+		if sp := strings.LastIndexFunc(string(runes[at:to]), unicode.IsSpace); sp > 0 {
+			to = at + utf8.RuneCountInString(string(runes[at:to])[:sp])
+		}
+	}
+	out := strings.Join(strings.Fields(string(runes[from:to])), " ")
+	if from > 0 {
+		out = "…" + out
+	}
+	if to < len(runes) {
+		out += "…"
+	}
+	return out
+}
+
+// searchQuery is a checked search: the words, the kinds and how to
+// answer.
+type searchQuery struct {
+	terms   []searchTerm
+	kinds   map[string]bool
+	full    bool
+	snippet int
+}
+
+func (q searchQuery) want(kinds ...string) bool {
+	return slices.ContainsFunc(kinds, func(k string) bool { return q.kinds[k] })
+}
+
+func (c *call) search(k *kit, in searchIn) (any, error) {
+	q := searchQuery{terms: parseQuery(in.Query), kinds: map[string]bool{}, full: wantsFull(in.Detail), snippet: snippetRunes}
+	if len(q.terms) == 0 {
+		return nil, errSearchQuery
+	}
+	if q.full {
+		q.snippet *= 2
+	}
+	kinds := in.Kinds
+	if len(kinds) == 0 {
+		kinds = searchKinds
+	}
+	for _, kd := range kinds {
+		q.kinds[kd] = true
+	}
+	limit := cmp.Or(in.Limit, defaultSearchHits)
+	cs, view, err := c.termCourses(in.CourseID, in.termIn, k.now().UTC(), termCurrent, q.full)
+	if err != nil {
+		return nil, err
+	}
+	out := searchOut{Query: in.Query, Sort: cmp.Or(in.Sort, sortRelevance), Term: view, Hits: []searchHit{}}
+	for _, t := range q.terms {
+		out.Words = append(out.Words, t.raw)
+	}
+	if len(cs) == 0 {
+		return out, nil
+	}
+	var probs problems
+	idx, err := c.searchIndex(cs, q, in.IncludeFiles, &probs)
+	if err != nil {
+		return nil, err
+	}
+	hits := idx.hits
+	if q.want(kindDiscussion) {
+		more, omitted, err := c.searchDiscussions(idx, q, &probs)
+		if err != nil {
+			return nil, err
+		}
+		hits = append(hits, more...)
+		out.DiscussionsOmitted = omitted
+		out.Truncated = omitted > 0
+	}
+	if in.IncludeFiles {
+		more, files := c.searchInFiles(idx, q, &probs)
+		hits = append(hits, more...)
+		out.Files = files
+		if files.Skipped > 0 {
+			out.Note = joinNote(out.Note, "Only "+strconv.Itoa(files.Read)+" files were searched inside (the budget is "+
+				strconv.Itoa(maxSearchFiles)+" files and "+strconv.Itoa(maxSearchBytes>>20)+" MB, scripts, slides, tutorials, "+
+				"solutions and sheets first); "+strconv.Itoa(files.Skipped)+" more were not. Narrow the search with courseId "+
+				"or words that name the file, or read a file with "+ToolReadFile+".")
+		}
+	}
+	sortHits(hits, out.Sort)
+	out.Found = len(hits)
+	if len(hits) > limit {
+		hits = hits[:limit]
+		out.Truncated = true
+	}
+	for i := range hits {
+		if !q.full {
+			hits[i].Type, hits[i].Matched, hits[i].Score = "", nil, 0
+		}
+	}
+	out.Hits = hits
+	out.failed(probs)
+	return out, nil
+}
+
+// sortHits orders hits by score (relevance) or by their latest date
+// (newest; undated last), the other as the tie-break.
+func sortHits(hits []searchHit, by string) {
+	slices.SortStableFunc(hits, func(a, b searchHit) int {
+		byScore, byTime := cmp.Compare(b.Score, a.Score), cmp.Compare(b.sortTime, a.sortTime)
+		if by == sortNewest {
+			return cmp.Or(byTime, byScore)
+		}
+		return cmp.Or(byScore, byTime)
+	})
+}
+
+// searchIndex is what one batch read of the courses gave: the hits of
+// the sections, activities, labels, pages and file names, and what the
+// discussion and file searches need.
+type searchIndex struct {
+	hits   []searchHit
+	forums []searchForum
+	files  []searchFile
+}
+
+// searchForum is a forum whose discussions may be searched.
+type searchForum struct {
+	id     int64
+	news   bool
+	course moodle.Course
+	name   string
+}
+
+// searchFile is a file of a course: a candidate of includeFiles.
+type searchFile struct {
+	course   moodle.Course
+	section  string
+	activity string
+	cmid     int64
+	file     moodle.File
+	times    moodle.FileTimes
+	prefer   int
+}
+
+// searchIndex reads the courses in one batch: their contents, the
+// activities' own descriptions (*_by_courses, assignments) and forums.
+func (c *call) searchIndex(cs []moodle.Course, q searchQuery, files bool, probs *problems) (*searchIndex, error) {
+	ids := courseIDs(cs)
+	var reqs []moodle.Req
+	if q.want(kindSection, kindActivity, kindLabel, kindPage, kindFile) || files {
+		for _, co := range cs {
+			reqs = append(reqs, moodle.ContentsReq(co.ID, 0))
+		}
+	}
+	if q.want(kindActivity, kindPage) {
+		for _, fn := range []string{moodle.FnPages, moodle.FnResources, moodle.FnFolders, moodle.FnURLs, moodle.FnQuizzes} {
+			reqs = append(reqs, moodle.ByCoursesReq(fn, ids))
+		}
+		reqs = append(reqs, moodle.AssignmentsReq(ids))
+	}
+	if q.want(kindActivity, kindDiscussion) {
+		reqs = append(reqs, moodle.ForumsReq(ids))
+	}
+	res, err := c.batch(reqs)
+	if err != nil {
+		return nil, err
+	}
+	byID := map[int64]moodle.Course{}
+	for _, co := range cs {
+		byID[co.ID] = co
+	}
+	intros := map[int64]moodle.Intro{}
+	idx := &searchIndex{}
+	var contents []moodle.Res
+	for _, r := range res {
+		switch r.Function {
+		case moodle.FnContents:
+			contents = append(contents, r)
+		case moodle.FnAssignments:
+			m, err := moodle.AssignmentsByCourse(r)
+			if err != nil {
+				probs.add("assignment descriptions", err)
+			}
+			for _, as := range m {
+				for _, a := range as {
+					intros[a.CMID] = moodle.Intro{CMID: a.CMID, Course: a.Course, Intro: a.Intro}
+				}
+			}
+		case moodle.FnForums:
+			fs, err := moodle.Forums(r)
+			if err != nil {
+				probs.add("forums", err)
+			}
+			for _, f := range fs {
+				co, ok := byID[f.Course]
+				if !ok {
+					continue // not a course of this search
+				}
+				intros[f.CMID] = moodle.Intro{CMID: f.CMID, Course: f.Course, Intro: f.Intro}
+				idx.forums = append(idx.forums, searchForum{id: f.ID, news: f.Type == "news", course: co, name: f.Name})
+			}
+		default:
+			m, err := moodle.Intros(r)
+			if err != nil {
+				probs.add(strings.TrimSuffix(strings.TrimPrefix(r.Function, "mod_"), "_by_courses")+" descriptions", err)
+			}
+			for id, it := range m {
+				if _, ok := byID[it.Course]; ok {
+					intros[id] = it
+				}
+			}
+		}
+	}
+	for i, r := range contents {
+		c.indexContents(idx, cs[i], r, intros, q, probs)
+	}
+	return idx, nil
+}
+
+// indexContents adds the hits of one course's contents and its file
+// candidates.
+func (c *call) indexContents(idx *searchIndex, co moodle.Course, r moodle.Res, intros map[int64]moodle.Intro, q searchQuery, probs *problems) {
+	course := cmp.Or(co.ShortName, co.FullName)
+	secs, err := moodle.DecodeSections(r)
+	if err != nil {
+		probs.add(course+" contents", err)
+		return
+	}
+	times := moodle.ContentTimes(r)
+	site := c.ws.Base.String()
+	for _, s := range secs {
+		secName := cmp.Or(strings.TrimSpace(s.Name), "Section "+strconv.Itoa(s.Section))
+		// The section's own page (course/section.php, Moodle 4.4 and
+		// later) shows it, its summary and its labels.
+		secLink := site + "/course/section.php?id=" + strconv.FormatInt(s.ID, 10)
+		if q.want(kindSection) {
+			if m := match(q.terms, s.Name, moodle.HTMLText(s.Summary), q.snippet); m.score > 0 {
+				idx.hits = append(idx.hits, searchHit{CourseID: co.ID, Course: course, Section: secName, Kind: kindSection, Name: secName,
+					Link: secLink, Snippet: m.snippet, Matched: m.matched, Score: m.score})
+			}
+		}
+		for _, mod := range s.Modules {
+			t := times[mod.ID]
+			if mod.URL == "" {
+				// A label has no page of its own.
+				mod.URL = secLink
+			}
+			c.indexModule(idx, co, secName, mod, t, intros[mod.ID], q)
+			for _, f := range mod.Contents {
+				if f.Type != "file" || f.FileURL == "" {
+					continue
+				}
+				ft := t.Files[f.FileURL]
+				if q.want(kindFile) {
+					if m := match(q.terms, f.FileName, "", q.snippet); m.score > 0 {
+						h := searchHit{CourseID: co.ID, Course: course, Section: secName, Kind: kindFile, Name: f.FileName, Activity: mod.Name,
+							CMID: mod.ID, FileURL: moodle.RedactURL(f.FileURL), Type: mod.ModName, Matched: m.matched, Score: m.score}
+						c.dated(&h, ft.Created, cmp.Or(ft.Modified, f.TimeModified))
+						idx.hits = append(idx.hits, h)
+					}
+				}
+				sf := searchFile{course: co, section: secName, activity: mod.Name, cmid: mod.ID, file: f, times: ft}
+				idx.files = append(idx.files, sf)
+			}
+		}
+	}
+}
+
+// indexModule adds the hit of one activity or label: its name, the
+// description the course page shows, its own description and a page's
+// content.
+func (c *call) indexModule(idx *searchIndex, co moodle.Course, secName string, mod moodle.Module, t moodle.ModuleTimes, it moodle.Intro, q searchQuery) {
+	kind := kindActivity
+	switch mod.ModName {
+	case "label":
+		kind = kindLabel
+	case "page":
+		kind = kindPage
+	}
+	if !q.want(kind) {
+		return
+	}
+	name := mod.Name
+	parts := []string{moodle.HTMLText(mod.Description)}
+	if it.Intro != "" && it.Intro != mod.Description {
+		parts = append(parts, moodle.HTMLText(it.Intro))
+	}
+	if kind == kindLabel {
+		// A label's name is the start of its text.
+		name = ""
+	}
+	if kind == kindPage {
+		parts = append(parts, moodle.HTMLText(it.Content))
+	}
+	m := match(q.terms, name, strings.Join(slices.DeleteFunc(parts, func(s string) bool { return s == "" }), "\n"), q.snippet)
+	if m.score == 0 {
+		return
+	}
+	h := searchHit{CourseID: co.ID, Course: cmp.Or(co.ShortName, co.FullName), Section: secName, Kind: kind,
+		Name: moodle.Clip(mod.Name, 200), CMID: mod.ID, Link: moodle.RedactURL(mod.URL), Snippet: m.snippet, Type: mod.ModName,
+		Matched: m.matched, Score: m.score}
+	c.dated(&h, t.Added, max(t.Modified, it.Modified))
+	idx.hits = append(idx.hits, h)
+}
+
+// dated sets a hit's dates; the latest is what newest sorts by.
+func (c *call) dated(h *searchHit, added, modified int64) {
+	h.Added, h.Modified = c.at(added), c.at(modified)
+	h.sortTime = max(added, modified)
+}
+
+// searchDiscussions reads the newest discussions of the courses' forums
+// (news forums first, at most maxSearchForums) in one batch and matches
+// their subjects and first posts.
+func (c *call) searchDiscussions(idx *searchIndex, q searchQuery, probs *problems) ([]searchHit, int, error) {
+	forums := slices.Clone(idx.forums)
+	slices.SortStableFunc(forums, func(a, b searchForum) int {
+		switch {
+		case a.news == b.news:
+			return 0
+		case a.news:
+			return -1
+		}
+		return 1
+	})
+	omitted := 0
+	if len(forums) > maxSearchForums {
+		omitted, forums = len(forums)-maxSearchForums, forums[:maxSearchForums]
+	}
+	reqs := make([]moodle.Req, 0, len(forums))
+	for _, f := range forums {
+		reqs = append(reqs, moodle.DiscussionsReq(f.id, 0, searchDiscussions))
+	}
+	res, err := c.batch(reqs)
+	if err != nil {
+		return nil, 0, err
+	}
+	site := c.ws.Base.String()
+	var hits []searchHit
+	for i, f := range forums {
+		ds, err := moodle.Discussions(res[i])
+		if err != nil {
+			probs.add(f.name+" discussions", err)
+			continue
+		}
+		for _, d := range ds {
+			subject := cmp.Or(strings.TrimSpace(d.Subject), strings.TrimSpace(d.Name))
+			m := match(q.terms, subject, moodle.HTMLText(d.Message), q.snippet)
+			if m.score == 0 {
+				continue
+			}
+			h := searchHit{CourseID: f.course.ID, Course: cmp.Or(f.course.ShortName, f.course.FullName), Section: moodle.Clip(f.name, 200),
+				Kind: kindDiscussion, Name: moodle.Clip(subject, 200),
+				Link: site + "/mod/forum/discuss.php?d=" + strconv.FormatInt(d.DiscussionID(), 10), Snippet: m.snippet,
+				Type: "forum", Matched: m.matched, Score: m.score}
+			c.dated(&h, d.Created, d.TimeModified)
+			hits = append(hits, h)
+		}
+	}
+	return hits, omitted, nil
+}
+
+// searchInFiles reads the files includeFiles may (the budget) and
+// matches their outline titles and text. The files that name a word of
+// the query or look like scripts, slides, tutorials, solutions or sheets
+// come first, then the newest.
+func (c *call) searchInFiles(idx *searchIndex, q searchQuery, probs *problems) ([]searchHit, *searchFiles) {
+	var cands []searchFile
+	for _, f := range idx.files {
+		kind := doctext.Detect(f.file.FileName, f.file.MimeType, nil)
+		if kind == "" || kind == "image" || kind == doctext.KindArchive {
+			continue
+		}
+		f.prefer = filePreference(f, q.terms)
+		cands = append(cands, f)
+	}
+	slices.SortStableFunc(cands, func(a, b searchFile) int {
+		return cmp.Or(cmp.Compare(b.prefer, a.prefer), cmp.Compare(max(b.times.Modified, b.file.TimeModified),
+			max(a.times.Modified, a.file.TimeModified)))
+	})
+	files := &searchFiles{}
+	var hits []searchHit
+	used := int64(0)
+	for _, f := range cands {
+		size := f.file.FileSize
+		if files.Read == maxSearchFiles || size > maxFileBytes || used+max(size, 0) > maxSearchBytes || c.ctx.Err() != nil {
+			files.Skipped++
+			continue
+		}
+		path, err := moodle.FilePath(c.ws.Base, f.file.FileURL)
+		if err != nil {
+			continue // not a file of this site
+		}
+		data, err := c.ws.File(c.ctx, path, maxFileBytes)
+		if err != nil {
+			probs.add(f.file.FileName, err)
+			continue
+		}
+		used += int64(len(data.Data))
+		files.Read++
+		files.Names = append(files.Names, f.file.FileName)
+		d, err := doctext.Extract(c.ctx, data.Data, f.file.FileName, data.MIME, doctext.DefaultLimits())
+		if err != nil {
+			probs.add(f.file.FileName, docError(err))
+			continue
+		}
+		hits = append(hits, c.fileHits(f, d, q)...)
+	}
+	files.MB = float64(used*10>>20) / 10
+	return hits, files
+}
+
+// filePreference ranks a file for includeFiles: a word of the query in
+// its name, its activity's or its section's counts most, a name that
+// marks a script, slides, a tutorial, a solution or a sheet next.
+func filePreference(f searchFile, terms []searchTerm) int {
+	names := f.file.FileName + " " + f.activity + " " + f.section
+	n0, n1 := foldSearch(names, false), foldSearch(names, true)
+	p := 0
+	for _, t := range terms {
+		if t.find(n0, n1) >= 0 {
+			p += 4
+		}
+	}
+	for _, h := range fileHints {
+		if strings.Contains(n0.s, h) || strings.Contains(n1.s, h) {
+			p += 2
+			break
+		}
+	}
+	return p
+}
+
+// fileHits are the best hits of one file: outline entries whose titles
+// hold a word, then places in the text (doctext.Find per word).
+func (c *call) fileHits(f searchFile, d *doctext.Doc, q searchQuery) []searchHit {
+	base := searchHit{CourseID: f.course.ID, Course: cmp.Or(f.course.ShortName, f.course.FullName), Section: f.section, Kind: kindFile,
+		Name: f.file.FileName, Activity: f.activity, CMID: f.cmid, FileURL: moodle.RedactURL(f.file.FileURL), Type: d.Kind}
+	created, modified := f.times.Created, cmp.Or(f.times.Modified, f.file.TimeModified)
+	var hits []searchHit
+	seen := map[[2]int]bool{}
+	outline, _ := d.Outline(maxOutline)
+	for _, s := range outline {
+		m := match(q.terms, s.Title, "", q.snippet)
+		if m.score == 0 || seen[[2]int{s.Index, 0}] {
+			continue
+		}
+		seen[[2]int{s.Index, 0}] = true
+		h := base
+		h.Part = &filePart{Section: s.Index, Title: s.Title, Unit: d.Unit, From: s.From, To: s.To}
+		h.Matched, h.Score = m.matched, m.score
+		c.dated(&h, created, modified)
+		hits = append(hits, h)
+	}
+	for _, t := range q.terms {
+		found, _ := d.Find(t.raw, maxFileHits)
+		for _, fh := range found {
+			key := [2]int{fh.Section, fh.Unit}
+			if seen[key] || seen[[2]int{fh.Section, 0}] && fh.Section > 0 {
+				continue
+			}
+			seen[key] = true
+			m := match(q.terms, fh.Title, fh.Snippet, q.snippet)
+			h := base
+			h.Part = &filePart{Section: fh.Section, Title: fh.Title, Unit: d.Unit, From: fh.Unit, To: fh.Unit}
+			h.Snippet, h.Matched, h.Score = fh.Snippet, m.matched, max(m.score, weightText)
+			c.dated(&h, created, modified)
+			hits = append(hits, h)
+		}
+	}
+	slices.SortStableFunc(hits, func(a, b searchHit) int { return cmp.Compare(b.Score, a.Score) })
+	return hits[:min(len(hits), maxFileHits)]
+}
