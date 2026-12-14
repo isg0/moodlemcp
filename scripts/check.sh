@@ -5,8 +5,9 @@
 # The quality gate, the same steps as CI (CI runs this script): format,
 # lint, tests with the race detector and the coverage floor (and the
 # tests again against the fake Moodle's 5.3 line),
-# vulnerabilities, licenses and the release-age policy.
-# Usage: scripts/check.sh [fmt|lint|test|vuln|licenses|age|deps]...
+# vulnerabilities, secrets and misconfigurations (gitleaks over every
+# commit, trivy), licenses and the release-age policy.
+# Usage: scripts/check.sh [fmt|lint|test|vuln|secrets|licenses|age|deps]...
 # (default: all; deps is licenses and age)
 # GOLANGCI_LINT names a golangci-lint binary to use instead of the pinned
 # devtools module (CI: the golangci-lint image of the same version).
@@ -69,6 +70,22 @@ run_vuln() {
 	$tools osv-scanner scan source --lockfile go.mod --lockfile devtools/go.mod --lockfile devtools/golangci/go.mod
 }
 
+# secrets: gitleaks over every commit (known fakes are listed by
+# fingerprint in .gitleaksignore) and trivy over the working tree. CI runs
+# GitLab's secret detection and a trivy job instead of this step.
+run_secrets() {
+	step "security: gitleaks, trivy"
+	for t in gitleaks trivy; do
+		command -v "$t" >/dev/null 2>&1 || {
+			echo "ERROR: $t is not installed, so the secrets step cannot run (CONTRIBUTING.md, Development setup)." >&2
+			return 1
+		}
+	done
+	gitleaks git . --redact --no-banner
+	trivy fs --quiet --exit-code 1 --scanners secret,misconfig --severity MEDIUM,HIGH,CRITICAL \
+		--skip-dirs .claude --skip-dirs .cache --skip-dirs dist .
+}
+
 # licenses: every module's license is on the allowlist.
 run_licenses() {
 	step "deps: licenses"
@@ -106,10 +123,10 @@ run_deps() {
 	run_age
 }
 
-steps=${*:-fmt lint test vuln deps}
+steps=${*:-fmt lint test vuln secrets deps}
 for s in $steps; do
 	case $s in
-	fmt | lint | test | vuln | licenses | age | deps) "run_$s" ;;
+	fmt | lint | test | vuln | secrets | licenses | age | deps) "run_$s" ;;
 	*) echo "unknown step $s" >&2; exit 2 ;;
 	esac
 done

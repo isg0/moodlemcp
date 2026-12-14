@@ -65,6 +65,7 @@ yourself.
 | Go 1.27.4 or later | everything | [go.dev/dl](https://go.dev/dl/), or your package manager if it has 1.27.4 or later. With the default `GOTOOLCHAIN=auto`, Go fetches 1.27.5 (the `toolchain` line in `go.mod`) by itself. |
 | A C compiler (gcc or clang) | `test` with the race detector (it needs cgo) | Arch: `pacman -S gcc`; Debian/Ubuntu: `apt install gcc`; Fedora: `dnf install gcc`; macOS: `xcode-select --install`. Without one, `test` runs without the race detector and says so; `GO_RACE=off` skips it on purpose. |
 | [bun](https://bun.sh) | `age` (release-age policy, part of `deps`) | `curl -fsSL https://bun.sh/install \| bash`, or your package manager (macOS: `brew install oven-sh/bun/bun`; Windows: `winget install Oven-sh.Bun`). |
+| [gitleaks](https://github.com/gitleaks/gitleaks) and [trivy](https://trivy.dev) | `secrets` (secrets in every commit; secrets and misconfigurations in the tree) | Arch: `pacman -S gitleaks trivy`; macOS: `brew install gitleaks trivy`; Debian/Ubuntu and Fedora: the release packages from each project's page; Windows: `winget install Gitleaks.Gitleaks AquaSecurity.Trivy`. A made-up secret in a test is listed by fingerprint in `.gitleaksignore`, never allowlisted by path. |
 | git | the repo, `go mod` downloads | your package manager |
 | Network access | the first run (Go modules and tools), `vuln` (vulnerability databases) | — |
 | [minisign](https://jedisct1.github.io/minisign/) | signing releases only (`scripts/sign.sh`, maintainers) | Arch: `pacman -S minisign`; Debian/Ubuntu: `apt install minisign`; macOS: `brew install minisign`; Windows: `winget install jedisct1.minisign`. |
@@ -76,7 +77,7 @@ minutes and about 1 GB in Go's caches. When the disk gets low,
 ## Before you open a merge request
 
 ```sh
-scripts/check.sh            # formatting and shell syntax, lint, tests with the race detector and the coverage floor, vulnerabilities, licenses, release age
+scripts/check.sh            # formatting and shell syntax, lint, tests with the race detector and the coverage floor, vulnerabilities, secrets, licenses, release age
 scripts/check.sh fmt lint test   # the offline steps only
 ```
 
