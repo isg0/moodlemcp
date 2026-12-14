@@ -70,9 +70,16 @@ func (f toolFilter) allows(t *tools.Tool) bool {
 	return !matches(f.Deny, t)
 }
 
-// check refuses a name that is neither a registered tool nor a group.
-// from names the setting in the error.
-func (f toolFilter) check(reg *tools.Registry, allowFrom, denyFrom string) error {
+// pluginToolHints name the plugin settings behind the variables.
+var pluginToolHints = map[string]string{
+	"MOODLEMCP_TOOLS":      "(plugin: the Tools setting)",
+	"MOODLEMCP_DENY_TOOLS": "(plugin: the Denied tools setting)",
+}
+
+// check refuses a name that is neither a registered tool nor a group;
+// allowFrom and denyFrom name the settings in the error, plugin adds the
+// plugin setting's name.
+func (f toolFilter) check(reg *tools.Registry, allowFrom, denyFrom string, plugin bool) error {
 	known := map[string]bool{}
 	for _, g := range toolGroups {
 		known[string(g)] = true
@@ -86,7 +93,11 @@ func (f toolFilter) check(reg *tools.Registry, allowFrom, denyFrom string) error
 	}{{f.Allow, allowFrom}, {f.Deny, denyFrom}} {
 		for _, n := range l.names {
 			if !known[n] {
-				return fmt.Errorf("%s %w", l.from, errToolNames)
+				hint := ""
+				if plugin {
+					hint = pluginToolHints[l.from]
+				}
+				return withHint(fmt.Errorf("%s %w", l.from, errToolNames), hint)
 			}
 		}
 	}

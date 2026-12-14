@@ -148,6 +148,26 @@ development state on `main`.
   write.
 - For hosts: write events carry the course and a hash of the preview, and
   an optional `CourseFilterPolicy` checks many courses in one call.
+- `moodlemcp login` asks Moodle's `login/token.php` for a token
+  of the `moodle_mobile_app` service with your user name and password (the
+  password not shown, never stored; the private token never kept) and
+  stores the token. `moodlemcp token set|status|delete` stores a token
+  read from stdin, lists where a token may come from and which one is
+  used, and removes it. Stores: the system keyring through its own tool
+  (`secret-tool` on Linux and the BSDs, `security` on macOS, the token
+  always on stdin; not on Windows) or a token file written with mode 600.
+  The token comes from the first of `--token-file`, `MOODLE_TOKEN`,
+  `MOODLE_TOKEN_FILE`, the config's `tokenFile`, the keyring, the default
+  token file; `check` prints the source as `Token:`.
+- `--tools` and `--deny-tools` (`MOODLEMCP_TOOLS`,
+  `MOODLEMCP_DENY_TOOLS`, config `tools` and `denyTools`, plugin settings
+  Tools and Denied tools) pick the offered tools by name or group (`read`,
+  `discovery`, `teach`, `write`); deny wins, and writes still need
+  `--allow-write`. `moodlemcp tools` lists the tools and their groups.
+- `moodle_list_functions` answers a `setup` part: the user's
+  time zone, the write mode, the number of tools offered and where the
+  token came from (`credentialSource`, never the token). Hosts name the
+  source with the optional `TokenSourceSession`.
 
 ### Changed
 

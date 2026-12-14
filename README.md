@@ -46,6 +46,11 @@ When you enable the plugin, Claude Code asks for:
 | Moodle token file | A file holding your token, readable only by you (`chmod 600`). Leave empty if you enter the token instead |
 | Moodle token | The token itself; Claude Code keeps it in its credential store. Leave empty if you use a token file |
 | Allow writes | Off by default. See [Security model](#security-model) |
+| Tools | Offer only these tools: tool names or the groups `read`, `discovery`, `teach`, `write`, comma-separated. Empty: every tool |
+| Denied tools | Never offer these tools or groups. Wins over Tools. Empty: none |
+
+Leave both token settings empty to use the token that `moodlemcp login` or
+`moodlemcp token set` stored ([Get a Moodle token](#get-a-moodle-token)).
 
 The server shows up in `/mcp` as `plugin:moodlemcp:moodle`.
 
@@ -101,32 +106,79 @@ elsewhere, and its use as a stdio server is unproven.
 ## Get a Moodle token
 
 moodlemcp uses the token of the Moodle mobile web service, the one the
-Moodle app uses. Getting it automatically comes later (see
-[ADR 0001](docs/adr/0001-moodlemcp.md#later-moodlemcp-login)); for now:
+Moodle app uses. The token is **full access to your Moodle account** for as
+long as it is valid. Treat it like your password. You can reset it on the
+Security keys page in Moodle.
+
+**With your password** (sites where you log in on Moodle's own login
+page):
+
+```sh
+moodlemcp login --site https://moodle.example.org
+```
+
+It asks for your user name and password (the password is not shown as you
+type and never stored), asks Moodle's `login/token.php` for a token of the
+`moodle_mobile_app` service, the way the Moodle app does, and stores the
+token. It prints where the token went, never the token. If your Moodle
+signs you in through another page (single sign-on: Shibboleth, SAML,
+Microsoft), a password login cannot work; take the token from Moodle
+instead.
+
+**From Moodle's Security keys page** (every site):
 
 1. In Moodle, open your profile menu, **Preferences**, **Security keys**
    (on some sites: **Manage security keys**).
 2. Copy the key of the **Moodle mobile web service**. If there is none,
    open the Moodle app (or the site's mobile login page) once, then look
    again; some sites only allow the mobile service and no other.
-3. Save it in a file only you can read (the parentheses keep the `umask`
-   out of your shell):
+3. Store it; `token set` reads it from stdin without showing it, so it
+   never lands in your shell history or the process list:
 
    ```sh
-   (
-     umask 077
-     mkdir -p ~/.config/moodlemcp
-     printf '%s\n' 'paste-the-token-here' > ~/.config/moodlemcp/token
-     chmod 600 ~/.config/moodlemcp/token
-   )
+   moodlemcp token set --site https://moodle.example.org
    ```
 
-   On Unix moodlemcp refuses a token file that group or others can read or
-   that belongs to another user. On Windows it does not check this and
-   warns; keep the file in your own profile folder.
+**Where the token is stored.** `login` and `token set` take `--store`:
 
-The token is **full access to your Moodle account** for as long as it is
-valid. Treat it like your password. You can reset it on the same page.
+| `--store` | Where |
+| --- | --- |
+| `keyring` (the default where there is one) | The system keyring through its own tool: on Linux and the BSDs the Secret Service (GNOME Keyring, KWallet) with `secret-tool` (Debian, Ubuntu: package `libsecret-tools`), on macOS the login Keychain with `security`. One entry per site. The token goes to the tool on stdin, never as an argument. Not on Windows: `cmdkey` can store a credential but not read it back |
+| `file` (the default without a keyring) | A token file only you can read (written with mode 600): the configured token file, else the default one, `token` in the `moodlemcp` folder of your user config directory (`~/.config/moodlemcp/token` on Linux) |
+
+**Which token is used.** The first of these that holds one:
+
+1. `--token-file`
+2. `MOODLE_TOKEN`
+3. `MOODLE_TOKEN_FILE`
+4. the config file's `tokenFile`
+5. the keyring entry for the site
+6. the default token file
+
+`moodlemcp token status` lists each of them and the one in use, and
+`moodlemcp check` prints it as `Token:`; neither ever shows the token.
+`moodlemcp token delete` removes the stored token (`--store keyring`,
+`file` or `all`, the default); a token in `MOODLE_TOKEN` you unset
+yourself. With the plugin, leave its two token settings empty to use the
+stored token.
+
+A token file you write yourself works as before (the parentheses keep the
+`umask` out of your shell):
+
+```sh
+(
+  umask 077
+  mkdir -p ~/.config/moodlemcp
+  printf '%s\n' 'paste-the-token-here' > ~/.config/moodlemcp/token
+  chmod 600 ~/.config/moodlemcp/token
+)
+```
+
+On Unix moodlemcp refuses a token file that group or others can read or
+that belongs to another user. On Windows it does not check this and warns;
+keep the file in your own profile folder. On Windows the password and the
+token you type show on the screen: moodlemcp cannot hide them without code
+beyond the standard library.
 
 ## Run the binary yourself
 
@@ -159,6 +211,7 @@ User:      Alex Example (alex, id 1234)
 Functions: 412 available: 160 readable by the generic call, 5 writable by the write tools, 247 denied
 Batching:  on
 Writes:    off (turn on with --allow-write, MOODLEMCP_ALLOW_WRITE=true or the plugin's Allow writes setting)
+Token:     the keyring
 ```
 
 `Batching: off (slower)` means the site lacks
@@ -194,6 +247,8 @@ the first one that sets a value wins.
 | `--token-file` | `MOODLE_TOKEN_FILE` | `tokenFile` | File with the token; refused if group or others can read it or another user owns it (Unix) |
 | | `MOODLE_TOKEN` | | The token itself (wins over a token file from the environment or config file; `--token-file` wins over it) |
 | `--allow-write` | `MOODLEMCP_ALLOW_WRITE` | `allowWrite` | Offer the write tools (default off). The variable takes `true`, `false`, `1` or `0`; anything else is an error |
+| `--tools moodle_due,discovery` | `MOODLEMCP_TOOLS` | `tools` | Offer only these tools: tool names or the groups `read`, `discovery`, `teach`, `write` (comma-separated or repeated; `moodlemcp tools` lists them). A name that is no tool or group is an error. It never turns writes on |
+| `--deny-tools teach` | `MOODLEMCP_DENY_TOOLS` | `denyTools` | Never offer these tools or groups; wins over `--tools` |
 | `--courses 12,13` | | `courses` | Only these course ids; turns the generic read call off. Positive whole numbers; a set but empty list (`--courses ""`, `"courses": []`) is an error, not "every course" |
 | `--rate` | | `ratePerMinute` | Most tool calls per minute, at least 1 (default 60) |
 | `--http 127.0.0.1:8765` | | `http` | Serve Streamable HTTP instead of stdio |
@@ -524,7 +579,9 @@ course where your role is surely `student` with a note instead of asking.
 
 Discovery: `moodle_list_functions` starts with the site (name, address,
 Moodle release and whether moodlemcp supports it, `support`), you (name and user id), how many functions the token may
-call and whether batching is on, then lists those functions, each marked
+call and whether batching is on, the setup (`setup`: your time zone,
+whether writes are on, how many tools are offered and where the token came
+from as `credentialSource`, never the token), then lists those functions, each marked
 read, write or denied (`read (curated tools only)` when this connection has
 the generic call off, as with `--courses`). `moodle_describe_function`
 explains one function and `moodle_call_readonly` runs any allowlisted

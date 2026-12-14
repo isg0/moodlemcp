@@ -17,13 +17,13 @@
     "token_file": {
       "type": "file",
       "title": "Moodle token file",
-      "description": "A file that holds your Moodle web service token and is readable only by you (chmod 600). Leave empty when you enter the token below.",
+      "description": "A file that holds your Moodle web service token and is readable only by you (chmod 600). Leave empty when you enter the token below, or leave both empty to use the token moodlemcp login or moodlemcp token set stored (keyring or default token file).",
       "default": ""
     },
     "moodle_token": {
       "type": "string",
       "title": "Moodle token",
-      "description": "Your Moodle web service token (Moodle: profile, Preferences, Security keys, the Moodle mobile web service key). Stored in Claude Code's credential store. Leave empty when you use a token file.",
+      "description": "Your Moodle web service token (Moodle: profile, Preferences, Security keys, the Moodle mobile web service key). Stored in Claude Code's credential store. Leave empty when you use a token file or the token moodlemcp login stored.",
       "sensitive": true,
       "default": ""
     },
@@ -32,6 +32,18 @@
       "title": "Allow writes",
       "description": "Offer the write tools (mark done, save or hand in an assignment, post to a forum). Off by default; every write still asks you to confirm.",
       "default": false
+    },
+    "tools": {
+      "type": "string",
+      "title": "Tools",
+      "description": "Offer only these tools: tool names or the groups read, discovery, teach and write, comma-separated, such as moodle_due,moodle_overview,discovery. Empty: every tool. Naming a write tool does not turn writes on.",
+      "default": ""
+    },
+    "deny_tools": {
+      "type": "string",
+      "title": "Denied tools",
+      "description": "Never offer these tools or groups, comma-separated, such as teach or moodle_call_readonly. Wins over Tools. Empty: none denied.",
+      "default": ""
     }
   }
 }

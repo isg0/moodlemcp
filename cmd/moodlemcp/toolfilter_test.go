@@ -102,6 +102,10 @@ func TestToolsNamesAreChecked(t *testing.T) {
 	if code, _, errs := runCmd(t, []string{"check"}, env, ""); code != 2 || !strings.Contains(errs, "MOODLEMCP_TOOLS") {
 		t.Errorf("env: %d %s", code, errs)
 	}
+	env["CLAUDE_PLUGIN_ROOT"] = "/plugin"
+	if code, _, errs := runCmd(t, []string{"check"}, env, ""); code != 2 || !strings.Contains(errs, "(plugin: the Tools setting)") {
+		t.Errorf("plugin: %d %s", code, errs)
+	}
 	path := filepath.Join(dir, "c.json")
 	for _, body := range []string{`{"site":"https://x.example.org","tools":[]}`, `{"site":"https://x.example.org","denyTools":"moodle_due"}`} {
 		_ = os.WriteFile(path, []byte(body), 0o600)

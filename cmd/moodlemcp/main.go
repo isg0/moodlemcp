@@ -216,7 +216,7 @@ func newApp(ctx context.Context, cfg *config, log *slog.Logger) (*app, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := cfg.Tools.check(reg, cfg.toolsFrom, cfg.denyToolsFrom); err != nil {
+	if err := cfg.Tools.check(reg, cfg.toolsFrom, cfg.denyToolsFrom, cfg.plugin); err != nil {
 		return nil, err
 	}
 	static := &tools.StaticPolicy{Write: cfg.AllowWrite, Courses: cfg.Courses, Log: log}
