@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -394,10 +395,13 @@ type admissionCourse struct {
 	Groups     []admission.GroupStatus   `json:"groups,omitempty"`
 	Sheets     []sheetLine               `json:"sheets"`
 	Excluded   []string                  `json:"excluded,omitempty"`
-	Estimated  bool                      `json:"estimated,omitempty"`
-	Incomplete bool                      `json:"incomplete,omitempty"`
-	Note       string                    `json:"note,omitempty"`
-	Error      string                    `json:"error,omitempty"`
+	// ExcludedCount counts the sheets left out by their title (Excluded
+	// names them with detail full).
+	ExcludedCount int    `json:"excludedCount,omitempty"`
+	Estimated     bool   `json:"estimated,omitempty"`
+	Incomplete    bool   `json:"incomplete,omitempty"`
+	Note          string `json:"note,omitempty"`
+	Error         string `json:"error,omitempty"`
 }
 
 type admissionOut struct {
@@ -545,11 +549,14 @@ func (k *kit) admissionTool() *Tool {
 					ac.Groups = st.Groups
 				}
 				if len(st.Excluded) > 0 {
-					ac.Excluded = st.Excluded
+					ac.Excluded, ac.ExcludedCount = st.Excluded, len(st.Excluded)
 				}
 				ac.Summary = admissionSummary(st, rule != nil)
 				if rule == nil && ac.Note == "" {
 					ac.Note = noRuleNote
+				}
+				if n := len(st.Excluded); n > 0 {
+					ac.Note = strings.TrimSpace(ac.Note + " " + excludedNote(n))
 				}
 				if !isFull {
 					// Concise: the summary says the rest; the rule is the caller's own.
@@ -706,6 +713,15 @@ func (c *call) closedSheets(cs []moodle.Course, items [][]moodle.GradeItem, errs
 		}
 	}
 	return closed, nil
+}
+
+// excludedNote says that n sheets were left out by their title.
+func excludedNote(n int) string {
+	what := "1 sheet was"
+	if n != 1 {
+		what = strconv.Itoa(n) + " sheets were"
+	}
+	return what + " left out by their title (an admission tracker or the exam); detail full names them."
 }
 
 // admissionSummary is one sentence for the user.
