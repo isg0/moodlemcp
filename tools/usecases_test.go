@@ -101,7 +101,7 @@ func TestTermFilter(t *testing.T) {
 	e.f.Lock(func() {
 		e.f.Courses = append(e.f.Courses,
 			map[string]any{"id": 20, "shortname": "LAST", "fullname": "Last summer", "startdate": testmoodle.Now - 250*86400,
-				"enddate": testmoodle.Now + 100*86400}, // Moodle's default one-year end date
+				"enddate": testmoodle.Now + 100*86400}, // has not ended: current, however long ago it started
 			map[string]any{"id": 21, "shortname": "NEXT", "fullname": "Next term", "startdate": testmoodle.Now + 100*86400},
 			map[string]any{"id": 22, "shortname": "OPEN", "fullname": "Open-ended", "startdate": 0, "enddate": 0})
 	})
@@ -113,8 +113,8 @@ func TestTermFilter(t *testing.T) {
 		return strings.Join(out, ",")
 	}
 	for args, want := range map[string]string{
-		`{}`:                "ALGO,DB,OPEN",
-		`{"term":"past"}`:   "OLD,LAST",
+		`{}`:                "ALGO,DB,LAST,OPEN",
+		`{"term":"past"}`:   "OLD",
 		`{"term":"future"}`: "NEXT",
 		`{"term":"all"}`:    "ALGO,DB,OLD,LAST,NEXT,OPEN",
 		`{"termFrom":"2026-10-01","termTo":"2026-10-31"}`: "ALGO,DB",

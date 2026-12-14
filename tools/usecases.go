@@ -40,9 +40,9 @@ const (
 	maxNextItems       = 5
 	maxNamesConcise    = 100
 	maxNewDiscussions  = 10
-	// termDays is how long after its start a course still counts as
-	// current. Moodle's default end date is one year after the start, so
-	// "started and not ended" alone would keep last term's courses.
+	// termDays is how long after its start a course without an end date
+	// still counts as current. A course with an end date is current until
+	// it ends (a year-long course too).
 	termDays = 210
 )
 
@@ -110,7 +110,7 @@ type termView struct {
 	Note string `json:"note,omitempty"`
 }
 
-const emptyTermNote = "No course of the user is current (started, not ended, started at most 210 days ago). " +
+const emptyTermNote = "No course of the user is current (started and not ended; without an end date, started at most 210 days ago). " +
 	"Year-long or older courses need term \"all\" or termFrom and termTo (YYYY-MM-DD)."
 
 // filter returns the term filter of the arguments; def is the tool's
@@ -133,8 +133,13 @@ func (t termIn) filter(now time.Time, def string) (func(moodle.Course) bool, ter
 	}
 	n := now.Unix()
 	current := func(c moodle.Course) bool {
-		return !bool(c.Hidden) && (c.StartDate == 0 || c.StartDate <= n && n-c.StartDate <= termDays*86400) &&
-			(c.EndDate == 0 || c.EndDate >= n)
+		if bool(c.Hidden) || c.StartDate > n {
+			return false
+		}
+		if c.EndDate > 0 {
+			return c.EndDate >= n
+		}
+		return c.StartDate == 0 || n-c.StartDate <= termDays*86400
 	}
 	switch name {
 	case termCurrent:
