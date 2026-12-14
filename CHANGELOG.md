@@ -71,6 +71,12 @@ development state on `main`.
 - Every answer the course cap cut has a `note` (in `term` and in
   `moodle_my_groups`) that names the 60 courses kept, the ones that started
   last, and how to reach the others.
+- `moodlemcp check` and `moodle_list_functions` say whether moodlemcp
+  supports the site's Moodle release: supported (LTS 4.5), supported
+  (newest 5.x), not supported (development version) or not tested
+  ([docs/moodle-versions.md](docs/moodle-versions.md)).
+- The fake Moodle of the tests models both supported lines, 4.5 and 5.3,
+  as their source declares them, and the tests run against each.
 
 ### Changed
 

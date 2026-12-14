@@ -51,3 +51,19 @@ func TestQuizAttemptStatesOf5x(t *testing.T) {
 		t.Errorf("4.5 finished attempt: %v", q)
 	}
 }
+
+// moodle_list_functions says whether moodlemcp supports the site's
+// release, on each line the fake models.
+func TestListFunctionsSaysWhetherTheReleaseIsSupported(t *testing.T) {
+	t.Parallel()
+	for line, want := range map[testmoodle.Line]string{
+		testmoodle.Line45: "Moodle 4.5.17: supported (LTS 4.5)",
+		testmoodle.Line53: "Moodle 5.3.2: supported (newest 5.x)",
+		{Name: "6.0", Release: "6.0dev (Build: 20261210)"}: "Moodle 6.0dev: not supported (development version)",
+	} {
+		v := newEnvLine(t, line).ok(tools.ToolListFunctions, `{"filter":"site_info"}`)
+		if v["support"] != want || v["release"] != line.Release {
+			t.Errorf("%s: support %v, release %v", line.Release, v["support"], v["release"])
+		}
+	}
+}
