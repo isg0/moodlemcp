@@ -64,7 +64,7 @@ func signed(off float64) string {
 }
 
 // legacyZone maps the numeric offsets of old Moodle profiles ("2",
-// "-5.0", "UTC+3", "GMT-1", "5.5") as core_date::normalise_timezone does
+// "-5.0", "UTC+3", "GMT-1", "5.5") as core_date::normalise_timezone does //nolint:misspell // British on purpose: Moodle function name
 // (lib/classes/date.php, 4.5 and 5.3): whole hours -12 to 14 to
 // Etc/GMT zones (whose sign is reversed), four half hours to a city, any
 // other number rounded toward zero. off is the offset when name is a
