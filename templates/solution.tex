@@ -1,8 +1,14 @@
-% moodlemcp solution template (LaTeX).
+% moodlemcp solution template (LaTeX): a worked solution for learning and comparing.
 % Compile: latexmk -pdf -no-shell-escape -interaction=nonstopmode -halt-on-error solution.tex
-% Fill in the fields below, replace the example after "Solutions" with the
-% real solution, and keep the rest. Only packages of a basic TeX
-% installation are used; nothing needs shell escape.
+% Fill in the fields below, replace the example in the three parts (hints,
+% worked solutions, appendix) with the real ones, and keep the rest. Only
+% packages of a basic TeX installation are used; nothing needs shell escape.
+%
+% Order: the hint ladder comes first (its own part), so a learner can try
+% before reading on; the worked solutions start on a new page; the check
+% scripts and their executed output close the document. Numbers shown in
+% checkpoints and answers are copied from that output, never retyped.
+% A compact solution leaves out the hints, mistakes and rubric.
 \documentclass[11pt,a4paper]{article}
 
 \newcommand{\course}{Analysis I}     % the course name as Moodle shows it
@@ -27,23 +33,74 @@
   breaklines=true,
   columns=fullflexible,
   keepspaces=true,
+  showstringspaces=false,
   % Umlauts in listings under pdfLaTeX.
   literate={ä}{{\"a}}1 {ö}{{\"o}}1 {ü}{{\"u}}1 {Ä}{{\"A}}1 {Ö}{{\"O}}1 {Ü}{{\"U}}1 {ß}{{\ss}}1,
 }
+% The executed output of a check script, right after the script.
+\lstdefinestyle{output}{backgroundcolor=\color{white},frame=leftline}
 
+% Labels in the sheet's language (German, else English).
+\newcommand{\lbl}[2]{\iflanguage{ngerman}{#1}{#2}}
+\newcommand{\hintsname}{\lbl{Hinweise}{Hints}}
+\newcommand{\hintname}{\lbl{Hinweis}{Hint}}
+\newcommand{\trytext}{\lbl{Erst selbst versuchen: jeder Hinweis verrät etwas mehr.}{Try it yourself first: each hint gives away a little more.}}
+\newcommand{\solutionsname}{\lbl{Ausführliche Lösungen}{Worked solutions}}
+\newcommand{\stepname}{\lbl{Schritt}{Step}}
+\newcommand{\checkpointname}{\lbl{Zwischenergebnis}{Checkpoint}}
+\newcommand{\answername}{\lbl{Ergebnis}{Final answer}}
+\newcommand{\verificationname}{\lbl{Prüfung}{Verification}}
+\newcommand{\mistakesname}{\lbl{Typische Fehler}{Common mistakes}}
+\newcommand{\alternativename}{\lbl{Anderer Weg}{Another way}}
+\newcommand{\rubricname}{\lbl{Bewertung}{Rubric}}
+\newcommand{\criterionname}{\lbl{Kriterium}{Criterion}}
+\newcommand{\pointsname}{\lbl{P.}{pts}}
+\newcommand{\totalname}{\lbl{Summe}{Total}}
+\newcommand{\assumptionname}{\lbl{Annahme}{Assumption}}
+\newcommand{\scriptsname}{\lbl{Anhang: Prüfskripte}{Appendix: check scripts}}
+
+% The three parts: hints first, worked solutions on a new page, appendix.
+\newcommand{\hintspart}{\section*{\hintsname}\textit{\trytext}\par}
+\newcommand{\solutionspart}{\clearpage\section*{\solutionsname}}
+\newcommand{\appendixpart}{\clearpage\section*{\scriptsname}}
+
+% The hint ladder of one exercise, from a nudge to the method:
+% \begin{hints}{Aufgabe 1} \item nudge \item idea \item method \end{hints}
+\newenvironment{hints}[1]{\subsubsection*{#1}\begin{list}{}{%
+  \usecounter{enumi}\renewcommand{\makelabel}[1]{\textbf{\hintname~\arabic{enumi}.}}%
+  \setlength{\leftmargin}{0pt}\setlength{\itemindent}{0pt}\setlength{\labelwidth}{0pt}}}{\end{list}}
 % One exercise of the sheet, title included: \exercise{Aufgabe 1 (Title)}.
-\newcommand{\exercise}[1]{\section*{#1}}
-% One subtask: \task{(a)}.
-\newcommand{\task}[1]{\subsection*{#1}}
+\newcommand{\exercise}[1]{\subsection*{#1}}
+% One subtask: \task{(a)}; the steps count from 1 again.
+\newcounter{step}
+\newcommand{\task}[1]{\setcounter{step}{0}\subsubsection*{#1}}
+% One step: what is done and why (the method, cited with \source).
+\newcommand{\step}[1]{\par\medskip\noindent\stepcounter{step}\textbf{\stepname~\arabic{step}: #1}\par\noindent}
+% The intermediate result of a step, for the learner to compare with.
+\newcommand{\checkpoint}[1]{\par\smallskip\noindent\hspace*{1em}{\small\textbf{\checkpointname:}} #1\par\smallskip}
 % Where the method comes from, as a footnote:
 % \source{Method from: Skript.pdf, Section 2.3, p. 14}
 \newcommand{\source}[1]{\footnote{#1}}
 % An open assumption, set apart from the solution.
-\newcommand{\assumption}[1]{\par\smallskip\noindent\textit{Assumption:} #1\par\smallskip}
-% A check of the result (units, plausibility, a numeric test).
-\newcommand{\verify}[1]{\par\smallskip\noindent\textit{Check:} #1\par\smallskip}
-% The final result of a subtask, boxed.
-\newcommand{\result}[1]{\par\medskip\noindent\fbox{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax}{#1}}\par\medskip}
+\newcommand{\assumption}[1]{\par\smallskip\noindent\textit{\assumptionname:} #1\par\smallskip}
+% The final answer of a subtask, boxed.
+\newcommand{\answer}[1]{\par\medskip\noindent\fbox{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax}{\textbf{\answername:} #1}}\par\medskip}
+% How the result was checked: method, tool and version, command, output, status.
+\newcommand{\verification}[1]{\par\smallskip\noindent
+  \fbox{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax}{\small\textbf{\verificationname:} #1}}\par\smallskip}
+% Common mistakes and how to spot them (an itemize list).
+\newcommand{\mistakes}[1]{\par\smallskip\noindent\textbf{\mistakesname}\par #1\par}
+% Another method the course teaches, in brief.
+\newcommand{\alternative}[1]{\par\smallskip\noindent\textbf{\alternativename:} #1\par}
+% Points per step for grading one's own attempt; they must add up to the
+% task's points, else the document does not compile:
+% \begin{rubric}{4} \criterion{Ansatz}{1} \criterion{Randterm}{1.5} ... \end{rubric}
+\newdimen\rubricsum
+\newcommand{\criterion}[2]{#1 & #2\global\advance\rubricsum by #2pt\\}
+\newenvironment{rubric}[1]{\def\rubrictotal{#1}\global\rubricsum=0pt\par\medskip\noindent\textbf{\rubricname}\par\noindent
+  \tabular{|p{\dimexpr\linewidth-6em\relax}|r|}\hline\textbf{\criterionname} & \textbf{\pointsname}\\\hline}{\hline
+  \textbf{\totalname} & \textbf{\rubrictotal}\\\hline\endtabular
+  \ifdim\rubricsum=\rubrictotal pt\else\errmessage{rubric: the points of the steps do not add up to the task's points}\fi\par}
 
 \title{\course\\[2pt]\large\sheet}
 \author{\solutionauthor}
@@ -52,32 +109,72 @@
 \begin{document}
 \maketitle
 
-% Solutions. Everything below is an example: replace it.
+% Everything below is an example: replace it.
 
-\exercise{Aufgabe 1 (Grenzwert einer Folge)}
+\hintspart
+\begin{hints}{Aufgabe 1 (Partielle Integration)}
+  \item Der Integrand ist ein Produkt aus einem Polynom und einer Funktion, deren Stammfunktion man kennt.
+  \item Welche Regel macht aus $\int u v'\,dx$ ein Integral, in dem der Faktor $x$ verschwindet?
+  \item Partielle Integration mit $u = x$ und $v' = e^x$ (Skript.pdf, Satz 5.4).
+\end{hints}
 
-\task{(a)}
-Zu zeigen ist $\lim_{n\to\infty}\left(1+\frac{1}{n}\right)^n = e$. Für alle
-$n \geq 1$ gilt nach dem binomischen
-Lehrsatz\source{Methode aus: Skript.pdf, Abschnitt 2.3, S.~14}
-\[
-  \left(1+\frac{1}{n}\right)^n = \sum_{k=0}^{n} \binom{n}{k}\frac{1}{n^k}
-  \leq \sum_{k=0}^{n} \frac{1}{k!} < e.
-\]
+\solutionspart
+\exercise{Aufgabe 1 (Partielle Integration)}
+\task{(a) Berechnen Sie $I = \int_0^1 x e^x\,dx$. (4 P.)}
 
-\result{Die Folge ist monoton wachsend und durch $e$ beschränkt, also konvergent.}
+\step{Methode wählen}
+Der Faktor $x$ wird beim Ableiten konstant, $e^x$ bleibt beim Integrieren
+gleich: also partielle Integration\source{Methode aus: Skript.pdf, Satz 5.4, S.~61}
+mit $u = x$, $v' = e^x$, also $u' = 1$, $v = e^x$.
+\checkpoint{$I = \bigl[x e^x\bigr]_0^1 - \int_0^1 e^x\,dx$}
 
-\task{(b)}
-\assumption{Die Folge $(a_n)$ ist reell; die Aufgabe sagt nichts anderes.}
-Numerische Prüfung der ersten Glieder:
+\step{Randterm}
+Obere minus untere Grenze einsetzen: $1 \cdot e^1 - 0 \cdot e^0$.
+\checkpoint{$\bigl[x e^x\bigr]_0^1 = e$}
 
+\step{Restintegral}
+Eine Stammfunktion von $e^x$ ist $e^x$, also $e^1 - e^0$.
+\checkpoint{$\int_0^1 e^x\,dx = e - 1$}
+
+\answer{$I = e - (e - 1) = 1$}
+\verification{SymPy 1.14 und Simpson-Regel (Python-Standardbibliothek):
+  \texttt{python3 check.py} $\to$ \texttt{Integral: 1}, \texttt{Simpson: 1.000000} (Anhang); status: verified.}
+\mistakes{\begin{itemize}
+  \item $u$ und $v'$ vertauscht: das neue Integral $\int \frac{x^2}{2} e^x\,dx$ ist schwerer. Zeichen: der Grad des Polynoms steigt.
+  \item Vorzeichen vor dem Restintegral vergessen: dann kommt $2e - 1$ heraus statt $1$.
+\end{itemize}}
+\alternative{Ansatz $F(x) = (ax + b)e^x$, ableiten und Koeffizienten vergleichen: $F(x) = (x - 1)e^x$.}
+\begin{rubric}{4}
+  \criterion{Partielle Integration mit $u = x$, $v' = e^x$ angesetzt}{1}
+  \criterion{Randterm $e$}{1}
+  \criterion{Restintegral $e - 1$}{1}
+  \criterion{Ergebnis $1$ mit Begründung}{1}
+\end{rubric}
+
+\appendixpart
 \begin{lstlisting}[language=Python]
-# Näherungen für (1 + 1/n)^n, Größe der Abweichung von e
-import math
-for n in (1, 10, 100, 1000):
-    print(n, (1 + 1 / n) ** n, math.e - (1 + 1 / n) ** n)
-\end{lstlisting}
+# check.py: Aufgabe 1, Größe des Integrals von x*e^x auf [0, 1]
+from sympy import exp, integrate, symbols
 
-\verify{Für $n = 1000$ ist die Abweichung kleiner als $0.002$; das passt zu (a).}
+x = symbols("x")
+print("Stammfunktion:", integrate(x * exp(x), x))
+print("Randterm:", (x * exp(x)).subs(x, 1) - (x * exp(x)).subs(x, 0))
+print("Restintegral:", integrate(exp(x), (x, 0, 1)))
+print("Integral:", integrate(x * exp(x), (x, 0, 1)))
+
+# Zweite, unabhängige Prüfung: Simpson-Regel mit 1000 Teilintervallen
+import math
+n, h = 1000, 1 / 1000
+f = lambda t: t * math.exp(t)
+s = f(0) + f(1) + sum((4 if k % 2 else 2) * f(k * h) for k in range(1, n))
+print(f"Simpson: {s * h / 3:.6f}")
+\end{lstlisting}
+\begin{lstlisting}[style=output]
+Stammfunktion: (x - 1)*exp(x)
+Randterm: E
+Restintegral: -1 + E
+Integral: 1
+Simpson: 1.000000
+\end{lstlisting}
 
 \end{document}

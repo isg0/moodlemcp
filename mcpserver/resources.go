@@ -45,26 +45,27 @@ type docTemplate struct {
 	uri, name, title, desc, mime, text string
 }
 
-const helpers = " (exercise, task, source footnotes, "
+// helpers names the blocks every template has: a worked solution for
+// learning and comparing, its numbers backed by the check scripts.
+const helpers = " (hint ladder first, then steps with checkpoints, final answer, verification line, common mistakes, " +
+	"rubric with points per step, check scripts and their output in an appendix; source footnotes, code listings)"
 
 // docTemplates are the templates the server offers.
 func docTemplates() []docTemplate {
 	return []docTemplate{
 		{kind: kindSolution, format: formatTypst, uri: uriTypst, name: "solution.typ", title: "Solution template (Typst)", mime: mimeTypst,
-			desc: "Typst template for a worked exercise solution" + helpers + "assumptions, checks, boxed results, " +
-				"code listings). Compile with: typst compile solution.typ",
+			desc: "Typst template for a worked exercise solution" + helpers + ". Compile with: typst compile solution.typ",
 			text: templates.Typst()},
 		{kind: kindSolution, format: formatLaTeX, uri: uriLaTeX, name: "solution.tex", title: "Solution template (LaTeX)", mime: mimeLaTeX,
-			desc: "LaTeX template for a worked exercise solution" + helpers + "assumptions, checks, boxed results, " +
-				"code listings). Compile with: " + cmdLaTeX + " solution.tex",
+			desc: "LaTeX template for a worked exercise solution" + helpers + ". Compile with: " + cmdLaTeX + " solution.tex",
 			text: templates.LaTeX()},
 		{kind: kindSheet, format: formatTypst, uri: uriSheetTypst, name: "sheet.typ", title: "Exercise sheet template (Typst)", mime: mimeTypst,
-			desc: "Typst template for an exercise sheet" + helpers + "points and time, solutions and verification lines " +
-				"that a switch shows or hides). Compile with: typst compile sheet.typ; without solutions: " + cmdTypstNoSolutions,
+			desc: "Typst template for an exercise sheet with points and time per task and its worked solutions" + helpers +
+				"; a switch shows or hides hints and solutions. Compile with: typst compile sheet.typ; without solutions: " + cmdTypstNoSolutions,
 			text: templates.SheetTypst()},
 		{kind: kindSheet, format: formatLaTeX, uri: uriSheetLaTeX, name: "sheet.tex", title: "Exercise sheet template (LaTeX)", mime: mimeLaTeX,
-			desc: "LaTeX template for an exercise sheet" + helpers + "points and time, solutions and verification lines " +
-				"that a switch shows or hides). Compile with: " + cmdLaTeX + " sheet.tex; without solutions add " + preLaTeXNoSolutions,
+			desc: "LaTeX template for an exercise sheet with points and time per task and its worked solutions" + helpers +
+				"; a switch shows or hides hints and solutions. Compile with: " + cmdLaTeX + " sheet.tex; without solutions add " + preLaTeXNoSolutions,
 			text: templates.SheetLaTeX()},
 	}
 }
