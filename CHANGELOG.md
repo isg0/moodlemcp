@@ -249,6 +249,27 @@ development state on `main`.
   `webservice/pluginfile.php` with the token in the POST body, only from
   the site itself and only when it belongs to the course, up to 10 MB;
   nothing is stored. See [reading files](docs/reading-files.md).
+- Worked solutions for learning and comparing: `exercise_solve` and
+  `exercise_create` take `solutionStyle` (`worked`, the default, or
+  `compact`). A worked solution gives a hint ladder first (2 to 3 hints,
+  from a nudge to the method; in a PDF on its own page before the
+  solutions), then every step with what is done, why and its source, a
+  checkpoint (the intermediate result to compare with), the final answer,
+  the verification line, common mistakes, another way if the course
+  teaches one, and a rubric whose points per step add up to the task's
+  points. It is backed: the check scripts and their output go into an
+  appendix, and the numbers shown are copied from that output, never
+  retyped. The solution and sheet templates have blocks for all of these;
+  a rubric that does not add up stops the compile, and the sheet can show
+  the hint page without the solutions (`--input hints=true`, or
+  `\def\showhints{}`).
+- The `attempt_review` prompt compares your own attempt at a task (pasted,
+  or a file your client can read) step by step with a worked solution,
+  given or made and verified first: where it agrees, where it first
+  diverges and why, which checkpoints it reaches, rubric points with
+  reasons and one next step to practice. It labels "your attempt",
+  "worked solution" and "assessment", never answers only "correct" or
+  "incorrect", and `course` is optional.
 
 ### Changed
 
