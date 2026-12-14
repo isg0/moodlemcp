@@ -64,6 +64,13 @@ development state on `main`.
   counts them in `skipped` (named with a note in `skippedCourses` with
   `detail: "full"`); `moodle_assignment_submissions` answers such a course
   with a `note`.
+- When Moodle runs out of time, `moodle_due`, `moodle_overview`,
+  `moodle_grade_summary`, `moodle_admission_progress` and
+  `moodle_whats_new` answer what they read, marked `incomplete`, with
+  "Moodle did not answer in time" in `errors`.
+- Every answer the course cap cut has a `note` (in `term` and in
+  `moodle_my_groups`) that names the 60 courses kept, the ones that started
+  last, and how to reach the others.
 
 ### Changed
 
@@ -89,6 +96,18 @@ development state on `main`.
 - `moodle_my_courses` takes 3 requests instead of 2 (the roles);
   `moodle_overview` takes one more above 20 courses in the term, and
   `moodle_grading_queue` above 23.
+- `moodle_my_courses` reads the roles of at most 60 courses, the ones that
+  started last; the others show `unknown`, counted in `rolesOmitted` with a
+  `note`.
+- An HTTP 5xx from the site says "the Moodle site is unavailable right now
+  (HTTP 503: maintenance, overload or a failing proxy); try again later"
+  instead of "Moodle answered 503".
+- A web page in place of any web service answer (a login, portal or proxy
+  page) says "this does not look like the Moodle base address", not only
+  for the site info.
+- `moodle_describe_function` gives `core_user_get_course_user_profiles` the
+  reason "other people's profiles and roles; moodle_overview and
+  moodle_my_courses show the user's own role per course".
 
 ### Fixed
 
@@ -106,6 +125,11 @@ development state on `main`.
 - An unknown hidden flag reads as hidden.
 - Timeouts are recognized by their type, not by the error text.
 - The rate limiter forgets quiet keys and allows at least one call.
+- `moodle_forum_post` can start a new discussion: it no longer sends
+  `messageformat`, a parameter `mod_forum_add_discussion` does not declare
+  and Moodle refuses.
+- Every `moodle_overview` course has a `role`; one whose role was not read
+  is `unknown` instead of empty.
 
 ### Security
 
@@ -120,6 +144,9 @@ development state on `main`.
 - The generic call stays closed to `core_user_get_course_user_profiles`
   (other people's profiles and roles).
 - Arguments are checked against each tool's input schema.
+- An invalid argument name of `moodle_call_readonly` is named by its place
+  ("argument 2 (in name order) has an invalid name: …"), never by the text
+  sent.
 - A write confirmation is bound to its preview, and confirmations stay
   single-use across replicas with a shared `ConfirmStore`.
 - A write that may have reached Moodle says so instead of inviting a

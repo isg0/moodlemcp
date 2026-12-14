@@ -295,10 +295,12 @@ Reaching Moodle (`check` and every tool):
 | `the Moodle site refused the token: it is wrong, was reset or has expired; copy the key again under Preferences, Security keys` | Copy the key again |
 | `the Moodle site refused the token: the site has the mobile app service off or the token is not one for it; …` | Use the key of the **Moodle mobile web service**, or ask the site's administrators |
 | `the Moodle site refused the token: your Moodle profile is not complete; sign in to Moodle in a browser and complete it` | Complete your profile in Moodle |
-| `this does not look like the Moodle base address (use the address of the Moodle home page)` | The address redirects or is not Moodle's base address; use the home page address |
+| `this does not look like the Moodle base address (use the address of the Moodle home page)` | The address redirects, is not Moodle's base address, or a web page (HTML) answered instead of the web service, such as a login, portal or proxy page in front of the site; use the home page address |
+| `the Moodle site is unavailable right now (HTTP 503: maintenance, overload or a failing proxy); try again later` | The site answered with a server error (5xx, the number in parentheses), for example during maintenance; try again later |
 | `the Moodle site could not be found: check the address and your connection` | Check the spelling of the address and your network |
 | `the Moodle address points to a private or reserved network address, which is not allowed (…)` | moodlemcp only talks to public addresses; `--allow-private-site` is for a local test site |
-| `Moodle did not answer in time` / `Moodle could not be reached; try again later` | The site is slow or down; try again later |
+| `Moodle did not answer in time` / `Moodle could not be reached; try again later` | The site is slow or down; try again later. The task tools keep what they read before the time ran out (see `errors` below) |
+| `argument … (in name order) has an invalid name: use letters, digits and underscores, up to 60` / `an argument name inside argument … (in name order) is invalid: …` | An argument name of `moodle_call_readonly`; arguments are counted in name order, and the name itself is never repeated |
 | `this Moodle site does not offer … to this token` / `Moodle refused … (code)` | The site or your role does not allow that function; `check` lists what is missing |
 | `too many Moodle calls; try again in … seconds` | The `--rate` limit; wait, or raise it |
 | `this Moodle course is not part of this connection's access` | The course is outside `--courses` |
@@ -375,9 +377,10 @@ A few fields can appear in any answer:
 
 | Field | Meaning |
 | --- | --- |
-| `errors`, `incomplete` | A part could not be read (Moodle refused it, the site lacks the function, time ran out). The answer lists what is missing instead of looking empty |
+| `errors`, `incomplete` | A part could not be read (Moodle refused it, the site lacks the function, time ran out). The answer lists what is missing instead of looking empty. When the time runs out, `moodle_due`, `moodle_overview`, `moodle_grade_summary`, `moodle_admission_progress` and `moodle_whats_new` answer what they read so far, with "Moodle did not answer in time; the answer is incomplete" in `errors` (and each read it cut short, followed by "Moodle did not answer in time"); they fail only if nothing was read yet |
 | `truncated`, `omitted` | A list hit a cap (for example 60 assignments or 60 courses) and counts what it left out. Assignments and quizzes keep what is due closest to now, courses the ones that started last. An answer above the output cap loses list entries and is marked `truncated` instead of failing |
-| `term.excluded`, `term.note` | How many of your courses the term left out (names with `detail: "full"`); an empty current term says how to reach the others |
+| `term.excluded`, `term.note` | How many of your courses the term left out (names with `detail: "full"`). The `note` says how to reach the others: when the current term is empty, or when the course cap kept only the 60 courses that started last. `moodle_my_groups` has the same cap and `note` |
+| `rolesOmitted`, `note` | `moodle_my_courses` reads the roles of at most 60 courses, the ones that started last; the others show role `unknown`, counted in `rolesOmitted` and explained in `note` |
 
 **Your role per course.** `moodle_overview` and `moodle_my_courses` show
 `role` for each course: `student`, `tutor` (non-editing teacher), `teacher`
@@ -387,7 +390,9 @@ course). Several roles give the highest. The role comes from your own
 course profile (`core_user_get_course_user_profiles`, asked only for your
 own user id), read in a batch the tool sends anyway. On a site without
 that function, the overview shows `tutor` for a course where Moodle's
-grading summary shows you grade, and `unknown` elsewhere. The teacher tools
+grading summary shows you grade, and `unknown` elsewhere. `moodle_my_courses`
+reads the roles of at most 60 courses (the ones that started last); the
+others show `unknown`. The teacher tools
 skip only the courses where your role is `student`; with `unknown`, Moodle
 decides.
 
@@ -445,7 +450,10 @@ Removed tools: `moodle_upcoming_deadlines` and `moodle_course_grades` (use
   its answers; names stay, as Moodle shows them to you. The `core_user_`
   functions (profiles and roles, including
   `core_user_get_course_user_profiles`) stay off the generic call; only the
-  overview and my courses read your own role. Writes go through a
+  overview and my courses read your own role. `moodle_describe_function`
+  (and `moodle_list_functions`, where the site offers it) gives the reason: "other people's profiles and
+  roles; moodle_overview and moodle_my_courses show the user's own role per
+  course". Writes go through a
   separate, short write allowlist and never through the generic call.
 - **Each tool is limited to its functions.** Every tool's Moodle session
   allows only the functions the tool declares (plus the site info);
