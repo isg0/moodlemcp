@@ -55,17 +55,21 @@ func AddDiscussionReq(forumID int64, subject, message string) Req {
 }
 
 // Write sends one write request: only a function of the write allowlist
-// that the site offers to the token, never batched, never retried. It
-// returns Moodle's answer as raw JSON (the caller keeps ids and status).
+// that the site offers to the token (and a view of Only names), never
+// batched, never retried. It returns Moodle's answer as raw JSON (the
+// caller keeps ids and status).
 func (s *WS) Write(ctx context.Context, r Req) (json.RawMessage, error) {
 	if err := CheckWrite(r.Function); err != nil {
 		return nil, err
+	}
+	if s.only != nil && !s.only[r.Function] {
+		return nil, ErrNotForTool
 	}
 	if err := s.Need(r.Function); err != nil {
 		return nil, err
 	}
 	var raw json.RawMessage
-	if err := s.Call(ctx, r.Function, r.Params, &raw); err != nil {
+	if err := s.call(ctx, r.Function, r.Params, &raw); err != nil {
 		return nil, err
 	}
 	return raw, nil

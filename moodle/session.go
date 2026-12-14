@@ -32,6 +32,64 @@ type WS struct {
 	// by one (see checkAnswer).
 	Rechecked int
 	noBatch   bool
+	// only, when set, limits the read path to these functions (Only).
+	only map[string]bool
+}
+
+// Errors of the read path's gate (Call, One, Run): a tool never reaches a
+// write function there, and a session limited by Only nothing else.
+var (
+	// ErrWriteFunction: the function is on the write allowlist or its
+	// name holds a write verb; only WS.Write sends writes.
+	ErrWriteFunction = &Error{Msg: "this Moodle function changes data; only a confirmed write tool may call it", Code: "writefunction"}
+	// ErrNotForTool: the function is not one the session was limited to.
+	ErrNotForTool = &Error{Msg: "this tool may not call this Moodle function", Code: "notfortool"}
+)
+
+// writeVerbs are name parts of functions that change data; the read path
+// refuses every function that holds one ("core_course_get_updates_since"
+// holds "updates", not "update").
+var writeVerbs = map[string]bool{
+	"save": true, "submit": true, "add": true, "delete": true, "update": true, "create": true, "set": true,
+	"send": true, "edit": true, "remove": true, "mark": true, "start": true, "process": true, "launch": true,
+	"import": true, "upload": true, "toggle": true, "lock": true, "unlock": true, "copy": true, "move": true,
+	"duplicate": true, "unenrol": true, "unassign": true, //nolint:misspell // British on purpose: Moodle's word
+}
+
+// gate tells whether the read path may send function.
+func (s *WS) gate(function string) error {
+	if function != SiteInfoFunction && s.only != nil && !s.only[function] {
+		return ErrNotForTool
+	}
+	if CheckWrite(function) == nil {
+		return ErrWriteFunction
+	}
+	for part := range strings.SplitSeq(function, "_") {
+		if writeVerbs[part] {
+			return ErrWriteFunction
+		}
+	}
+	return nil
+}
+
+// Only returns a view of the session limited to the named functions and
+// the site info: Call, One, Run and Write refuse every other function with
+// ErrNotForTool, before anything is sent. Hosts give each tool the view of
+// the functions it declares, so a tool cannot reach a function it does
+// not name. The view shares the site info and the functions turned off;
+// its request counts start at the session's and are its own. Only on a
+// view narrows it further, never widens it. Has is not limited: a tool
+// that asks for an undeclared function gets an error, not a quiet "the
+// site does not offer it".
+func (s *WS) Only(functions ...string) *WS {
+	v := *s
+	v.only = make(map[string]bool, len(functions))
+	for _, fn := range functions {
+		if s.only == nil || s.only[fn] {
+			v.only[fn] = true
+		}
+	}
+	return &v
 }
 
 // BatchFunction runs several web service functions in one request, as the
@@ -118,8 +176,18 @@ func (s *WS) note(function string, err error) {
 	}
 }
 
-// Call runs one function on its own.
+// Call runs one function on its own. A write function is refused
+// (ErrWriteFunction; writes go through Write), and so is a function a
+// view of Only does not name (ErrNotForTool).
 func (s *WS) Call(ctx context.Context, function string, params url.Values, out any) error {
+	if err := s.gate(function); err != nil {
+		return err
+	}
+	return s.call(ctx, function, params, out)
+}
+
+// call sends one function without the gate.
+func (s *WS) call(ctx context.Context, function string, params url.Values, out any) error {
 	s.Requests++
 	err := s.c.Call(ctx, s.Base, s.token, function, params, out)
 	s.note(function, err)
@@ -134,8 +202,31 @@ func (s *WS) One(ctx context.Context, r Req, out any) error {
 // Run runs requests and returns their answers in order: in batches of up
 // to batchSize when the site offers batching, else one by one. Only a
 // refused token ends the run early (ErrAuth); every other failure stays
-// with its answer. A function the site does not offer is turned off.
+// with its answer. A function the site does not offer is turned off. A
+// request the gate refuses (see Call) is not sent; its answer is the
+// error.
 func (s *WS) Run(ctx context.Context, reqs []Req) ([]Res, error) {
+	out := make([]Res, len(reqs))
+	idx := make([]int, 0, len(reqs))
+	pass := make([]Req, 0, len(reqs))
+	for i, r := range reqs {
+		out[i].Function = r.Function
+		if err := s.gate(r.Function); err != nil {
+			out[i].Err = err
+			continue
+		}
+		idx = append(idx, i)
+		pass = append(pass, r)
+	}
+	res, err := s.run(ctx, pass)
+	for j, i := range idx {
+		out[i] = res[j]
+	}
+	return out, err
+}
+
+// run is Run for requests that passed the gate.
+func (s *WS) run(ctx context.Context, reqs []Req) ([]Res, error) {
 	out := make([]Res, len(reqs))
 	for i, r := range reqs {
 		out[i].Function = r.Function
@@ -186,7 +277,7 @@ func (s *WS) Run(ctx context.Context, reqs []Req) ([]Res, error) {
 // entity becomes an error. Only a refused token is returned.
 func (s *WS) single(ctx context.Context, r Req, res *Res) error {
 	var raw json.RawMessage
-	err := s.Call(ctx, r.Function, r.Params, &raw)
+	err := s.call(ctx, r.Function, r.Params, &raw)
 	res.Raw, res.Err = raw, err
 	if err == nil && checkAnswer(r, raw, s.Info.UserID) == mismatched {
 		res.Raw, res.Err = nil, mismatchError(r.Function)
@@ -272,7 +363,7 @@ func (s *WS) batch(ctx context.Context, reqs []Req, out []Res) (done int, untrus
 			Exception *string `json:"exception"`
 		} `json:"responses"`
 	}
-	if err := s.Call(ctx, BatchFunction, form, &answer); err != nil {
+	if err := s.call(ctx, BatchFunction, form, &answer); err != nil {
 		return 0, false, err
 	}
 	if len(sent) > len(reqs) && len(answer.Responses) == len(sent) {
