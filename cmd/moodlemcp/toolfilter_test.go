@@ -22,7 +22,7 @@ func offered(t *testing.T, args []string, e map[string]string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := newApp(c, slog.New(slog.DiscardHandler))
+	a, err := newApp(t.Context(), c, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
