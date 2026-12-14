@@ -22,8 +22,9 @@ import (
 // write as a Preview; only a confirmed call (Request.Confirmed) sends it,
 // once, through moodle.WS.Write and the write allowlist.
 
-const writeNote = "Changes data in Moodle under the user's name: every call needs the user's confirmation " +
-	"(the client asks; clients without that get a preview and a one-time confirm token)."
+// writeNote ends every write tool's description: the server instructions
+// explain the confirmation flow.
+const writeNote = "Needs the user's confirmation; shows a preview first."
 
 // writeTool builds a write tool: plan checks and returns the preview and
 // the request to send.

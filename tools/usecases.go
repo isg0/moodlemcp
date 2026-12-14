@@ -53,7 +53,7 @@ const (
 )
 
 var detailProp = map[string]any{"type": "string", "enum": []string{detailConcise, detailFull},
-	"description": "concise (default): counts and the fields needed to act; full: every field and list"}
+	"description": "concise (default) or full"}
 
 func full(detail string) (bool, error) {
 	switch detail {
@@ -86,8 +86,8 @@ func termProps(def string, props map[string]any) map[string]any {
 	props["term"] = map[string]any{"type": "string", "enum": []string{termCurrent, termPast, termFuture, termAll},
 		"description": "which courses (default " + def + ")"}
 	props["termFrom"] = map[string]any{"type": "string", "format": "date",
-		"description": "with termTo: courses starting between the dates; overrides term"}
-	props["termTo"] = map[string]any{"type": "string", "format": "date", "description": "end of the termFrom window"}
+		"description": "courses starting from (with termTo)"}
+	props["termTo"] = map[string]any{"type": "string", "format": "date", "description": "courses starting until"}
 	return props
 }
 
