@@ -16,6 +16,16 @@ It runs in two places:
 - **Inside the the host app app** (later), which imports the Go packages and
   serves them at `/mcp/moodle` with its own grants and its stored token.
 
+## Responsible use
+
+Everything a tool returns (your grades, course material, forum posts,
+other people's names) goes into your chat and so to your AI provider,
+under its terms and retention. Use it with respect for other people's
+data, course material and your institution's rules, and check important
+answers in Moodle itself. You use moodlemcp at your own risk, without
+warranty. Please read [docs/responsible-use.md](docs/responsible-use.md)
+before you turn it on.
+
 ## Install as a Claude Code plugin
 
 The repository is a Claude Code plugin marketplace with one plugin. Claude
@@ -283,7 +293,9 @@ Write tools (only with writes allowed): `moodle_mark_activity_done`,
   allowlist and never through the generic call.
 - **Network.** Only public addresses over HTTPS by default, no redirects, no
   proxy, size and time limits on every request (SSRF protection).
-- **Nothing is stored.** Every answer is read live from Moodle.
+- **Nothing is stored.** Every answer is read live from Moodle. What the
+  assistant receives does reach your AI provider and your client's chat
+  history; see [Responsible use](docs/responsible-use.md).
 - **Teacher tools never widen access.** They rely on Moodle's own
   capability checks, hand out counts or full names only (no ids, e-mail
   addresses or profiles), and a host can switch the whole `teach` group off.
