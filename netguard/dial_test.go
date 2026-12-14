@@ -159,3 +159,21 @@ func TestTransportKeepsConnections(t *testing.T) {
 		t.Errorf("MaxIdleConnsPerHost %d, IdleConnTimeout %v", tr.MaxIdleConnsPerHost, tr.IdleConnTimeout)
 	}
 }
+
+// Both families fail: the request fails, after both were tried.
+func TestDialBothFamiliesFail(t *testing.T) {
+	t.Parallel()
+	ts := okServer(t)
+	addr := port(ts)
+	ts.Close() // nothing listens on the port any more
+	var dialed4 atomic.Int32
+	c := dualClient(func(context.Context) (net.Conn, error) {
+		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: refusedError{}}
+	}, &dialed4)
+	if err := getErr(t, c, "http://dual.test:"+addr+"/"); err == nil {
+		t.Fatal("a request without a reachable address succeeded")
+	}
+	if dialed4.Load() != 1 {
+		t.Errorf("%d IPv4 dials", dialed4.Load())
+	}
+}

@@ -4,6 +4,8 @@
 package moodle_test
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	"github.com/isg0/moodlemcp/internal/testmoodle"
@@ -104,5 +106,45 @@ func TestTooLargeBatchGoesOneByOne(t *testing.T) {
 	checkGrades(t, res)
 	if n := d.sent.Load(); n != 21 {
 		t.Errorf("%d HTTP requests, want 21 (the batch, then 20 single calls)", n)
+	}
+}
+
+// A refused token in a batch ends the run: every answer carries an
+// error, none is empty.
+func TestBatchStopsOnAuth(t *testing.T) {
+	t.Parallel()
+	f := testmoodle.New(t)
+	ws := open(t, f)
+	bad := client().NewWS(ws.Base, "wrong-token-123", ws.Info)
+	res, err := bad.Run(t.Context(), bestGrades(f, 5))
+	if !errors.Is(err, moodle.ErrAuth) {
+		t.Fatalf("Run = %v", err)
+	}
+	for i, r := range res {
+		if r.Err == nil {
+			t.Errorf("answer %d has no error", i)
+		}
+	}
+}
+
+// A context already ended sends nothing; every answer carries its error.
+func TestRunAfterTheContextEnded(t *testing.T) {
+	t.Parallel()
+	f := testmoodle.New(t)
+	ws := open(t, f)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	before := f.Requests
+	res, err := ws.Run(ctx, bestGrades(f, 5))
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run = %v", err)
+	}
+	for i, r := range res {
+		if !errors.Is(r.Err, context.Canceled) {
+			t.Errorf("answer %d: %v", i, r.Err)
+		}
+	}
+	if f.Requests != before {
+		t.Errorf("%d requests sent", f.Requests-before)
 	}
 }
