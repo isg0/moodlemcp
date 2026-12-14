@@ -110,7 +110,7 @@ func obj(v any) map[string]any { m, _ := v.(map[string]any); return m }
 func TestRegistryShape(t *testing.T) {
 	e := newEnv(t)
 	all := e.reg.Tools()
-	if len(all) != 27 {
+	if len(all) != 26 {
 		t.Fatalf("%d tools", len(all))
 	}
 	groups := map[tools.Group]int{}
@@ -130,13 +130,13 @@ func TestRegistryShape(t *testing.T) {
 			t.Errorf("%s: read annotations", tl.Name)
 		}
 	}
-	if groups[tools.GroupRead] != 18 || groups[tools.GroupTeach] != 2 || groups[tools.GroupDiscovery] != 3 || groups[tools.GroupWrite] != 4 {
+	if groups[tools.GroupRead] != 17 || groups[tools.GroupTeach] != 2 || groups[tools.GroupDiscovery] != 3 || groups[tools.GroupWrite] != 4 {
 		t.Errorf("groups: %v", groups)
 	}
-	if n := len(e.reg.Allowed(&tools.StaticPolicy{})); n != 23 {
+	if n := len(e.reg.Allowed(&tools.StaticPolicy{})); n != 22 {
 		t.Errorf("read-only policy allows %d tools", n)
 	}
-	if n := len(e.reg.Allowed(&tools.StaticPolicy{Write: true, Courses: []int64{12}})); n != 26 {
+	if n := len(e.reg.Allowed(&tools.StaticPolicy{Write: true, Courses: []int64{12}})); n != 25 {
 		t.Errorf("scoped write policy allows %d tools", n)
 	}
 	if _, ok := e.reg.Lookup(tools.ToolSiteInfo); !ok {
@@ -255,16 +255,18 @@ func TestAssignments(t *testing.T) {
 
 func TestGrades(t *testing.T) {
 	e := newEnv(t)
-	v := e.ok(tools.ToolGradeItems, `{"courseId":12}`)
-	items := list(v["items"])
-	if len(items) != 2 {
+	v := e.ok(tools.ToolGradeSum, `{"courseId":12,"detail":"full"}`)
+	items := list(obj(list(v["courses"])[0])["lines"])
+	if len(items) != 1 {
 		t.Fatalf("items (hidden left out): %d", len(items))
 	}
 	g := obj(items[0])
 	if g["average"] != "6,50" || g["rank"] != float64(3) || g["users"] != float64(120) || g["feedback"] != "Good work" || g["gradedAt"] == nil {
 		t.Errorf("grade item: %v", g)
 	}
-	e.fails(tools.ToolGradeItems, `{"courseId":13}`, "nopermissiontoviewgrades")
+	if c := obj(list(e.ok(tools.ToolGradeSum, `{"courseId":13}`)["courses"])[0]); !strings.Contains(c["error"].(string), "nopermissiontoviewgrades") {
+		t.Errorf("refused grades: %v", c)
+	}
 }
 
 func TestCalendar(t *testing.T) {

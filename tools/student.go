@@ -162,14 +162,24 @@ type gradeSumIn struct {
 	Detail   string `json:"detail,omitempty"`
 }
 
+// gradeLine is one grade item (detail full): everything Moodle's user
+// grade report shows of it.
 type gradeLine struct {
 	Name       string     `json:"name"`
+	Type       string     `json:"type,omitempty"`
 	Module     string     `json:"module,omitempty"`
+	CMID       int64      `json:"cmid,omitempty"`
 	Grade      string     `json:"grade,omitempty"`
 	Points     *float64   `json:"points,omitempty"`
+	Min        *float64   `json:"min,omitempty"`
 	Max        *float64   `json:"max,omitempty"`
+	Range      string     `json:"range,omitempty"`
 	Percentage string     `json:"percentage,omitempty"`
+	Letter     string     `json:"letter,omitempty"`
+	Weight     *float64   `json:"weight,omitempty"`
 	Average    string     `json:"average,omitempty"`
+	Rank       *int       `json:"rank,omitempty"`
+	Users      *int       `json:"users,omitempty"`
 	Feedback   string     `json:"feedback,omitempty"`
 	GradedAt   *time.Time `json:"gradedAt,omitempty"`
 	// Role is what the item counts for by its name: bonus or exam.
@@ -209,7 +219,8 @@ func (k *kit) gradeSummaryTool() *Tool {
 	t := readTool(k, ToolGradeSum, "My grades per course",
 		"Per course of this semester (or one course): how many activities are graded, the points so far against the maximum of "+
 			"the graded ones (and of all), the percentage, the course total and rank where the course shows them. With detail full "+
-			"every graded item with its grade, average, feedback (\"what feedback did I get\") and role (bonus or exam, by its name). "+
+			"every grade item: type, module, grade, range, percentage, letter, weight, average, rank, number of users, feedback "+
+			"(\"what feedback did I get\"), graded date and role (bonus or exam, by its name). "+
 			"Hidden grades are counted as hidden; a grade without a maximum is listed in leftOut, not added to the points.",
 		obj(termProps(termCurrent, map[string]any{"courseId": optionalCourseProp, "detail": detailProp})),
 		[]string{moodle.FnUsersCourses, moodle.FnGradeItems},
@@ -247,6 +258,9 @@ func (k *kit) gradeSummaryTool() *Tool {
 						gc.Total, gc.Rank, gc.Users = moodle.HTMLText(g.GradeFormatted), g.Rank, g.NumUsers
 						continue
 					}
+					if isFull {
+						gc.Lines = append(gc.Lines, lineOf(g))
+					}
 					if g.ItemType == "category" {
 						continue
 					}
@@ -264,15 +278,6 @@ func (k *kit) gradeSummaryTool() *Tool {
 						gc.Points += *g.GradeRaw
 						gc.MaxGraded += *g.GradeMax
 					}
-					if isFull {
-						line := gradeLine{Name: g.ItemName, Module: g.ItemModule, Grade: moodle.HTMLText(g.GradeFormatted), Points: g.GradeRaw,
-							Max: g.GradeMax, Percentage: g.Percentage, Average: g.Average, Feedback: text(g.Feedback, 2000),
-							Role: admission.GradeItemRole(g.ItemName)}
-						if g.GradeDateGraded != nil {
-							line.GradedAt = unixAt(*g.GradeDateGraded)
-						}
-						gc.Lines = append(gc.Lines, line)
-					}
 				}
 				gc.Points, gc.MaxGraded, gc.MaxAll = round2(gc.Points), round2(gc.MaxGraded), round2(gc.MaxAll)
 				if gc.MaxGraded > 0 {
@@ -288,6 +293,18 @@ func (k *kit) gradeSummaryTool() *Tool {
 		})
 	t.OutputSchema = gradeSumSchema
 	return t
+}
+
+// lineOf is a grade item as a line of the full grade summary.
+func lineOf(g moodle.GradeItem) gradeLine {
+	l := gradeLine{Name: g.ItemName, Type: g.ItemType, Module: g.ItemModule, CMID: g.CMID, Grade: moodle.HTMLText(g.GradeFormatted),
+		Points: g.GradeRaw, Min: g.GradeMin, Max: g.GradeMax, Range: g.RangeFormatted, Percentage: g.Percentage, Letter: g.Letter,
+		Weight: g.WeightRaw, Average: g.Average, Rank: g.Rank, Users: g.NumUsers, Feedback: text(g.Feedback, 2000),
+		Role: admission.GradeItemRole(g.ItemName)}
+	if g.GradeDateGraded != nil {
+		l.GradedAt = unixAt(*g.GradeDateGraded)
+	}
+	return l
 }
 
 // moodle_admission_progress

@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/isg0/moodlemcp/admission"
 	"github.com/isg0/moodlemcp/moodle"
 )
 
@@ -54,7 +53,7 @@ const (
 func builtins(k *kit) []*Tool {
 	return []*Tool{
 		k.overviewTool(), k.dueTool(), k.gradeSummaryTool(), k.admissionTool(), k.whatsNewTool(),
-		k.siteInfoTool(), k.myCoursesTool(), k.contentsTool(), k.assignmentsTool(), k.gradeItemsTool(),
+		k.siteInfoTool(), k.myCoursesTool(), k.contentsTool(), k.assignmentsTool(),
 		k.calendarTool(), k.forumsTool(), k.postsTool(),
 		k.participantsTool(), k.quizzesTool(), k.resourcesTool(), k.groupsTool(), k.recordingsTool(),
 		k.gradingQueueTool(), k.submissionsTool(),
@@ -328,50 +327,6 @@ func statusOf(st *moodle.SubmissionStatus) map[string]any {
 		out["gradedAt"] = unixAt(fb.GradedDate)
 	}
 	return out
-}
-
-// moodle_grade_items
-
-type gradeItemsIn struct {
-	CourseID int64 `json:"courseId"`
-}
-
-func (k *kit) gradeItemsTool() *Tool {
-	return readTool(k, ToolGradeItems, "My grade items",
-		"The user's own grade items of a course: item, type, module, grade, range, percentage, letter, weight, feedback, graded date, role (bonus or exam, by the name), and the course's average, the user's rank and the number of users where the course shows them.",
-		obj(map[string]any{"courseId": courseIDProp}, "courseId"),
-		[]string{moodle.FnGradeItems},
-		func(c *call, in gradeItemsIn) (any, error) {
-			if err := c.allowed(in.CourseID); err != nil {
-				return nil, err
-			}
-			res, err := c.one(moodle.GradeItemsReq(in.CourseID, c.ws.Info.UserID))
-			if err != nil {
-				return nil, err
-			}
-			items, err := moodle.GradeItems(res)
-			if err != nil {
-				return nil, err
-			}
-			out := []map[string]any{}
-			for _, g := range items {
-				if g.GradeIsHidden {
-					continue
-				}
-				item := map[string]any{"id": g.ID, "name": g.ItemName, "type": g.ItemType, "module": g.ItemModule,
-					"cmid": g.CMID, "grade": g.GradeFormatted, "raw": g.GradeRaw, "min": g.GradeMin, "max": g.GradeMax,
-					"range": g.RangeFormatted, "percentage": g.Percentage, "letter": g.Letter, "weight": g.WeightRaw,
-					"average": g.Average, "rank": g.Rank, "users": g.NumUsers, "feedback": text(g.Feedback, 2000)}
-				if g.GradeDateGraded != nil {
-					item["gradedAt"] = unixAt(*g.GradeDateGraded)
-				}
-				if role := admission.GradeItemRole(g.ItemName); role != "" {
-					item["role"] = role
-				}
-				out = append(out, item)
-			}
-			return map[string]any{"courseId": in.CourseID, "items": out, "stored": false}, nil
-		})
 }
 
 // moodle_calendar_events

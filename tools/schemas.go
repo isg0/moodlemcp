@@ -66,8 +66,9 @@ var gradeSumSchema = oObj(map[string]any{
 	"courses": oArr(oObj(map[string]any{
 		"courseId": oInt, "course": oStr, "graded": oInt, "items": oInt, "points": oNum, "maxGraded": oNum, "percent": oNum,
 		"maxAll": oNum, "total": oStr, "rank": oInt, "users": oInt, "hidden": oInt, "leftOut": oStrList, "error": oStr,
-		"lines": oArr(oObj(map[string]any{"name": oStr, "module": oStr, "grade": oStr, "points": oNum, "max": oNum,
-			"percentage": oStr, "average": oStr, "feedback": oStr, "gradedAt": oTime,
+		"lines": oArr(oObj(map[string]any{"name": oStr, "type": oStr, "module": oStr, "cmid": oInt, "grade": oStr, "points": oNum,
+			"min": oNum, "max": oNum, "range": oStr, "percentage": oStr, "letter": oStr, "weight": oNum, "average": oStr,
+			"rank": oInt, "users": oInt, "feedback": oStr, "gradedAt": oTime,
 			"role": map[string]any{"type": "string", "enum": []string{"bonus", "exam"}}}, "name")),
 	}, "courseId", "course", "graded", "items", "points", "maxGraded", "maxAll")),
 	"errors": oStrList, "incomplete": oBool, "stored": oStored,

@@ -514,13 +514,6 @@ func TestGradeRolesAndTheExam(t *testing.T) {
 	if roles["Klausur"] != "exam" || roles["Übungsbonus"] != "bonus" || roles["Probeklausur"] != nil || roles["Sheet 2"] != nil {
 		t.Errorf("grade summary roles: %v", roles)
 	}
-	roles = map[string]any{}
-	for _, g := range list(e.ok(tools.ToolGradeItems, `{"courseId":12}`)["items"]) {
-		roles[obj(g)["name"].(string)] = obj(g)["role"]
-	}
-	if roles["Klausur"] != "exam" || roles["Übungsbonus"] != "bonus" || roles["Probeklausur"] != nil {
-		t.Errorf("grade item roles: %v", roles)
-	}
 	c := items(e.use(tools.ToolAdmission, `{"courseId":12,"detail":"full"}`, 3), "courses")[0]
 	if ex := list(c["excluded"]); len(ex) != 1 || ex[0] != "Klausur" || obj(c["combined"])["total"] != float64(20) {
 		t.Errorf("admission with an exam: %v", c)

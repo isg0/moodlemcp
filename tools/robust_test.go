@@ -357,3 +357,34 @@ func TestToolTextsLeaveSharedSentencesOut(t *testing.T) {
 		t.Errorf("admission input schema: %d bytes", len(raw))
 	}
 }
+
+// The grade summary with a course and detail full gives everything a
+// grade item list gave.
+func TestGradeSummaryFullHasEveryGradeItemField(t *testing.T) {
+	e := newEnv(t)
+	if _, ok := e.reg.Lookup("moodle_grade_items"); ok {
+		t.Error("moodle_grade_items is still a tool of its own")
+	}
+	c := items(e.ok(tools.ToolGradeSum, `{"courseId":12,"detail":"full"}`), "courses")[0]
+	l := items(c, "lines")[0]
+	want := map[string]any{"name": "Sheet 2", "type": "mod", "module": "assign", "cmid": float64(506), "grade": "8,00",
+		"points": float64(8), "min": float64(0), "max": float64(10), "range": "0–10", "percentage": "80,00 %", "letter": "B",
+		"weight": 0.5, "average": "6,50", "rank": float64(3), "users": float64(120), "feedback": "Good work"}
+	for k, v := range want {
+		if l[k] != v {
+			t.Errorf("line %s = %v, want %v", k, l[k], v)
+		}
+	}
+	if l["gradedAt"] == nil || c["rank"] != float64(3) || c["users"] != float64(120) {
+		t.Errorf("graded date or course rank: %v", c)
+	}
+	// Items not graded yet are listed too.
+	e.f.Lock(func() {
+		e.f.GradeItems[testmoodle.CourseAlgo] = append(e.f.GradeItems[testmoodle.CourseAlgo],
+			map[string]any{"id": 9, "itemname": "Sheet 1", "itemtype": "mod", "itemmodule": "assign", "grademax": 10})
+	})
+	c = items(e.ok(tools.ToolGradeSum, `{"courseId":12,"detail":"full"}`), "courses")[0]
+	if len(list(c["lines"])) != 2 {
+		t.Errorf("ungraded item missing: %v", c["lines"])
+	}
+}
