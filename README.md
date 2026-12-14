@@ -95,8 +95,10 @@ key (see [CONTRIBUTING.md](CONTRIBUTING.md#releases)).
 
 On Windows the plugin needs `sh`, which Git for Windows provides. Clients
 that start PowerShell instead can use `scripts/launch.ps1`, which follows
-the same order. `launch.ps1` is untested: no test runs it, on Windows or
-elsewhere, and its use as a stdio server is unproven.
+the same order. The tests run `launch.ps1` under PowerShell 7 on Linux
+with the cases of `launch.sh`, a stdio round trip included; it is not
+tested on Windows itself yet (Windows paths, the execution policy,
+Windows PowerShell 5.1).
 
 ## Get a Moodle token
 

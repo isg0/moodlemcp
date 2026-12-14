@@ -148,6 +148,12 @@ development state on `main`.
   write.
 - For hosts: write events carry the course and a hash of the preview, and
   an optional `CourseFilterPolicy` checks many courses in one call.
+- `scripts/check.sh scripts` lints the scripts: shellcheck on the POSIX
+  scripts, and with PowerShell 7 a parse check and PSScriptAnalyzer 1.25.0
+  on `launch.ps1`; a missing tool is skipped with a line.
+  `scripts/check.sh doctor` lists the programs each step needs, found or
+  missing, with their versions and install hints. The tests run
+  `launch.ps1` under PowerShell 7 with the cases of `launch.sh`.
 
 ### Changed
 
@@ -326,6 +332,10 @@ development state on `main`.
 - On Moodle 5.x, `moodle_due` counts a quiz attempt that waits for grading
   (`submitted`) as made instead of "not attempted", and an attempt Moodle
   created in advance (`notstarted`) as none.
+- `launch.ps1` no longer writes `System.Threading.Tasks.VoidTaskResult`
+  lines to stdout when it downloads a release, which broke the MCP stream
+  before the server's first answer. It is saved as UTF-8 with a BOM, so
+  Windows PowerShell 5.1 reads its header correctly.
 
 ### Security
 

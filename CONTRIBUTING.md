@@ -68,6 +68,12 @@ yourself.
 | git | the repo, `go mod` downloads | your package manager |
 | Network access | the first run (Go modules and tools), `vuln` (vulnerability databases) | — |
 | [minisign](https://jedisct1.github.io/minisign/) | signing releases only (`scripts/sign.sh`, maintainers) | Arch: `pacman -S minisign`; Debian/Ubuntu: `apt install minisign`; macOS: `brew install minisign`; Windows: `winget install jedisct1.minisign`. |
+| [ShellCheck](https://www.shellcheck.net) | `scripts` (lints `scripts/*.sh`; skipped with a line without it) | Arch: `pacman -S shellcheck`; Debian/Ubuntu: `apt install shellcheck`; macOS: `brew install shellcheck`; Windows: `winget install koalaman.shellcheck`. |
+| [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell) (`pwsh`) | `scripts` (parse check of `scripts/launch.ps1`) and `test` (the `launch.ps1` tests); both skip it with a line without it | macOS: `brew install powershell`; Windows: `winget install Microsoft.PowerShell`; Linux: the packages on Microsoft's install page (Arch: `powershell-bin` from the AUR). |
+| [PSScriptAnalyzer](https://github.com/PowerShell/PSScriptAnalyzer) 1.25.0 (exactly; `PSSA_VERSION` in `scripts/check.sh`) | `scripts` (lints `launch.ps1` with `scripts/PSScriptAnalyzerSettings.psd1`; skipped with a line without it) | `pwsh -Command 'Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser'` |
+
+`scripts/check.sh doctor` lists each of these programs: found or missing,
+its version, the step that needs it and how to install it. It never fails.
 
 The first full run downloads and builds the pinned tools, which takes a few
 minutes and about 1 GB in Go's caches. When the disk gets low,
@@ -76,8 +82,9 @@ minutes and about 1 GB in Go's caches. When the disk gets low,
 ## Before you open a merge request
 
 ```sh
-scripts/check.sh            # formatting and shell syntax, lint, tests with the race detector and the coverage floor, vulnerabilities, secrets, licenses, release age
-scripts/check.sh fmt lint test   # the offline steps only
+scripts/check.sh            # formatting and shell syntax, lint, tests with the race detector and the coverage floor, script linters, vulnerabilities, secrets, licenses, release age
+scripts/check.sh fmt lint test scripts   # the offline steps only
+scripts/check.sh doctor     # which programs the steps need, and which are missing
 ```
 
 It has to pass; CI runs the same script, step by step. What it needs is in
@@ -135,8 +142,11 @@ version is passed over with a note.
 
 Some checks run only in CI: the GitLab SAST and Secret Detection
 templates and `trivy` (secrets and misconfigurations). The fmt step runs
-`sh -n` on the POSIX scripts; `scripts/launch.ps1` has no syntax check or
-test (no PowerShell in CI).
+`sh -n` on the POSIX scripts. CI has no PowerShell: there the `scripts`
+step runs shellcheck only and skips the `launch.ps1` parse check and
+PSScriptAnalyzer, and the `launch.ps1` tests skip; they run on a machine
+with `pwsh`. `launch.ps1` is saved as UTF-8 with a BOM, which Windows
+PowerShell 5.1 needs for the non-ASCII letter in its header.
 
 ### Project settings (once, by a maintainer)
 
