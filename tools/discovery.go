@@ -223,7 +223,7 @@ func (k *kit) callReadOnlyTool() *Tool {
 			}
 			// The generic call opens without Only: it runs any function
 			// the read-only allowlist passes (checked above).
-			c, err := k.open(ctx, s, p)
+			c, err := k.openUnrestricted(ctx, s, p)
 			if err != nil {
 				return nil, err
 			}
