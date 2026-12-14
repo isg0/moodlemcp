@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -104,8 +105,8 @@ type termView struct {
 	// ExcludedNames (detail full) names them.
 	Excluded      int      `json:"excluded,omitempty"`
 	ExcludedNames []string `json:"excludedNames,omitempty"`
-	// Note says how to reach the other courses when the current term has
-	// none.
+	// Note says how to reach the other courses: when the current term
+	// has none, or when the course cap left some out (capNote).
 	Note string `json:"note,omitempty"`
 }
 
@@ -195,7 +196,17 @@ func (c *call) termCourses(courseID int64, t termIn, now time.Time, def string, 
 	}
 	out, view.Omitted = capCourses(out)
 	view.Truncated = view.Omitted > 0
+	if view.Truncated {
+		view.Note = capNote(view.Omitted)
+	}
 	return out, view, nil
+}
+
+// capNote says which courses a capped answer kept and how to reach the
+// others.
+func capNote(omitted int) string {
+	return "Only the " + strconv.Itoa(maxCourseFanout) + " courses that started last were read; " + strconv.Itoa(omitted) +
+		" that started earlier were left out (give a courseId, or a term or termFrom and termTo that match fewer courses)."
 }
 
 // capCourses keeps the maxCourseFanout courses that started last, in

@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,7 +19,6 @@ const (
 	ToolMyCourses       = "moodle_my_courses"
 	ToolCourseContents  = "moodle_course_contents"
 	ToolAssignments     = "moodle_assignments"
-	ToolGradeItems      = "moodle_grade_items"
 	ToolCalendar        = "moodle_calendar_events"
 	ToolForums          = "moodle_forum_discussions"
 	ToolForumPosts      = "moodle_forum_posts"
@@ -76,9 +76,15 @@ func readTool[In any](k *kit, name, title, desc string, schema map[string]any, f
 			if err != nil {
 				return nil, err
 			}
+			c.partial = partialTools[name]
 			v, err := fn(c, in)
 			if err != nil {
 				return &Result{Requests: c.ws.Requests}, err
+			}
+			if c.late != nil {
+				// What was read before the deadline, with the timeout:
+				// the registry answers it marked incomplete.
+				return c.result(v), c.late
 			}
 			return c.result(v), nil
 		},
@@ -113,7 +119,12 @@ type myCourse struct {
 type myCoursesOut struct {
 	Courses []myCourse `json:"courses"`
 	Count   int        `json:"count"`
-	Stored  bool       `json:"stored"`
+	// RolesOmitted counts the courses whose role was not read (role
+	// unknown): the role reads stop at maxCourseFanout courses, the
+	// ones that started last; Note says so.
+	RolesOmitted int    `json:"rolesOmitted,omitempty"`
+	Note         string `json:"note,omitempty"`
+	Stored       bool   `json:"stored"`
 }
 
 func (k *kit) myCoursesTool() *Tool {
@@ -131,15 +142,22 @@ func (k *kit) myCoursesTool() *Tool {
 				return nil, err
 			}
 			shown := slices.DeleteFunc(cs, func(co moodle.Course) bool { return bool(co.Hidden) && !in.IncludeHidden })
-			// The roles of every listed course in one batch.
-			res, err := c.batch(c.roleReqs(shown))
+			// The roles of the listed courses in one batch, at most
+			// maxCourseFanout of them (the ones that started last).
+			read, omitted := capCourses(shown)
+			res, err := c.batch(c.roleReqs(read))
 			if err != nil {
 				return nil, err
 			}
-			roles := c.roles(shown, res)
-			out := myCoursesOut{Courses: []myCourse{}}
+			roles := c.roles(read, res)
+			out := myCoursesOut{Courses: []myCourse{}, RolesOmitted: omitted}
+			if omitted > 0 {
+				out.Note = "The roles of only the " + strconv.Itoa(maxCourseFanout) + " courses that started last were read; " +
+					strconv.Itoa(omitted) + " earlier ones show role unknown (moodle_overview with a term or termFrom and termTo that matches them reads their roles)."
+			}
 			for _, co := range shown {
-				mc := myCourse{ID: co.ID, ShortName: co.ShortName, FullName: co.FullName, Role: roles[co.ID], Start: unixAt(co.StartDate),
+				role := cmp.Or(roles[co.ID], moodle.RoleUnknown)
+				mc := myCourse{ID: co.ID, ShortName: co.ShortName, FullName: co.FullName, Role: role, Start: unixAt(co.StartDate),
 					End: unixAt(co.EndDate), Progress: co.Progress, GradesShown: co.ShowGrades == nil || bool(*co.ShowGrades),
 					Summary: text(co.Summary, 1000)}
 				if isFull {
@@ -798,6 +816,7 @@ type groupsOut struct {
 	Groups    []groupItem `json:"groups"`
 	Truncated bool        `json:"truncated,omitempty"`
 	Omitted   int         `json:"omitted,omitempty"`
+	Note      string      `json:"note,omitempty"`
 	Stored    bool        `json:"stored"`
 }
 
@@ -828,6 +847,9 @@ func (k *kit) groupsTool() *Tool {
 				return nil, err
 			}
 			out := groupsOut{Groups: []groupItem{}, Truncated: omitted > 0, Omitted: omitted}
+			if omitted > 0 {
+				out.Note = capNote(omitted)
+			}
 			for i, co := range cs {
 				gs, err := moodle.UserGroups(answers[i])
 				if err != nil {

@@ -1,0 +1,180 @@
+// Copyright 2026 Alexander Butenschön
+// SPDX-License-Identifier: Apache-2.0
+
+package testmoodle
+
+import (
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// signatures are the parameters of each function the fake answers, as
+// Moodle 4.5 declares them: "name", "list[]", "list[][field]" or
+// "struct[field]", then ":int" for an integer (PARAM_INT) and "!" for a
+// required one (VALUE_REQUIRED; "list[][field]!" is required in every
+// element of the list). Moodle refuses a call with an unknown or a
+// missing required parameter, or an integer that is not one, with an
+// invalid_parameter_exception, and so does the fake. A function without
+// an entry (Extra) is not checked.
+var signatures = map[string][]string{
+	"core_webservice_get_site_info":             {"serviceshortnames[]"},
+	"core_enrol_get_users_courses":              {"userid:int!", "returnusercount"}, //nolint:misspell // British on purpose: Moodle function name
+	"core_course_get_contents":                  {"courseid:int!", "options[][name]!", "options[][value]!"},
+	"core_course_get_course_module":             {"cmid:int!"},
+	"core_course_get_course_module_by_instance": {"module!", "instance:int!"},
+	"mod_assign_get_assignments":                {"courseids[]:int", "capabilities[]", "includenotenrolledcourses"},
+	"mod_assign_get_submission_status":          {"assignid:int!", "userid:int", "groupid:int"},
+	"gradereport_user_get_grade_items":          {"courseid:int!", "userid:int", "groupid:int"},
+	"gradereport_overview_get_course_grades":    {"userid:int"},
+	"core_calendar_get_calendar_events": {"events[eventids][]:int", "events[courseids][]:int", "events[groupids][]:int",
+		"events[categoryids][]:int", "options[userevents]", "options[siteevents]", "options[timestart]:int", "options[timeend]:int",
+		"options[ignorehidden]"},
+	"core_calendar_get_action_events_by_timesort": {"timesortfrom:int", "timesortto:int", "aftereventid:int", "limitnum:int",
+		"limittononsuspendedevents", "userid:int", "searchvalue"},
+	"mod_forum_get_forums_by_courses":                     {"courseids[]:int"},
+	"mod_forum_get_forum_discussions":                     {"forumid:int!", "sortorder:int", "page:int", "perpage:int", "groupid:int"},
+	"mod_forum_get_discussion_posts":                      {"discussionid:int!", "sortby", "sortdirection", "includeinlineattachments"},
+	"core_enrol_get_enrolled_users":                       {"courseid:int!", "options[][name]!", "options[][value]!"}, //nolint:misspell // British on purpose: Moodle function name
+	"mod_quiz_get_quizzes_by_courses":                     {"courseids[]:int"},
+	"mod_quiz_get_user_best_grade":                        {"quizid:int!", "userid:int"},
+	"mod_page_get_pages_by_courses":                       {"courseids[]:int"},
+	"mod_resource_get_resources_by_courses":               {"courseids[]:int"},
+	"mod_url_get_urls_by_courses":                         {"courseids[]:int"},
+	"mod_folder_get_folders_by_courses":                   {"courseids[]:int"},
+	"core_group_get_course_user_groups":                   {"courseid:int", "userid:int", "groupingid:int"},
+	"mod_bigbluebuttonbn_get_bigbluebuttonbns_by_courses": {"courseids[]:int"},
+	"mod_bigbluebuttonbn_get_recordings":                  {"bigbluebuttonbnid:int!", "tools", "groupid:int"},
+	"core_completion_get_activities_completion_status":    {"courseid:int!", "userid:int!"},
+	"core_message_get_messages": {"useridto:int!", "useridfrom:int", "type", "read", "newestfirst", "limitfrom:int",
+		"limitnum:int"},
+	"core_user_get_users_by_field":                               {"field!", "values[]!"},
+	"core_completion_update_activity_completion_status_manually": {"cmid:int!", "completed!"},
+	"mod_assign_save_submission": {"assignmentid:int!", "plugindata!", "plugindata[onlinetext_editor][text]",
+		"plugindata[onlinetext_editor][format]:int", "plugindata[onlinetext_editor][itemid]:int", "plugindata[files_filemanager]:int"},
+	"mod_assign_submit_for_grading": {"assignmentid:int!", "acceptsubmissionstatement!"},
+	"mod_forum_add_discussion_post": {"postid:int!", "subject!", "message!", "messageformat:int", "options[][name]!",
+		"options[][value]!"},
+	"mod_forum_add_discussion":        {"forumid:int!", "subject!", "message!", "groupid:int", "options[][name]!", "options[][value]!"},
+	"core_course_get_updates_since":   {"courseid:int!", "since:int!", "filter[]"},
+	"mod_quiz_get_user_quiz_attempts": {"quizid:int!", "userid:int", "status", "includepreviews"},
+	"mod_quiz_get_user_attempts":      {"quizid:int!", "userid:int", "status", "includepreviews"},
+	"mod_assign_list_participants": {"assignid:int!", "groupid:int!", "filter!", "skip:int", "limit:int", "onlyids",
+		"includeenrolments", "tablesort"},
+	"core_user_get_course_user_profiles": {"userlist[]!", "userlist[][userid]:int!", "userlist[][courseid]:int!"},
+	"tool_mobile_call_external_functions": {"requests[]!", "requests[][function]!", "requests[][arguments]!",
+		"requests[][settingraw]", "requests[][settingfilter]", "requests[][settingfileurl]", "requests[][settinglang]"},
+}
+
+// param is one entry of a signature.
+type param struct {
+	key      string // normalized: list indexes as "[]"
+	integer  bool
+	required bool
+}
+
+func parseSignature(entries []string) []param {
+	out := make([]param, 0, len(entries))
+	for _, e := range entries {
+		p := param{}
+		e, p.required = strings.CutSuffix(e, "!")
+		e, p.integer = strings.CutSuffix(e, ":int")
+		p.key = e
+		out = append(out, p)
+	}
+	return out
+}
+
+var reIndex = regexp.MustCompile(`\[\d+\]`)
+
+// normalize writes the list indexes of a form key as "[]".
+func normalize(k string) string { return reIndex.ReplaceAllString(k, "[]") }
+
+// checkParams tells why Moodle would refuse the parameters of fn ("" when
+// it would take them): Moodle's validate_parameters, which refuses
+// unknown keys, missing required ones and integers that are not.
+func checkParams(fn string, form map[string][]string) string {
+	sig, ok := signatures[fn]
+	if !ok {
+		return ""
+	}
+	params := parseSignature(sig)
+	known := map[string]param{}
+	for _, p := range params {
+		known[p.key] = p
+	}
+	keys := make([]string, 0, len(form))
+	for k := range form {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	var unexpected []string
+	for _, k := range keys {
+		p, ok := known[normalize(k)]
+		if !ok {
+			// A structure (plugindata) takes its fields; anything else
+			// under a known leaf is unknown.
+			unexpected = append(unexpected, k)
+			continue
+		}
+		if p.integer {
+			for _, v := range form[k] {
+				if _, err := strconv.ParseInt(v, 10, 64); err != nil {
+					return "Invalid external api parameter: the value of " + k + " is not an integer"
+				}
+			}
+		}
+	}
+	if len(unexpected) > 0 {
+		return "Unexpected keys (" + strings.Join(unexpected, ", ") + ") detected in parameter array."
+	}
+	for _, p := range params {
+		if !p.required {
+			continue
+		}
+		if msg := missingRequired(p.key, keys); msg != "" {
+			return msg
+		}
+	}
+	return ""
+}
+
+// missingRequired checks one required entry against the keys sent.
+func missingRequired(key string, keys []string) string {
+	last := strings.LastIndex(key, "[]")
+	if last < 0 || last+2 == len(key) {
+		// A top-level parameter (or a whole list or structure): some key
+		// must be it or lie under it.
+		for _, k := range keys {
+			n := normalize(k)
+			if n == key || strings.HasPrefix(n, key+"[") || (strings.HasSuffix(key, "[]") && strings.HasPrefix(n, key)) {
+				return ""
+			}
+		}
+		return "Missing required key in single structure: " + key
+	}
+	// A field of each element of a list.
+	prefix, field := key[:last+2], key[last+2:]
+	re := regexp.MustCompile("^" + strings.ReplaceAll(regexp.QuoteMeta(prefix), `\[\]`, `\[\d+\]`))
+	sent := map[string]bool{}
+	for _, k := range keys {
+		sent[k] = true
+	}
+	for _, k := range keys {
+		el := re.FindString(k)
+		if el != "" && !sent[el+field] && !anyUnder(keys, el+field) {
+			return "Missing required key in single structure: " + strings.TrimPrefix(field, "[")[:len(field)-2]
+		}
+	}
+	return ""
+}
+
+func anyUnder(keys []string, prefix string) bool {
+	for _, k := range keys {
+		if strings.HasPrefix(k, prefix+"[") {
+			return true
+		}
+	}
+	return false
+}

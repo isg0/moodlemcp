@@ -8,10 +8,19 @@
 // shapes, batching through tool_mobile_call_external_functions (answered
 // in body order, as PHP does) and the write functions, which it records.
 // All data is synthetic; no test contacts a real Moodle.
+//
+// The fake is strict where Moodle is: each function takes the parameters
+// Moodle 4.5 declares (signatures) and refuses unknown or missing
+// required ones with Moodle's invalid_parameter_exception. A test fails
+// when the code under test sent such a call, unless it sets
+// AllowInvalid. Modes make the site fail as real ones do: an HTML page
+// with an HTTP error (Outage: maintenance, a proxy error), exceptions
+// with debuginfo (Debug) and requests that never get an answer (Stall).
 package testmoodle
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -102,7 +111,45 @@ type Fake struct {
 	Roles map[int64][]string
 	// Extra answers further functions by name (the generic call).
 	Extra map[string]any
+	// Invalid records the calls refused for their parameters
+	// ("function: reason"); the test fails if any are left at its end,
+	// unless AllowInvalid is set (a test of sending bad parameters).
+	Invalid      []string
+	AllowInvalid bool
+	// Outage, when set, answers the requests it names with its HTTP
+	// status and HTML page instead of the web service.
+	Outage *Outage
+	// Debug adds Moodle's debuginfo (with DebugSecret in it) to every
+	// exception, as a site with debugging on does.
+	Debug bool
+	// Stall names functions whose requests get no answer until the
+	// client gives up (a single call, or a batch that holds one).
+	Stall []string
 }
+
+// Outage is a site that answers with a web page instead of the web
+// service: Status and the HTML Body, for the functions named (every one
+// when Functions is empty; a batch is tool_mobile_call_external_functions).
+type Outage struct {
+	Status    int
+	Body      string
+	Functions []string
+}
+
+// Maintenance is Moodle's climaintenance page: HTTP 503 with HTML.
+func Maintenance() *Outage {
+	return &Outage{Status: http.StatusServiceUnavailable, Body: "<!DOCTYPE html><html><head><title>Site under maintenance</title></head>" +
+		"<body><h1>This site is undergoing maintenance and is currently not available</h1></body></html>"}
+}
+
+// ProxyError is a reverse proxy's error page: HTTP 502 with HTML.
+func ProxyError() *Outage {
+	return &Outage{Status: http.StatusBadGateway, Body: "<html><head><title>502 Bad Gateway</title></head>" +
+		"<body><center><h1>502 Bad Gateway</h1></center><hr><center>nginx</center></body></html>"}
+}
+
+// DebugSecret is planted in every debuginfo (Debug): no output may carry it.
+const DebugSecret = "debuginfo-should-not-leak SELECT * FROM mdl_user WHERE id = 42"
 
 // AllFunctions lists every function the fake knows, batching included.
 func AllFunctions() []string {
@@ -130,7 +177,14 @@ func New(t testing.TB) *Fake {
 		Params: map[string]url.Values{}}
 	f.seed()
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
-	t.Cleanup(f.Server.Close)
+	t.Cleanup(func() {
+		f.Server.Close()
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if len(f.Invalid) > 0 && !f.AllowInvalid {
+			t.Errorf("the fake Moodle refused parameters Moodle would refuse too: %s", strings.Join(f.Invalid, "; "))
+		}
+	})
 	return f
 }
 
@@ -185,18 +239,24 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad form", http.StatusBadRequest)
 		return
 	}
+	fn := form.Get("wsfunction")
+	if f.stalled(fn, form) {
+		<-r.Context().Done() // the client gave up
+		return
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.Requests++
-	fn := form.Get("wsfunction")
+	if o := f.Outage; o != nil && (len(o.Functions) == 0 || slices.Contains(o.Functions, fn)) {
+		f.Calls[fn]++
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(o.Status)
+		_, _ = io.WriteString(w, o.Body)
+		return
+	}
 	if form.Get("wstoken") != Token {
 		f.Calls[fn]++
 		writeJSON(w, map[string]any{"exception": "moodle_exception", "errorcode": "invalidtoken", "message": "Invalid token - token not found"})
-		return
-	}
-	if fn == "tool_mobile_call_external_functions" && f.offered(fn) {
-		f.Calls[fn]++
-		writeJSON(w, f.batch(string(body)))
 		return
 	}
 	params := url.Values{}
@@ -205,7 +265,79 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			params[k] = v
 		}
 	}
-	writeJSON(w, f.answer(fn, params))
+	if fn == "tool_mobile_call_external_functions" && f.offered(fn) {
+		f.Calls[fn]++
+		if exc := f.invalid(fn, params); exc != nil {
+			writeJSON(w, exc)
+			return
+		}
+		writeJSON(w, f.debug(f.batch(string(body))))
+		return
+	}
+	writeJSON(w, f.debug(f.answer(fn, params)))
+}
+
+// stalled tells whether a request names a function of Stall, itself or
+// in its batch.
+func (f *Fake) stalled(fn string, form url.Values) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.Stall) == 0 {
+		return false
+	}
+	if slices.Contains(f.Stall, fn) {
+		return true
+	}
+	for k, v := range form {
+		if strings.HasPrefix(k, "requests[") && strings.HasSuffix(k, "][function]") && slices.Contains(f.Stall, v[0]) {
+			return true
+		}
+	}
+	return false
+}
+
+// invalid checks the parameters of fn as Moodle does; it returns
+// Moodle's exception for parameters Moodle refuses (and records them),
+// nil for good ones.
+func (f *Fake) invalid(fn string, params url.Values) map[string]any {
+	why := checkParams(fn, params)
+	if why == "" {
+		return nil
+	}
+	f.Invalid = append(f.Invalid, fn+": "+why)
+	return map[string]any{"exception": "invalid_parameter_exception", "errorcode": "invalidparameter",
+		"message": "Invalid parameter value detected", "debuginfo": why}
+}
+
+// debug gives an exception answer Moodle's debuginfo when Debug is on,
+// and takes it away when it is off (Moodle sends it only with debugging
+// on). A batch carries its exceptions as JSON text; those get it too.
+func (f *Fake) debug(v any) any {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return v
+	}
+	if m["exception"] != nil {
+		m = maps.Clone(m)
+		if f.Debug {
+			m["debuginfo"] = DebugSecret + " (" + fmt.Sprint(m["debuginfo"]) + ")"
+		} else {
+			delete(m, "debuginfo")
+		}
+		return m
+	}
+	if rs, ok := m["responses"].([]map[string]any); ok {
+		for _, r := range rs {
+			if exc, ok := r["exception"].(string); ok {
+				var inner map[string]any
+				if json.Unmarshal([]byte(exc), &inner) == nil {
+					b, _ := json.Marshal(f.debug(inner))
+					r["exception"] = string(b)
+				}
+			}
+		}
+	}
+	return v
 }
 
 func (f *Fake) offered(fn string) bool { return slices.Contains(f.Functions, fn) && !f.Missing[fn] }
@@ -341,6 +473,9 @@ func (f *Fake) answer(fn string, form url.Values) any {
 	}
 	if !slices.Contains(f.Functions, fn) {
 		return refuse()
+	}
+	if exc := f.invalid(fn, form); exc != nil {
+		return exc
 	}
 	id := func(name string) int64 { n, _ := strconv.ParseInt(form.Get(name), 10, 64); return n }
 	list := func(prefix string) []int64 {

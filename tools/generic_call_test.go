@@ -30,7 +30,13 @@ func TestGenericCallOnlyTheCallersUserID(t *testing.T) {
 		}
 	}
 	e.ok(tools.ToolCallReadOnly, `{"function":"`+fn+`","arguments":{"courseid":12,"userid":42}}`)
-	e.ok(tools.ToolCallReadOnly, `{"function":"`+fn+`","arguments":{"courseid":12,"userids":[42]}}`)
+	// The caller's own id in a list passes the check and reaches Moodle
+	// (which refuses userids for this function: no such parameter).
+	e.f.AllowInvalid = true
+	before := e.f.Count(fn)
+	if a := e.call(tools.ToolCallReadOnly, `{"function":"`+fn+`","arguments":{"courseid":12,"userids":[42]}}`, tools.Confirm{}); strings.Contains(a.Err, "only your own user id") || e.f.Count(fn) != before+1 {
+		t.Errorf("own id in a list: %q", a.Err)
+	}
 }
 
 func TestGenericCallStripsOtherPeople(t *testing.T) {

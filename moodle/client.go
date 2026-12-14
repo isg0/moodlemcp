@@ -210,6 +210,11 @@ func (c *Client) post(ctx context.Context, target string, form url.Values) ([]by
 	switch {
 	case resp.StatusCode == http.StatusNotFound || (resp.StatusCode >= 300 && resp.StatusCode < 400):
 		return nil, ErrNotMoodle
+	case resp.StatusCode >= 500:
+		// Maintenance (climaintenance answers 503 with a web page), an
+		// overloaded site or a failing proxy in front of it.
+		return nil, &Error{Msg: fmt.Sprintf("the Moodle site is unavailable right now (HTTP %d: maintenance, overload or a "+
+			"failing proxy); try again later", resp.StatusCode), Code: "unavailable"}
 	case resp.StatusCode != http.StatusOK:
 		return nil, &Error{Msg: fmt.Sprintf("Moodle answered %d", resp.StatusCode)}
 	}
@@ -303,8 +308,10 @@ func (c *Client) Call(ctx context.Context, base *url.URL, token, function string
 			return wsFailure(function, we)
 		}
 	}
-	if function == SiteInfoFunction && len(t) > 0 && t[0] == '<' {
-		return ErrNotMoodle // a web page, not the web service
+	if len(t) > 0 && t[0] == '<' {
+		// A web page, not the web service: a wrong address, or a login,
+		// portal or proxy page in front of the site.
+		return ErrNotMoodle
 	}
 	if err := json.Unmarshal(body, out); err != nil {
 		return unreadable(function, err)

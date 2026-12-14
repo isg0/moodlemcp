@@ -428,7 +428,7 @@ func TestCallReadOnly(t *testing.T) {
 		}
 	}
 	e.fails(tools.ToolCallReadOnly, `{"function":"core_course_get_contents","arguments":{"wstoken":"x"}}`, "token")
-	e.fails(tools.ToolCallReadOnly, `{"function":"core_course_get_contents","arguments":{"bad name":1}}`, "invalid argument")
+	e.fails(tools.ToolCallReadOnly, `{"function":"core_course_get_contents","arguments":{"bad name":1}}`, "invalid name")
 	e.fails(tools.ToolCallReadOnly, `{"function":"core_course_get_categories"}`, "does not offer")
 	// A huge answer is cut.
 	e.f.Offer("core_course_get_recent_courses", true)
