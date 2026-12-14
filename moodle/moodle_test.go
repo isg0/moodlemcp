@@ -158,12 +158,7 @@ func TestDecodeSectionsLenient(t *testing.T) {
 	if p := moodle.Problems(secs); len(p) != 1 || p[0] != "completiondata" {
 		t.Errorf("problems: %v", p)
 	}
-	// Sections keyed by position (PHP's list with gaps) and broken answers.
-	keyed := `{"1":{"id":2,"name":"B","section":1},"0":{"id":1,"name":"A","section":0}}`
-	secs, err = moodle.DecodeSections(moodle.Res{Function: moodle.FnContents, Raw: json.RawMessage(keyed)})
-	if err != nil || len(secs) != 2 || secs[0].Name != "A" {
-		t.Fatalf("keyed: %v %v", secs, err)
-	}
+	// Broken answers (sections_test.go: an object keyed by position).
 	for _, bad := range []string{`[{"id":"x"`, `{"1":[]}`, `[`, `"text"`} {
 		if _, err := moodle.DecodeSections(moodle.Res{Function: moodle.FnContents, Raw: json.RawMessage(bad)}); err == nil {
 			t.Errorf("accepted %s", bad)
