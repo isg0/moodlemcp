@@ -503,7 +503,6 @@ type calendarEvent struct {
 	Module          string     `json:"module,omitempty"`
 	Start           *time.Time `json:"start,omitempty"`
 	DurationSeconds int64      `json:"durationSeconds,omitempty"`
-	Location        string     `json:"location,omitempty"`
 	// Detail full.
 	ID          int64  `json:"id,omitempty"`
 	Instance    int64  `json:"instance,omitempty"`
@@ -521,7 +520,7 @@ type calendarOut struct {
 
 func (k *kit) calendarTool() *Tool {
 	t := readTool(k, ToolCalendar, "Calendar events",
-		"Course, group and activity events (lectures, exams, deadlines) of one course or every course in a window around today: name, type, module, start, duration and location; with detail full also the description as text and the event ids. Never the user's private events.",
+		"Course, group and activity events (lectures, exams, deadlines) of one course or every course in a window around today: name, type, module, start and duration; with detail full also the description as text and the event ids. Never the user's private events.",
 		obj(map[string]any{
 			"courseId":   optionalCourseProp,
 			"pastDays":   intProp("days back from today (default 0)", 0, maxWindowDays),
@@ -566,7 +565,7 @@ func (k *kit) calendarTool() *Tool {
 					break
 				}
 				ev := calendarEvent{Name: e.Name, Type: e.EventType, CourseID: e.CourseID, Module: e.ModuleName,
-					Start: unixAt(e.TimeStart), DurationSeconds: e.TimeDuration, Location: e.Location}
+					Start: unixAt(e.TimeStart), DurationSeconds: e.TimeDuration}
 				if isFull {
 					ev.ID, ev.Instance, ev.Description = e.ID, e.Instance, text(e.Description, 2000)
 				}
@@ -880,10 +879,8 @@ type roomItem struct {
 	Recordings []recordingItem `json:"recordings,omitempty"`
 	Error      string          `json:"error,omitempty"`
 	// Detail full.
-	ID     int64      `json:"id,omitempty"`
-	CMID   int64      `json:"cmid,omitempty"`
-	Opens  *time.Time `json:"opens,omitempty"`
-	Closes *time.Time `json:"closes,omitempty"`
+	ID   int64 `json:"id,omitempty"`
+	CMID int64 `json:"cmid,omitempty"`
 }
 
 type recordingsOut struct {
@@ -895,7 +892,7 @@ type recordingsOut struct {
 
 func (k *kit) recordingsTool() *Tool {
 	t := readTool(k, ToolRecordings, "Lecture recordings",
-		"The BigBlueButton rooms of one course or every course and their recordings: name, date and playback link; with detail full also the rooms' ids and opening times.",
+		"The BigBlueButton rooms of one course or every course and their recordings: name, date and playback link; with detail full also the rooms' ids.",
 		obj(map[string]any{"courseId": optionalCourseProp, "detail": detailProp}),
 		[]string{moodle.FnUsersCourses, moodle.FnBBB, moodle.FnBBBRecordings},
 		func(c *call, in courseOptIn) (any, error) {
@@ -921,7 +918,7 @@ func (k *kit) recordingsTool() *Tool {
 			for i, r := range rooms {
 				room := roomItem{CourseID: r.Course, Name: r.Name}
 				if isFull {
-					room.ID, room.CMID, room.Opens, room.Closes = r.ID, r.CourseModule, unixAt(r.OpeningTime), unixAt(r.ClosingTime)
+					room.ID, room.CMID = r.ID, r.CourseModule
 				}
 				if i < len(answers) {
 					recs, err := moodle.Recordings(answers[i])

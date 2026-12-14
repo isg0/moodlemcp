@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # The quality gate, the same steps as CI (CI runs this script): format,
-# lint, tests with the race detector and the coverage floor,
+# lint, tests with the race detector and the coverage floor (and the
+# tests again against the fake Moodle's 5.3 line),
 # vulnerabilities, licenses and the release-age policy.
 # Usage: scripts/check.sh [fmt|lint|test|vuln|deps]... (default: all)
 # GOLANGCI_LINT names a golangci-lint binary to use instead of the pinned
@@ -54,6 +55,11 @@ run_test() {
 	echo "Go coverage: ${total}%"
 	awk -v t="$total" -v m="$GO_COVERAGE_MIN" 'BEGIN { exit !(t + 0 >= m + 0) }' ||
 		{ echo "coverage ${total}% is below the floor ${GO_COVERAGE_MIN}%"; return 1; }
+	# The run above uses the fake Moodle 4.5 (the LTS line); the packages
+	# that talk to the fake run once more against 5.3, the newest 5.x
+	# line (docs/moodle-versions.md).
+	step "test: again against the fake Moodle 5.3"
+	MOODLEMCP_TEST_MOODLE=5.3 go test $race -count=1 ./cmd/... ./mcpserver/... ./moodle/... ./tools/...
 }
 
 run_vuln() {

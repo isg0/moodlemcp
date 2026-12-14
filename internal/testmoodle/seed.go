@@ -90,7 +90,7 @@ func (f *Fake) seed() {
 	}
 	f.Events = []map[string]any{
 		{"id": 801, "name": "Exam Algorithms", "description": "<p>Room 1.101</p>", "courseid": CourseAlgo, "eventtype": "course",
-			"timestart": NextMonth, "timeduration": 7200, "location": "Room 1.101", "userid": 7},
+			"timestart": NextMonth, "timeduration": 7200, "userid": 7},
 		{"id": 802, "name": "Sheet 1 is due", "courseid": CourseAlgo, "modulename": "assign", "instance": 61, "eventtype": "due", "timestart": DueSoon},
 		{"id": 803, "name": "DB lab", "courseid": CourseDB, "eventtype": "group", "timestart": Now + day},
 	}
@@ -119,7 +119,7 @@ func (f *Fake) seed() {
 		},
 		"mod_folder_get_folders_by_courses": {},
 		"mod_bigbluebuttonbn_get_bigbluebuttonbns_by_courses": {
-			{"id": 91, "coursemodule": 509, "course": CourseAlgo, "name": "Lecture room", "openingtime": 0, "closingtime": 0},
+			{"id": 91, "coursemodule": 509, "course": CourseAlgo, "name": "Lecture room"},
 		},
 	}
 	f.BestGrades = map[int64]float64{71: 7.5}
@@ -143,7 +143,7 @@ func (f *Fake) seed() {
 		101: {"forumid": 32, "courseid": CourseAlgo, "posts": []map[string]any{
 			{"id": 1001, "subject": "Exam dates", "message": "<p>When is the exam?</p>", "parentid": nil, "hasparent": false,
 				"timecreated": LastWeek, "author": map[string]any{"fullname": "Pat Peer", "id": 77},
-				"attachments": []map[string]any{{"filename": "notes.txt", "filesize": 10, "mimetype": "text/plain",
+				"attachments": []map[string]any{{"filename": "notes.txt", "filesize": 10,
 					"url": "https://moodle.invalid/webservice/pluginfile.php/1/mod_forum/attachment/1001/notes.txt?token=" + Token}}},
 			{"id": 1002, "subject": "Re: Exam dates", "message": "<p>On the " + strconv.Itoa(15) + "th.</p>", "parentid": 1001, "hasparent": true,
 				"timecreated": LastWeek + day, "author": map[string]any{"fullname": "Dr. Tutor"}, "attachments": []any{}},

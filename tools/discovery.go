@@ -79,7 +79,8 @@ type listFunctionsIn struct {
 func (k *kit) listFunctionsTool() *Tool {
 	return &Tool{
 		Name: ToolListFunctions, Title: "Moodle site, user and functions", Group: GroupDiscovery,
-		Description: "The Moodle site (name, address, release, language), the signed-in user (name, user id), how many " +
+		Description: "The Moodle site (name, address, release, language, whether moodlemcp supports that release), the " +
+			"signed-in user (name, user id), how many " +
 			"web service functions the token may call and whether batching is on; then those functions, each marked " +
 			"read (the generic moodle_call_readonly may run it), write (a confirmed write tool may run it) or denied, " +
 			"with the reason. filter matches part of the name and access picks one kind; the site part always comes.",
@@ -119,6 +120,7 @@ func (k *kit) listFunctionsTool() *Tool {
 			i := c.ws.Info
 			return c.result(map[string]any{
 				"site": i.SiteName, "siteUrl": i.SiteURL, "release": i.Release, "version": i.Version, "lang": i.Lang,
+				"support":  moodle.SupportText(i.Release),
 				"user":     map[string]any{"id": i.UserID, "username": i.Username, "fullName": i.FullName},
 				"callable": len(i.Functions), "batching": c.ws.Batching(),
 				"functions": list, "count": len(list), "totals": counts, "stored": false,

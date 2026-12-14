@@ -11,10 +11,12 @@ import (
 )
 
 // signatures are the parameters of each function the fake answers, as
-// Moodle 4.5 declares them: "name", "list[]", "list[][field]" or
+// Moodle 4.5 declares them (read in its source, tag v4.5.17; since53
+// adds what 5.3 declares on top): "name", "list[]", "list[][field]" or
 // "struct[field]", then ":int" for an integer (PARAM_INT) and "!" for a
 // required one (VALUE_REQUIRED; "list[][field]!" is required in every
-// element of the list). Moodle refuses a call with an unknown or a
+// element of the list, "struct[field]!" whenever the structure is sent).
+// Moodle refuses a call with an unknown or a
 // missing required parameter, or an integer that is not one, with an
 // invalid_parameter_exception, and so does the fake. A function without
 // an entry (Extra) is not checked.
@@ -47,12 +49,12 @@ var signatures = map[string][]string{
 	"mod_bigbluebuttonbn_get_bigbluebuttonbns_by_courses": {"courseids[]:int"},
 	"mod_bigbluebuttonbn_get_recordings":                  {"bigbluebuttonbnid:int!", "tools", "groupid:int"},
 	"core_completion_get_activities_completion_status":    {"courseid:int!", "userid:int!"},
-	"core_message_get_messages": {"useridto:int!", "useridfrom:int", "type", "read", "newestfirst", "limitfrom:int",
+	"core_message_get_messages": {"useridto:int!", "useridfrom:int", "type", "read:int", "newestfirst", "limitfrom:int",
 		"limitnum:int"},
 	"core_user_get_users_by_field":                               {"field!", "values[]!"},
 	"core_completion_update_activity_completion_status_manually": {"cmid:int!", "completed!"},
-	"mod_assign_save_submission": {"assignmentid:int!", "plugindata!", "plugindata[onlinetext_editor][text]",
-		"plugindata[onlinetext_editor][format]:int", "plugindata[onlinetext_editor][itemid]:int", "plugindata[files_filemanager]:int"},
+	"mod_assign_save_submission": {"assignmentid:int!", "plugindata!", "plugindata[onlinetext_editor][text]!",
+		"plugindata[onlinetext_editor][format]:int!", "plugindata[onlinetext_editor][itemid]:int!", "plugindata[files_filemanager]:int"},
 	"mod_assign_submit_for_grading": {"assignmentid:int!", "acceptsubmissionstatement!"},
 	"mod_forum_add_discussion_post": {"postid:int!", "subject!", "message!", "messageformat:int", "options[][name]!",
 		"options[][value]!"},
@@ -63,8 +65,22 @@ var signatures = map[string][]string{
 	"mod_assign_list_participants": {"assignid:int!", "groupid:int!", "filter!", "skip:int", "limit:int", "onlyids",
 		"includeenrolments", "tablesort"},
 	"core_user_get_course_user_profiles": {"userlist[]!", "userlist[][userid]:int!", "userlist[][courseid]:int!"},
-	"tool_mobile_call_external_functions": {"requests[]!", "requests[][function]!", "requests[][arguments]!",
+	"tool_mobile_call_external_functions": {"requests[]!", "requests[][function]!", "requests[][arguments]",
 		"requests[][settingraw]", "requests[][settingfilter]", "requests[][settingfileurl]", "requests[][settinglang]"},
+}
+
+// since53 are the parameters 5.3 declares beyond 4.5's (tag v5.3.2).
+var since53 = map[string][]string{
+	"mod_assign_list_participants": {"marking"},
+}
+
+// signatureOf is fn's signature on a line.
+func signatureOf(line Line, fn string) ([]string, bool) {
+	sig, ok := signatures[fn]
+	if line.Name != Line45.Name {
+		sig = append(slices.Clone(sig), since53[fn]...)
+	}
+	return sig, ok
 }
 
 // param is one entry of a signature.
@@ -94,8 +110,8 @@ func normalize(k string) string { return reIndex.ReplaceAllString(k, "[]") }
 // checkParams tells why Moodle would refuse the parameters of fn ("" when
 // it would take them): Moodle's validate_parameters, which refuses
 // unknown keys, missing required ones and integers that are not.
-func checkParams(fn string, form map[string][]string) string {
-	sig, ok := signatures[fn]
+func checkParams(line Line, fn string, form map[string][]string) string {
+	sig, ok := signatureOf(line, fn)
 	if !ok {
 		return ""
 	}
@@ -143,6 +159,11 @@ func checkParams(fn string, form map[string][]string) string {
 // missingRequired checks one required entry against the keys sent.
 func missingRequired(key string, keys []string) string {
 	last := strings.LastIndex(key, "[]")
+	if parent, _, isField := cutLast(key); isField && last < 0 && !anyUnder(keys, parent) {
+		// A field of a structure that was not sent (Moodle checks the
+		// fields of an optional structure only when it is there).
+		return ""
+	}
 	if last < 0 || last+2 == len(key) {
 		// A top-level parameter (or a whole list or structure): some key
 		// must be it or lie under it.
@@ -168,6 +189,15 @@ func missingRequired(key string, keys []string) string {
 		}
 	}
 	return ""
+}
+
+// cutLast splits "a[b][c]" into its structure "a[b]" and field "c".
+func cutLast(key string) (parent, field string, ok bool) {
+	i := strings.LastIndex(key, "[")
+	if i <= 0 || !strings.HasSuffix(key, "]") {
+		return "", "", false
+	}
+	return key[:i], key[i+1 : len(key)-1], true
 }
 
 func anyUnder(keys []string, prefix string) bool {

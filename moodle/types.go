@@ -365,7 +365,6 @@ type CalendarEvent struct {
 	EventType    string `json:"eventtype"`
 	TimeStart    int64  `json:"timestart"`
 	TimeDuration int64  `json:"timeduration"`
-	Location     string `json:"location"`
 }
 
 // CalendarEvents decodes the events.
@@ -439,8 +438,6 @@ type Activity struct {
 	TimeLimit    int64   `json:"timelimit"`
 	Attempts     int64   `json:"attempts"`
 	Grade        float64 `json:"grade"`
-	OpeningTime  int64   `json:"openingtime"`
-	ClosingTime  int64   `json:"closingtime"`
 }
 
 // ListOf names the list of each *_by_courses function's answer.
@@ -641,7 +638,6 @@ type Post struct {
 	Attachments []struct {
 		FileName string `json:"filename"`
 		FileSize int64  `json:"filesize"`
-		MimeType string `json:"mimetype"`
 		URL      string `json:"url"`
 	} `json:"attachments"`
 }

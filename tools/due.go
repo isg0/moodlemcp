@@ -372,19 +372,24 @@ func assignState(it *dueItem, st *moodle.StatusWithSummary, a moodle.Assignment,
 	it.Overdue = it.NeedsAction && deadline > 0 && now.Unix() > deadline
 }
 
-// quizState sets a quiz item's status from the user's attempts.
+// quizState sets a quiz item's status from the user's attempts. Since
+// Moodle 5.0 an attempt can also be submitted (handed in, waiting for
+// grading: made) or notstarted (created in advance: not an attempt yet).
 func quizState(it *dueItem, atts []moodle.QuizAttempt, qz moodle.Activity, now time.Time) {
 	it.NeedsAction = false
-	finished, open := 0, 0
+	finished, open, made := 0, 0, 0
 	for _, a := range atts {
 		switch a.State {
-		case "finished":
+		case "finished", "submitted":
 			finished++
 		case "inprogress", "overdue":
 			open++
 		}
+		if a.State != "notstarted" {
+			made++
+		}
 	}
-	it.Attempts = ptr(len(atts))
+	it.Attempts = ptr(made)
 	switch {
 	case open > 0:
 		it.Status, it.NeedsAction = "in_progress", true

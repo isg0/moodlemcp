@@ -300,16 +300,21 @@ func (a *app) check(ctx context.Context, stdout, stderr io.Writer) int {
 		batching = "off (slower)"
 	}
 	clean := func(s string) string { return moodle.RedactString(s, a.sess.TokenValue) }
-	_, _ = fmt.Fprintf(stdout, "Site:      %s (%s), Moodle %s\nUser:      %s (%s, id %d)\nFunctions: %d available: %d readable by the generic call, %d writable by the write tools, %d denied\nBatching:  %s\nWrites:    %s\n",
-		clean(info.SiteName), a.sess.SiteURL.Host, clean(info.Release), clean(info.FullName), clean(info.Username), info.UserID,
+	_, _ = fmt.Fprintf(stdout, "Site:      %s (%s), Moodle %s\nSupport:   %s\nUser:      %s (%s, id %d)\nFunctions: %d available: %d readable by the generic call, %d writable by the write tools, %d denied\nBatching:  %s\nWrites:    %s\n",
+		clean(info.SiteName), a.sess.SiteURL.Host, clean(info.Release), clean(moodle.SupportText(info.Release)),
+		clean(info.FullName), clean(info.Username), info.UserID,
 		len(info.Functions), counts[moodle.AccessRead], counts[moodle.AccessWrite], counts[moodle.AccessDenied],
 		batching, write)
 	missing := map[string][]string{}
 	for _, t := range a.reg.Allowed(a.pol) {
 		for _, f := range t.Functions {
-			if !info.Has(f) && !slices.Contains(missing[f], t.Name) {
-				missing[f] = append(missing[f], t.Name)
+			if info.Has(f) || slices.Contains(missing[f], t.Name) {
+				continue
 			}
+			if alt := moodle.Fallback(f); alt != "" && info.Has(alt) {
+				continue // the tools use the older function instead
+			}
+			missing[f] = append(missing[f], t.Name)
 		}
 	}
 	for _, f := range slices.Sorted(maps.Keys(missing)) {

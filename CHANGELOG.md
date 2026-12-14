@@ -71,6 +71,12 @@ development state on `main`.
 - Every answer the course cap cut has a `note` (in `term` and in
   `moodle_my_groups`) that names the 60 courses kept, the ones that started
   last, and how to reach the others.
+- `moodlemcp check` and `moodle_list_functions` say whether moodlemcp
+  supports the site's Moodle release: supported (LTS 4.5), supported
+  (newest 5.x), not supported (development version) or not tested
+  ([docs/moodle-versions.md](docs/moodle-versions.md)).
+- The fake Moodle of the tests models both supported lines, 4.5 and 5.3,
+  as their source declares them, and the tests run against each.
 
 ### Changed
 
@@ -130,6 +136,16 @@ development state on `main`.
   and Moodle refuses.
 - Every `moodle_overview` course has a `role`; one whose role was not read
   is `unknown` instead of empty.
+- Tools no longer promise fields Moodle never sends (checked against
+  Moodle's declared answers in 4.5 and 5.3): `moodle_calendar_events` has
+  no `location`, `moodle_recordings` no room opening or closing times and
+  `moodle_forum_posts` no attachment type.
+- `moodlemcp check` no longer reports `mod_quiz_get_user_quiz_attempts` as
+  missing on Moodle 4.5, which does not have it: the tools read quiz
+  attempts with `mod_quiz_get_user_attempts` there.
+- On Moodle 5.x, `moodle_due` counts a quiz attempt that waits for grading
+  (`submitted`) as made instead of "not attempted", and an attempt Moodle
+  created in advance (`notstarted`) as none.
 
 ### Security
 
