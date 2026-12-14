@@ -234,6 +234,12 @@ func (k *kit) callReadOnlyTool() *Tool {
 			if err != nil {
 				return &Result{Requests: c.ws.Requests}, err
 			}
+			// A huge answer is refused before it is decoded and
+			// redacted: cleaning megabytes to show a few kilobytes costs
+			// more than the call is worth.
+			if len(res.Raw) > maxCallRawBytes {
+				return &Result{Requests: c.ws.Requests}, errCallTooLarge
+			}
 			clean, err := moodle.Redact(res.Raw, c.ws.Token())
 			if err == nil {
 				clean, err = stripPeople(clean, c.ws.Info.UserID)
@@ -379,3 +385,10 @@ func refusal(fn string, err error) string {
 
 // maxCallBytes caps the generic call's answer before the registry's cap.
 const maxCallBytes = 150_000
+
+// maxCallRawBytes caps Moodle's raw answer to the generic call; a larger
+// one is refused before it is decoded.
+const maxCallRawBytes = 4 * maxCallBytes
+
+// errCallTooLarge refuses a generic answer above maxCallRawBytes.
+var errCallTooLarge = inputError("Moodle's answer is too large for the generic call; narrow the arguments (one course, fewer ids, a smaller page)")

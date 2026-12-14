@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/isg0/moodlemcp/tools"
@@ -72,5 +73,23 @@ func TestGenericCallNeedsTheUnscopedOptIn(t *testing.T) {
 	// The standalone policy opts in only without a course limit.
 	if !(&tools.StaticPolicy{}).AllowsUnscopedReads() || (&tools.StaticPolicy{Courses: []int64{12}}).AllowsUnscopedReads() {
 		t.Error("StaticPolicy: unscoped reads only without a course limit")
+	}
+}
+
+// A huge generic answer is refused before it is decoded and redacted,
+// with a fixed text.
+func TestGenericCallRefusesHugeAnswersEarly(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	const fn = "core_course_get_recent_courses"
+	e.f.Offer(fn, true)
+	items := make([]any, 0, 9000)
+	for i := range 9000 {
+		items = append(items, map[string]any{"id": i, "fullname": strings.Repeat("x", 60), "email": "a@example.org"})
+	}
+	e.f.Lock(func() { e.f.Extra[fn] = items })
+	a := e.call(tools.ToolCallReadOnly, `{"function":"`+fn+`"}`, tools.Confirm{})
+	if !strings.Contains(a.Err, "too large") || strings.Contains(a.Err, fn) {
+		t.Errorf("a huge answer: %q", a.Err)
 	}
 }
