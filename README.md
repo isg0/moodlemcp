@@ -318,6 +318,24 @@ The plugin launcher:
 | `the download of … does not match its SHA256SUMS; not using it` / `dist/… does not match dist/SHA256SUMS; refusing to run it` | A broken or changed download; try again, and report it if it stays |
 | `the SHA256SUMS of release … has no valid signature from the plugin's key; refusing it` | The release is not signed by the plugin's key; do not use it, and report it |
 
+## Supported Moodle versions
+
+moodlemcp supports two Moodle lines:
+
+| Line | Today | Why |
+| --- | --- | --- |
+| The current LTS (long-term support) line | 4.5 | Most universities stay on the LTS |
+| The newest stable 5.x line | 5.3 | Where sites upgrade to next |
+
+Development versions (`main`, `dev`, beta and release candidates) are not
+supported. moodlemcp still runs against them, but answers may differ. When
+Moodle releases a new LTS or a new stable line, the supported lines move
+with it. In both lines the site must offer the Moodle mobile web service
+(see [Get a Moodle token](#get-a-moodle-token)).
+
+The tests run against a fake Moodle modeled on 4.5. Checks against the 5.x
+source and a 5.x variant of the fake are in progress.
+
 ## Protocol versions
 
 moodlemcp uses the official MCP Go SDK (v1.9.0) and supports:
