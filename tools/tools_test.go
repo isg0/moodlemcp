@@ -302,7 +302,7 @@ func TestForumsPostsParticipants(t *testing.T) {
 		t.Errorf("discussions: %v", ds)
 	}
 	e.fails(tools.ToolForums, `{}`, "courseId")
-	e.fails(tools.ToolForums, `{"forumId":-1}`, "negative")
+	e.fails(tools.ToolForums, `{"forumId":-1}`, "forumId must be a positive number")
 	e.fails(tools.ToolForums, `{"forumId":999}`, "not part")
 	v = e.ok(tools.ToolForumPosts, `{"discussionId":101}`)
 	ps := list(v["posts"])
@@ -397,7 +397,7 @@ func TestDiscovery(t *testing.T) {
 	if v["access"] != "denied" || v["reason"] == nil {
 		t.Errorf("describe denied: %v", v)
 	}
-	e.fails(tools.ToolDescribe, `{"function":"DROP TABLE"}`, "function must")
+	e.fails(tools.ToolDescribe, `{"function":"DROP TABLE"}`, "function has the wrong form")
 }
 
 func TestCallReadOnly(t *testing.T) {
@@ -496,7 +496,7 @@ func TestPublicError(t *testing.T) {
 func TestOutputCapAndTimeout(t *testing.T) {
 	e := newEnv(t)
 	mc := moodle.New(netguard.New(netguard.Options{AllowHTTP: true, AllowAddr: func(netip.Addr) bool { return true }}))
-	small, err := tools.New(mc, tools.Options{MaxOutputBytes: 300, Timeout: time.Second})
+	small, err := tools.New(mc, tools.Options{MaxOutputBytes: 30, Timeout: time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}

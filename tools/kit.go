@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"time"
 
@@ -125,6 +126,9 @@ func decodeArgs(raw json.RawMessage, v any) error {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		return inputError(fmt.Sprintf("invalid arguments: %s", argProblem(err)))
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return inputError("invalid arguments: trailing data after the JSON object")
 	}
 	return nil
 }

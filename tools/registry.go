@@ -20,17 +20,23 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"maps"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/google/jsonschema-go/jsonschema"
 
 	"github.com/isg0/moodlemcp/moodle"
 )
@@ -180,6 +186,9 @@ type Tool struct {
 	Handler      Handler
 	// Functions are the Moodle web service functions the tool may call.
 	Functions []string
+	// args is InputSchema compiled by Add; Call checks the arguments
+	// against it before the handler runs.
+	args *argSchema
 }
 
 // Options configure a Registry.
@@ -268,6 +277,11 @@ func (r *Registry) Add(t *Tool) error {
 		}
 		t.InputSchema = withConfirmProperty(t.InputSchema)
 	}
+	args, err := compileArgs(t.InputSchema)
+	if err != nil {
+		return fmt.Errorf("tools: tool %s: %w", t.Name, err)
+	}
+	t.args = args
 	r.tools = append(r.tools, t)
 	r.byName[t.Name] = t
 	return nil
@@ -368,6 +382,11 @@ func (r *Registry) Call(ctx context.Context, s Session, p Policy, name string, a
 	if err := p.BeforeCall(ctx, t); err != nil {
 		return finish(&Answer{Err: err.Error()}, OutcomeError, 0)
 	}
+	if t.args != nil {
+		if err := t.args.check(args); err != nil {
+			return fail(err, 0)
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, r.opts.Timeout)
 	defer cancel()
 	token, err := s.Token(ctx)
@@ -434,22 +453,37 @@ func (r *Registry) Call(ctx context.Context, s Session, p Policy, name string, a
 		}
 		return finish(&Answer{Pending: pend}, OutcomePending, requests)
 	}
-	raw, err := json.Marshal(res.Value)
+	clean, err := r.answer(res.Value, token)
 	if err != nil {
-		return fail(errInternal, requests)
-	}
-	clean, err := moodle.Redact(raw, token)
-	if err != nil {
-		return fail(errInternal, requests)
-	}
-	if len(clean) > r.opts.MaxOutputBytes {
-		return fail(errTooLarge, requests)
+		return fail(err, requests)
 	}
 	outcome := OutcomeOK
 	if req.Confirmed {
 		outcome = OutcomeWritten
 	}
 	return finish(&Answer{Value: clean}, outcome, requests)
+}
+
+// answer redacts a handler's value and fits it into the output cap: lists
+// are trimmed (truncated: true) before the call fails as too large. It is
+// marshaled without HTML escaping.
+func (r *Registry) answer(value any, token string) (json.RawMessage, error) {
+	raw, err := marshalPlain(value)
+	if err != nil {
+		return nil, errInternal
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, errInternal
+	}
+	v = moodle.RedactValue(v, token)
+	out, ok := fitAnswer(v, r.opts.MaxOutputBytes)
+	if !ok {
+		return nil, errTooLarge
+	}
+	return out, nil
 }
 
 // redactPreview cleans a preview's texts of tokens.
@@ -518,4 +552,219 @@ func (l *Limiter) Allow(key string) (bool, time.Duration) {
 	}
 	l.hits[key] = append(keep, now)
 	return true, 0
+}
+
+// argSchema is a tool's input schema, ready to check arguments with: each
+// property on its own, so an error names the argument.
+type argSchema struct {
+	props    map[string]*jsonschema.Resolved
+	raw      map[string]map[string]any
+	required []string
+	closed   bool
+}
+
+// compileArgs resolves a tool's input schema.
+func compileArgs(schema map[string]any) (*argSchema, error) {
+	a := &argSchema{props: map[string]*jsonschema.Resolved{}, raw: map[string]map[string]any{}}
+	a.closed = schema["additionalProperties"] == false
+	switch req := schema["required"].(type) {
+	case []string:
+		a.required = slices.Clone(req)
+	case []any:
+		for _, r := range req {
+			if s, ok := r.(string); ok {
+				a.required = append(a.required, s)
+			}
+		}
+	}
+	props, _ := schema["properties"].(map[string]any)
+	for name, p := range props {
+		pm, ok := p.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("tools: property %s is not a schema", name)
+		}
+		raw, err := json.Marshal(pm)
+		if err != nil {
+			return nil, err
+		}
+		var s jsonschema.Schema
+		if err := json.Unmarshal(raw, &s); err != nil {
+			return nil, fmt.Errorf("tools: property %s: %w", name, err)
+		}
+		rs, err := s.Resolve(nil)
+		if err != nil {
+			return nil, fmt.Errorf("tools: property %s: %w", name, err)
+		}
+		a.props[name], a.raw[name] = rs, pm
+	}
+	return a, nil
+}
+
+var reSafeName = regexp.MustCompile(`^[A-Za-z0-9_]{1,40}$`)
+
+// check validates arguments as received. Its errors name the argument and
+// the rule, never the value.
+func (a *argSchema) check(raw json.RawMessage) error {
+	t := bytes.TrimSpace(raw)
+	if len(t) == 0 || string(t) == "null" {
+		t = []byte("{}")
+	}
+	dec := json.NewDecoder(bytes.NewReader(t))
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return inputError("the arguments must be a JSON object")
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return inputError("invalid arguments: trailing data after the JSON object")
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return inputError("the arguments must be a JSON object")
+	}
+	for _, r := range a.required {
+		if _, ok := m[r]; !ok {
+			return inputError("invalid arguments: " + r + " is required")
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(m)) {
+		rs, ok := a.props[name]
+		if !ok {
+			if !a.closed {
+				continue
+			}
+			if reSafeName.MatchString(name) {
+				return inputError("invalid arguments: unknown argument " + name)
+			}
+			return inputError("invalid arguments: an unknown argument")
+		}
+		if err := rs.Validate(m[name]); err != nil {
+			return inputError("invalid arguments: " + name + " " + rulePhrase(a.raw[name], err))
+		}
+	}
+	return nil
+}
+
+// ruleWords are the schema keywords whose failure rulePhrase explains.
+var ruleWords = []string{"type", "enum", "const", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
+	"minLength", "maxLength", "pattern", "minItems", "maxItems", "uniqueItems", "required", "unexpected additional properties"}
+
+// rulePhrase turns a validation error into a fixed phrase from the
+// property's schema. The error text quotes the value, so only the keyword
+// is taken from it.
+func rulePhrase(prop map[string]any, err error) string {
+	msg := err.Error()
+	kw, at := "", len(msg)
+	for _, w := range ruleWords {
+		if i := strings.Index(msg, ": "+w); i >= 0 && i < at {
+			kw, at = w, i
+		}
+	}
+	nested := strings.Contains(msg[:at], "/")
+	if nested {
+		switch kw {
+		case "type":
+			return "has an entry of the wrong type"
+		case "required", "unexpected additional properties":
+			return "has an entry with missing or unknown fields"
+		}
+		return "has a value that is not allowed"
+	}
+	minV, hasMin := prop["minimum"]
+	maxV, hasMax := prop["maximum"]
+	switch kw {
+	case "type":
+		return "has the wrong type"
+	case "enum", "const":
+		if e, ok := prop["enum"].([]string); ok {
+			return "must be one of: " + strings.Join(e, ", ")
+		}
+		return "has a value that is not allowed"
+	case "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum":
+		switch {
+		case hasMin && hasMax:
+			return fmt.Sprintf("must be between %v and %v", minV, maxV)
+		case hasMin && fmt.Sprint(minV) == "1":
+			return "must be a positive number"
+		case hasMin:
+			return fmt.Sprintf("must be at least %v", minV)
+		case hasMax:
+			return fmt.Sprintf("must be at most %v", maxV)
+		}
+		return "is out of range"
+	case "minLength":
+		return "is too short"
+	case "maxLength":
+		return "is too long"
+	case "pattern":
+		return "has the wrong form"
+	case "minItems":
+		return "has too few entries"
+	case "maxItems":
+		return "has too many entries"
+	case "uniqueItems":
+		return "has an entry twice"
+	case "required", "unexpected additional properties":
+		return "has missing or unknown fields"
+	}
+	return "is not valid"
+}
+
+// fitAnswer trims the lists of an answer (entries from the end, the list
+// with the most bytes first) until it fits limit bytes, and marks it
+// truncated. ok is false when it does not fit even then.
+func fitAnswer(v any, limit int) ([]byte, bool) {
+	out, err := marshalPlain(v)
+	if err != nil {
+		return nil, false
+	}
+	top, isObj := v.(map[string]any)
+	for len(out) > limit && isObj {
+		l, size, set := largestList(v)
+		if set == nil {
+			return nil, false
+		}
+		n := len(l)
+		// Drop about as many entries as the excess takes, at least one.
+		drop := min(n, max(1, (len(out)-limit)*n/max(size, 1)+1))
+		set(l[:n-drop])
+		top["truncated"] = true
+		if out, err = marshalPlain(v); err != nil {
+			return nil, false
+		}
+	}
+	return out, len(out) <= limit
+}
+
+// largestList finds the non-empty list with the most bytes in v and a
+// function that replaces it.
+func largestList(v any) (best []any, size int, set func([]any)) {
+	consider := func(l []any, put func([]any)) {
+		if len(l) == 0 {
+			return
+		}
+		if raw, err := json.Marshal(l); err == nil && len(raw) > size {
+			best, size, set = l, len(raw), put
+		}
+	}
+	var walk func(x any)
+	walk = func(x any) {
+		switch t := x.(type) {
+		case map[string]any:
+			for k, e := range t {
+				if l, ok := e.([]any); ok {
+					consider(l, func(n []any) { t[k] = n })
+				}
+				walk(e)
+			}
+		case []any:
+			for i, e := range t {
+				if l, ok := e.([]any); ok {
+					consider(l, func(n []any) { t[i] = n })
+				}
+				walk(e)
+			}
+		}
+	}
+	walk(v)
+	return best, size, set
 }

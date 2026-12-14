@@ -101,7 +101,7 @@ func TestTokenConfirmationFlow(t *testing.T) {
 		t.Error("a made-up token worked")
 	}
 	a = e.call(tools.ToolMarkDone, `{"cmid":502,"confirm":true}`, tools.Confirm{})
-	if !strings.Contains(a.Err, "confirm must be") {
+	if !strings.Contains(a.Err, "confirm has the wrong type") {
 		t.Errorf("confirm true: %q", a.Err)
 	}
 	// Another session cannot use the token.
