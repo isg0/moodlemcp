@@ -157,7 +157,8 @@ func TestLauncherPrebuiltIsChecked(t *testing.T) {
 	root := fakeRoot(t)
 	name := "moodlemcp-" + plat
 	_ = os.MkdirAll(filepath.Join(root, "dist"), 0o750)
-	prebuilt := distBinary("1.2.3") // the wanted version (launch_dist_test.go)
+	// The wanted version (launch_dist_test.go).
+	prebuilt := distBinary("1.2.3")
 	if err := os.WriteFile(filepath.Join(root, "dist", name), []byte(prebuilt), 0o755); err != nil { //nolint:gosec // executable
 		t.Fatal(err)
 	}
