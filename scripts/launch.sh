@@ -24,7 +24,9 @@
 #      release ("moodlemcp <version> SHA256SUMS"). The project is public, so no token is
 #      needed; MOODLEMCP_GITLAB_TOKEN is sent only to another GitLab
 #      (MOODLEMCP_GITLAB_URL, for a private fork), and never across a
-#      redirect. MOODLEMCP_VERSION=source skips the download.
+#      redirect. MOODLEMCP_VERSION=source skips the download. Only
+#      X.Y.Z versions are published: a pre-release version (1.2.0-rc1)
+#      finds no download and builds from source.
 #   4. A build from the plugin's own source with a local Go toolchain
 #      (Go 1.27.4 or later), cached under a digest of the source.
 set -eu

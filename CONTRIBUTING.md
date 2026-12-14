@@ -87,7 +87,9 @@ The tag pipeline builds the binaries (`release:build`, `scripts/release.sh`)
 and then `release:publish`:
 
 - `scripts/release-check.sh vX.Y.Z` fails unless the tag is `vX.Y.Z`, the
-  plugin version is `X.Y.Z` and `CHANGELOG.md` has the dated heading.
+  plugin version is `X.Y.Z`, `CHANGELOG.md` has the dated heading and
+  `scripts/minisign.pub` is in the repository (until the signing key is
+  made, every release fails here).
 - `scripts/sign.sh X.Y.Z` signs `dist/SHA256SUMS` into
   `dist/SHA256SUMS.minisig` with the trusted comment
   `moodlemcp X.Y.Z SHA256SUMS`. On a tag it fails without the key. When
@@ -99,6 +101,19 @@ The launcher checks the signature when the plugin holds
 `scripts/minisign.pub`, and accepts it only when the trusted comment names
 the release it downloads, so an older signed `SHA256SUMS` cannot stand in
 for a newer one.
+
+Only `vX.Y.Z` tags are published. A pre-release (a tag such as
+`v1.2.0-rc1`, or a plugin version such as `1.2.0-rc1`) is never uploaded:
+a plugin at such a version finds no release, so its launcher builds from
+source (Go 1.27.4 or later), as it does with `MOODLEMCP_VERSION=source`.
+A `dist/` directory in a checkout is used only when its binary reports the
+wanted version (`moodlemcp version`), so a leftover build of another
+version is passed over with a note.
+
+Some checks run only in CI: the GitLab SAST and Secret Detection
+templates and `trivy` (secrets and misconfigurations). The fmt step runs
+`sh -n` on the POSIX scripts; `scripts/launch.ps1` has no syntax check or
+test (no PowerShell in CI).
 
 ### Project settings (once, by a maintainer)
 

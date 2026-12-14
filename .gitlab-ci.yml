@@ -1,7 +1,10 @@
-# CI for moodlemcp (work in progress). Every image is pinned by digest, the
-# same images as the host app's Go jobs. Main pipelines also build the release
-# binaries as job artifacts; tag pipelines publish them to the project's
-# Generic Package Registry (no release page, no announcements).
+# CI for moodlemcp (work in progress). The images of this file's own jobs
+# are pinned by digest, the same images as the host app's Go jobs; the
+# included GitLab templates (SAST, Secret Detection) bring their own images,
+# which float with GitLab. Main pipelines also build the release binaries
+# as job artifacts; tag pipelines vX.Y.Z publish them to the project's
+# Generic Package Registry (no release page, no announcements). Other tags
+# (a pre-release such as v1.2.0-rc1) publish nothing.
 
 workflow:
   rules:
@@ -138,9 +141,10 @@ release:build:
 # moodlemcp, version X.Y.Z. The plugin launcher downloads its own version
 # from there (or MOODLEMCP_VERSION); the project is public, so no token is
 # needed. Before anything is uploaded: the tag must match the plugin's
-# version and a dated CHANGELOG.md heading (scripts/release-check.sh), and
-# SHA256SUMS is signed (scripts/sign.sh), which fails without the CI
-# variable MINISIGN_SECRET_KEY. The project settings this relies on
+# version and a dated CHANGELOG.md heading, and the repository must hold
+# scripts/minisign.pub (scripts/release-check.sh); SHA256SUMS is signed
+# (scripts/sign.sh), which fails without the CI variable
+# MINISIGN_SECRET_KEY. The project settings this relies on
 # (protected tags, protected variables, no duplicate packages) are in
 # CONTRIBUTING.md, "Releases".
 release:publish:

@@ -74,8 +74,17 @@ run_licenses() {
 	step "deps: licenses"
 	# segmentio/asm is MIT-0 ("MIT No Attribution", checked by hand), which
 	# go-licenses cannot classify; it comes in through the MCP Go SDK.
+	# Its stderr names the module that fails, so it stays; only the known
+	# warning about non-Go files (assembly in golang.org/x/sys) and the
+	# file lines under it are dropped.
+	mkdir -p "$cov"
+	status=0
 	$tools go-licenses check ./... --ignore github.com/isg0/moodlemcp --ignore github.com/segmentio/asm \
-		--allowed_licenses=MIT,ISC,BSD-2-Clause,BSD-3-Clause,Apache-2.0 2>/dev/null
+		--allowed_licenses=MIT,ISC,BSD-2-Clause,BSD-3-Clause,Apache-2.0 2>"$cov/licenses.err" || status=$?
+	awk '/^W[0-9]+ .* contains non-Go code that can.t be inspected/ { skip = 1; next }
+		skip && /^\/.*\.[A-Za-z]+$/ { next }
+		{ skip = 0; print }' "$cov/licenses.err" >&2
+	[ "$status" -eq 0 ] || return "$status"
 	echo "licenses: ok"
 }
 
