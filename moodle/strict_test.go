@@ -94,7 +94,7 @@ func TestInvalidParametersAreRefused(t *testing.T) {
 	var out any
 	for _, p := range []url.Values{
 		{"courseid": {"12"}, "planted_name": {"x"}}, // unknown
-		{}, // courseid missing
+		{},                              // courseid missing
 		{"courseid": {"planted-value"}}, // not an integer
 	} {
 		err := ws.Call(context.Background(), moodle.FnContents, p, &out)
