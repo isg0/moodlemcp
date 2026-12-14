@@ -51,7 +51,7 @@ func TestShapeCheckDoesNotDecodeTheAnswer(t *testing.T) {
 
 // BenchmarkHas measures WS.Has on a site with 500 functions; a set lookup
 // stays flat as the list grows, a linear scan does not (a test cannot
-// tell them apart: neither allocates). Run: go test -bench Has ./moodle
+// tell them apart: neither allocates). Run it with go test -bench Has.
 func BenchmarkHas(b *testing.B) {
 	info := SiteInfo{}
 	for i := range 500 {
