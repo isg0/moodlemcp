@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -60,7 +61,7 @@ func HTTPHandler(reg *tools.Registry, resolve Resolver, o Options) http.Handler 
 	mcpHandler := mcp.NewStreamableHTTPHandler(serverFromContext,
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, Logger: o.Log, MaxRequestBodyBytes: maxBody})
 	protect := http.NewCrossOriginProtection()
-	servers := &serverCache{fixed: o.FixedCaller}
+	servers := newServerCache(o.FixedCaller)
 	hostRefusal := "this server does not answer to that host name"
 	if o.HostHint != "" {
 		hostRefusal += "; " + o.HostHint
@@ -84,33 +85,83 @@ func HTTPHandler(reg *tools.Registry, resolve Resolver, o Options) http.Handler 
 			refuse(w, err)
 			return
 		}
-		ctx := context.WithValue(r.Context(), serverKey{}, servers.get(reg, s, p, o))
+		ctx := context.WithValue(r.Context(), callerKey{}, caller{s: s, p: p})
+		ctx = context.WithValue(ctx, serverKey{}, servers.get(ctx, reg, s, p, o))
 		mcpHandler.ServeHTTP(&noStore{ResponseWriter: w}, r.WithContext(ctx))
 	})
 	return protect.Handler(inner)
 }
 
-// serverCache hands out the caller's mcp.Server: built per request, or,
-// with Options.FixedCaller, once for the one Session and Policy the
-// resolver returns (rebuilt should the pair ever change).
+// maxServers bounds the servers cached for callers that are not fixed.
+const maxServers = 64
+
+// serverCache hands out the caller's mcp.Server. With
+// Options.FixedCaller it is built once for the one Session and Policy the
+// resolver returns (rebuilt should the pair ever change). Otherwise
+// servers are kept in a bounded LRU keyed by the session's ID and the set
+// of tools the policy allows for the request: callers with the same ID
+// and tool list share one, while their calls still run with the request's
+// own Session and Policy (callerKey).
 type serverCache struct {
 	fixed bool
 	mu    sync.Mutex
 	s     tools.Session
 	p     tools.Policy
 	srv   *mcp.Server
+	// The LRU: order holds keys, most recent at the end.
+	byKey map[string]*mcp.Server
+	order []string
 }
 
-func (c *serverCache) get(reg *tools.Registry, s tools.Session, p tools.Policy, o Options) *mcp.Server {
-	if !c.fixed {
-		return NewServer(reg, s, p, o)
+func newServerCache(fixed bool) *serverCache {
+	return &serverCache{fixed: fixed, byKey: map[string]*mcp.Server{}}
+}
+
+func (c *serverCache) get(ctx context.Context, reg *tools.Registry, s tools.Session, p tools.Policy, o Options) *mcp.Server {
+	if c.fixed {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.srv == nil || !same(c.s, s) || !same(c.p, p) {
+			c.s, c.p, c.srv = s, p, newServer(reg, reg.AllowedContext(ctx, p), s, p, o)
+		}
+		return c.srv
 	}
+	allowed := reg.AllowedContext(ctx, p)
+	h := sha256.New()
+	h.Write([]byte(s.ID()))
+	for _, t := range allowed {
+		h.Write([]byte{0})
+		h.Write([]byte(t.Name))
+	}
+	key := string(h.Sum(nil))
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.srv == nil || !same(c.s, s) || !same(c.p, p) {
-		c.s, c.p, c.srv = s, p, NewServer(reg, s, p, o)
+	if srv, ok := c.byKey[key]; ok {
+		c.touch(key)
+		return srv
 	}
-	return c.srv
+	srv := newServer(reg, allowed, s, p, o)
+	c.byKey[key] = srv
+	c.order = append(c.order, key)
+	if len(c.order) > maxServers {
+		delete(c.byKey, c.order[0])
+		c.order = c.order[1:]
+	}
+	return srv
+}
+
+// touch moves key to the most recent end; the caller holds mu.
+func (c *serverCache) touch(key string) {
+	if i := slices.Index(c.order, key); i >= 0 {
+		c.order = append(slices.Delete(c.order, i, i+1), key)
+	}
+}
+
+// size is the number of cached servers (tests).
+func (c *serverCache) size() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.byKey)
 }
 
 // same compares two interface values without panicking on a type that
@@ -216,10 +267,4 @@ func httpError(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg}) // the client may be gone
-}
-
-// ServeStdio serves one caller over stdin and stdout until ctx ends or
-// the client closes stdin.
-func ServeStdio(ctx context.Context, reg *tools.Registry, s tools.Session, p tools.Policy, o Options) error {
-	return NewServer(reg, s, p, o).Run(ctx, &mcp.StdioTransport{})
 }

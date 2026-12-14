@@ -11,6 +11,9 @@ import (
 	"syscall"
 )
 
+// tokenOpenFlags open the token file without waiting on a FIFO.
+const tokenOpenFlags = os.O_RDONLY | syscall.O_NONBLOCK
+
 // ownedByMe tells whether the current user owns the file.
 func ownedByMe(st fs.FileInfo) bool {
 	sys, ok := st.Sys().(*syscall.Stat_t)

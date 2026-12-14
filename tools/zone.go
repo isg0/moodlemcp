@@ -11,7 +11,6 @@ import (
 
 	// The zone database in the binary: Windows and minimal systems have
 	// none of their own, and a user's zone must resolve everywhere.
-	_ "time/tzdata"
 
 	"github.com/isg0/moodlemcp/moodle"
 )
@@ -103,16 +102,20 @@ func resolveZone(site moodle.SiteZones, siteOK bool, user string, userOK bool) z
 	return zoneState{loc: time.UTC, name: "UTC", note: zoneNoteUTC, done: true}
 }
 
-// hostZone takes the zone a ZoneSession names.
+// hostZone takes the zone the host names (extension: Policy chain, then
+// Session chain): a ZoneContextSession first, then a ZoneSession. An
+// error, an empty or an unknown name leaves the zone to Moodle.
 func (c *call) hostZone() {
-	s := c.s
-	if u, ok := s.(interface{ Unwrap() Session }); ok {
-		s = u.Unwrap()
-	}
-	if zs, ok := s.(ZoneSession); ok {
-		if loc, ok := zoneOf(strings.TrimSpace(zs.TimeZone())); ok {
-			c.zone = zoneState{loc: loc, name: loc.String(), done: true}
+	name := ""
+	if zs, ok := extension[ZoneContextSession](c.p, c.s); ok {
+		if n, err := zs.TimeZoneContext(c.ctx); err == nil {
+			name = n
 		}
+	} else if zs, ok := extension[ZoneSession](c.p, c.s); ok {
+		name = zs.TimeZone()
+	}
+	if loc, ok := zoneOf(strings.TrimSpace(name)); ok {
+		c.zone = zoneState{loc: loc, name: loc.String(), done: true}
 	}
 }
 

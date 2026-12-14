@@ -11,6 +11,7 @@ linters:
     - exhaustive
     - forbidigo
     - gocritic
+    - gocognit
     - godot
     - gosec
     - intrange
@@ -21,10 +22,22 @@ linters:
     - perfsprint
     - revive
     - sloglint
+    - tparallel
+    - thelper
     - unconvert
     - usestdlibvars
     - usetesting
   settings:
+    gocognit:
+      # Generous: flags only functions that grew past easy reading (the
+      # registry's Call was split for this); a nolint names why a function
+      # stays long.
+      min-complexity: 60
+    thelper:
+      # Helpers taking testing.TB may call it t, as the standard library's
+      # own helpers do.
+      tb:
+        name: false
     depguard:
       rules:
         # Shipped code may import only the standard library, the MCP SDK,
@@ -56,6 +69,15 @@ linters:
     sloglint:
       no-global: all
       context: scope
+  exclusions:
+    rules:
+      # Long handlers that predate gocognit; split each when it is next
+      # changed, then drop its line here.
+      - linters: [gocognit]
+        text: "func `(\\(\\*kit\\)\\.(whatsNewTool|admissionTool|gradingQueueTool)|\\(\\*call\\)\\.due|\\(\\*Fake\\)\\.answerBase|Compute)`"
+      # The fake's constructors call no Helper yet.
+      - linters: [thelper]
+        path: internal/testmoodle/
 formatters:
   enable:
     - gofmt

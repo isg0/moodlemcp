@@ -145,7 +145,7 @@ func TestTokenFileChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 	for path, want := range map[string]string{
-		filepath.Join(dir, "missing"): "cannot read the token file",
+		filepath.Join(dir, "missing"): "does not exist",
 		dir:                           "is not a regular file",
 		big:                           "cannot read the token file", // above the size cap: never read whole
 	} {

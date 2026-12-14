@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/isg0/moodlemcp/moodle"
 )
@@ -62,12 +63,29 @@ var catalog = map[string]struct{ summary, args string }{
 // usedBy maps each function to the tools that call it.
 func (r *Registry) usedBy(function string) []string {
 	var out []string
-	for _, t := range r.tools {
+	for _, t := range r.all() {
 		if slices.Contains(t.Functions, function) {
 			out = append(out, t.Name)
 		}
 	}
 	return out
+}
+
+// accessCuratedOnly is the access text of a read function when the
+// caller's policy does not allow the generic call: only the curated tools
+// may run it.
+const accessCuratedOnly = "read (curated tools only)"
+
+// accessText is how a function's access reads for the caller: a read
+// function is accessCuratedOnly when the policy does not allow the
+// generic call (toolAllowed).
+func (k *kit) accessText(a moodle.Access, p Policy) string {
+	if a == moodle.AccessRead {
+		if t, ok := k.reg.lookup(ToolCallReadOnly); !ok || !toolAllowed(p, t.clone()) {
+			return accessCuratedOnly
+		}
+	}
+	return string(a)
 }
 
 // moodle_list_functions
@@ -111,7 +129,7 @@ func (k *kit) listFunctionsTool() *Tool {
 				if in.Access != "" && in.Access != "all" && in.Access != string(a) {
 					continue
 				}
-				item := map[string]any{"name": f.Name, "access": a}
+				item := map[string]any{"name": f.Name, "access": k.accessText(a, p)}
 				if why := moodle.DeniedReason(f.Name); why != "" {
 					item["reason"] = why
 				}
@@ -156,7 +174,7 @@ func (k *kit) describeTool() *Tool {
 		if err != nil {
 			return nil, err
 		}
-		out := map[string]any{"function": fn, "offered": false, "access": moodle.Classify(fn), "stored": false}
+		out := map[string]any{"function": fn, "offered": false, "access": k.accessText(moodle.Classify(fn), p), "stored": false}
 		for _, f := range c.ws.Info.Functions {
 			if f.Name == fn {
 				out["offered"], out["version"] = true, f.Version
@@ -194,7 +212,7 @@ func (k *kit) callReadOnlyTool() *Tool {
 			"{courseid: 12} or core_completion_get_activities_completion_status {courseid: 12, userid: <your id>}. " +
 			"moodle_list_functions shows what is allowed and your user id. Write, administration, messaging and " +
 			"user lookup functions are refused before Moodle is asked, and so is any user id argument other than " +
-			"your own user id. Answers lose tokens, e-mail addresses, profile pictures and other people's user ids; " +
+			"your own user id (0 and null too); a missing user id of the grade report is filled with yours. Answers lose tokens, e-mail addresses, profile pictures and other people's user ids; " +
 			"names and what else Moodle shows you stay. Answers above the output cap are cut.",
 		InputSchema: obj(map[string]any{
 			"function":  map[string]any{"type": "string", "description": "web service function name", "pattern": "^[a-z0-9_]{3,100}$"},
@@ -223,6 +241,9 @@ func (k *kit) callReadOnlyTool() *Tool {
 			}
 			// The generic call opens without Only: it runs any function
 			// the read-only allowlist passes (checked above).
+			if nullUserArg(in.Arguments) {
+				return nil, errOwnUserOnly
+			}
 			c, err := k.openUnrestricted(ctx, s, p)
 			if err != nil {
 				return nil, err
@@ -230,39 +251,54 @@ func (k *kit) callReadOnlyTool() *Tool {
 			if err := ownUserOnly(params, c.ws.Info.UserID); err != nil {
 				return &Result{Requests: c.ws.Requests}, err
 			}
+			if name, ok := everyoneWhenAbsent[fn]; ok && len(params[name]) == 0 {
+				params.Set(name, strconv.FormatInt(c.ws.Info.UserID, 10))
+			}
 			res, err := c.one(moodle.Req{Function: fn, Params: params})
 			if err != nil {
 				return &Result{Requests: c.ws.Requests}, err
 			}
-			// A huge answer is refused before it is decoded and
-			// redacted: cleaning megabytes to show a few kilobytes costs
-			// more than the call is worth.
-			if len(res.Raw) > maxCallRawBytes {
-				return &Result{Requests: c.ws.Requests}, errCallTooLarge
-			}
-			clean, err := moodle.Redact(res.Raw, c.ws.Token())
-			if err == nil {
-				clean, err = stripPeople(clean, c.ws.Info.UserID)
-			}
+			out, err := genericAnswer(fn, res.Raw, c.ws.Token(), c.ws.Info.UserID, k.reg.opts.MaxOutputBytes)
 			if err != nil {
-				return &Result{Requests: c.ws.Requests}, &moodle.Error{Msg: "Moodle sent an unreadable answer to " + fn}
-			}
-			out := map[string]any{"function": fn, "bytes": len(clean), "stored": false}
-			if len(clean) > maxCallBytes {
-				out["truncated"] = true
-				out["text"] = moodle.Clip(string(clean), maxCallBytes/2)
-			} else {
-				out["result"] = clean
+				return &Result{Requests: c.ws.Requests}, err
 			}
 			return c.result(out), nil
 		},
 	}
 }
 
+// everyoneWhenAbsent are the allowlisted read functions whose user id
+// parameter, when absent or 0, means every user the caller may see: a
+// teacher's token would read every student's grades. The generic call
+// sends the caller's own id when the argument is missing (and refuses 0
+// and null, see ownUserOnly and nullUserArg).
+//
+// Read in Moodle's source (v4.5.17 and v5.3.2) for every function of the
+// read-only allowlist: grade/report/user/classes/external/user.php
+// declares userid VALUE_DEFAULT 0 ("Return grades only for this user
+// (optional)") and get_report_data reads 0 as every user. The other
+// allowlisted functions with a user id read a missing or 0 id as the
+// caller (core_course_get_recent_courses, core_group_get_course_user_groups,
+// gradereport_overview_get_course_grades, mod_assign_get_submission_status,
+// mod_quiz_get_user_attempts, mod_quiz_get_user_quiz_attempts,
+// mod_quiz_get_user_best_grade) or require it (the enrolled-courses list
+// and core_completion_get_*); they are sent as asked.
+// core_calendar_get_action_events_by_timesort is left alone on purpose:
+// it reads a missing id as the caller and refuses any given id, the
+// caller's own included, without moodle/calendar:manageentries (a strict
+// comparison with $USER->id).
+var everyoneWhenAbsent = map[string]string{
+	"gradereport_user_get_grade_items":  "userid",
+	"gradereport_user_get_grades_table": "userid",
+}
+
+// errOwnUserOnly refuses a user id argument other than the caller's own.
+var errOwnUserOnly = inputError("arguments may name only your own user id (see moodle_list_functions); use the teach tools for other people")
+
 // ownUserOnly refuses a user id argument (userid, userids[], useridto,
-// any case, at any depth) other than the caller's own: a teacher's token
-// could read other people's data through the generic call; the curated
-// teach tools show them only as names.
+// any case, at any depth) other than the caller's own, 0 and empty
+// included: a teacher's token could read other people's data through the
+// generic call; the curated teach tools show them only as names.
 func ownUserOnly(params url.Values, own int64) error {
 	me := strconv.FormatInt(own, 10)
 	for name, values := range params {
@@ -271,11 +307,38 @@ func ownUserOnly(params url.Values, own int64) error {
 		}
 		for _, v := range values {
 			if strings.TrimSpace(v) != me {
-				return inputError("arguments may name only your own user id (see moodle_list_functions); use the teach tools for other people")
+				return errOwnUserOnly
 			}
 		}
 	}
 	return nil
+}
+
+// nullUserArg tells whether a user id argument (at any depth, in a list
+// too) is null: FormParams drops nulls, so Moodle would read the
+// parameter as missing, which is every user for the grade report.
+func nullUserArg(args map[string]any) bool {
+	var walk func(name string, v any) bool
+	walk = func(name string, v any) bool {
+		switch t := v.(type) {
+		case nil:
+			return userParam(name)
+		case map[string]any:
+			for k, e := range t {
+				if walk(k, e) {
+					return true
+				}
+			}
+		case []any:
+			for _, e := range t {
+				if walk(name, e) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return walk("", args)
 }
 
 // userParam tells whether a form parameter (a[0][b]) names a user id.
@@ -288,8 +351,51 @@ func userParam(name string) bool {
 	return false
 }
 
-// personKeys mark an object as a person (an author, a participant).
-var personKeys = []string{"fullname", "firstname", "lastname", "username", "email", "profileimageurl", "profileimageurlsmall"}
+// personParents are keys whose object (or list of objects) is a person
+// or a list of people: forum post authors, course contacts, participants.
+// A key ending in "author" (firstpostauthor, latestpostauthor) counts too.
+var personParents = map[string]bool{"author": true, "user": true, "users": true, "contacts": true,
+	"participants": true, "members": true, "teachers": true}
+
+// courseKeys mark an object as a course or an activity, never a person,
+// whatever else it carries: course lists keep their ids.
+var courseKeys = []string{"shortname", "category", "courseid"}
+
+// otherUserKeys are keys that hold a user id anywhere in an answer, read
+// in Moodle's source (v4.5.17, v5.3.2) of the allowlisted functions:
+// userid* and usermodified everywhere, grader and
+// submissiongroupmemberswhoneedtosubmit (mod_assign_get_submission_status),
+// overrideby (core_completion_get_activities_completion_status),
+// submissiongradeoverby, authorid (glossary entries), modifiedby,
+// lastuserid and relateduserid. A value other than the caller's own id
+// goes; a list keeps the caller's own id only.
+var otherUserKeys = map[string]bool{"usermodified": true, "grader": true, "submissiongroupmemberswhoneedtosubmit": true,
+	"overrideby": true, "submissiongradeoverby": true, "authorid": true, "modifiedby": true, "lastuserid": true,
+	"relateduserid": true}
+
+// userIDKey tells whether a key holds user ids (otherUserKeys, userid*).
+func userIDKey(lk string) bool { return otherUserKeys[lk] || strings.HasPrefix(lk, "userid") }
+
+// isPerson tells whether an object is a person: it has a profile picture
+// (profileimageurl*) or a profile link (urls.profile), or it stands under
+// a person key (personParents, *author); never an object with a course's
+// keys (shortname, category, courseid).
+func isPerson(t map[string]any, parent string) bool {
+	if slices.ContainsFunc(courseKeys, func(k string) bool { _, ok := t[k]; return ok }) {
+		return false
+	}
+	if personParents[parent] || strings.HasSuffix(parent, "author") {
+		return true
+	}
+	for k := range t {
+		if strings.HasPrefix(strings.ToLower(k), "profileimageurl") {
+			return true
+		}
+	}
+	urls, _ := t["urls"].(map[string]any)
+	_, ok := urls["profile"]
+	return ok
+}
 
 // reProfileLink finds a link to a user's profile page and its user id
 // (user/view.php?id=7, user/profile.php?course=2&amp;id=7).
@@ -305,13 +411,7 @@ func otherProfile(s, me string) bool {
 	return false
 }
 
-// stripPeople removes from a generic answer: e-mail addresses and
-// profile pictures everywhere (keys with email, profileimage or
-// pictureurl, such as userpictureurl), other people's user ids (userid*
-// and usermodified keys anywhere, id keys of person objects), the urls
-// object of a person (profile page and picture), and any field whose key
-// or text links another user's profile page (user/view.php?id=N,
-// user/profile.php?id=N). Names stay: Moodle shows them to the user too.
+// stripPeople is stripPeopleValue on a JSON answer.
 func stripPeople(raw json.RawMessage, own int64) (json.RawMessage, error) {
 	var v any
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -319,10 +419,22 @@ func stripPeople(raw json.RawMessage, own int64) (json.RawMessage, error) {
 	if err := dec.Decode(&v); err != nil {
 		return nil, err
 	}
+	return marshalPlain(stripPeopleValue(v, own))
+}
+
+// stripPeopleValue removes from a decoded generic answer (numbers as
+// json.Number): e-mail addresses and profile pictures everywhere (keys
+// with email, profileimage or pictureurl, such as userpictureurl), other
+// people's user ids (userIDKey anywhere, the id of a person object, see
+// isPerson), the urls object of a person (profile page and picture), and
+// any field whose key or text links another user's profile page
+// (user/view.php?id=N, user/profile.php?id=N). Names stay: Moodle shows
+// them to the user too. Courses keep their ids.
+func stripPeopleValue(v any, own int64) any {
 	me := strconv.FormatInt(own, 10)
-	notMe := func(e any) bool { n, ok := e.(json.Number); return !ok || n.String() != me }
-	var walk func(any) any
-	walk = func(x any) any {
+	isMe := func(e any) bool { n, ok := e.(json.Number); return ok && n.String() == me }
+	var walk func(x any, parent string) any
+	walk = func(x any, parent string) any {
 		switch t := x.(type) {
 		case []any:
 			out := t[:0]
@@ -330,19 +442,21 @@ func stripPeople(raw json.RawMessage, own int64) (json.RawMessage, error) {
 				if s, ok := e.(string); ok && otherProfile(s, me) {
 					continue
 				}
-				out = append(out, walk(e))
+				out = append(out, walk(e, parent))
 			}
 			return out
 		case map[string]any:
-			person := slices.ContainsFunc(personKeys, func(k string) bool { _, ok := t[k]; return ok })
+			person := isPerson(t, parent)
 			for k, e := range t {
 				lk := strings.ToLower(k)
 				switch {
 				case lk == "email" || strings.Contains(lk, "profileimage") || strings.Contains(lk, "pictureurl"),
 					person && lk == "urls", otherProfile(k, me):
 					delete(t, k)
-				case strings.HasPrefix(lk, "userid") || lk == "usermodified" || (person && lk == "id"):
-					if notMe(e) {
+				case userIDKey(lk) || (person && lk == "id"):
+					if l, ok := e.([]any); ok {
+						t[k] = slices.DeleteFunc(l, func(x any) bool { return !isMe(x) })
+					} else if !isMe(e) {
 						delete(t, k)
 					}
 				default:
@@ -350,14 +464,35 @@ func stripPeople(raw json.RawMessage, own int64) (json.RawMessage, error) {
 						delete(t, k)
 						continue
 					}
-					t[k] = walk(e)
+					t[k] = walk(e, lk)
 				}
 			}
 		}
 		return x
 	}
-	v = walk(v)
-	return marshalPlain(v)
+	return walk(v, "")
+}
+
+// credentialKeys counts the keys of a decoded answer that name a
+// credential (moodle.Credential): Redact drops them, and the generic
+// answer says how many went.
+func credentialKeys(v any) int {
+	n := 0
+	switch t := v.(type) {
+	case map[string]any:
+		for k, e := range t {
+			if moodle.Credential(k) {
+				n++
+				continue
+			}
+			n += credentialKeys(e)
+		}
+	case []any:
+		for _, e := range t {
+			n += credentialKeys(e)
+		}
+	}
+	return n
 }
 
 // marshalPlain marshals without escaping <, > and & (answers are JSON for
@@ -383,12 +518,76 @@ func refusal(fn string, err error) string {
 	return msg + " (read-only get functions only; see moodle_list_functions)"
 }
 
-// maxCallBytes caps the generic call's answer before the registry's cap.
-const maxCallBytes = 150_000
-
 // maxCallRawBytes caps Moodle's raw answer to the generic call; a larger
 // one is refused before it is decoded.
-const maxCallRawBytes = 4 * maxCallBytes
+const maxCallRawBytes = 600_000
+
+// callHeadroom is what the generic answer's own fields (function, bytes,
+// truncated, omittedBytes, note, redactedKeys) take besides Moodle's
+// answer, kept free below the output cap.
+const callHeadroom = 1024
+
+// genericAnswer is the generic call's answer of Moodle's raw answer to fn:
+// decoded once, credential keys dropped and counted (redactedKeys),
+// tokens redacted, other people removed (stripPeopleValue). An answer
+// that does not fit the output cap (limit bytes) is cut to a text whose
+// JSON form, escaping included, fits below it, with truncated: true,
+// omittedBytes and a note.
+func genericAnswer(fn string, raw json.RawMessage, token string, own int64, limit int) (map[string]any, error) {
+	if len(raw) > maxCallRawBytes {
+		// Cleaning megabytes to show a few kilobytes costs more than the
+		// call is worth.
+		return nil, errCallTooLarge
+	}
+	unreadable := &moodle.Error{Msg: "Moodle sent an unreadable answer to " + fn}
+	var v any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if dec.Decode(&v) != nil {
+		return nil, unreadable
+	}
+	dropped := credentialKeys(v)
+	clean, err := marshalPlain(stripPeopleValue(moodle.RedactValue(v, token), own))
+	if err != nil {
+		return nil, unreadable
+	}
+	out := map[string]any{"function": fn, "bytes": len(clean), "stored": false}
+	if dropped > 0 {
+		out["redactedKeys"] = dropped
+	}
+	budget := max(limit-callHeadroom, callHeadroom)
+	if len(clean) <= budget {
+		out["result"] = json.RawMessage(clean)
+		return out, nil
+	}
+	text := clipJSONText(string(clean), budget)
+	out["truncated"] = true
+	out["text"] = text
+	out["omittedBytes"] = len(clean) - len(text)
+	out["note"] = "the answer is cut at the output cap; narrow the arguments (one course, fewer ids, a smaller page) for the rest"
+	return out, nil
+}
+
+// clipJSONText cuts s at a rune boundary so that s as a JSON string
+// (quotes, backslashes and control characters escaped, U+2028 and U+2029
+// as \u escapes) takes at most n bytes.
+func clipJSONText(s string, n int) string {
+	size := 2 // the quotes
+	for i, r := range s {
+		w := utf8.RuneLen(r)
+		switch {
+		case r == '"' || r == '\\' || r == '\n' || r == '\r' || r == '\t':
+			w = 2
+		case r < 0x20 || r == 0x2028 || r == 0x2029 || r == utf8.RuneError:
+			w = 6
+		}
+		if size+w > n {
+			return s[:i]
+		}
+		size += w
+	}
+	return s
+}
 
 // errCallTooLarge refuses a generic answer above maxCallRawBytes.
 var errCallTooLarge = inputError("Moodle's answer is too large for the generic call; narrow the arguments (one course, fewer ids, a smaller page)")

@@ -75,7 +75,7 @@ func TestTheSuiteCatchesBrokenStores(t *testing.T) {
 		for _, c := range checks {
 			r := &recorder{ctx: t.Context()}
 			var wg sync.WaitGroup
-			wg.Go(func() { c.run(r, newStore()) })
+			wg.Go(func() { c.run(r, newStore(), time.Now()) })
 			wg.Wait()
 			if !r.failed.Load() {
 				t.Errorf("%s store passed %s", name, c.name)

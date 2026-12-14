@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"slices"
 	"time"
 
 	"github.com/isg0/moodlemcp/admission"
@@ -23,22 +24,106 @@ type AdmissionRules interface {
 	AdmissionRule(ctx context.Context, courseID int64) (*admission.Rule, error)
 }
 
-// hostRules finds the AdmissionRules of a call: the Policy's first, then
-// the Session's (unwrapped from the registry's per-call session).
+// hostRules finds the AdmissionRules of a call (see extension).
 func hostRules(p Policy, s Session) AdmissionRules {
-	if r, ok := p.(AdmissionRules); ok {
-		return r
-	}
-	if u, ok := s.(interface{ Unwrap() Session }); ok {
-		s = u.Unwrap()
-	}
-	if r, ok := s.(AdmissionRules); ok {
-		return r
-	}
-	return nil
+	r, _ := extension[AdmissionRules](p, s)
+	return r
 }
 
-// CourseFilterPolicy is an optional extension of a Policy: a host that
+// Host extensions are optional interfaces a host's Policy or Session
+// implements. A host that wraps its Policy or Session in its own type
+// makes the inner one reachable with an Unwrap method (Unwrap() Policy,
+// Unwrap() Session); the registry follows Unwrap as deep as it goes.
+//
+// Access extensions (UnscopedPolicy, CourseFilterPolicy,
+// ToolFilterPolicy) are taken from the Policy chain only: a Session
+// never widens what the caller may do. Data extensions (AdmissionRules,
+// ZoneSession, ZoneContextSession) are taken from the Policy chain first,
+// then from the Session chain.
+
+// maxUnwrap bounds an Unwrap chain (a host's wrapper that unwraps to
+// itself ends there).
+const maxUnwrap = 16
+
+// policyExtension finds an extension T on the Policy or a Policy it
+// wraps.
+func policyExtension[T any](p Policy) (T, bool) {
+	for range maxUnwrap {
+		if p == nil {
+			break
+		}
+		if v, ok := p.(T); ok {
+			return v, true
+		}
+		u, ok := p.(interface{ Unwrap() Policy })
+		if !ok {
+			break
+		}
+		p = u.Unwrap()
+	}
+	var zero T
+	return zero, false
+}
+
+// extension finds an extension T on the Policy chain (policyExtension),
+// else on the Session or a Session it wraps (the registry's per-call
+// session wraps the host's).
+func extension[T any](p Policy, s Session) (T, bool) {
+	if v, ok := policyExtension[T](p); ok {
+		return v, true
+	}
+	for range maxUnwrap {
+		if s == nil {
+			break
+		}
+		if v, ok := s.(T); ok {
+			return v, true
+		}
+		u, ok := s.(interface{ Unwrap() Session })
+		if !ok {
+			break
+		}
+		s = u.Unwrap()
+	}
+	var zero T
+	return zero, false
+}
+
+// ZoneContextSession is ZoneSession with a context and an error, for a
+// host that looks the user's zone up (a database): it returns an IANA
+// zone name. An error, an empty or an unknown name leaves the zone to the
+// Moodle profile. It is asked before ZoneSession.
+type ZoneContextSession interface {
+	TimeZoneContext(ctx context.Context) (string, error)
+}
+
+// ToolView is what a ToolFilterPolicy sees of a tool (a copy).
+type ToolView struct {
+	Name        string
+	Title       string
+	Group       Group
+	Annotations Annotations
+	// Functions are the Moodle functions the tool may call.
+	Functions []string
+}
+
+// ToolFilterPolicy is an optional extension of a Policy: a host that
+// decides per caller and request which tools it may use (a database
+// lookup) implements AllowTool. A tool is listed and callable only when
+// ToolAllowed and AllowTool both allow it. An error leaves the tool out
+// of the list, and a call of it answers a fixed text ("the tool access
+// check failed; try again later"), never the error's own.
+type ToolFilterPolicy interface {
+	AllowTool(ctx context.Context, t ToolView) (bool, error)
+}
+
+// viewOf is the ToolView of a tool.
+func viewOf(t *Tool) ToolView {
+	return ToolView{Name: t.Name, Title: t.Title, Group: t.Group, Annotations: t.Annotations, Functions: slices.Clone(t.Functions)}
+}
+
+// CourseFilterPolicy is an optional extension of a Policy (found through
+// Unwrap too, never on the Session): a host that
 // answers the course question for many courses at once (one database
 // query) implements CourseFilter, and the tools ask it instead of
 // CourseAllowed per course. It returns the ids of courseIDs the caller

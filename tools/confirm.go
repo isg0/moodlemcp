@@ -170,6 +170,7 @@ type confirmer struct {
 }
 
 func newConfirmer(key []byte, ttl time.Duration, now func() time.Time, store ConfirmStore, log *slog.Logger) (*confirmer, error) {
+	shared := len(key) > 0
 	if len(key) == 0 {
 		key = make([]byte, 32)
 		if _, err := rand.Read(key); err != nil {
@@ -180,6 +181,11 @@ func newConfirmer(key []byte, ttl time.Duration, now func() time.Time, store Con
 		return nil, errors.New("tools: ConfirmKey must have at least 32 bytes")
 	}
 	if store == nil {
+		if shared {
+			// Replicas sharing a key but not a store would each accept
+			// an MRTR state once: fail closed.
+			return nil, errors.New("tools: a ConfirmKey needs a shared ConfirmStore")
+		}
 		store = NewMemoryConfirmStore()
 	}
 	return &confirmer{key: bytes.Clone(key), ttl: ttl, now: now, store: store, log: log}, nil
@@ -197,10 +203,15 @@ func (c *confirmer) storeError(ctx context.Context, op string, err error) error 
 	return errConfirmStore
 }
 
-// binding is the hash of what a confirmation confirms.
-func binding(tool string, args json.RawMessage, session string) string {
-	h := sha256.New()
-	for _, part := range [][]byte{[]byte(tool), args, []byte(session)} {
+// binding is the keyed hash of what a confirmation confirms: the tool,
+// its exact arguments, the session's ID and the user's token. The token
+// binds it to the user also where a host's Session.ID is shared; the
+// key (the ConfirmKey) keeps the token out of reach of anyone who reads
+// a request state, which carries the binding.
+func (c *confirmer) binding(tool string, args json.RawMessage, session, token string) string {
+	h := hmac.New(sha256.New, c.key)
+	h.Write([]byte("moodlemcp-bind-v1\x00"))
+	for _, part := range [][]byte{[]byte(tool), args, []byte(session), []byte(token)} {
 		h.Write(part)
 		h.Write([]byte{0})
 	}
@@ -358,8 +369,7 @@ func withConfirmProperty(schema map[string]any) map[string]any {
 	}
 	props[ConfirmArg] = map[string]any{
 		"type": "string", "maxLength": 100,
-		"description": "Only for clients without MCP multi round-trip confirmation: the one-time token of the " +
-			"preview, sent after the user agreed to exactly that preview. Leave it out on the first call.",
+		"description": "One-time token of the preview; send it only after the user agreed to that preview. Omit it at first.",
 	}
 	out["properties"] = props
 	return out

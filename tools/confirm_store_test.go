@@ -13,16 +13,21 @@ import (
 )
 
 // replicas returns two registries as two replicas of one host would run
-// them: the same confirm key, and the given store (nil: each its own).
+// them: the same confirm key, and the given store (nil: each its own
+// in-memory store).
 func replicas(t *testing.T, store tools.ConfirmStore) (a, b *tools.Registry) {
 	t.Helper()
 	key := []byte(strings.Repeat("k", 32))
 	clock := func() time.Time { return time.Unix(testmoodle.Now, 0) }
+	storeA, storeB := store, store
+	if store == nil {
+		storeA, storeB = tools.NewMemoryConfirmStore(), tools.NewMemoryConfirmStore()
+	}
 	var err error
-	if a, err = tools.New(clientFor(), tools.Options{ConfirmKey: key, ConfirmStore: store, Now: clock}); err != nil {
+	if a, err = tools.New(clientFor(), tools.Options{ConfirmKey: key, ConfirmStore: storeA, Now: clock}); err != nil {
 		t.Fatal(err)
 	}
-	if b, err = tools.New(clientFor(), tools.Options{ConfirmKey: key, ConfirmStore: store, Now: clock}); err != nil {
+	if b, err = tools.New(clientFor(), tools.Options{ConfirmKey: key, ConfirmStore: storeB, Now: clock}); err != nil {
 		t.Fatal(err)
 	}
 	return a, b
@@ -59,11 +64,12 @@ func TestSharedStoreStopsCrossReplicaReplay(t *testing.T) {
 	}
 }
 
-// Documents the limit of the default store: an in-memory store per
+// Documents the limit of a store per replica: an in-memory store per
 // replica cannot know the nonces another replica used, so an MRTR state
 // confirmed on one replica verifies once more on another (two writes).
 // Hosts with replicas must share one Options.ConfirmStore (see
-// TestSharedStoreStopsCrossReplicaReplay). A confirm token, by
+// TestSharedStoreStopsCrossReplicaReplay); New refuses a ConfirmKey
+// without any store, but cannot tell two separate stores apart. A confirm token, by
 // contrast, lives only in the store that issued it and is refused
 // elsewhere.
 func TestPerReplicaStoresDocumentTheReplayLimit(t *testing.T) {
