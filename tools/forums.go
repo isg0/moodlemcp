@@ -318,9 +318,7 @@ func (k *kit) participantsTool() *Tool {
 				want[strings.ToLower(strings.TrimSpace(r))] = true
 			}
 			// One more than the cap: a course with more says truncated.
-			req := moodle.ParticipantsReq(in.CourseID)
-			req.Params.Set("options[1][value]", strconv.Itoa(moodle.MaxParticipants+1))
-			res, err := c.one(req)
+			res, err := c.one(moodle.ParticipantsUpToReq(in.CourseID, moodle.MaxParticipants+1))
 			if err != nil {
 				return nil, err
 			}
