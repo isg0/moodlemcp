@@ -307,6 +307,10 @@ scripts/check.sh          # fmt, lint, tests with the 90% coverage floor, vulner
 scripts/release.sh v0.1.0 # all release binaries into dist/
 ```
 
+Contributions: [CONTRIBUTING.md](CONTRIBUTING.md). Security problems: a
+confidential issue, see [SECURITY.md](SECURITY.md). Changes:
+[CHANGELOG.md](CHANGELOG.md).
+
 Tests never contact a real Moodle: `internal/testmoodle` is a fake Moodle
 with synthetic data. Design notes are in
 [docs/adr/0001-moodlemcp.md](docs/adr/0001-moodlemcp.md).

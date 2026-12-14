@@ -1,0 +1,37 @@
+# Security policy
+
+## Reporting a vulnerability
+
+Please report security problems privately, not in a public issue:
+
+- open a **confidential issue** at
+  <https://gitlab.com/isg0/moodlemcp/-/issues/new?issue[confidential]=true>
+  (tick "This issue is confidential" if the box is not already set).
+
+Please include:
+- the version (`moodlemcp version` or the commit);
+- how to reproduce it;
+- what an attacker gains.
+
+Never include real tokens, passwords or other people's Moodle data. A
+synthetic example is enough.
+
+You will get an answer as soon as possible. Once a fix is released, the
+issue is made public, crediting you if you want.
+
+## Supported versions
+
+moodlemcp is a work in progress. Only the latest release and `main` get
+security fixes.
+
+## Scope
+
+**In scope:** moodlemcp itself, including:
+- token handling and redaction;
+- the SSRF-safe HTTP client (`netguard`);
+- the function allowlists and write confirmation;
+- the plugin launcher and its release checks.
+
+**Out of scope:** problems in Moodle itself, or in your institution's Moodle
+site. Report those to the Moodle project (<https://moodle.org/security>) or
+to your institution.
