@@ -25,6 +25,7 @@ var readCalls = map[string]string{
 	tools.ToolQuizzes: `{"detail":"full"}`, tools.ToolResources: `{"detail":"full"}`, tools.ToolGroups: `{"detail":"full"}`,
 	tools.ToolRecordings: `{"detail":"full"}`, tools.ToolGradingQ: `{"detail":"full"}`, tools.ToolNotifications: `{"detail":"full"}`,
 	tools.ToolSubmissions: `{"courseId":14,"assignmentId":81,"detail":"full"}`,
+	tools.ToolReadFile:    `{"courseId":12,"fileUrl":"/webservice/pluginfile.php/77/mod_resource/content/1/notes.md","mode":"outline","detail":"full"}`,
 }
 
 func resolved(t *testing.T, schema map[string]any) *jsonschema.Resolved {
@@ -48,6 +49,7 @@ func TestTrimmedAnswersMatchTheirSchemas(t *testing.T) {
 	e := newEnv(t)
 	seedSecondCourse(e.f)
 	e.f.SeedTeacher()
+	e.f.SeedNotes()
 	for _, tl := range e.reg.Tools() {
 		if tl.Group != tools.GroupRead && tl.Group != tools.GroupTeach {
 			continue

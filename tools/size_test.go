@@ -35,7 +35,7 @@ func modelBytes(t *testing.T, r *tools.Registry, p tools.Policy) int {
 func TestToolListSizeGuard(t *testing.T) {
 	t.Parallel()
 	r := newEnv(t).reg
-	const readCap, writeCap = 24_966 * 102 / 100, 28_511 * 102 / 100
+	const readCap, writeCap = 26_159 * 102 / 100, 29_704 * 102 / 100
 	if n := modelBytes(t, r, &tools.StaticPolicy{}); n > readCap {
 		t.Errorf("read-only tool list: %d bytes, cap %d", n, readCap)
 	}

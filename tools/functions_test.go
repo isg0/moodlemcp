@@ -36,6 +36,7 @@ var toolRuns = map[string][]string{
 	tools.ToolNotifications:  {`{}`, `{"unread":true}`},
 	tools.ToolGradingQ:       {`{}`, `{"courseId":14,"group":"Tutorial B"}`},
 	tools.ToolSubmissions:    {`{"courseId":14,"assignmentId":81}`, `{"courseId":12,"assignment":"Sheet 1"}`, `{"courseId":14,"assignmentId":81,"group":"Tutorial B"}`},
+	tools.ToolReadFile:       {`{"courseId":12,"fileUrl":"/webservice/pluginfile.php/77/mod_resource/content/1/notes.md","mode":"find","query":"exam"}`},
 	tools.ToolListFunctions:  {`{}`},
 	tools.ToolDescribe:       {`{"function":"mod_assign_get_assignments"}`},
 	tools.ToolCallReadOnly:   {`{"function":"mod_assign_get_assignments","arguments":{"courseids":[12]}}`},
@@ -65,6 +66,7 @@ func TestToolsCallOnlyTheirFunctions(t *testing.T) {
 	seedSecondCourse(e.f)
 	seedClosedSheets(e.f) // the admission reads the status of a closed sheet
 	e.f.SeedTeacher()
+	e.f.SeedNotes()
 	always := map[string]bool{moodle.SiteInfoFunction: true, moodle.BatchFunction: true, moodle.FnActionEvents: true}
 	for _, tl := range e.reg.Tools() {
 		runs, ok := toolRuns[tl.Name]

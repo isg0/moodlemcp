@@ -1,0 +1,666 @@
+// Copyright 2026 Alexander Butenschön
+// SPDX-License-Identifier: Apache-2.0
+
+// Package doctext reads the text and the structure of a document held in
+// memory: PDF, Word (docx), PowerPoint (pptx), Excel (xlsx), OpenDocument
+// text and presentations (odt, odp), HTML, Markdown, plain text, CSV and
+// source code. Nothing is written to disk and nothing is fetched.
+//
+// Extract turns the bytes into a Doc. A Doc offers three views:
+//
+//   - Outline: a table of contents (bookmarks, heading styles, slide
+//     titles, Markdown and HTML headings, numbered headings, exercises and
+//     their subtasks, code declarations; else one entry per page), each
+//     entry with its range, a preview and a token estimate.
+//   - Find: the places of a phrase or of words, with the section and a
+//     short snippet.
+//   - Read: one section, a range of pages, slides, sheets or lines, or a
+//     cursor from an earlier Read, cut to a size with a cursor to go on.
+//
+// Every reader is bounded (Limits): archive entries, uncompressed bytes,
+// compression ratio, PDF objects and stream sizes, lines and a time
+// budget through the context. A document whose encoding defeats the
+// reader is answered as far as it goes, with Partial set and a note.
+package doctext
+
+import (
+	"context"
+	"errors"
+	"path"
+	"regexp"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+// Errors of Extract. Their texts are fixed and never quote the document.
+var (
+	// ErrUnsupported: the file is of a type this package does not read.
+	ErrUnsupported = errors.New("this file type cannot be read as text")
+	// ErrImage: the file is an image; there is no text to read.
+	ErrImage = errors.New("this file is an image; there is no text to read")
+	// ErrBroken: the file is damaged or not what its name says.
+	ErrBroken = errors.New("the file is damaged or not of the type its name says")
+	// ErrTooLarge: the file is past a limit (size, entries, compression
+	// ratio) before any text could be read.
+	ErrTooLarge = errors.New("the file is too large or too deeply compressed to read")
+	// ErrEncrypted: the file is encrypted with a password.
+	ErrEncrypted = errors.New("the file is protected with a password; its text cannot be read")
+)
+
+// Limits bound the work of one Extract.
+type Limits struct {
+	// MaxEntries caps the entries of an archive (docx, pptx, ...).
+	MaxEntries int
+	// MaxUncompressed caps the bytes unpacked in all (archive entries,
+	// PDF streams).
+	MaxUncompressed int64
+	// MaxRatio caps the compression ratio of one archive entry.
+	MaxRatio int64
+	// MaxStream caps one unpacked PDF stream or archive entry.
+	MaxStream int64
+	// MaxObjects caps the PDF objects read.
+	MaxObjects int
+	// MaxUnits caps the pages, slides or sheets read.
+	MaxUnits int
+	// MaxLines caps the lines of text kept.
+	MaxLines int
+}
+
+// DefaultLimits are the limits for files of up to about 10 MB.
+func DefaultLimits() Limits {
+	return Limits{
+		MaxEntries:      4000,
+		MaxUncompressed: 96 << 20,
+		MaxRatio:        200,
+		MaxStream:       32 << 20,
+		MaxObjects:      300_000,
+		MaxUnits:        3000,
+		MaxLines:        200_000,
+	}
+}
+
+// Units of a Doc.
+const (
+	UnitPage  = "page"
+	UnitSlide = "slide"
+	UnitSheet = "sheet"
+	UnitLine  = "line"
+)
+
+// Kinds of a Doc.
+const (
+	KindPDF      = "pdf"
+	KindDocx     = "docx"
+	KindPptx     = "pptx"
+	KindXlsx     = "xlsx"
+	KindOdt      = "odt"
+	KindOdp      = "odp"
+	KindHTML     = "html"
+	KindMarkdown = "markdown"
+	KindText     = "text"
+	KindCSV      = "csv"
+	KindCode     = "code"
+)
+
+// Notes of a partial Doc (fixed texts).
+const (
+	NoteFonts     = "some fonts could not be decoded; parts of the text are missing or garbled"
+	NoteFilter    = "some parts use a compression this reader does not support; their text is missing"
+	NoteCapped    = "the file is larger than the reader's limits; only its first part was read"
+	NoteTimeout   = "reading took too long; only the first part was read"
+	NoteNoText    = "no text found: the file may be scanned or made of images"
+	NoteBroken    = "parts of the file are damaged; their text is missing"
+	NoteEncrypted = "the file is encrypted; its text could not be read"
+)
+
+// line is one line of the extracted text.
+type line struct {
+	text string
+	// unit is the page, slide or sheet (1-based); for line documents
+	// the line's own number.
+	unit int
+	// level > 0 marks a heading of that level from the file's own
+	// structure (heading styles, slide titles, Markdown or HTML
+	// headings, code declarations).
+	level int
+}
+
+// unitStat is what is known of one page, slide or sheet.
+type unitStat struct {
+	chars  int
+	images int
+	// title is a heading of the unit itself (a slide title, a sheet
+	// name), if the format names one.
+	title string
+}
+
+// mark is a heading placed by the format at a unit (a PDF bookmark).
+type mark struct {
+	title string
+	level int
+	unit  int
+}
+
+// Doc is an extracted document. It is read-only after Extract and safe
+// for use by several goroutines.
+type Doc struct {
+	// Kind is the document type (KindPDF, ...).
+	Kind string
+	// Unit is what ranges count: pages, slides, sheets or lines.
+	Unit string
+	// Partial: the text is incomplete; Notes say why.
+	Partial bool
+	Notes   []string
+	// Removed names the noise left out once each: repeated page
+	// headers and footers, page numbers, license headers.
+	Removed []string
+
+	lines []line
+	units []unitStat
+	marks []mark
+	secs  []Section
+	// titles, when set, makes the title of a heading line (LaTeX: the
+	// text in the braces).
+	titles func(string) string
+	// source: a line document whose units are the lines of its source
+	// file (text, code), kept when blank lines are dropped.
+	source bool
+	// sheets are the cells of a spreadsheet, per sheet (Cells).
+	sheets []grid
+}
+
+// Units is the number of pages, slides or sheets; for a line document the
+// number of lines.
+func (d *Doc) Units() int {
+	if d.Unit == UnitLine {
+		if len(d.lines) == 0 {
+			return 0
+		}
+		return d.lines[len(d.lines)-1].unit
+	}
+	return len(d.units)
+}
+
+// Chars is the number of characters of the text.
+func (d *Doc) Chars() int {
+	n := 0
+	for _, l := range d.lines {
+		n += utf8.RuneCountInString(l.text) + 1
+	}
+	return n
+}
+
+// Tokens estimates the model tokens of the whole text.
+func (d *Doc) Tokens() int { return EstimateTokens(d.Chars()) }
+
+// EstimateTokens is a rough token count for n characters of text (about
+// four characters a token for English and German prose).
+func EstimateTokens(n int) int { return (n + 3) / 4 }
+
+// UnitInfo is what is known of one page, slide or sheet.
+type UnitInfo struct {
+	N     int `json:"n"`
+	Chars int `json:"chars"`
+	// ImageHeavy: the unit shows images and holds little text.
+	ImageHeavy bool `json:"imageHeavy,omitempty"`
+	// LittleText: the unit holds little text: a figure, a formula or a
+	// scanned page.
+	LittleText bool `json:"littleText,omitempty"`
+}
+
+// Thresholds of UnitInfo.
+const (
+	littleText = 80
+	imageText  = 300
+)
+
+// UnitInfos describes the pages, slides or sheets (none for a line
+// document).
+func (d *Doc) UnitInfos() []UnitInfo {
+	if d.Unit == UnitLine {
+		return nil
+	}
+	out := make([]UnitInfo, len(d.units))
+	for i, u := range d.units {
+		out[i] = UnitInfo{N: i + 1, Chars: u.chars, ImageHeavy: u.images > 0 && u.chars < imageText, LittleText: u.chars < littleText}
+	}
+	return out
+}
+
+func (d *Doc) note(n string) {
+	d.Partial = true
+	for _, have := range d.Notes {
+		if have == n {
+			return
+		}
+	}
+	d.Notes = append(d.Notes, n)
+}
+
+// removed names a kind of noise left out, once.
+func (d *Doc) removed(what string) {
+	for _, have := range d.Removed {
+		if have == what {
+			return
+		}
+	}
+	d.Removed = append(d.Removed, what)
+}
+
+// builder collects the lines of a document.
+type builder struct {
+	d   *Doc
+	lim Limits
+	ctx context.Context
+	// full: MaxLines was reached.
+	full bool
+	// src is the source line being added (line documents read from
+	// source text keep its line numbers), base the lines before it.
+	src, base int
+}
+
+func newBuilder(ctx context.Context, kind, unit string, lim Limits) *builder {
+	return &builder{d: &Doc{Kind: kind, Unit: unit}, lim: lim, ctx: ctx}
+}
+
+// maxLineRunes is the longest line kept whole; longer ones are wrapped.
+const maxLineRunes = 1000
+
+// add appends text as lines of a unit (0 for line documents: each line
+// is its own unit), the first line a heading of level when level > 0.
+func (b *builder) add(text string, unit, level int) {
+	for i, t := range strings.Split(text, "\n") {
+		lv := level
+		if i > 0 {
+			lv = 0
+		}
+		for _, part := range wrap(cleanLine(t)) {
+			b.addOne(part, unit, lv)
+			lv = 0
+		}
+	}
+}
+
+func (b *builder) addOne(t string, unit, level int) {
+	if b.full {
+		return
+	}
+	if b.lim.MaxLines > 0 && len(b.d.lines) >= b.lim.MaxLines {
+		b.full = true
+		b.d.note(NoteCapped)
+		return
+	}
+	if b.d.Unit == UnitLine {
+		unit = len(b.d.lines) + 1
+		if b.d.source {
+			unit = b.src
+		}
+	} else if unit >= 1 && unit <= len(b.d.units) {
+		b.d.units[unit-1].chars += utf8.RuneCountInString(strings.TrimSpace(t))
+	}
+	b.d.lines = append(b.d.lines, line{text: t, unit: unit, level: level})
+}
+
+// unit starts a new page, slide or sheet and returns its number.
+func (b *builder) unit(title string) int {
+	b.d.units = append(b.d.units, unitStat{title: title})
+	return len(b.d.units)
+}
+
+// stop tells whether the time budget ran out (and notes it).
+func (b *builder) stop() bool {
+	if b.ctx.Err() != nil {
+		b.d.note(NoteTimeout)
+		return true
+	}
+	return b.full
+}
+
+// finish computes the outline.
+func (b *builder) finish() *Doc {
+	d := b.d
+	d.dropRepeats()
+	d.trimBlank()
+	if d.Chars() <= len(d.lines) && (d.Kind == KindPDF || d.Unit != UnitLine) {
+		d.note(NoteNoText)
+	}
+	d.secs = outline(d)
+	return d
+}
+
+// rePageNumber is a line that only numbers its page or slide.
+var rePageNumber = regexp.MustCompile(`(?i)^(?:seite|page|folie|slide|s\.|p\.)?\s*\d{1,4}(?:\s*(?:/|of|von|aus)\s*\d{1,4})?$`)
+
+// reDigits are the numbers a repeated header or footer changes per page.
+var reDigits = regexp.MustCompile(`\d+`)
+
+// edge is how many lines at the top and bottom of a unit are looked at
+// for headers and footers.
+const edgeTop, edgeBottom = 2, 3
+
+// dropRepeats removes the headers and footers of pages and slides: a line
+// at the top or bottom of most units (numbers aside), and bare page
+// numbers there. Headings stay. What was removed is named once.
+func (d *Doc) dropRepeats() {
+	if d.Unit == UnitLine || len(d.units) < 2 {
+		return
+	}
+	// Footers often carry the page number: numbers do not count there.
+	// A header line must repeat exactly ("Thema 1", "Thema 2" are titles).
+	norm := func(s string, bottom bool) string {
+		if bottom {
+			s = reDigits.ReplaceAllString(s, "#")
+		}
+		return "b" + strconv.FormatBool(bottom) + strings.Join(strings.Fields(fold(s)), " ")
+	}
+	type edgeLine struct {
+		key string
+	}
+	// The line indexes of each unit's edges.
+	byUnit := map[int][]int{}
+	for i, l := range d.lines {
+		if strings.TrimSpace(l.text) != "" {
+			byUnit[l.unit] = append(byUnit[l.unit], i)
+		}
+	}
+	edges := map[int]edgeLine{}
+	count := map[string]int{}
+	for _, idx := range byUnit {
+		seen := map[string]bool{}
+		for k, i := range idx {
+			bottom := k >= max(len(idx)-edgeBottom, edgeTop)
+			if k < edgeTop || bottom {
+				n := norm(d.lines[i].text, bottom)
+				edges[i] = edgeLine{key: n}
+				if !seen[n] {
+					seen[n] = true
+					count[n]++
+				}
+			}
+		}
+	}
+	need := max(3, len(byUnit)*6/10)
+	out := d.lines[:0]
+	named := map[string]bool{}
+	for i, l := range d.lines {
+		t := strings.TrimSpace(l.text)
+		e, isEdge := edges[i]
+		if isEdge && l.level == 0 && t != "" {
+			n := e.key
+			pageNo := rePageNumber.MatchString(t)
+			if pageNo || len(byUnit) >= 3 && count[n] >= need {
+				if pageNo {
+					n = "page numbers"
+				}
+				if !named[n] {
+					named[n] = true
+					if pageNo {
+						d.Removed = append(d.Removed, "page numbers")
+					} else {
+						d.Removed = append(d.Removed, "repeated header or footer: "+clip(t, 80))
+					}
+				}
+				if l.unit >= 1 && l.unit <= len(d.units) {
+					d.units[l.unit-1].chars -= utf8.RuneCountInString(t)
+				}
+				continue
+			}
+		}
+		out = append(out, l)
+	}
+	d.lines = out
+}
+
+// trimBlank drops runs of blank lines (keeping one) of line documents and
+// blank lines at the edges of units.
+func (d *Doc) trimBlank() {
+	out := d.lines[:0]
+	for i, l := range d.lines {
+		blank := strings.TrimSpace(l.text) == ""
+		if blank {
+			if len(out) == 0 || strings.TrimSpace(out[len(out)-1].text) == "" || out[len(out)-1].unit != l.unit && d.Unit != UnitLine {
+				continue
+			}
+			if i+1 < len(d.lines) && d.Unit != UnitLine && d.lines[i+1].unit != l.unit {
+				continue
+			}
+		}
+		out = append(out, l)
+	}
+	for len(out) > 0 && strings.TrimSpace(out[len(out)-1].text) == "" {
+		out = out[:len(out)-1]
+	}
+	if d.Unit == UnitLine && !d.source {
+		for i := range out {
+			out[i].unit = i + 1
+		}
+	}
+	d.lines = out
+}
+
+// cleanLine drops control characters and folds ligatures and the
+// spacing accents of old TeX fonts into letters.
+func cleanLine(s string) string {
+	if !utf8.ValidString(s) {
+		s = strings.ToValidUTF8(s, "")
+	}
+	s = ligatures.Replace(s)
+	s = composeAccents(s)
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r == '\t':
+			b.WriteRune(r)
+		case r == ' ':
+			b.WriteByte(' ')
+		case unicode.IsControl(r), r == '\ufeff', r == '�', r >= '' && r <= '':
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return strings.TrimRight(b.String(), " \t\r")
+}
+
+var ligatures = strings.NewReplacer("ﬀ", "ff", "ﬁ", "fi", "ﬂ", "fl", "ﬃ", "ffi", "ﬄ", "ffl",
+	"ﬅ", "st", "ﬆ", "st", "‐", "-", "‑", "-", "\u00ad", "")
+
+// accents are the spacing accents an old TeX font prints next to a
+// letter, with what they make of it.
+var accents = map[rune]map[rune]rune{
+	'¨': {'a': 'ä', 'o': 'ö', 'u': 'ü', 'A': 'Ä', 'O': 'Ö', 'U': 'Ü', 'e': 'ë', 'i': 'ï', 'ı': 'ï', 'y': 'ÿ', 'E': 'Ë', 'I': 'Ï'},
+	'´': {'a': 'á', 'e': 'é', 'i': 'í', 'ı': 'í', 'o': 'ó', 'u': 'ú', 'E': 'É', 'A': 'Á', 'O': 'Ó', 'U': 'Ú'},
+	'`': {'a': 'à', 'e': 'è', 'i': 'ì', 'ı': 'ì', 'o': 'ò', 'u': 'ù', 'E': 'È', 'A': 'À'},
+	'ˆ': {'a': 'â', 'e': 'ê', 'i': 'î', 'ı': 'î', 'o': 'ô', 'u': 'û'},
+}
+
+// composeAccents joins a spacing accent with the letter after or before
+// it ("¨a" and "a¨" are "ä").
+func composeAccents(s string) string {
+	if !strings.ContainsAny(s, "¨´`ˆ") {
+		return s
+	}
+	rs := []rune(s)
+	out := make([]rune, 0, len(rs))
+	for i := 0; i < len(rs); i++ {
+		m, ok := accents[rs[i]]
+		if !ok {
+			out = append(out, rs[i])
+			continue
+		}
+		if i+1 < len(rs) {
+			if c, ok := m[rs[i+1]]; ok {
+				out = append(out, c)
+				i++
+				continue
+			}
+		}
+		if n := len(out); n > 0 {
+			if c, ok := m[out[n-1]]; ok {
+				out[n-1] = c
+				continue
+			}
+		}
+		out = append(out, rs[i])
+	}
+	return string(out)
+}
+
+// wrap cuts a line longer than maxLineRunes at spaces.
+func wrap(s string) []string {
+	if utf8.RuneCountInString(s) <= maxLineRunes {
+		return []string{s}
+	}
+	var out []string
+	rs := []rune(s)
+	for len(rs) > maxLineRunes {
+		cut := maxLineRunes
+		for i := maxLineRunes; i > maxLineRunes*3/4; i-- {
+			if rs[i] == ' ' {
+				cut = i
+				break
+			}
+		}
+		out = append(out, string(rs[:cut]))
+		rs = rs[cut:]
+		for len(rs) > 0 && rs[0] == ' ' {
+			rs = rs[1:]
+		}
+	}
+	if len(rs) > 0 {
+		out = append(out, string(rs))
+	}
+	return out
+}
+
+// Kind detection
+
+// Detect names the kind of a file from its name, MIME type and first
+// bytes; "" for a type this package does not read, "image" for an image.
+func Detect(name, mime string, data []byte) string {
+	ext := strings.ToLower(strings.TrimPrefix(path.Ext(name), "."))
+	mime = strings.ToLower(strings.TrimSpace(strings.Split(mime, ";")[0]))
+	switch {
+	case len(data) >= 5 && string(data[:5]) == "%PDF-":
+		return KindPDF
+	case ext == "pdf" || mime == "application/pdf":
+		return KindPDF
+	}
+	if k, ok := byExt[ext]; ok {
+		return k
+	}
+	if _, ok := codeExt[ext]; ok {
+		return KindCode
+	}
+	if k, ok := byMIME[mime]; ok {
+		return k
+	}
+	switch {
+	case strings.HasPrefix(mime, "image/"):
+		return "image"
+	case strings.HasPrefix(mime, "text/"):
+		return KindText
+	}
+	return ""
+}
+
+var byExt = map[string]string{
+	"docx": KindDocx, "docm": KindDocx, "pptx": KindPptx, "pptm": KindPptx, "ppsx": KindPptx, "xlsx": KindXlsx, "xlsm": KindXlsx,
+	"odt": KindOdt, "odp": KindOdp, "html": KindHTML, "htm": KindHTML, "xhtml": KindHTML, "md": KindMarkdown,
+	"markdown": KindMarkdown, "txt": KindText, "text": KindText, "log": KindText, "csv": KindCSV, "tsv": KindCSV,
+	"tex": KindLaTeX, "sty": KindLaTeX, "cls": KindLaTeX, "bib": KindBibTeX, "ipynb": KindNotebook, "json": KindData,
+	"yaml": KindData, "yml": KindData, "svg": KindSVG, "zip": KindArchive, "tar": KindArchive, "tgz": KindArchive,
+	"gz": KindArchive, "xml": KindText,
+	"png": "image", "jpg": "image", "jpeg": "image", "gif": "image", "webp": "image", "bmp": "image",
+}
+
+var byMIME = map[string]string{
+	"application/vnd.openxmlformats-officedocument.wordprocessingml.document":   KindDocx,
+	"application/vnd.openxmlformats-officedocument.presentationml.presentation": KindPptx,
+	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":         KindXlsx,
+	"application/vnd.oasis.opendocument.text":                                   KindOdt,
+	"application/vnd.oasis.opendocument.presentation":                           KindOdp,
+	"text/html": KindHTML, "application/xhtml+xml": KindHTML, "text/markdown": KindMarkdown, "text/csv": KindCSV,
+	"text/plain": KindText, "application/json": KindData, "image/svg+xml": KindSVG, "application/zip": KindArchive,
+	"application/x-tar": KindArchive, "application/gzip": KindArchive, "application/x-ipynb+json": KindNotebook, "application/xml": KindText, "text/xml": KindText,
+}
+
+// Extract reads a document. name and mime pick the reader (Detect); the
+// context bounds the time. An image answers ErrImage, an unknown type
+// ErrUnsupported.
+func Extract(ctx context.Context, data []byte, name, mime string, lim Limits) (*Doc, error) {
+	kind := Detect(name, mime, data)
+	switch kind {
+	case KindPDF:
+		return readPDF(ctx, data, lim)
+	case KindDocx, KindPptx, KindXlsx, KindOdt, KindOdp:
+		return readZip(ctx, kind, data, lim)
+	case KindHTML:
+		return readHTML(ctx, toUTF8(data), lim), nil
+	case KindMarkdown:
+		return readMarkdown(ctx, toUTF8(data), lim), nil
+	case KindText, KindCSV:
+		return readText(ctx, kind, toUTF8(data), lim), nil
+	case KindCode:
+		return readCode(ctx, strings.ToLower(strings.TrimPrefix(path.Ext(name), ".")), toUTF8(data), lim), nil
+	case KindLaTeX:
+		return readLaTeX(ctx, toUTF8(data), lim), nil
+	case KindBibTeX:
+		return readBibTeX(ctx, toUTF8(data), lim), nil
+	case KindNotebook:
+		return readNotebook(ctx, data, lim)
+	case KindData:
+		return readData(ctx, strings.ToLower(strings.TrimPrefix(path.Ext(name), ".")), data, lim), nil
+	case KindSVG:
+		return readSVG(ctx, data, lim)
+	case KindArchive:
+		return readArchive(ctx, data, name, lim)
+	case "image":
+		return nil, ErrImage
+	}
+	return nil, ErrUnsupported
+}
+
+// toUTF8 reads text as UTF-8 (a BOM dropped), UTF-16 with a BOM, or
+// Latin-1 when it is not valid UTF-8.
+func toUTF8(b []byte) string {
+	switch {
+	case len(b) >= 3 && b[0] == 0xef && b[1] == 0xbb && b[2] == 0xbf:
+		b = b[3:]
+	case len(b) >= 2 && (b[0] == 0xfe && b[1] == 0xff || b[0] == 0xff && b[1] == 0xfe):
+		return utf16Text(b[2:], b[0] == 0xfe)
+	}
+	if utf8.Valid(b) {
+		return string(b)
+	}
+	rs := make([]rune, len(b))
+	for i, c := range b {
+		rs[i] = latin1(c)
+	}
+	return string(rs)
+}
+
+// latin1 is a byte of Windows-1252 text.
+func latin1(c byte) rune {
+	if c >= 0x80 && c < 0xa0 {
+		if r := winAnsi[c]; r != 0 {
+			return r
+		}
+	}
+	return rune(c)
+}
+
+func utf16Text(b []byte, bigEndian bool) string {
+	u := make([]uint16, 0, len(b)/2)
+	for i := 0; i+1 < len(b); i += 2 {
+		if bigEndian {
+			u = append(u, uint16(b[i])<<8|uint16(b[i+1]))
+		} else {
+			u = append(u, uint16(b[i+1])<<8|uint16(b[i]))
+		}
+	}
+	return string(utf16Decode(u))
+}
+
+func itoa(n int) string { return strconv.Itoa(n) }
