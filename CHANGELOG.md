@@ -4,9 +4,12 @@ All notable changes to moodlemcp are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions
 follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.2.0] - Unreleased
 
-The first public version. It has not been released yet.
+The first public version. It has not been released yet; the plugin's
+version (`0.2.0` in `.claude-plugin/plugin.json`) already names it. The
+"Changed", "Fixed" and "Security" lists compare it with the earlier
+development state on `main`.
 
 ### Added
 
@@ -32,3 +35,85 @@ The first public version. It has not been released yet.
 - Cross-compiled release binaries with `SHA256SUMS` (`scripts/release.sh`).
 - Documentation: responsible use, security policy, contributing guide and
   design notes (ADR 0001).
+- `detail` (concise or full) on every read tool, and an output schema for
+  every read and teacher tool.
+- Answers list failed parts in `errors` with `incomplete: true`, mark
+  capped lists `truncated` with the number `omitted`, and count the courses
+  the term left out (`excluded`, with a `note` when the current term is
+  empty).
+- `moodle_list_functions` starts with the site, the user (name and id),
+  the number of callable functions and whether batching is on.
+- Teacher tools filter by a group's name (`group`) as well as `groupId`.
+- `moodle_assignments` without a `courseId` filters by term.
+- `--allow-remote` (config `allowRemote`) for an HTTP bind other computers
+  can reach.
+- `moodlemcp check` prints whether batching is on and which functions the
+  token lacks for which tools; `moodlemcp help` prints commands, flags,
+  environment variables and the config path.
+- The launcher downloads the plugin's own release by default
+  (`MOODLEMCP_VERSION=source` builds from source), and checks an optional
+  minisign signature when the plugin holds a key; `scripts/sign.sh` signs
+  releases in CI when `MINISIGN_SECRET_KEY` is set.
+- `tools.ConfirmStore` for hosts with several replicas, and `WS.Only` to
+  limit a Moodle session to named functions.
+
+### Changed
+
+- `moodle_grade_items` is folded into `moodle_grade_summary` (`courseId`
+  with `detail: "full"`), and `moodle_site_info` into
+  `moodle_list_functions`.
+- Tool descriptions are shorter; the shared rules (live reads, the term)
+  are in the server instructions.
+- Stricter settings: `--courses` and `courses` take positive ids and a set
+  but empty list is an error; `--rate` must be at least 1; an unknown
+  `--log-level` is an error; `MOODLEMCP_ALLOW_WRITE` takes true, false, 1 or
+  0 only; the HTTP bearer token needs at least 32 characters.
+- Startup errors name the plugin setting to fix; error texts for a refused
+  token, a wrong address and an unreachable site say what to do.
+- A site address copied from a Moodle page (`/my`, `/login/index.php`,
+  `/course/view.php?id=5`) is cut back to the base address.
+- Write results say whether Moodle accepted the write (`accepted`,
+  `moodleWarnings`).
+- An answer above the output cap is trimmed and marked `truncated` instead
+  of failing.
+- The launcher needs Go 1.27.4 or later for a source build.
+- CI runs `scripts/check.sh`, with the race detector.
+
+### Fixed
+
+- A failed sub-request no longer looks like "nothing there" in
+  `moodle_due`, `moodle_overview`, `moodle_grade_summary`,
+  `moodle_admission_progress` and `moodle_whats_new`.
+- Caps keep what is due closest to now instead of an arbitrary part.
+- Items with an unknown state count as needing action, so `only: "open"`
+  keeps them.
+- Hidden grades show as hidden, not as open; a grade without a maximum is
+  not added to the points, and a sheet without a known maximum does not
+  pass a percent minimum.
+- Batching recovers: after an out-of-step batch it switches to single
+  calls (four at a time), and a batch that is too large is split.
+- An unknown hidden flag reads as hidden.
+- Timeouts are recognized by their type, not by the error text.
+- The rate limiter forgets quiet keys and allows at least one call.
+
+### Security
+
+- Redaction covers private access keys and `token=`-style credentials in
+  plain text.
+- The generic call refuses user ids other than your own and strips e-mail
+  addresses, profile pictures and other people's user ids.
+- The client's read path refuses write functions.
+- Arguments are checked against each tool's input schema.
+- A write confirmation is bound to its preview, and confirmations stay
+  single-use across replicas with a shared `ConfirmStore`.
+- A write that may have reached Moodle says so instead of inviting a
+  retry.
+- HTTP mode binds loopback only unless `--allow-remote`, and checks the
+  `Host` header against DNS rebinding.
+- On Unix the token file must belong to the current user.
+- The launcher validates `MOODLEMCP_VERSION`, sends only
+  `MOODLEMCP_GITLAB_TOKEN` and only to a non-default GitLab, never across a
+  redirect, and checks a cached binary's digest before every start.
+- netguard blocks IPv4-translated (`::ffff:0:0:0/96`), benchmarking
+  (`2001:2::/48`) and documentation (`3fff::/20`) IPv6 ranges.
+- The release tag pattern in CI is anchored.

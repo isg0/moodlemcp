@@ -29,8 +29,11 @@ security fixes.
 **In scope:** moodlemcp itself, including:
 - token handling and redaction;
 - the SSRF-safe HTTP client (`netguard`);
-- the function allowlists and write confirmation;
-- the plugin launcher and its release checks.
+- the function allowlists, the generic call's own-user-id check and the
+  write confirmation (including a shared `ConfirmStore`);
+- HTTP mode (bearer token, loopback bind, `Host` header check);
+- the plugin launcher and its release checks (digests and the optional
+  minisign signature).
 
 **Out of scope:** problems in Moodle itself, or in your institution's Moodle
 site. Report those to the Moodle project (<https://moodle.org/security>) or
