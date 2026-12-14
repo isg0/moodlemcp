@@ -74,7 +74,7 @@ linters:
       # Long handlers that predate gocognit; split each when it is next
       # changed, then drop its line here.
       - linters: [gocognit]
-        text: "func `(\\(\\*kit\\)\\.(whatsNewTool|admissionTool|gradingQueueTool)|\\(\\*call\\)\\.due|\\(\\*Fake\\)\\.answerBase)`"
+        text: "func `(\\(\\*kit\\)\\.(whatsNewTool|gradingQueueTool)|\\(\\*call\\)\\.due|\\(\\*Fake\\)\\.answerBase)`"
       # The fake's constructors call no Helper yet.
       - linters: [thelper]
         path: internal/testmoodle/
