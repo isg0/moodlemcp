@@ -4,9 +4,12 @@
 package tools_test
 
 import (
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/isg0/moodlemcp/internal/testmoodle"
 	"github.com/isg0/moodlemcp/moodle"
 	"github.com/isg0/moodlemcp/tools"
 )
@@ -114,4 +117,114 @@ func TestWhatsNewReportsFailedReads(t *testing.T) {
 	// The discussions read fails.
 	e.f.Lock(func() { e.f.Missing[moodle.FnContents] = false; e.f.Missing[moodle.FnDiscussions] = true })
 	incomplete(t, "discussions", e.ok(tools.ToolWhatsNew, `{"courseId":12,"detail":"full"}`), "Announcements")
+}
+
+// manyAssignments gives the ALGO course n more assignments due far ahead,
+// so the closer DB sheet comes after them in course order.
+func manyAssignments(e *env, n int) {
+	e.f.Lock(func() {
+		for i := range n {
+			id := 1000 + i
+			e.f.Assignments[testmoodle.CourseAlgo] = append(e.f.Assignments[testmoodle.CourseAlgo], map[string]any{
+				"id": id, "cmid": 5000 + i, "course": testmoodle.CourseAlgo, "name": "Far " + strconv.Itoa(i),
+				"duedate": testmoodle.Now + int64(50+i%5)*86400, "grade": 1})
+		}
+	})
+}
+
+// A cap keeps what is due closest to now and says what it left out.
+func TestCapsKeepTheClosestAndSayTruncated(t *testing.T) {
+	e := newEnv(t)
+	manyAssignments(e, 62)
+	v := e.ok(tools.ToolDue, `{"days":60}`)
+	found := false
+	for _, it := range items(v, "items") {
+		found = found || it["name"] == "DB sheet"
+	}
+	if !found || v["truncated"] != true || v["omitted"] != float64(5) {
+		t.Errorf("due cap: DB sheet kept %v, truncated %v, omitted %v", found, v["truncated"], v["omitted"])
+	}
+	if v := e.ok(tools.ToolOverview, `{"days":60}`); v["truncated"] != true {
+		t.Errorf("overview cap: %v", v["truncated"])
+	}
+
+	v = e.ok(tools.ToolAssignments, `{}`)
+	for _, a := range items(v, "assignments") {
+		if a["name"] == "DB sheet" && a["status"] == nil {
+			t.Error("the closest assignments do not get their status first")
+		}
+	}
+	if v["statusTruncated"] != true || v["statusOmitted"] != float64(5) {
+		t.Errorf("status cap: %v %v", v["statusTruncated"], v["statusOmitted"])
+	}
+
+	// The timeline answers at most 50 events.
+	e.f.Lock(func() {
+		for i := range 50 {
+			e.f.ActionEvents = append(e.f.ActionEvents, map[string]any{"id": 2000 + i, "name": "Task", "modulename": "workshop",
+				"timestart": testmoodle.Now + 86400, "course": map[string]any{"id": testmoodle.CourseAlgo}})
+		}
+	})
+	if v := e.ok(tools.ToolDue, `{}`); v["truncated"] != true {
+		t.Errorf("timeline cap: %v", v["truncated"])
+	}
+}
+
+func TestAssignmentsTerm(t *testing.T) {
+	e := newEnv(t)
+	e.f.Lock(func() {
+		e.f.Courses = append(e.f.Courses, map[string]any{"id": 20, "shortname": "LAST", "startdate": testmoodle.Now - 400*86400,
+			"enddate": testmoodle.Now - 100*86400})
+		e.f.Assignments[20] = []map[string]any{{"id": 90, "cmid": 900, "course": 20, "name": "Old sheet", "duedate": testmoodle.Now - 200*86400}}
+	})
+	names := func(args string) []string {
+		var out []string
+		for _, a := range items(e.ok(tools.ToolAssignments, args), "assignments") {
+			out = append(out, a["name"].(string))
+		}
+		return out
+	}
+	if n := names(`{"withStatus":false}`); slices.Contains(n, "Old sheet") || len(n) != 3 {
+		t.Errorf("current term: %v", n)
+	}
+	if n := names(`{"withStatus":false,"term":"all"}`); !slices.Contains(n, "Old sheet") {
+		t.Errorf("all terms: %v", n)
+	}
+	if n := names(`{"withStatus":false,"courseId":20}`); len(n) != 1 {
+		t.Errorf("a course bypasses the term: %v", n)
+	}
+}
+
+func TestCourseCap(t *testing.T) {
+	e := newEnv(t)
+	e.f.Lock(func() {
+		for i := range 60 {
+			e.f.Courses = append(e.f.Courses, map[string]any{"id": 300 + i, "shortname": "C" + strconv.Itoa(i),
+				"startdate": testmoodle.Now - 10*86400})
+		}
+	})
+	v := e.ok(tools.ToolGradeSum, `{}`)
+	term := obj(v["term"])
+	if len(list(v["courses"])) != 60 || term["truncated"] != true || term["omitted"] != float64(2) {
+		t.Errorf("course cap: %d courses, term %v", len(list(v["courses"])), term)
+	}
+	if v := e.ok(tools.ToolGroups, `{}`); v["truncated"] != true {
+		t.Errorf("groups course cap: %v", v["truncated"])
+	}
+}
+
+func TestSubmissionsAtTheLimit(t *testing.T) {
+	e := newEnv(t)
+	e.f.SeedTeacher()
+	e.f.Lock(func() {
+		var ps []map[string]any
+		for i := range moodle.MaxListedParticipants {
+			ps = append(ps, map[string]any{"id": 3000 + i, "fullname": "P " + strconv.Itoa(i), "submitted": true, "submissionstatus": "submitted"})
+		}
+		e.f.AssignParticipants[81] = ps
+	})
+	v := e.ok(tools.ToolSubmissions, `{"courseId":14,"assignmentId":81,"only":"draft"}`)
+	if v["truncated"] != true {
+		t.Errorf("Moodle's limit reached, not truncated: %v", v["truncated"])
+	}
 }

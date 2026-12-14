@@ -48,6 +48,7 @@ type overviewOut struct {
 	Counts     overviewCounts   `json:"counts"`
 	Courses    []overviewCourse `json:"courses"`
 	Next       []dueItem        `json:"next"`
+	Truncated  bool             `json:"truncated,omitempty"`
 	Errors     []string         `json:"errors,omitempty"`
 	Incomplete bool             `json:"incomplete,omitempty"`
 	Stored     bool             `json:"stored"`
@@ -82,10 +83,11 @@ func (k *kit) overviewTool() *Tool {
 			if len(cs) > 0 {
 				extra = append(extra, moodle.CourseGradesReq(c.ws.Info.UserID))
 			}
-			items, more, probs, err := c.due(dueQuery{courses: cs, from: from, to: to, now: now, full: isFull, extra: extra})
+			r, err := c.due(dueQuery{courses: cs, from: from, to: to, now: now, full: isFull, extra: extra})
 			if err != nil {
 				return nil, err
 			}
+			items, more, probs := r.items, r.extra, r.probs
 			grades := map[int64]string{}
 			if len(more) > 0 {
 				if gs, err := moodle.CourseGrades(more[0]); err != nil {
@@ -97,7 +99,7 @@ func (k *kit) overviewTool() *Tool {
 				}
 			}
 			out := overviewOut{Term: view, Window: dueWindow{From: from, To: to}, Courses: []overviewCourse{}, Next: []dueItem{},
-				Errors: probs, Incomplete: probs.any()}
+				Truncated: r.truncated, Errors: probs, Incomplete: probs.any()}
 			for _, co := range cs {
 				oc := overviewCourse{ID: co.ID, ShortName: co.ShortName, FullName: co.FullName, Grade: grades[co.ID]}
 				if oc.Grade == "-" {

@@ -4,6 +4,7 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
@@ -226,6 +227,7 @@ func (k *kit) contentsTool() *Tool {
 // moodle_assignments
 
 type assignmentsIn struct {
+	termIn
 	CourseID   int64 `json:"courseId,omitempty"`
 	WithStatus *bool `json:"withStatus,omitempty"`
 }
@@ -233,15 +235,17 @@ type assignmentsIn struct {
 func (k *kit) assignmentsTool() *Tool {
 	return readTool(k, ToolAssignments, "Assignments and my submission status",
 		"The assignments of one course or of every course: id, cmid, course, name, open, due, cut-off and grading dates, maximum grade, the instructions as text and (withStatus, default true) the user's own submission status, grading status, grade and extension.",
-		obj(map[string]any{"courseId": optionalCourseProp, "withStatus": boolProp("read the user's submission status of each assignment (default true, at most 60)")}),
+		obj(termProps(termCurrent, map[string]any{"courseId": optionalCourseProp,
+			"withStatus": boolProp("read the user's submission status of each assignment (default true, at most 60, the ones due closest to now)")})),
 		[]string{moodle.FnUsersCourses, moodle.FnAssignments, moodle.FnSubmissionStatus},
 		func(c *call, in assignmentsIn) (any, error) {
-			cs, err := c.courses(in.CourseID)
+			now := k.now().UTC()
+			cs, view, err := c.termCourses(in.CourseID, in.termIn, now, termCurrent)
 			if err != nil {
 				return nil, err
 			}
 			if len(cs) == 0 {
-				return map[string]any{"assignments": []any{}, "stored": false}, nil
+				return map[string]any{"term": view, "assignments": []any{}, "count": 0, "stored": false}, nil
 			}
 			res, err := c.one(moodle.AssignmentsReq(courseIDs(cs)))
 			if err != nil {
@@ -257,6 +261,12 @@ func (k *kit) assignmentsTool() *Tool {
 					list = append(list, byCourse[id]...)
 				}
 			}
+			// The status reads are capped: the assignments due closest to
+			// now come first.
+			n := now.Unix()
+			slices.SortStableFunc(list, func(a, b moodle.Assignment) int {
+				return cmp.Compare(distance(a.DueDate, n), distance(b.DueDate, n))
+			})
 			withStatus := (in.WithStatus == nil || *in.WithStatus) && c.ws.Has(moodle.FnSubmissionStatus)
 			var reqs []moodle.Req
 			if withStatus {
@@ -290,9 +300,9 @@ func (k *kit) assignmentsTool() *Tool {
 				}
 				out = append(out, item)
 			}
-			v := map[string]any{"assignments": out, "count": len(out), "stored": false}
+			v := map[string]any{"term": view, "assignments": out, "count": len(out), "stored": false}
 			if withStatus && len(list) > maxStatusPerCall {
-				v["statusTruncated"] = true
+				v["statusTruncated"], v["statusOmitted"] = true, len(list)-maxStatusPerCall
 			}
 			return v, nil
 		})
@@ -407,12 +417,13 @@ func (k *kit) calendarTool() *Tool {
 				return nil, err
 			}
 			slices.SortStableFunc(evs, func(a, b moodle.CalendarEvent) int { return int(a.TimeStart - b.TimeStart) })
-			for _, e := range evs {
+			for i, e := range evs {
 				if e.CourseID > 0 && !c.p.CourseAllowed(c.ctx, e.CourseID) || e.EventType == "user" || e.EventType == "site" {
 					continue
 				}
 				if len(out) >= maxEventsPerCall {
 					v["truncated"] = true
+					v["omitted"] = len(evs) - i
 					break
 				}
 				out = append(out, map[string]any{"id": e.ID, "name": e.Name, "type": e.EventType, "courseId": e.CourseID,
@@ -466,7 +477,11 @@ func (k *kit) quizzesTool() *Tool {
 				}
 				out = append(out, item)
 			}
-			return map[string]any{"quizzes": out, "stored": false}, nil
+			v := map[string]any{"quizzes": out, "stored": false}
+			if len(reqs) > 0 && len(acts) > maxStatusPerCall {
+				v["bestGradeTruncated"], v["bestGradeOmitted"] = true, len(acts)-maxStatusPerCall
+			}
+			return v, nil
 		})
 }
 
@@ -586,7 +601,7 @@ func (k *kit) groupsTool() *Tool {
 			if err := c.ws.Need(moodle.FnUserGroups); err != nil {
 				return nil, err
 			}
-			cs = cs[:min(len(cs), maxCourseFanout)]
+			cs, omitted := capCourses(cs)
 			reqs := make([]moodle.Req, 0, len(cs))
 			for _, co := range cs {
 				reqs = append(reqs, moodle.UserGroupsReq(co.ID, c.ws.Info.UserID))
@@ -606,7 +621,11 @@ func (k *kit) groupsTool() *Tool {
 					out = append(out, map[string]any{"courseId": co.ID, "id": g.ID, "name": g.Name, "description": text(g.Description, 2000)})
 				}
 			}
-			return map[string]any{"groups": out, "stored": false}, nil
+			v := map[string]any{"groups": out, "stored": false}
+			if omitted > 0 {
+				v["truncated"], v["omitted"] = true, omitted
+			}
+			return v, nil
 		})
 }
 
@@ -652,7 +671,11 @@ func (k *kit) recordingsTool() *Tool {
 				}
 				out = append(out, room)
 			}
-			return map[string]any{"rooms": out, "stored": false}, nil
+			v := map[string]any{"rooms": out, "stored": false}
+			if len(reqs) > 0 && len(rooms) > maxRecordingsPerRun {
+				v["recordingsTruncated"], v["recordingsOmitted"] = true, len(rooms)-maxRecordingsPerRun
+			}
+			return v, nil
 		})
 }
 

@@ -27,7 +27,7 @@ var (
 	oNullNum  = map[string]any{"type": []string{"number", "null"}}
 	oStored   = map[string]any{"type": "boolean", "const": false}
 	oStrList  = oArr(oStr)
-	oTermView = oObj(map[string]any{"name": oStr, "from": oTime, "to": oTime}, "name")
+	oTermView = oObj(map[string]any{"name": oStr, "from": oTime, "to": oTime, "truncated": oBool, "omitted": oInt}, "name")
 	oWindow   = oObj(map[string]any{"from": oTime, "to": oTime}, "from", "to")
 )
 
@@ -47,7 +47,7 @@ var dueSchema = oObj(map[string]any{
 	"counts": oObj(map[string]any{"total": oInt, "needsAction": oInt, "notSubmitted": oInt, "drafts": oInt, "submitted": oInt,
 		"overdue": oInt, "assignments": oInt, "quizzes": oInt, "other": oInt, "teaching": oInt},
 		"total", "needsAction", "notSubmitted", "drafts", "submitted", "overdue", "assignments", "quizzes", "other", "teaching"),
-	"items": oArr(oDueItem), "errors": oStrList, "incomplete": oBool, "stored": oStored,
+	"items": oArr(oDueItem), "truncated": oBool, "omitted": oInt, "errors": oStrList, "incomplete": oBool, "stored": oStored,
 }, "term", "window", "counts", "items", "stored")
 
 var overviewSchema = oObj(map[string]any{
@@ -56,7 +56,7 @@ var overviewSchema = oObj(map[string]any{
 		"courses", "due", "needsAction", "overdue", "teaching"),
 	"courses": oArr(oObj(map[string]any{"id": oInt, "shortName": oStr, "fullName": oStr, "due": oInt, "needsAction": oInt,
 		"grade": oStr, "progress": oNum, "start": oTime, "end": oTime}, "id", "shortName", "fullName", "due", "needsAction")),
-	"next": oArr(oDueItem), "errors": oStrList, "incomplete": oBool, "stored": oStored,
+	"next": oArr(oDueItem), "truncated": oBool, "errors": oStrList, "incomplete": oBool, "stored": oStored,
 }, "term", "window", "counts", "courses", "next", "stored")
 
 var gradeSumSchema = oObj(map[string]any{
@@ -124,7 +124,7 @@ var gradingQSchema = oObj(map[string]any{
 			"participants": oInt, "submitted": oInt, "drafts": oInt, "notSubmitted": oInt, "needsGrading": oInt, "error": oStr},
 			"id", "cmid", "name", "participants", "submitted", "drafts", "notSubmitted", "needsGrading")),
 	}, "courseId", "course", "needsGrading", "assignments")),
-	"truncated": oBool, "note": oStr, "stored": oStored,
+	"truncated": oBool, "omitted": oInt, "note": oStr, "stored": oStored,
 }, "term", "teaching", "counts", "courses", "stored")
 
 var submissionsSchema = oObj(map[string]any{

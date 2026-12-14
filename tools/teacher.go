@@ -71,6 +71,7 @@ type gradingQOut struct {
 	Counts    queueCounts   `json:"counts"`
 	Courses   []queueCourse `json:"courses"`
 	Truncated bool          `json:"truncated,omitempty"`
+	Omitted   int           `json:"omitted,omitempty"`
 	Note      string        `json:"note,omitempty"`
 	Stored    bool          `json:"stored"`
 }
@@ -136,7 +137,8 @@ func (k *kit) gradingQueueTool() *Tool {
 				return cmp.Compare(dueOrLast(a.DueDate), dueOrLast(b.DueDate))
 			})
 			if len(list) > maxStatusPerCall {
-				list, out.Truncated = list[:maxStatusPerCall], true
+				out.Truncated, out.Omitted = true, len(list)-maxStatusPerCall
+				list = list[:maxStatusPerCall]
 			}
 			reqs := make([]moodle.Req, 0, len(list))
 			for _, a := range list {
@@ -289,6 +291,8 @@ func (k *kit) submissionsTool() *Tool {
 			}
 			out := submissionsOut{CourseID: in.CourseID, AssignmentID: a.ID, Assignment: a.Name, Due: unixAt(a.DueDate), Only: only,
 				People: []submissionPerson{}}
+			// Moodle answers at most MaxListedParticipants: there may be more.
+			out.Truncated = len(ps) >= moodle.MaxListedParticipants
 			limit := maxNamesConcise
 			if isFull {
 				limit = moodle.MaxListedParticipants

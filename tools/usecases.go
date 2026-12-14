@@ -4,7 +4,9 @@
 package tools
 
 import (
+	"cmp"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -92,6 +94,11 @@ type termView struct {
 	Name string     `json:"name"`
 	From *time.Time `json:"from,omitempty"`
 	To   *time.Time `json:"to,omitempty"`
+	// Truncated: more courses matched than one call reads
+	// (maxCourseFanout); Omitted counts those left out, the ones that
+	// started longest ago.
+	Truncated bool `json:"truncated,omitempty"`
+	Omitted   int  `json:"omitted,omitempty"`
 }
 
 // filter returns the term filter of the arguments; def is the tool's
@@ -166,10 +173,30 @@ func (c *call) termCourses(courseID int64, t termIn, now time.Time, def string) 
 			out = append(out, co)
 		}
 	}
-	if len(out) > maxCourseFanout {
-		out = out[:maxCourseFanout]
-	}
+	out, view.Omitted = capCourses(out)
+	view.Truncated = view.Omitted > 0
 	return out, view, nil
+}
+
+// capCourses keeps the maxCourseFanout courses that started last, in
+// their order, and returns how many it left out.
+func capCourses(cs []moodle.Course) ([]moodle.Course, int) {
+	if len(cs) <= maxCourseFanout {
+		return cs, 0
+	}
+	byStart := slices.Clone(cs)
+	slices.SortStableFunc(byStart, func(a, b moodle.Course) int { return cmp.Compare(b.StartDate, a.StartDate) })
+	keep := map[int64]bool{}
+	for _, co := range byStart[:maxCourseFanout] {
+		keep[co.ID] = true
+	}
+	out := make([]moodle.Course, 0, maxCourseFanout)
+	for _, co := range cs {
+		if keep[co.ID] && len(out) < maxCourseFanout {
+			out = append(out, co)
+		}
+	}
+	return out, len(cs) - len(out)
 }
 
 // batch runs requests the site offers in one batch and returns the
