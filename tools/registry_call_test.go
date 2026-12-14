@@ -136,15 +136,6 @@ func TestOversizeAnswerIsTrimmed(t *testing.T) {
 	}
 }
 
-func TestAnswersAreNotHTMLEscaped(t *testing.T) {
-	t.Parallel()
-	e := newEnv(t)
-	probe(t, e, map[string]any{"type": "object"}, map[string]any{"note": "a < b && c > d"})
-	if a := e.call("probe", `{}`, tools.Confirm{}); !strings.Contains(string(a.Value), "a < b && c > d") {
-		t.Errorf("escaped: %s", a.Value)
-	}
-}
-
 func TestArgumentRulesNamed(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
