@@ -137,6 +137,9 @@ development state on `main`.
 - `moodlemcp check` no longer reports `mod_quiz_get_user_quiz_attempts` as
   missing on Moodle 4.5, which does not have it: the tools read quiz
   attempts with `mod_quiz_get_user_attempts` there.
+- On Moodle 5.x, `moodle_due` counts a quiz attempt that waits for grading
+  (`submitted`) as made instead of "not attempted", and an attempt Moodle
+  created in advance (`notstarted`) as none.
 
 ### Security
 

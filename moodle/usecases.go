@@ -100,7 +100,8 @@ func QuizAttemptsReq(function string, quizID int64) Req {
 }
 
 // QuizAttempt is one attempt: state inprogress, overdue, finished or
-// abandoned.
+// abandoned, since Moodle 5.0 (FnQuizAttempts only) also submitted
+// (waiting for grading) or notstarted (created in advance).
 type QuizAttempt struct {
 	State     string `json:"state"`
 	TimeStart int64  `json:"timestart"`
