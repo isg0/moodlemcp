@@ -194,7 +194,7 @@ func (k *kit) callReadOnlyTool() *Tool {
 			"{courseid: 12} or core_completion_get_activities_completion_status {courseid: 12, userid: <your id>}. " +
 			"moodle_list_functions shows what is allowed and your user id. Write, administration, messaging and " +
 			"user lookup functions are refused before Moodle is asked, and so is any user id argument other than " +
-			"your own user id. Answers lose tokens, e-mail addresses, profile pictures and other people's user ids; " +
+			"your own user id (0 and null too); a missing user id of the grade report is filled with yours. Answers lose tokens, e-mail addresses, profile pictures and other people's user ids; " +
 			"names and what else Moodle shows you stay. Answers above the output cap are cut.",
 		InputSchema: obj(map[string]any{
 			"function":  map[string]any{"type": "string", "description": "web service function name", "pattern": "^[a-z0-9_]{3,100}$"},
@@ -227,8 +227,14 @@ func (k *kit) callReadOnlyTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
+			if nullUserArg(in.Arguments) {
+				return &Result{Requests: c.ws.Requests}, errOwnUserOnly
+			}
 			if err := ownUserOnly(params, c.ws.Info.UserID); err != nil {
 				return &Result{Requests: c.ws.Requests}, err
+			}
+			if name, ok := everyoneWhenAbsent[fn]; ok && len(params[name]) == 0 {
+				params.Set(name, strconv.FormatInt(c.ws.Info.UserID, 10))
 			}
 			res, err := c.one(moodle.Req{Function: fn, Params: params})
 			if err != nil {
@@ -259,10 +265,38 @@ func (k *kit) callReadOnlyTool() *Tool {
 	}
 }
 
+// everyoneWhenAbsent are the allowlisted read functions whose user id
+// parameter, when absent or 0, means every user the caller may see: a
+// teacher's token would read every student's grades. The generic call
+// sends the caller's own id when the argument is missing (and refuses 0
+// and null, see ownUserOnly and nullUserArg).
+//
+// Read in Moodle's source (v4.5.17 and v5.3.2) for every function of the
+// read-only allowlist: grade/report/user/classes/external/user.php
+// declares userid VALUE_DEFAULT 0 ("Return grades only for this user
+// (optional)") and get_report_data reads 0 as every user. The other
+// allowlisted functions with a user id read a missing or 0 id as the
+// caller (core_course_get_recent_courses, core_group_get_course_user_groups,
+// gradereport_overview_get_course_grades, mod_assign_get_submission_status,
+// mod_quiz_get_user_attempts, mod_quiz_get_user_quiz_attempts,
+// mod_quiz_get_user_best_grade) or require it (core_enrol_get_users_courses,
+// core_completion_get_*); they are sent as asked.
+// core_calendar_get_action_events_by_timesort is left alone on purpose:
+// it reads a missing id as the caller and refuses any given id, the
+// caller's own included, without moodle/calendar:manageentries (a strict
+// comparison with $USER->id).
+var everyoneWhenAbsent = map[string]string{
+	"gradereport_user_get_grade_items":  "userid",
+	"gradereport_user_get_grades_table": "userid",
+}
+
+// errOwnUserOnly refuses a user id argument other than the caller's own.
+var errOwnUserOnly = inputError("arguments may name only your own user id (see moodle_list_functions); use the teach tools for other people")
+
 // ownUserOnly refuses a user id argument (userid, userids[], useridto,
-// any case, at any depth) other than the caller's own: a teacher's token
-// could read other people's data through the generic call; the curated
-// teach tools show them only as names.
+// any case, at any depth) other than the caller's own, 0 and empty
+// included: a teacher's token could read other people's data through the
+// generic call; the curated teach tools show them only as names.
 func ownUserOnly(params url.Values, own int64) error {
 	me := strconv.FormatInt(own, 10)
 	for name, values := range params {
@@ -271,11 +305,38 @@ func ownUserOnly(params url.Values, own int64) error {
 		}
 		for _, v := range values {
 			if strings.TrimSpace(v) != me {
-				return inputError("arguments may name only your own user id (see moodle_list_functions); use the teach tools for other people")
+				return errOwnUserOnly
 			}
 		}
 	}
 	return nil
+}
+
+// nullUserArg tells whether a user id argument (at any depth, in a list
+// too) is null: FormParams drops nulls, so Moodle would read the
+// parameter as missing, which is every user for the grade report.
+func nullUserArg(args map[string]any) bool {
+	var walk func(name string, v any) bool
+	walk = func(name string, v any) bool {
+		switch t := v.(type) {
+		case nil:
+			return userParam(name)
+		case map[string]any:
+			for k, e := range t {
+				if walk(k, e) {
+					return true
+				}
+			}
+		case []any:
+			for _, e := range t {
+				if walk(name, e) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return walk("", args)
 }
 
 // userParam tells whether a form parameter (a[0][b]) names a user id.
