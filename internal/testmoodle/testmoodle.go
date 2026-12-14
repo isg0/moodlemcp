@@ -896,8 +896,7 @@ func (f *Fake) actionEvents(form url.Values) any {
 		switch {
 		case ts < from, to >= 0 && ts > to:
 			continue
-		case after != nil && toInt(after["timesort"]) >= from &&
-			!(ts > toInt(after["timesort"]) || (ts == toInt(after["timesort"]) && id > toInt(after["id"]))):
+		case after != nil && toInt(after["timesort"]) >= from && !afterEvent(ts, id, after):
 			continue
 		}
 		out = append(out, e)
@@ -907,6 +906,13 @@ func (f *Fake) actionEvents(form url.Values) any {
 		ans["firstid"], ans["lastid"] = out[0]["id"], out[len(out)-1]["id"]
 	}
 	return ans
+}
+
+// afterEvent tells whether an event (timesort ts, id) comes after the
+// event after: a later timesort, or the same and a higher id.
+func afterEvent(ts, id int64, after map[string]any) bool {
+	ats := toInt(after["timesort"])
+	return ts > ats || (ts == ats && id > toInt(after["id"]))
 }
 
 // addedPost answers mod_forum_add_discussion_post as Moodle does: the
@@ -983,8 +989,8 @@ func (f *Fake) assignParticipants(ps []map[string]any, assignID, group int64, sk
 	return page(nonNil(in), skip, limit)
 }
 
-// visible is a course's visibility as core_enrol_get_users_courses sends
-// it: the seeded value, else 1. A seed without one that hides the course
+// visible is a course's visibility as the course list sends it
+// (FnUsersCourses): the seeded value, else 1. A seed without one that hides the course
 // from the dashboard (hidden true) is taken as hidden from students too:
 // the seeds that predate the field meant a course the user may not enter.
 func visible(c map[string]any) int64 {

@@ -11,7 +11,7 @@ import (
 	"github.com/isg0/moodlemcp/moodle"
 )
 
-// core_enrol_get_users_courses declares visible (PARAM_INT, "1 means
+// The course list (FnUsersCourses) declares visible (PARAM_INT, "1 means
 // visible, 0 means not yet visible course", 4.5 and 5.3) beside hidden
 // (the user hid the course from the dashboard). Invisible reads visible
 // only; an unknown value reads invisible, the careful choice.
