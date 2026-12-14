@@ -1,0 +1,88 @@
+// Copyright 2026 Alexander Butenschön
+// SPDX-License-Identifier: Apache-2.0
+
+package mcpserver_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/isg0/moodlemcp/mcpserver"
+	"github.com/isg0/moodlemcp/tools"
+)
+
+func TestSupportedVersionsIsACopy(t *testing.T) {
+	v := mcpserver.SupportedVersions()
+	if len(v) == 0 || v[0] != mcpserver.Version20260728 {
+		t.Fatalf("versions: %v", v)
+	}
+	v[0] = "1999-01-01"
+	if mcpserver.SupportedVersions()[0] != mcpserver.Version20260728 {
+		t.Error("a caller changed the served versions")
+	}
+}
+
+// Read-only tools carry no destructiveHint, and the title lives in the
+// tool's title only.
+func TestToolAnnotations(t *testing.T) {
+	fx := newFixture(t, true)
+	r := fx.post(v2("tools/list", ""), "tools/list", 1, map[string]any{"_meta": meta(false)})
+	list, _ := r.Result["tools"].([]any)
+	if len(list) == 0 {
+		t.Fatalf("tools/list: %s", r.Raw)
+	}
+	seenWrite := false
+	for _, raw := range list {
+		tool, _ := raw.(map[string]any)
+		ann, _ := tool["annotations"].(map[string]any)
+		name, _ := tool["name"].(string)
+		if tool["title"] == nil || tool["title"] == "" {
+			t.Errorf("%s: no title", name)
+		}
+		if _, ok := ann["title"]; ok {
+			t.Errorf("%s: title repeated in the annotations", name)
+		}
+		_, hasDestructive := ann["destructiveHint"]
+		if ann["readOnlyHint"] == true && hasDestructive {
+			t.Errorf("%s: read-only tool with destructiveHint", name)
+		}
+		if ann["readOnlyHint"] != true {
+			seenWrite = true
+			if !hasDestructive {
+				t.Errorf("%s: write tool without destructiveHint", name)
+			}
+		}
+	}
+	if !seenWrite {
+		t.Error("no write tool listed")
+	}
+}
+
+// An answer whose confirm field is not a boolean is not a yes, and it is
+// logged for debugging.
+func TestMRTRNonBoolConfirm(t *testing.T) {
+	fx := newFixture(t, true)
+	args := map[string]any{"cmid": 502}
+	r := fx.callV2(tools.ToolMarkDone, args, nil)
+	state, _ := r.Result["requestState"].(string)
+	r = fx.callV2(tools.ToolMarkDone, args, map[string]any{"requestState": state,
+		"inputResponses": map[string]any{"confirm": map[string]any{"action": "accept", "content": map[string]any{"confirm": "yes"}}}})
+	if len(fx.f.Writes) != 0 {
+		t.Fatalf("a non-boolean confirm wrote: %s", r.Raw)
+	}
+	if !strings.Contains(fx.logs.String(), "confirmation answer is not a boolean") {
+		t.Errorf("not logged: %s", fx.logs.String())
+	}
+}
+
+func TestInstructionsCarryTheSharedRules(t *testing.T) {
+	for _, want := range []string{
+		"Every tool reads live from Moodle and stores nothing; only the write tools change anything.",
+		`Term: "current" (the default) means courses that have started, have not ended and started at most 210 days ago; use term "all" or termFrom/termTo (YYYY-MM-DD) for year-long courses or an exact semester. A courseId bypasses the term.`,
+		"call again with it only after the user agreed to that preview",
+	} {
+		if !strings.Contains(mcpserver.DefaultInstructions, want) {
+			t.Errorf("instructions lack %q", want)
+		}
+	}
+}
