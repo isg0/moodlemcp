@@ -5,15 +5,11 @@ package main
 
 import (
 	"bufio"
-	"bytes"
-	"context"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/isg0/moodlemcp/internal/testmoodle"
 )
@@ -68,40 +64,30 @@ func TestRateIsEnforced(t *testing.T) {
 func TestAllowRemoteListensWithAWarning(t *testing.T) {
 	isolate(t)
 	f := testmoodle.New(t)
-	_, port, _ := net.SplitHostPort(freePort(t))
 	e := map[string]string{"MOODLE_URL": f.URL(), "MOODLE_TOKEN": testmoodle.Token,
 		"MOODLEMCP_HTTP_TOKEN": "http-bearer-0123456789abcdef-0123456789"}
-	ctx, cancel := context.WithCancel(t.Context())
-	var errb bytes.Buffer // read only after the server stopped
-	done := make(chan int)
-	go func() {
-		done <- run(ctx, []string{"--allow-private-site", "--allow-remote", "--http", "0.0.0.0:" + port}, envOf(e),
-			strings.NewReader(""), io.Discard, &errb)
-	}()
-	status := 0
-	for range 50 {
-		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1:"+port+"/mcp", strings.NewReader(listBodyForCmd))
-		req.Header.Set("Authorization", "Bearer "+e["MOODLEMCP_HTTP_TOKEN"])
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Accept", "application/json, text/event-stream")
-		req.Header.Set("MCP-Protocol-Version", "2026-07-28")
-		req.Header.Set("Mcp-Method", "tools/list")
-		if res, err := http.DefaultClient.Do(req); err == nil {
-			status = res.StatusCode
-			_ = res.Body.Close()
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
+	srv := startHTTP(t, e, func(port string) []string {
+		return []string{"--allow-private-site", "--allow-remote", "--http", "0.0.0.0:" + port}
+	})
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1:"+srv.port+"/mcp", strings.NewReader(listBodyForCmd))
+	req.Header.Set("Authorization", "Bearer "+e["MOODLEMCP_HTTP_TOKEN"])
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("MCP-Protocol-Version", "2026-07-28")
+	req.Header.Set("Mcp-Method", "tools/list")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("tools/list on a wildcard bind: %v", err)
 	}
-	cancel()
-	if code := <-done; code != 0 {
-		t.Errorf("exit %d: %s", code, errb.String())
+	_ = res.Body.Close()
+	if code := srv.stop(); code != 0 {
+		t.Errorf("exit %d: %s", code, srv.log.String())
 	}
-	if status != http.StatusOK {
-		t.Errorf("tools/list on a wildcard bind: %d", status)
+	if res.StatusCode != http.StatusOK {
+		t.Errorf("tools/list on a wildcard bind: %d", res.StatusCode)
 	}
-	if !strings.Contains(errb.String(), "listening beyond this computer") {
-		t.Errorf("no warning: %s", errb.String())
+	if !strings.Contains(srv.log.String(), "listening beyond this computer") {
+		t.Errorf("no warning: %s", srv.log.String())
 	}
 }
 
