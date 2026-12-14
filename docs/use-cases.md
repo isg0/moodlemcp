@@ -79,14 +79,17 @@ calendar days of that zone, also across a summer time switch.
 function the site lists that turned out missing) never looks like "nothing
 there": the answer lists it in `errors` and sets `incomplete`. A function
 the site does not offer at all is a note, not a failure: for example
-`moodle_course_resources` marks a kind the site lacks, and `moodle_due` and
+`moodle_course_resources` marks a kind the site lacks (in `pageError`,
+`resourceError`, `urlError` or `folderError`), and `moodle_due` and
 `moodle_overview` say in `note` that quiz states are unknown when the site
 offers no quiz attempts function. The exception is a function the site's
 Moodle line has in its mobile service (both supported lines have a quiz
 attempts function): a site that lists none answers `incomplete`. A capped list (60 assignments or quizzes,
 60 courses, 50 timeline events) sets `truncated` with the number
 `omitted`. Assignments and quizzes keep what is due closest to now, courses
-the ones that started last.
+the ones that started last. When the timeline cap is hit, `moodle_due` and
+`moodle_overview` add `completeUntil`: everything up to that time is
+complete, and a shorter `days` window reaches the rest.
 
 **Timeouts.** When Moodle does not answer within the tool's time,
 `moodle_due`, `moodle_overview`, `moodle_grade_summary`,

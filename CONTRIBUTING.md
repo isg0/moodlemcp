@@ -26,14 +26,21 @@ Apache-2.0.
 
 ## The fake Moodle
 
-Tests run against the fake Moodle in `internal/testmoodle`. It is strict
-where Moodle is: each function takes the parameters Moodle 4.5 declares
-(the `signatures` in `params.go`), and an unknown or missing required
+Tests run against the fake Moodle in `internal/testmoodle`. It models both
+supported Moodle lines: `testmoodle.New` gives the 4.5 line (`Line45`),
+`testmoodle.NewLine(t, testmoodle.Line53)` the 5.3 line, and
+`MOODLEMCP_TEST_MOODLE=5.3` makes `New` give 5.3 too. `scripts/check.sh
+test` runs the tests that talk to the fake a second time with it, so both
+lines are covered. It is strict where Moodle is: each function takes the
+parameters its line declares (the `signatures` in `params.go`), and an unknown or missing required
 parameter, or an integer that is not one, gets Moodle's
 `invalid_parameter_exception`. A test fails when the code under test sent
 such a call. A test that sends bad parameters on purpose sets
 `AllowInvalid`. When you teach the fake a new function, add its
-signature as Moodle declares it.
+signature as Moodle declares it in both lines. Before the code decodes a
+new answer field, read it in the source of both lines and add it to
+`moodle/declared_test.go`; Moodle sends only declared fields
+([docs/moodle-versions.md](docs/moodle-versions.md)).
 
 Modes make the site fail as real ones do:
 
