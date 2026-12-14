@@ -333,8 +333,13 @@ Moodle releases a new LTS or a new stable line, the supported lines move
 with it. In both lines the site must offer the Moodle mobile web service
 (see [Get a Moodle token](#get-a-moodle-token)).
 
-The tests run against a fake Moodle modeled on 4.5. Checks against the 5.x
-source and a 5.x variant of the fake are in progress.
+Every function moodlemcp calls was checked against the source of Moodle
+4.5.17 and 5.3.2: its parameters and the answer fields moodlemcp reads.
+The tests run against a fake Moodle that models both lines, 4.5 and 5.3.
+`moodlemcp check` and `moodle_list_functions` say whether your site's
+release is supported (for example `Moodle 4.5.17: supported (LTS 4.5)`).
+[docs/moodle-versions.md](docs/moodle-versions.md) lists the tested
+releases and the differences between the lines.
 
 ## Protocol versions
 
