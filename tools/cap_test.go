@@ -4,11 +4,13 @@
 package tools_test
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/isg0/moodlemcp/internal/testmoodle"
+	"github.com/isg0/moodlemcp/moodle"
 	"github.com/isg0/moodlemcp/tools"
 )
 
@@ -44,3 +46,21 @@ func TestCappedAnswersSayWhichCoursesTheyKept(t *testing.T) {
 }
 
 func str(v any) string { s, _ := v.(string); return s }
+
+// Every course of the overview has a role of the schema's enum, also
+// when the site does not offer the profiles, batching or the grades.
+func TestOverviewRolesAlwaysInTheEnum(t *testing.T) {
+	for _, off := range []string{"", moodle.FnCourseProfiles, moodle.BatchFunction, moodle.FnCourseGrades} {
+		e := newEnv(t)
+		e.f.SeedTeacher()
+		if off != "" {
+			e.f.Offer(off, false)
+		}
+		v := e.ok(tools.ToolOverview, `{"term":"all"}`)
+		for _, co := range list(v["courses"]) {
+			if r := str(obj(co)["role"]); !slices.Contains([]string{moodle.RoleStudent, moodle.RoleTutor, moodle.RoleTeacher, moodle.RoleUnknown}, r) {
+				t.Errorf("%s off: course %v has role %q", off, obj(co)["id"], r)
+			}
+		}
+	}
+}

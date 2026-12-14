@@ -103,10 +103,12 @@ func (k *kit) overviewTool() *Tool {
 					}
 				}
 			}
-			var roles map[int64]string
-			if len(more) > 0 {
-				roles = c.roles(cs, more[1:])
+			// Every course gets a role: one without an answer is unknown.
+			var roleRes []moodle.Res
+			if len(more) > 1 {
+				roleRes = more[1:]
 			}
+			roles := c.roles(cs, roleRes)
 			out := overviewOut{Term: view, Window: window(from, to), Courses: []overviewCourse{}, Next: []dueItem{},
 				Truncated: r.truncated, Errors: probs, Incomplete: probs.any()}
 			for _, co := range cs {
