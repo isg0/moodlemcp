@@ -539,8 +539,8 @@ func (f *Fake) write(fn string, form url.Values) any {
 // profiles answers core_user_get_course_user_profiles as Moodle does:
 // the courses of the list are keyed by user id (a user named twice gets
 // the last course), a user the token may not see is refused (the fake
-// knows no other user's profile), and a course the user is not enrolled
-// in leaves the user out.
+// knows no other user's profile), and so is a course the user may not
+// enter (not enrolled, or hidden).
 func (f *Fake) profiles(form url.Values) any {
 	courseOf := map[int64]int64{}
 	var users []int64
@@ -562,9 +562,11 @@ func (f *Fake) profiles(form url.Values) any {
 	}
 	out := []map[string]any{}
 	for _, u := range users {
-		enrolled := slices.ContainsFunc(f.Courses, func(c map[string]any) bool { return toInt(c["id"]) == courseOf[u] })
-		if !enrolled {
-			continue
+		i := slices.IndexFunc(f.Courses, func(c map[string]any) bool { return toInt(c["id"]) == courseOf[u] })
+		if i < 0 || f.Courses[i]["hidden"] == true {
+			// Moodle's require_login: a course the user may not enter.
+			return map[string]any{"exception": "require_login_exception", "errorcode": "requireloginerror",
+				"message": "Course or activity not accessible."}
 		}
 		roles := []map[string]any{}
 		for i, name := range f.Roles[courseOf[u]] {
