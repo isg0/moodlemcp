@@ -615,12 +615,15 @@ type courseOptIn struct {
 }
 
 type quizItem struct {
-	ID               int64    `json:"id"`
-	CMID             int64    `json:"cmid"`
-	CourseID         int64    `json:"courseId"`
-	Name             string   `json:"name"`
-	Opens            *stamp   `json:"opens,omitempty"`
-	Closes           *stamp   `json:"closes,omitempty"`
+	ID       int64  `json:"id"`
+	CMID     int64  `json:"cmid"`
+	CourseID int64  `json:"courseId"`
+	Name     string `json:"name"`
+	Opens    *stamp `json:"opens,omitempty"`
+	Closes   *stamp `json:"closes,omitempty"`
+	// Due is the quiz's due date (Moodle 5.x; none in 4.5): late after
+	// it, while the quiz may stay open until Closes.
+	Due              *stamp   `json:"due,omitempty"`
 	TimeLimitSeconds int64    `json:"timeLimitSeconds,omitempty"`
 	AttemptsAllowed  int64    `json:"attemptsAllowed"`
 	MaxGrade         float64  `json:"maxGrade"`
@@ -641,7 +644,7 @@ type quizzesOut struct {
 
 func (k *kit) quizzesTool() *Tool {
 	t := readTool(k, ToolQuizzes, "Quizzes and my best grades",
-		"The quizzes of one course or every course: id, cmid, name, open and close times, time limit, attempts allowed, maximum grade and the user's best grade; with detail full also the description.",
+		"The quizzes of one course or every course: id, cmid, name, open, due (Moodle 5.x) and close times, time limit, attempts allowed, maximum grade and the user's best grade; with detail full also the description.",
 		obj(map[string]any{"courseId": optionalCourseProp, "detail": detailProp()}),
 		[]string{moodle.FnUsersCourses, moodle.FnQuizzes, moodle.FnQuizBestGrade},
 		func(c *call, in courseOptIn) (any, error) {
@@ -664,7 +667,7 @@ func (k *kit) quizzesTool() *Tool {
 			var probs problems
 			for i, q := range acts {
 				item := quizItem{ID: q.ID, CMID: q.CourseModule, CourseID: q.Course, Name: q.Name, Opens: c.at(q.TimeOpen),
-					Closes: c.at(q.TimeClose), TimeLimitSeconds: q.TimeLimit, AttemptsAllowed: q.Attempts, MaxGrade: q.Grade}
+					Closes: c.at(q.TimeClose), Due: c.at(q.DueDate), TimeLimitSeconds: q.TimeLimit, AttemptsAllowed: q.Attempts, MaxGrade: q.Grade}
 				if isFull {
 					item.Intro = text(q.Intro, 1000)
 				}
