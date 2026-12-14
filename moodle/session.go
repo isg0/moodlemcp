@@ -14,6 +14,9 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/isg0/moodlemcp/netguard"
 )
@@ -38,6 +41,8 @@ type WS struct {
 	noBatch   bool
 	// only, when set, limits the read path to these functions (Only).
 	only map[string]bool
+	// fns are the names of Info.Functions, for Has.
+	fns map[string]bool
 	// mu guards Off and the counts while single calls run at once; a view
 	// of Only shares it with its session (they share Off).
 	mu *sync.Mutex
@@ -117,9 +122,14 @@ func (c *Client) Open(ctx context.Context, base *url.URL, token string) (*WS, er
 	return ws, nil
 }
 
-// NewWS starts a session with a known site info.
+// NewWS starts a session with a known site info. Has reads the functions
+// of info as they are here; change Info.Functions only before NewWS.
 func (c *Client) NewWS(base *url.URL, token string, info SiteInfo) *WS {
-	return &WS{c: c, Base: base, token: token, Info: info, Off: map[string]bool{}, mu: &sync.Mutex{}}
+	fns := make(map[string]bool, len(info.Functions))
+	for _, f := range info.Functions {
+		fns[f.Name] = true
+	}
+	return &WS{c: c, Base: base, token: token, Info: info, Off: map[string]bool{}, fns: fns, mu: &sync.Mutex{}}
 }
 
 func (s *WS) String() string {
@@ -139,7 +149,7 @@ func (s *WS) Token() string { return s.token }
 // Has tells whether the site lists a function for the token and no answer
 // turned it off.
 func (s *WS) Has(function string) bool {
-	if !s.Info.Has(function) {
+	if !s.fns[function] {
 		return false
 	}
 	s.mu.Lock()
@@ -459,9 +469,9 @@ func (s *WS) batch(ctx context.Context, reqs []Req, out []Res) (done int, untrus
 	}
 	var answer struct {
 		Responses []struct {
-			Error     Bool    `json:"error"`
-			Data      *string `json:"data"`
-			Exception *string `json:"exception"`
+			Error     Bool      `json:"error"`
+			Data      *jsonText `json:"data"`
+			Exception *string   `json:"exception"`
 		} `json:"responses"`
 	}
 	if err := s.call(ctx, BatchFunction, form, &answer); err != nil {
@@ -563,4 +573,118 @@ func listify(x any) any {
 		return m
 	}
 	return list
+}
+
+// jsonText is a JSON string decoded straight into bytes: the data of a
+// batch answer, itself JSON, kept without a string in between (one copy
+// of the data, not two).
+type jsonText []byte
+
+// UnmarshalJSON unquotes a JSON string as encoding/json does (invalid
+// UTF-8 and lone surrogates become U+FFFD); anything else is left to
+// encoding/json, which reports it.
+func (t *jsonText) UnmarshalJSON(b []byte) error {
+	if out, ok := unquote(b); ok {
+		*t = out
+		return nil
+	}
+	var s string
+	if err := json.Unmarshal(b, &s); err != nil {
+		return err
+	}
+	*t = jsonText(s)
+	return nil
+}
+
+// unquote decodes a JSON string literal; ok is false for anything it
+// does not handle.
+func unquote(b []byte) (out []byte, ok bool) {
+	if len(b) < 2 || b[0] != '"' || b[len(b)-1] != '"' {
+		return nil, false
+	}
+	b = b[1 : len(b)-1]
+	out = make([]byte, 0, len(b))
+	for i := 0; i < len(b); {
+		c := b[i]
+		switch {
+		case c == '"' || c < ' ':
+			return nil, false
+		case c >= utf8.RuneSelf:
+			r, size := utf8.DecodeRune(b[i:])
+			if r == utf8.RuneError && size == 1 {
+				out = utf8.AppendRune(out, utf8.RuneError)
+			} else {
+				out = append(out, b[i:i+size]...)
+			}
+			i += size
+			continue
+		case c != '\\':
+			out = append(out, c)
+			i++
+			continue
+		}
+		if i+1 >= len(b) {
+			return nil, false
+		}
+		switch b[i+1] {
+		case '"', '\\', '/':
+			out = append(out, b[i+1])
+		case 'b':
+			out = append(out, '\b')
+		case 'f':
+			out = append(out, '\f')
+		case 'n':
+			out = append(out, '\n')
+		case 'r':
+			out = append(out, '\r')
+		case 't':
+			out = append(out, '\t')
+		case 'u':
+			r := hex4(b[i+2:])
+			if r < 0 {
+				return nil, false
+			}
+			i += 6
+			if utf16.IsSurrogate(r) {
+				r2 := rune(-1)
+				if i+1 < len(b) && b[i] == '\\' && b[i+1] == 'u' {
+					r2 = hex4(b[i+2:])
+				}
+				if dec := utf16.DecodeRune(r, r2); dec != unicode.ReplacementChar {
+					r = dec
+					i += 6
+				} else {
+					r = unicode.ReplacementChar
+				}
+			}
+			out = utf8.AppendRune(out, r)
+			continue
+		default:
+			return nil, false
+		}
+		i += 2
+	}
+	return out, true
+}
+
+// hex4 reads four hex digits; -1 when there are none.
+func hex4(b []byte) rune {
+	if len(b) < 4 {
+		return -1
+	}
+	var r rune
+	for _, c := range b[:4] {
+		switch {
+		case '0' <= c && c <= '9':
+			c -= '0'
+		case 'a' <= c && c <= 'f':
+			c = c - 'a' + 10
+		case 'A' <= c && c <= 'F':
+			c = c - 'A' + 10
+		default:
+			return -1
+		}
+		r = r<<4 | rune(c)
+	}
+	return r
 }
