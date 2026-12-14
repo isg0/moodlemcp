@@ -58,8 +58,13 @@ func builtins(k *kit) []*Tool {
 		k.markDoneTool(), k.saveSubmissionTool(), k.submitTool(), k.forumPostTool(),
 	}
 	// A tool whose answer names the zone, or whose preview shows times,
-	// reads the zone: its Functions say so too.
+	// reads the zone: its Functions say so too. The tools of
+	// filteredTools take the semester and teacher filters.
 	for _, t := range ts {
+		if filteredTools[t.Name] {
+			filterProps(t.InputSchema["properties"].(map[string]any))
+			t.Functions = append(slices.Clone(t.Functions), moodle.FnCoursesByField)
+		}
 		if hasZone(t.OutputSchema) || t.Name == ToolSaveSubmission || t.Name == ToolSubmit {
 			t.zoned = true
 			t.Functions = append(slices.Clone(t.Functions), moodle.ZoneFunctions()...)
@@ -67,6 +72,11 @@ func builtins(k *kit) []*Tool {
 	}
 	return ts
 }
+
+// filteredTools take the semester and teacher filters (filterProps,
+// semester.go) on top of their term: the questions "this semester" and
+// "Prof. X's courses" are asked of them.
+var filteredTools = map[string]bool{ToolOverview: true, ToolDue: true, ToolWhatsNew: true}
 
 // readTool builds a read tool whose handler decodes In and runs fn on an
 // opened call.
