@@ -215,6 +215,10 @@ type Result struct {
 	Preview *Preview
 	// Requests counts the Moodle requests made (for the audit event).
 	Requests int
+	// Zone, from a write handler: the user's time zone, in which the
+	// pending confirmation's Expires is given (nil: the host's zone, else
+	// UTC).
+	Zone *time.Location
 	// Accepted, from a confirmed write handler: whether Moodle accepted
 	// the write it sent. A pointer to false (Moodle answered status false
 	// or with warnings) makes the audit event OutcomeRefused instead of
@@ -509,7 +513,8 @@ type Pending struct {
 	Token string
 	// State (ModeMRTR): the signed request state the retry echoes.
 	State string
-	// Expires is when the confirmation runs out.
+	// Expires is when the confirmation runs out, in the user's zone
+	// (Result.Zone or the host's; UTC when unknown).
 	Expires time.Time
 }
 
@@ -706,6 +711,21 @@ func (cr *callRun) answer(ctx context.Context, res *Result, err error, req Reque
 	return cr.finish(&Answer{Value: clean}, outcome, requests)
 }
 
+// zone is the user's zone for a pending write's expiry: the handler's
+// (Result.Zone), else the host's (ZoneContextSession, ZoneSession), else
+// UTC.
+func (cr *callRun) zone(ctx context.Context, res *Result) *time.Location {
+	if res.Zone != nil {
+		return res.Zone
+	}
+	c := &call{ctx: ctx, p: cr.p, s: cr.s}
+	c.hostZone()
+	if c.zone.loc != nil {
+		return c.zone.loc
+	}
+	return time.UTC
+}
+
 // pending answers an unconfirmed write: its preview with a one-time
 // token (ModeToken) or a signed request state (ModeMRTR).
 func (cr *callRun) pending(ctx context.Context, res *Result, bind, token string, c Confirm) (*Answer, error) {
@@ -713,7 +733,7 @@ func (cr *callRun) pending(ctx context.Context, res *Result, bind, token string,
 		return cr.fail(errInternal, res.Requests)
 	}
 	pv := redactPreview(*res.Preview, token)
-	pend := &Pending{Preview: pv, Expires: cr.r.opts.Now().Add(cr.r.opts.ConfirmTTL)}
+	pend := &Pending{Preview: pv, Expires: cr.r.opts.Now().Add(cr.r.opts.ConfirmTTL).In(cr.zone(ctx, res))}
 	ph := previewHash(*res.Preview)
 	cr.ev.Preview = ph
 	var err error
@@ -1096,6 +1116,9 @@ func rule(node map[string]any, kw string) string {
 	case "maxLength":
 		return "is too long"
 	case "pattern":
+		if form := patternForm(node); form != "" {
+			return "has the wrong form: use " + form
+		}
 		return "has the wrong form"
 	case "minItems":
 		return "has too few entries"
@@ -1112,6 +1135,22 @@ func rule(node map[string]any, kw string) string {
 		return "has an unknown field"
 	}
 	return "is not valid"
+}
+
+// patternForm names the form a pattern wants, for the patterns of the
+// built-in tools ("" for others): a date, a date or date-time, a function
+// name.
+func patternForm(node map[string]any) string {
+	p, _ := node["pattern"].(string)
+	switch {
+	case p == `^\d{4}-\d{2}-\d{2}$`:
+		return "YYYY-MM-DD"
+	case strings.HasPrefix(p, `^\d{4}-\d{2}-\d{2}(T`):
+		return "a date YYYY-MM-DD or a date-time such as 2026-12-10T08:00:00+01:00"
+	case p == `^[a-z0-9_]{3,100}$`:
+		return "lower-case letters, digits and _"
+	}
+	return ""
 }
 
 // fitAnswer marshals v and, when it is above limit bytes, trims its

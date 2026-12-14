@@ -369,8 +369,7 @@ func withConfirmProperty(schema map[string]any) map[string]any {
 	}
 	props[ConfirmArg] = map[string]any{
 		"type": "string", "maxLength": 100,
-		"description": "Only for clients without MCP multi round-trip confirmation: the one-time token of the " +
-			"preview, sent after the user agreed to exactly that preview. Leave it out on the first call.",
+		"description": "One-time token of the preview; send it only after the user agreed to that preview. Omit it at first.",
 	}
 	out["properties"] = props
 	return out

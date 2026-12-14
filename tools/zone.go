@@ -11,7 +11,6 @@ import (
 
 	// The zone database in the binary: Windows and minimal systems have
 	// none of their own, and a user's zone must resolve everywhere.
-	_ "time/tzdata"
 
 	"github.com/isg0/moodlemcp/moodle"
 )

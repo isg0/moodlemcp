@@ -36,6 +36,10 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	// The binary carries the time zone database: user zones work on
+	// systems without one (Windows, minimal containers). The tools package
+	// leaves this to its host.
+	_ "time/tzdata"
 
 	"github.com/isg0/moodlemcp/mcpserver"
 	"github.com/isg0/moodlemcp/moodle"
