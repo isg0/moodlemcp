@@ -2,13 +2,18 @@
 # Copyright 2026 Alexander Butenschön
 # SPDX-License-Identifier: Apache-2.0
 #
-# The quality gate, the same steps as CI: format, lint, tests with the
-# coverage floor, vulnerabilities, licenses and the release-age policy.
+# The quality gate, the same steps as CI (CI runs this script): format,
+# lint, tests with the race detector and the coverage floor,
+# vulnerabilities, licenses and the release-age policy.
 # Usage: scripts/check.sh [fmt|lint|test|vuln|deps]... (default: all)
+# GOLANGCI_LINT names a golangci-lint binary to use instead of the pinned
+# devtools module (CI: the golangci-lint image of the same version).
+# GO_RACE=off runs the tests without the race detector; by default they
+# run with it where it works (it needs cgo) and say so where it does not.
 set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
-golangci="go tool -modfile=$root/devtools/golangci/go.mod golangci-lint"
+golangci=${GOLANGCI_LINT:-"go tool -modfile=$root/devtools/golangci/go.mod golangci-lint"}
 tools="go tool -modfile=$root/devtools/go.mod"
 cov="$root/.cache/coverage"
 # Coverage floor: raise it when coverage rises, never lower it.
@@ -18,8 +23,9 @@ step() { printf '\n== %s\n' "$*"; }
 run_fmt() {
 	step "fmt: gofmt and goimports"
 	diff=$($golangci fmt --diff ./...)
+	# golangci-lint fmt runs gofmt and goimports (.golangci.yml).
 	[ -z "$diff" ] || { printf '%s\n' "$diff"; echo "run: $golangci fmt ./..."; return 1; }
-	sh -n scripts/launch.sh scripts/check.sh scripts/release.sh
+	sh -n scripts/launch.sh scripts/check.sh scripts/release.sh scripts/sign.sh
 }
 
 run_lint() {
@@ -29,9 +35,21 @@ run_lint() {
 }
 
 run_test() {
-	step "test: go test with coverage (floor ${GO_COVERAGE_MIN}%)"
+	race=
+	if [ "${GO_RACE:-on}" != off ]; then
+		if CGO_ENABLED=1 go test -race -count=1 -run '^$' ./netguard >/dev/null 2>&1; then
+			race=-race
+		else
+			echo "the race detector does not work here (it needs cgo and a C compiler); testing without it"
+		fi
+	fi
+	step "test: go test ${race:+with the race detector }with coverage (floor ${GO_COVERAGE_MIN}%)"
 	mkdir -p "$cov"
-	go test -count=1 -coverpkg=./admission/...,./cmd/...,./mcpserver/...,./moodle/...,./netguard/...,./tools/... -coverprofile="$cov/go.out" ./...
+	# The one coverpkg list (CI runs this step too).
+	[ -z "$race" ] || export CGO_ENABLED=1
+	go test $race -count=1 \
+		-coverpkg=./admission/...,./cmd/...,./mcpserver/...,./moodle/...,./netguard/...,./tools/... \
+		-coverprofile="$cov/go.out" ./...
 	total=$(go tool cover -func="$cov/go.out" | awk '/^total:/ {sub("%", "", $3); print $3}')
 	echo "Go coverage: ${total}%"
 	awk -v t="$total" -v m="$GO_COVERAGE_MIN" 'BEGIN { exit !(t + 0 >= m + 0) }' ||

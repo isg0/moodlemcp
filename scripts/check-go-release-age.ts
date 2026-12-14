@@ -7,8 +7,15 @@
  * same rule for npm through `minimumReleaseAge` in bunfig.toml.
  *
  * Usage: bun scripts/check-go-release-age.ts . devtools devtools/golangci
+ *
+ * With GO_LIST_DIR set it reads the module lists from files instead of
+ * running go (CI: a job on the pinned Go image writes them, so the Bun job
+ * needs no Go): one file per directory, named by modulesFile(), holding the
+ * output of `go list -m -f FORMAT all` with the FORMAT below.
  */
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 const MIN_AGE_DAYS = 14;
 
@@ -44,14 +51,29 @@ interface GoModule {
 	time: string;
 }
 
-function listModules(dir: string): GoModule[] {
-	const format =
-		'{{.Path}}|{{.Version}}|{{.Main}}|{{if .Time}}{{.Time.Format "2006-01-02T15:04:05Z07:00"}}{{end}}';
-	const proc = spawnSync('go', ['list', '-m', '-f', format, 'all'], { cwd: dir, encoding: 'utf8' });
+/** The go list format; .gitlab-ci.yml (deps:modules) uses the same one. */
+const FORMAT =
+	'{{.Path}}|{{.Version}}|{{.Main}}|{{if .Time}}{{.Time.Format "2006-01-02T15:04:05Z07:00"}}{{end}}';
+
+/** The module list file of a directory under GO_LIST_DIR: "." is "_.txt". */
+function modulesFile(dir: string): string {
+	return `${dir.replace(/[/.]/g, '_')}.txt`;
+}
+
+function goList(dir: string): string {
+	const from = process.env.GO_LIST_DIR;
+	if (from) {
+		return readFileSync(join(from, modulesFile(dir)), 'utf8');
+	}
+	const proc = spawnSync('go', ['list', '-m', '-f', FORMAT, 'all'], { cwd: dir, encoding: 'utf8' });
 	if (proc.status !== 0) {
 		throw new Error(`go list failed in ${dir}: ${proc.stderr}`);
 	}
-	return proc.stdout
+	return proc.stdout;
+}
+
+function listModules(dir: string): GoModule[] {
+	return goList(dir)
 		.split('\n')
 		.filter((line) => line !== '')
 		.map((line) => {
