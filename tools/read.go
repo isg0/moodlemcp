@@ -18,7 +18,6 @@ const (
 	ToolMyCourses       = "moodle_my_courses"
 	ToolCourseContents  = "moodle_course_contents"
 	ToolAssignments     = "moodle_assignments"
-	ToolGradeItems      = "moodle_grade_items"
 	ToolCalendar        = "moodle_calendar_events"
 	ToolForums          = "moodle_forum_discussions"
 	ToolForumPosts      = "moodle_forum_posts"
