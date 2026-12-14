@@ -576,15 +576,20 @@ func assignState(it *dueItem, st *moodle.StatusWithSummary, a moodle.Assignment,
 // quizState sets a quiz item's status from the user's attempts. Since
 // Moodle 5.0 an attempt can also be submitted (handed in, waiting for
 // grading: made) or notstarted (created in advance: not an attempt yet).
+// An abandoned attempt (never submitted in time) is made too. An attempt
+// in state overdue is in its grace period: it still needs handing in,
+// even after the quiz closed, until Moodle abandons it.
 func quizState(it *dueItem, atts []moodle.QuizAttempt, qz moodle.Activity, now time.Time) {
 	it.NeedsAction = false
-	finished, open, made := 0, 0, 0
+	done, open, grace, made := 0, 0, 0, 0
 	for _, a := range atts {
 		switch a.State {
-		case "finished", "submitted":
-			finished++
-		case "inprogress", "overdue":
+		case "finished", "submitted", "abandoned":
+			done++
+		case "inprogress":
 			open++
+		case "overdue":
+			grace++
 		}
 		if a.State != "notstarted" {
 			made++
@@ -592,14 +597,16 @@ func quizState(it *dueItem, atts []moodle.QuizAttempt, qz moodle.Activity, now t
 	}
 	it.Attempts = ptr(made)
 	switch {
-	case open > 0:
+	case open > 0 || grace > 0:
 		it.Status, it.NeedsAction = "in_progress", true
-	case finished > 0:
+	case done > 0 || qz.Attempts > 0 && int64(made) >= qz.Attempts:
 		it.Status = "attempted"
 	default:
 		it.Status, it.NeedsAction = "not_attempted", true
 	}
 	switch {
+	case grace > 0:
+		it.Overdue = true
 	case it.NeedsAction && qz.TimeClose > 0 && now.Unix() > qz.TimeClose:
 		it.NeedsAction, it.Overdue = false, true
 	case it.NeedsAction && qz.DueDate > 0 && now.Unix() > qz.DueDate:
