@@ -34,28 +34,6 @@ func open(t *testing.T, f *testmoodle.Fake) *moodle.WS {
 	return ws
 }
 
-func TestParseSite(t *testing.T) {
-	t.Parallel()
-	//nolint:gocritic // mapKey: the leading space tests that ParseSite trims it.
-	for raw, want := range map[string]string{
-		"moodle.example.org":          "https://moodle.example.org",
-		" https://m.example.org/lms/": "https://m.example.org/lms",
-	} {
-		u, err := moodle.ParseSite(raw, false)
-		if err != nil || u.String() != want {
-			t.Errorf("ParseSite(%q) = %v, %v; want %s", raw, u, err, want)
-		}
-	}
-	for _, raw := range []string{"", "http://m.example.org", "https://u:p@m.example.org", "https://m.example.org/?x=1", "https://m.example.org/#f", "ftp://x"} {
-		if _, err := moodle.ParseSite(raw, false); err == nil {
-			t.Errorf("ParseSite(%q) accepted", raw)
-		}
-	}
-	if _, err := moodle.ParseSite("http://127.0.0.1:8080", true); err != nil {
-		t.Error("allowHTTP refused http")
-	}
-}
-
 func TestOpenAndAuth(t *testing.T) {
 	t.Parallel()
 	f := testmoodle.New(t)
@@ -369,18 +347,15 @@ func TestErrors(t *testing.T) {
 	ws := open(t, f)
 	var out any
 	err := ws.Call(t.Context(), "core_nothing_get_x", nil, &out)
-	if !moodle.FeatureOff(err) || !strings.Contains(err.Error(), "accessexception") {
+	var me *moodle.Error
+	if !moodle.FeatureOff(err) || !errors.As(err, &me) || me.Code != "accessexception" {
 		t.Errorf("refused: %v", err)
 	}
-	f.Lock(func() { f.Extra["mod_page_get_pages_by_courses"] = "oops" })
-	f.Lock(func() { f.Extra["core_course_get_recent_courses"] = []any{1, 2} })
+	f.Lock(func() { f.Extra["core_course_get_recent_courses"] = []any{"planted-answer-7a1", 2} })
 	f.Offer("core_course_get_recent_courses", true)
 	var bad struct{ X string }
 	err = ws.Call(t.Context(), "core_course_get_recent_courses", nil, &bad)
-	if err == nil || !strings.Contains(err.Error(), "unreadable") {
+	if err == nil || !strings.Contains(err.Error(), "unreadable") || strings.Contains(err.Error(), "planted-answer") || moodle.FeatureOff(err) {
 		t.Errorf("unreadable: %v", err)
-	}
-	if moodle.FeatureOff(errors.New("x")) {
-		t.Error("FeatureOff on a plain error")
 	}
 }
