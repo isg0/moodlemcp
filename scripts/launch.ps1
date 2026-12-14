@@ -180,7 +180,7 @@ if ($version -and $version -ne 'source') {
 }
 
 if (-not (Test-Path "$root\go.mod")) { Say "no prebuilt binary and no source in $root"; exit 1 }
-$files = Get-ChildItem -Path $root -Recurse -File -Include *.go, go.mod, go.sum |
+$files = Get-ChildItem -Path $root -Recurse -File -Include *.go, go.mod, go.sum, *.typ, *.tex |
 	Where-Object { $_.FullName -notmatch '\\(dist|\.git)\\' } | Sort-Object FullName
 $sums = ($files | ForEach-Object { (Get-FileHash -Algorithm SHA256 $_.FullName).Hash + ' ' + $_.FullName.Substring($root.Length) }) -join "`n"
 $key = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($sums))).Replace('-', '').Substring(0, 16).ToLower()

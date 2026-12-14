@@ -84,7 +84,8 @@ func copySource(t *testing.T, from, to string) {
 			}
 			return nil
 		}
-		if !strings.HasSuffix(p, ".go") && rel != "go.mod" && rel != "go.sum" && rel != filepath.Join("scripts", "launch.sh") {
+		embedded := strings.HasSuffix(p, ".typ") || strings.HasSuffix(p, ".tex") // the templates package embeds them
+		if !strings.HasSuffix(p, ".go") && !embedded && rel != "go.mod" && rel != "go.sum" && rel != filepath.Join("scripts", "launch.sh") {
 			return nil
 		}
 		b, err := os.ReadFile(p) //nolint:gosec // test fixture copy
