@@ -4,7 +4,7 @@
 package tools_test
 
 import (
-	"slices"
+	"maps"
 	"strconv"
 	"strings"
 	"testing"
@@ -48,21 +48,29 @@ func TestCappedAnswersSayWhichCoursesTheyKept(t *testing.T) {
 
 func str(v any) string { s, _ := v.(string); return s }
 
-// Every course of the overview has a role of the schema's enum, also
-// when the site does not offer the profiles, batching or the grades.
-func TestOverviewRolesAlwaysInTheEnum(t *testing.T) {
+// The overview's role per course with one function switched off at a
+// time: without the user's course profiles only the grading summary's
+// tutor signal is left; without batching or grades the roles stay.
+func TestOverviewRolesWithAFunctionOff(t *testing.T) {
 	t.Parallel()
-	for _, off := range []string{"", moodle.FnCourseProfiles, moodle.BatchFunction, moodle.FnCourseGrades} {
+	for off, want := range map[string]map[string]string{
+		"":                      {"ALGO": moodle.RoleStudent, "DB": moodle.RoleStudent, "PROG": moodle.RoleTutor, "OLD": moodle.RoleUnknown},
+		moodle.FnCourseProfiles: {"ALGO": moodle.RoleUnknown, "DB": moodle.RoleUnknown, "PROG": moodle.RoleTutor, "OLD": moodle.RoleUnknown},
+		moodle.BatchFunction:    {"ALGO": moodle.RoleStudent, "DB": moodle.RoleStudent, "PROG": moodle.RoleTutor, "OLD": moodle.RoleUnknown},
+		moodle.FnCourseGrades:   {"ALGO": moodle.RoleStudent, "DB": moodle.RoleStudent, "PROG": moodle.RoleTutor, "OLD": moodle.RoleUnknown},
+	} {
 		e := newEnv(t)
 		e.f.SeedTeacher()
 		if off != "" {
 			e.f.Offer(off, false)
 		}
 		v := e.ok(tools.ToolOverview, `{"term":"all"}`)
+		got := map[string]string{}
 		for _, co := range list(v["courses"]) {
-			if r := str(obj(co)["role"]); !slices.Contains([]string{moodle.RoleStudent, moodle.RoleTutor, moodle.RoleTeacher, moodle.RoleUnknown}, r) {
-				t.Errorf("%s off: course %v has role %q", off, obj(co)["id"], r)
-			}
+			got[str(obj(co)["shortName"])] = str(obj(co)["role"])
+		}
+		if !maps.Equal(got, want) {
+			t.Errorf("%q off: roles %v, want %v", off, got, want)
 		}
 	}
 }
