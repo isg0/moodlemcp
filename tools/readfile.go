@@ -1,0 +1,383 @@
+// Copyright 2026 Alexander Butenschön
+// SPDX-License-Identifier: Apache-2.0
+
+package tools
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/isg0/moodlemcp/doctext"
+	"github.com/isg0/moodlemcp/moodle"
+)
+
+// ToolReadFile reads a course file as text.
+const ToolReadFile = "moodle_read_file"
+
+// Limits of moodle_read_file.
+const (
+	// maxFileBytes is the largest file read (10 MB).
+	maxFileBytes = 10 << 20
+	// wholeTokens: a file up to this many tokens is answered whole.
+	wholeTokens = 2000
+	// hintTokens: above this, the answer carries the reading hint.
+	hintTokens = 8000
+	// maxReadRunes caps the text of one answer (about 4k tokens).
+	maxReadRunes = 16_000
+	// maxOutline caps the outline entries of one answer.
+	maxOutline = 120
+	// maxHits caps the hits of a find.
+	maxHits = 30
+)
+
+// readingHint is the advice on long documents (F-K): delegate skimming,
+// read exact parts yourself.
+const readingHint = "Long document: let a small, fast model (a subagent, if your client has one) skim or summarize parts with " +
+	"page or section references; read the original parts yourself where exactness matters (exercise text, method, notation, " +
+	"numbers, formulas, exam rules)."
+
+type readFileIn struct {
+	CourseID int64  `json:"courseId"`
+	FileURL  string `json:"fileUrl"`
+	Mode     string `json:"mode,omitempty"`
+	Query    string `json:"query,omitempty"`
+	Section  int    `json:"section,omitempty"`
+	Pages    string `json:"pages,omitempty"`
+	Cells    string `json:"cells,omitempty"`
+	Entry    string `json:"entry,omitempty"`
+	Continue string `json:"continue,omitempty"`
+	Detail   string `json:"detail,omitempty"`
+	// As (original, image) is not offered yet: the registry carries no
+	// binary content; the answer states the estimate.
+	As string `json:"-"`
+}
+
+type readFileOut struct {
+	answerMeta
+	CourseID int64  `json:"courseId"`
+	File     string `json:"file"`
+	Entry    string `json:"entry,omitempty"`
+	Kind     string `json:"kind"`
+	// Unit names what ranges count (page, slide, sheet, line); Units
+	// how many there are.
+	Unit  string `json:"unit"`
+	Units int    `json:"units"`
+	Bytes int    `json:"bytes"`
+	// Cost estimates the model tokens of the whole extracted text (the
+	// name avoids "token", which the redaction drops).
+	Cost int `json:"cost"`
+	// Original estimates the original file (a PDF's pages as images and
+	// text, an image), which this server does not send.
+	Original string   `json:"original,omitempty"`
+	Partial  bool     `json:"partial,omitempty"`
+	Notes    []string `json:"notes,omitempty"`
+	Removed  []string `json:"removed,omitempty"`
+	TestFile bool     `json:"testFile,omitempty"`
+	Hint     string   `json:"readingHint,omitempty"`
+	Mode     string   `json:"mode"`
+
+	Outline    []doctext.Section `json:"outline,omitempty"`
+	OutlineCut bool              `json:"outlineCut,omitempty"`
+	// LittleText and ImageHeavy list pages or slides with little text
+	// (a figure, a formula, a scan) or mostly images.
+	LittleText []int             `json:"littleText,omitempty"`
+	ImageHeavy []int             `json:"imageHeavy,omitempty"`
+	Samples    map[string]string `json:"samples,omitempty"`
+	Markers    []doctext.Marker  `json:"markers,omitempty"`
+
+	Query string        `json:"query,omitempty"`
+	Hits  []doctext.Hit `json:"hits,omitempty"`
+	Found *int          `json:"found,omitempty"`
+
+	Text     *string `json:"text,omitempty"`
+	From     int     `json:"from,omitempty"`
+	To       int     `json:"to,omitempty"`
+	Continue string  `json:"continue,omitempty"`
+
+	Image *doctext.Image `json:"image,omitempty"`
+}
+
+func (k *kit) readFileTool() *Tool {
+	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
+	t := readTool(k, ToolReadFile, "Read a course file",
+		"Read a course file as text: PDF, Office, slides with notes, sheets, text, code, LaTeX, notebooks, SVG, zip. "+
+			"Small files come whole, larger ones as an outline with ranges and token estimates; then read a section or pages, "+
+			"or find words; follow continue.",
+		obj(map[string]any{
+			"courseId": courseIDProp,
+			"fileUrl":  str("file link from a moodlemcp answer"),
+			"mode":     map[string]any{"type": "string", "enum": []string{"outline", "find", "read"}},
+			"query":    str("find these words"),
+			"section":  intProp("outline index", 1, 0),
+			"pages":    str("range, e.g. 3-10"),
+			"cells":    str("sheet cells, e.g. 2!B2:D40"),
+			"entry":    str("zip entry"),
+			"continue": str("from the last answer"),
+			"detail":   detailProp(),
+		}, "courseId", "fileUrl"),
+		[]string{moodle.FnContents},
+		func(c *call, in readFileIn) (any, error) { return c.readFile(in) })
+	t.OutputSchema = outSchema[readFileOut]()
+	return t
+}
+
+// Errors of moodle_read_file (fixed texts).
+var (
+	errFileNotInCourse = inputError("this file is not part of the course's contents; use a file link from moodle_course_contents " +
+		"or another moodlemcp answer for this course")
+	errNeedQuery    = inputError("mode find needs a query")
+	errPages        = inputError("pages must look like 3, 3-10 or 3-")
+	errOriginal     = inputError("this server does not send original files or images yet; read the text instead")
+	errEntryArchive = inputError("entry works only for zip and tar archives")
+)
+
+func (c *call) readFile(in readFileIn) (any, error) {
+	if err := c.allowed(in.CourseID); err != nil {
+		return nil, err
+	}
+	path, err := moodle.FilePath(c.ws.Base, in.FileURL)
+	if err != nil {
+		return nil, err
+	}
+	if in.Mode == "find" && strings.TrimSpace(in.Query) == "" {
+		return nil, errNeedQuery
+	}
+	if err := c.fileInCourse(in.CourseID, path); err != nil {
+		return nil, err
+	}
+	f, err := c.ws.File(c.ctx, path, maxFileBytes)
+	if err != nil {
+		return nil, err
+	}
+	out := readFileOut{CourseID: in.CourseID, File: f.Name, Bytes: len(f.Data), TestFile: doctext.IsTestFile(f.Name)}
+	kind := doctext.Detect(f.Name, f.MIME, f.Data)
+	if kind == "image" {
+		return imageAnswer(out, f.Data, in.As)
+	}
+	if in.As == "original" || in.As == "image" {
+		// The estimate first, as the user asked (F-A UPDATE); sending the
+		// original needs the registry to carry binary content.
+		return nil, errOriginal
+	}
+	var d *doctext.Doc
+	switch {
+	case in.Entry != "" && kind != doctext.KindArchive:
+		return nil, errEntryArchive
+	case in.Entry != "":
+		out.Entry = in.Entry
+		d, err = doctext.ExtractEntry(c.ctx, f.Data, f.Name, in.Entry, doctext.DefaultLimits())
+		out.TestFile = doctext.IsTestFile(in.Entry)
+	default:
+		d, err = doctext.Extract(c.ctx, f.Data, f.Name, f.MIME, doctext.DefaultLimits())
+	}
+	if err != nil {
+		return nil, docError(err)
+	}
+	return docAnswer(out, d, in)
+}
+
+// fileInCourse checks that a file belongs to the course: its context is
+// one of the course's activities, or the course's contents link it (a
+// section summary, a description).
+func (c *call) fileInCourse(courseID int64, path string) error {
+	res, err := c.one(moodle.ContentsReq(courseID, 0))
+	if err != nil {
+		return err
+	}
+	var secs []struct {
+		Modules []struct {
+			ContextID int64 `json:"contextid"`
+		} `json:"modules"`
+	}
+	_ = json.Unmarshal(res.Raw, &secs)
+	ctx := moodle.FileContext(path)
+	for _, s := range secs {
+		for _, m := range s.Modules {
+			if m.ContextID > 0 && m.ContextID == ctx {
+				return nil
+			}
+		}
+	}
+	found := false
+	walkStrings(res.Raw, func(s string) {
+		for _, u := range reFileLink.FindAllString(s, 50) {
+			if p, err := moodle.FilePath(c.ws.Base, u); err == nil && p == path {
+				found = true
+			}
+		}
+	})
+	if !found {
+		return errFileNotInCourse
+	}
+	return nil
+}
+
+// reFileLink is a file link inside a text of an answer.
+var reFileLink = regexp.MustCompile(`https?://[^\s"'<>]+pluginfile\.php/[^\s"'<>]+`)
+
+// walkStrings calls fn with every string of a JSON document.
+func walkStrings(raw []byte, fn func(string)) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return
+		}
+		if s, ok := tok.(string); ok && strings.Contains(s, "pluginfile.php") {
+			fn(s)
+		}
+	}
+}
+
+// docError turns a reader's error into a public one (its texts are
+// fixed).
+func docError(err error) error {
+	for _, known := range []error{doctext.ErrUnsupported, doctext.ErrBroken, doctext.ErrTooLarge, doctext.ErrEncrypted,
+		doctext.ErrImage, doctext.ErrNoEntry, doctext.ErrNoSection, doctext.ErrRange, doctext.ErrCursor, doctext.ErrNoSheet,
+		doctext.ErrCells} {
+		if errors.Is(err, known) {
+			return inputError(known.Error())
+		}
+	}
+	return err
+}
+
+// imageAnswer describes an image: format, size and the token estimate of
+// sending it (downscaled to 1024 pixels on the long side).
+func imageAnswer(out readFileOut, data []byte, as string) (any, error) {
+	info, err := doctext.ImageInfo(data)
+	if err != nil {
+		return nil, docError(err)
+	}
+	out.Kind, out.Mode, out.Image = "image", "info", &info
+	w, h := info.Width, info.Height
+	if long := max(w, h); long > 1024 {
+		w, h = w*1024/long, h*1024/long
+	}
+	out.Original = "about " + strconv.Itoa(doctext.ImageTokens(w, h)) + " tokens as an image of " + strconv.Itoa(w) + "×" +
+		strconv.Itoa(h) + " pixels"
+	if as == "image" || as == "original" {
+		return nil, errOriginal
+	}
+	return out, nil
+}
+
+// docAnswer answers a document by mode.
+func docAnswer(out readFileOut, d *doctext.Doc, in readFileIn) (any, error) {
+	out.Kind, out.Unit, out.Units, out.Cost = d.Kind, d.Unit, d.Units(), d.Tokens()
+	out.Partial, out.Notes, out.Removed = d.Partial, d.Notes, d.Removed
+	if d.Kind == doctext.KindPDF {
+		// About 1.5-3k text and 1-1.6k image tokens per page (F-A UPDATE).
+		out.Original = "about " + strconv.Itoa(out.Units*2500) + "-" + strconv.Itoa(out.Units*4600) + " tokens as a PDF (" +
+			strconv.Itoa(out.Units) + " pages as text and images)"
+	}
+	if out.Cost > hintTokens {
+		out.Hint = readingHint
+	}
+	for _, u := range d.UnitInfos() {
+		if u.LittleText {
+			out.LittleText = append(out.LittleText, u.N)
+		}
+		if u.ImageHeavy {
+			out.ImageHeavy = append(out.ImageHeavy, u.N)
+		}
+	}
+	if d.Kind == doctext.KindCode || d.Kind == doctext.KindNotebook || d.Kind == doctext.KindLaTeX {
+		out.Markers = d.Markers(40)
+	}
+	mode := in.Mode
+	if mode == "" {
+		switch {
+		case in.Query != "":
+			mode = "find"
+		case in.Section > 0 || in.Pages != "" || in.Cells != "" || in.Continue != "" || out.Cost <= wholeTokens:
+			mode = "read"
+		default:
+			mode = "outline"
+		}
+	}
+	out.Mode = mode
+	switch mode {
+	case "outline":
+		out.Outline, out.OutlineCut = d.Outline(maxOutline)
+		if !wantsFull(in.Detail) {
+			for i := range out.Outline {
+				out.Outline[i].Preview = ""
+			}
+		}
+		if d.Kind == doctext.KindXlsx {
+			out.Samples = map[string]string{}
+			for i := 1; i <= min(len(out.Outline), 5); i++ {
+				if c, err := d.Cells(i, "1:6", 1500); err == nil {
+					out.Samples[strconv.Itoa(i)] = c.Text
+				}
+			}
+		}
+	case "find":
+		if strings.TrimSpace(in.Query) == "" {
+			return nil, errNeedQuery
+		}
+		hits, total := d.Find(in.Query, maxHits)
+		out.Query, out.Hits, out.Found = in.Query, hits, &total
+	default:
+		return readPart(out, d, in)
+	}
+	return out, nil
+}
+
+// readPart is mode read: cells, a section, a range, a cursor or the
+// start of the document.
+func readPart(out readFileOut, d *doctext.Doc, in readFileIn) (any, error) {
+	var ch doctext.Chunk
+	var err error
+	switch {
+	case in.Cells != "":
+		sheet, rng := 1, in.Cells
+		if s, r, ok := strings.Cut(in.Cells, "!"); ok {
+			rng = r
+			if sheet, err = strconv.Atoi(strings.TrimSpace(s)); err != nil {
+				return nil, docError(doctext.ErrNoSheet)
+			}
+		}
+		ch, err = d.Cells(sheet, rng, maxReadRunes)
+	case strings.HasPrefix(in.Continue, "cells "):
+		return readPart(out, d, readFileIn{Cells: strings.TrimPrefix(in.Continue, "cells ")})
+	default:
+		sel := doctext.Selection{Section: in.Section, Cursor: in.Continue}
+		if in.Pages != "" {
+			if sel.From, sel.To, err = parsePages(in.Pages); err != nil {
+				return nil, err
+			}
+		}
+		ch, err = d.Read(sel, maxReadRunes)
+	}
+	if err != nil {
+		return nil, docError(err)
+	}
+	out.Text, out.From, out.To, out.Continue = &ch.Text, ch.From, ch.To, ch.Continue
+	return out, nil
+}
+
+// parsePages reads "3", "3-10" or "3-" (to the end).
+func parsePages(s string) (from, to int, err error) {
+	a, b, isRange := strings.Cut(strings.TrimSpace(s), "-")
+	from, err1 := strconv.Atoi(strings.TrimSpace(a))
+	if err1 != nil || from < 1 {
+		return 0, 0, errPages
+	}
+	switch {
+	case !isRange:
+		return from, from, nil
+	case strings.TrimSpace(b) == "":
+		return from, 0, nil
+	}
+	to, err2 := strconv.Atoi(strings.TrimSpace(b))
+	if err2 != nil || to < from {
+		return 0, 0, errPages
+	}
+	return from, to, nil
+}

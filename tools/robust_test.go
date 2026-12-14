@@ -418,6 +418,7 @@ func TestEveryReadToolHasAnOutputSchemaAndDetail(t *testing.T) {
 	e := newEnv(t)
 	seedSecondCourse(e.f)
 	e.f.SeedTeacher()
+	e.f.SeedNotes()
 	calls := map[string]string{
 		tools.ToolOverview: `{"days":30}`, tools.ToolDue: `{"days":30}`, tools.ToolGradeSum: `{}`, tools.ToolAdmission: `{}`,
 		tools.ToolWhatsNew: `{}`, tools.ToolMyCourses: `{}`, tools.ToolCourseContents: `{"courseId":12}`,
@@ -425,6 +426,7 @@ func TestEveryReadToolHasAnOutputSchemaAndDetail(t *testing.T) {
 		tools.ToolForumPosts: `{"discussionId":101}`, tools.ToolParticipants: `{"courseId":12}`, tools.ToolQuizzes: `{}`,
 		tools.ToolResources: `{}`, tools.ToolGroups: `{}`, tools.ToolRecordings: `{}`, tools.ToolGradingQ: `{}`,
 		tools.ToolSubmissions: `{"courseId":14,"assignmentId":81}`,
+		tools.ToolReadFile:    `{"courseId":12,"fileUrl":"/webservice/pluginfile.php/77/mod_resource/content/1/notes.md"}`,
 	}
 	for _, tl := range e.reg.Tools() {
 		if tl.Group != tools.GroupRead && tl.Group != tools.GroupTeach {

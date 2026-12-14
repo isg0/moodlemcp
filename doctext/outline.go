@@ -25,7 +25,7 @@ type Section struct {
 	// Preview is the start of the section's text.
 	Preview string `json:"preview,omitempty"`
 	// Tokens estimates the section's text.
-	Tokens int `json:"tokens"`
+	Tokens int `json:"cost"`
 	// ImageHeavy: a page or slide of the range shows images and holds
 	// little text.
 	ImageHeavy bool `json:"imageHeavy,omitempty"`
@@ -589,7 +589,7 @@ type Chunk struct {
 	// read.
 	From   int `json:"from"`
 	To     int `json:"to"`
-	Tokens int `json:"tokens"`
+	Tokens int `json:"cost"`
 	// Continue is the cursor of the rest of the selection ("" when it
 	// was read whole).
 	Continue string `json:"continue,omitempty"`

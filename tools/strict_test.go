@@ -17,6 +17,7 @@ import (
 // answer to check.
 func eachReadCall(t *testing.T, e *env, check func(name, args string, a *tools.Answer)) {
 	t.Helper()
+	e.f.SeedNotes() // the file moodle_read_file reads
 	for _, tl := range e.reg.Tools() {
 		if tl.Group == tools.GroupWrite {
 			continue
