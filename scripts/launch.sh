@@ -10,7 +10,9 @@
 # Where the binary comes from, first match wins:
 #   1. MOODLEMCP_BIN: a binary you name yourself.
 #   2. A prebuilt binary for this OS and CPU in the plugin's dist/
-#      directory, checked against dist/SHA256SUMS.
+#      directory, checked against dist/SHA256SUMS, and used only when its
+#      "version" is the wanted one (the one of step 3); otherwise a note
+#      on stderr and the next step.
 #   3. A released binary: MOODLEMCP_VERSION, else the plugin's own version
 #      (the "version" of .claude-plugin/plugin.json). Cached under
 #      CLAUDE_PLUGIN_DATA (else the user cache dir) with the digest it was
@@ -87,12 +89,33 @@ verify() {
 	[ "$(sha256 "$1")" = "$want" ]
 }
 
-# 2. A prebuilt binary shipped next to the plugin.
+# The version this start wants: MOODLEMCP_VERSION, else the plugin's own.
+version=${MOODLEMCP_VERSION:-}
+if [ -z "$version" ] && [ -f "$root/.claude-plugin/plugin.json" ]; then
+	version=$(sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$root/.claude-plugin/plugin.json" | head -n 1)
+fi
+if [ -n "$version" ] && [ "$version" != source ]; then
+	# Digits and dots, an optional -suffix; never a path.
+	printf '%s\n' "$version" | grep -Eq '^[0-9]+(\.[0-9]+)*(-[0-9A-Za-z.-]+)?$' ||
+		die "MOODLEMCP_VERSION (or the plugin version) must be a release such as 1.2.3, or \"source\""
+fi
+
+# 2. A prebuilt binary shipped next to the plugin, only when it is the
+# wanted version (a tag build says vX.Y.Z): a leftover build of another
+# version or commit never stands in for the release or the source.
 if [ -f "$root/dist/$name" ]; then
-	if [ -f "$root/dist/SHA256SUMS" ] && verify "$root/dist/$name" "$root/dist/SHA256SUMS"; then
-		exec "$root/dist/$name" "$@"
+	if [ ! -f "$root/dist/SHA256SUMS" ] || ! verify "$root/dist/$name" "$root/dist/SHA256SUMS"; then
+		die "dist/$name does not match dist/SHA256SUMS; refusing to run it"
 	fi
-	die "dist/$name does not match dist/SHA256SUMS; refusing to run it"
+	if [ -z "$version" ] || [ "$version" = source ]; then
+		say "dist/$name: no release version is named (MOODLEMCP_VERSION=source, or no plugin version); not using it"
+	else
+		have=$("$root/dist/$name" version </dev/null 2>/dev/null | tr -d '\r') || have=
+		if [ "$have" = "moodlemcp $version" ] || [ "$have" = "moodlemcp v$version" ]; then
+			exec "$root/dist/$name" "$@"
+		fi
+		say "dist/$name is not version $version (a leftover build?); not using it"
+	fi
 fi
 
 if [ -n "${CLAUDE_PLUGIN_DATA:-}" ]; then
@@ -106,14 +129,7 @@ umask 077
 mkdir -p "$cache"
 
 # 3. A released binary: MOODLEMCP_VERSION, else the plugin's version.
-version=${MOODLEMCP_VERSION:-}
-if [ -z "$version" ] && [ -f "$root/.claude-plugin/plugin.json" ]; then
-	version=$(sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$root/.claude-plugin/plugin.json" | head -n 1)
-fi
 if [ -n "$version" ] && [ "$version" != source ]; then
-	# Digits and dots, an optional -suffix; never a path.
-	printf '%s\n' "$version" | grep -Eq '^[0-9]+(\.[0-9]+)*(-[0-9A-Za-z.-]+)?$' ||
-		die "MOODLEMCP_VERSION (or the plugin version) must be a release such as 1.2.3, or \"source\""
 	dir=$cache/release-$version
 	bin=$dir/$name
 	# A cached release runs only while it still has the digest it was

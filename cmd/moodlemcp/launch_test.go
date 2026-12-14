@@ -157,10 +157,11 @@ func TestLauncherPrebuiltIsChecked(t *testing.T) {
 	root := fakeRoot(t)
 	name := "moodlemcp-" + plat
 	_ = os.MkdirAll(filepath.Join(root, "dist"), 0o750)
-	if err := os.WriteFile(filepath.Join(root, "dist", name), []byte(fakeBinary), 0o755); err != nil { //nolint:gosec // executable
+	prebuilt := distBinary("1.2.3") // the wanted version (launch_dist_test.go)
+	if err := os.WriteFile(filepath.Join(root, "dist", name), []byte(prebuilt), 0o755); err != nil { //nolint:gosec // executable
 		t.Fatal(err)
 	}
-	env := cleanEnv("CLAUDE_PLUGIN_ROOT="+root, "CLAUDE_PLUGIN_DATA="+t.TempDir())
+	env := cleanEnv("CLAUDE_PLUGIN_ROOT="+root, "CLAUDE_PLUGIN_DATA="+t.TempDir(), "MOODLEMCP_VERSION=1.2.3")
 	if _, errs, err := launch(t, root, env, "x"); err == nil || !strings.Contains(errs, "refusing") {
 		t.Errorf("unchecked prebuilt ran: %v %s", err, errs)
 	}
@@ -168,7 +169,7 @@ func TestLauncherPrebuiltIsChecked(t *testing.T) {
 	if _, errs, err := launch(t, root, env, "x"); err == nil || !strings.Contains(errs, "does not match") {
 		t.Errorf("a wrong digest ran: %v %s", err, errs)
 	}
-	_ = os.WriteFile(filepath.Join(root, "dist", "SHA256SUMS"), []byte("0000  other\n"+sumsFor(name, fakeBinary)), 0o644) //nolint:gosec // test file
+	_ = os.WriteFile(filepath.Join(root, "dist", "SHA256SUMS"), []byte("0000  other\n"+sumsFor(name, prebuilt)), 0o644) //nolint:gosec // test file
 	if out, errs, err := launch(t, root, env, "serve"); err != nil || out != "prebuilt serve\n" {
 		t.Errorf("checked prebuilt: %v %q %s", err, out, errs)
 	}
