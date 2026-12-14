@@ -19,14 +19,16 @@ const FnCourseProfiles = "core_user_get_course_user_profiles"
 // Roles of the user in a course, from the role short names of Moodle's
 // standard roles.
 const (
-	// RoleStudent: the student role only.
+	// RoleStudent: the student role only (every role the user holds in
+	// the course is student).
 	RoleStudent = "student"
 	// RoleTutor: a non-editing teacher (short name "teacher").
 	RoleTutor = "tutor"
 	// RoleTeacher: an editing teacher, a manager or a course creator.
 	RoleTeacher = "teacher"
-	// RoleUnknown: no role, only roles of the site's own making, or the
-	// role could not be read.
+	// RoleUnknown: no role, only roles of the site's own making, student
+	// beside a role of the site's own making, or the role could not be
+	// read. Roles above the course (category, site) are not seen.
 	RoleUnknown = "unknown"
 )
 
@@ -81,19 +83,27 @@ var roleRank = map[string]int{
 
 // RoleOf maps role short names to a Role constant: student, tutor (the
 // non-editing teacher), teacher (editing teacher, manager, course
-// creator); several roles give the highest; none or only non-standard
-// ones give RoleUnknown.
+// creator). Several roles give the highest standard teaching role. The
+// role is student only when every role is student: a role of the site's
+// own making may grade (a student assistant with a custom tutor role), so
+// beside student it gives RoleUnknown, as do no roles or only custom ones.
+//
+// The roles are those of the course profile: roles held above the course
+// (in its category or for the whole site, a site manager's) are not in
+// it, so such a user reads RoleUnknown, not teacher.
 func RoleOf(shortNames []string) string {
-	best := 0
+	best, custom := 0, false
 	for _, n := range shortNames {
-		best = max(best, roleRank[strings.ToLower(strings.TrimSpace(n))])
+		rank := roleRank[strings.ToLower(strings.TrimSpace(n))]
+		custom = custom || rank == 0
+		best = max(best, rank)
 	}
-	switch best {
-	case 1:
+	switch {
+	case best == 1 && !custom:
 		return RoleStudent
-	case 2:
+	case best == 2:
 		return RoleTutor
-	case 3:
+	case best == 3:
 		return RoleTeacher
 	}
 	return RoleUnknown
