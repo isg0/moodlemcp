@@ -9,7 +9,9 @@
 //		confirmtest.Run(t, func(t *testing.T) tools.ConfirmStore { return newMyStore(t) })
 //	}
 //
-// newStore must return an empty store for every subtest. The suite
+// newStore must return an empty store for every subtest. The suite runs
+// at the wall clock's time, and a store must decide expiry by the now
+// argument of each call (a key TTL is for cleanup only). The suite
 // checks that a token is taken once, also under concurrent calls; that a
 // nonce is claimed once, also under concurrent calls; that expired
 // entries are gone; that a store that refuses for being full returns
@@ -28,11 +30,10 @@ import (
 	"github.com/isg0/moodlemcp/tools"
 )
 
-// now is the suite's fixed clock (a store gets the time as an argument).
-var now = time.Unix(1_790_000_000, 0)
-
-// check is one conformance check of a store.
-type check func(t testing.TB, s tools.ConfirmStore)
+// check is one conformance check of a store at the time now (the wall
+// clock when the suite runs: a store whose keys expire in real time
+// passes; a store compares expiry with the now it is given).
+type check func(t testing.TB, s tools.ConfirmStore, now time.Time)
 
 // checks are the conformance checks by subtest name, in order.
 var checks = []struct {
@@ -47,11 +48,12 @@ var checks = []struct {
 func Run(t *testing.T, newStore func(t *testing.T) tools.ConfirmStore) {
 	t.Helper()
 	for _, c := range checks {
-		t.Run(c.name, func(t *testing.T) { c.run(t, newStore(t)) })
+		t.Run(c.name, func(t *testing.T) { c.run(t, newStore(t), time.Now()) })
 	}
 }
 
-func tokenTakenOnce(t testing.TB, s tools.ConfirmStore) {
+func tokenTakenOnce(t testing.TB, s tools.ConfirmStore, now time.Time) {
+	t.Helper()
 	ctx := t.Context()
 	if err := s.PutToken(ctx, "k1", "bind-1", now.Add(time.Minute), now); err != nil {
 		t.Fatalf("put: %v", err)
@@ -65,7 +67,8 @@ func tokenTakenOnce(t testing.TB, s tools.ConfirmStore) {
 	}
 }
 
-func concurrentTake(t testing.TB, s tools.ConfirmStore) {
+func concurrentTake(t testing.TB, s tools.ConfirmStore, now time.Time) {
+	t.Helper()
 	ctx := t.Context()
 	if err := s.PutToken(ctx, "k", "b", now.Add(time.Minute), now); err != nil {
 		t.Fatalf("put: %v", err)
@@ -85,7 +88,8 @@ func concurrentTake(t testing.TB, s tools.ConfirmStore) {
 	}
 }
 
-func nonceClaimedOnce(t testing.TB, s tools.ConfirmStore) {
+func nonceClaimedOnce(t testing.TB, s tools.ConfirmStore, now time.Time) {
+	t.Helper()
 	ctx := t.Context()
 	exp := now.Add(time.Minute)
 	if ok, err := s.ClaimNonce(ctx, "n1", exp, now); !ok || err != nil {
@@ -96,7 +100,8 @@ func nonceClaimedOnce(t testing.TB, s tools.ConfirmStore) {
 	}
 }
 
-func concurrentClaim(t testing.TB, s tools.ConfirmStore) {
+func concurrentClaim(t testing.TB, s tools.ConfirmStore, now time.Time) {
+	t.Helper()
 	ctx := t.Context()
 	var wins atomic.Int32
 	var wg sync.WaitGroup
@@ -113,7 +118,8 @@ func concurrentClaim(t testing.TB, s tools.ConfirmStore) {
 	}
 }
 
-func expiry(t testing.TB, s tools.ConfirmStore) {
+func expiry(t testing.TB, s tools.ConfirmStore, now time.Time) {
+	t.Helper()
 	ctx := t.Context()
 	exp := now.Add(time.Minute)
 	if err := s.PutToken(ctx, "k", "b", exp, now); err != nil {
@@ -134,7 +140,8 @@ func expiry(t testing.TB, s tools.ConfirmStore) {
 // capacity fills a store past tools.MaxPendingConfirmations: a store
 // may hold them all, or refuse with tools.ErrConfirmFull, but never
 // forget what it holds to make room.
-func capacity(t testing.TB, s tools.ConfirmStore) {
+func capacity(t testing.TB, s tools.ConfirmStore, now time.Time) {
+	t.Helper()
 	ctx := t.Context()
 	exp := now.Add(time.Minute)
 	n := tools.MaxPendingConfirmations + 1
@@ -155,7 +162,8 @@ func capacity(t testing.TB, s tools.ConfirmStore) {
 	}
 }
 
-func unknownKeys(t testing.TB, s tools.ConfirmStore) {
+func unknownKeys(t testing.TB, s tools.ConfirmStore, now time.Time) {
+	t.Helper()
 	ctx := t.Context()
 	if bind, ok, err := s.TakeToken(ctx, "never-put", now); ok || err != nil || bind != "" {
 		t.Errorf("unknown token: %q %v %v", bind, ok, err)

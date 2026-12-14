@@ -36,7 +36,7 @@ func TestWriteEventsCarryCourseAndPreviewHash(t *testing.T) {
 }
 
 // A confirmed write that fails after the request left still names its
-// course in the event.
+// course in the event, whose outcome says it may have been applied.
 func TestFailedWriteEventCarriesCourse(t *testing.T) {
 	t.Parallel()
 	e := writeEnv(t)
@@ -52,7 +52,7 @@ func TestFailedWriteEventCarriesCourse(t *testing.T) {
 	e.pol.mu.Lock()
 	defer e.pol.mu.Unlock()
 	last := e.pol.events[len(e.pol.events)-1]
-	if last.Outcome != tools.OutcomeError || last.CourseID != testmoodle.CourseAlgo {
+	if last.Outcome != tools.OutcomeUnknown || last.CourseID != testmoodle.CourseAlgo {
 		t.Errorf("failed write event: %+v", last)
 	}
 }

@@ -86,7 +86,7 @@ func TestInstructionsCarryTheSharedRules(t *testing.T) {
 		`Term: "current" (the default) means courses that have started and not ended, and that started at most 210 days ago unless the teacher set an end date of their own (Moodle's default end date, a year after the start, does not count); use term "all" or termFrom/termTo (YYYY-MM-DD) for older courses or an exact semester. A courseId bypasses the term.`,
 		"detail: concise (the default) gives counts and the fields needed to act; full gives every field and list.",
 		"call again with it only after the user agreed to that preview",
-		"The overview shows the user's role per course; use the teacher tools only for courses where the user is a tutor or teacher.",
+		"The overview shows the user's role per course; use the teacher tools for courses where the user is a tutor or teacher, not where the role is student; with unknown, try them.",
 	} {
 		if !strings.Contains(instructions, want) {
 			t.Errorf("instructions lack %q", want)

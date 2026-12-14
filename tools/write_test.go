@@ -213,8 +213,9 @@ func TestSharedConfirmKey(t *testing.T) {
 	t.Parallel()
 	e := writeEnv(t)
 	key := []byte(strings.Repeat("k", 32))
-	a, _ := tools.New(clientFor(), tools.Options{ConfirmKey: key, Now: func() time.Time { return time.Unix(testmoodle.Now, 0) }})
-	b, _ := tools.New(clientFor(), tools.Options{ConfirmKey: key, Now: func() time.Time { return time.Unix(testmoodle.Now, 0) }})
+	store := tools.NewMemoryConfirmStore()
+	a, _ := tools.New(clientFor(), tools.Options{ConfirmKey: key, ConfirmStore: store, Now: func() time.Time { return time.Unix(testmoodle.Now, 0) }})
+	b, _ := tools.New(clientFor(), tools.Options{ConfirmKey: key, ConfirmStore: store, Now: func() time.Time { return time.Unix(testmoodle.Now, 0) }})
 	e.reg = a
 	p := e.preview(tools.ToolMarkDone, `{"cmid":502}`, tools.Confirm{Mode: tools.ModeMRTR})
 	e.reg = b
