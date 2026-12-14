@@ -29,26 +29,27 @@ var (
 	oStrList  = oArr(oStr)
 	oTermView = oObj(map[string]any{"name": oStr, "from": oTime, "to": oTime, "truncated": oBool, "omitted": oInt,
 		"excluded": oInt, "excludedNames": oStrList, "note": oStr}, "name")
-	oWindow = oObj(map[string]any{"from": oTime, "to": oTime}, "from", "to")
+	oMinute = map[string]any{"type": "string"}
+	oWindow = oObj(map[string]any{"from": oMinute, "to": oMinute}, "from", "to")
 )
 
 var oDueItem = oObj(map[string]any{
 	"kind": map[string]any{"type": "string", "enum": []string{"assignment", "quiz", "other"}},
-	"id":   oInt, "cmid": oInt, "courseId": oInt, "course": oStr, "name": oStr, "due": oTime,
+	"id":   oInt, "cmid": oInt, "courseId": oInt, "course": oStr, "name": oStr, "due": oMinute,
 	"status": map[string]any{"type": "string", "enum": []string{"not_submitted", "draft", "submitted", "graded", "reopened", "closed",
 		"teaching", "unknown", "not_attempted", "in_progress", "attempted", "open"}},
 	"needsAction": oBool, "overdue": oBool, "points": oNum, "grade": oStr,
 	"participants": oInt, "submitted": oInt, "needsGrading": oInt,
-	"opens": oTime, "cutoff": oTime, "extension": oTime, "handInStep": oBool, "attempts": oInt, "attemptsAllowed": oInt,
+	"opens": oMinute, "cutoff": oMinute, "extension": oMinute, "handInStep": oBool, "attempts": oInt, "attemptsAllowed": oInt,
 	"action": oStr, "url": oStr,
-}, "kind", "id", "courseId", "course", "name", "status", "needsAction")
+}, "kind", "courseId", "name", "status", "needsAction")
 
 var dueSchema = oObj(map[string]any{
 	"term": oTermView, "window": oWindow,
 	"counts": oObj(map[string]any{"total": oInt, "needsAction": oInt, "notSubmitted": oInt, "drafts": oInt, "submitted": oInt,
 		"overdue": oInt, "assignments": oInt, "quizzes": oInt, "other": oInt, "teaching": oInt},
 		"total", "needsAction", "notSubmitted", "drafts", "submitted", "overdue", "assignments", "quizzes", "other", "teaching"),
-	"items": oArr(oDueItem), "truncated": oBool, "omitted": oInt, "errors": oStrList, "incomplete": oBool, "stored": oStored,
+	"items": oArr(oDueItem), "courseNames": map[string]any{"type": "object", "additionalProperties": oStr}, "truncated": oBool, "omitted": oInt, "errors": oStrList, "incomplete": oBool, "stored": oStored,
 }, "term", "window", "counts", "items", "stored")
 
 var overviewSchema = oObj(map[string]any{
@@ -98,7 +99,7 @@ var admissionSchema = oObj(map[string]any{
 		"perSheet": oObj(map[string]any{"passed": oInt, "failed": oInt, "open": oInt, "unknown": oInt, "allowedFails": oInt, "state": oState},
 			"passed", "failed", "open", "allowedFails", "state"),
 		"groups": oArr(oObj(withName(oTotals), append([]string{"name"}, oTotalsReq...)...)),
-		"sheets": oArr(oObj(map[string]any{"title": oStr, "due": oTime, "achieved": oNullNum, "max": oNullNum,
+		"sheets": oArr(oObj(map[string]any{"title": oStr, "due": oMinute, "achieved": oNullNum, "max": oNullNum,
 			"result":   map[string]any{"type": "string", "enum": []string{"pass", "fail", "open", "bonus", "hidden", "unknown"}},
 			"expected": oBool}, "achieved", "max", "result")),
 		"excluded": oStrList, "estimated": oBool, "incomplete": oBool, "note": oStr, "error": oStr,

@@ -98,7 +98,7 @@ func (k *kit) overviewTool() *Tool {
 					}
 				}
 			}
-			out := overviewOut{Term: view, Window: dueWindow{From: from, To: to}, Courses: []overviewCourse{}, Next: []dueItem{},
+			out := overviewOut{Term: view, Window: window(from, to), Courses: []overviewCourse{}, Next: []dueItem{},
 				Truncated: r.truncated, Errors: probs, Incomplete: probs.any()}
 			for _, co := range cs {
 				oc := overviewCourse{ID: co.ID, ShortName: co.ShortName, FullName: co.FullName, Grade: grades[co.ID]}
@@ -125,6 +125,9 @@ func (k *kit) overviewTool() *Tool {
 					break
 				}
 				out.Next = append(out.Next, it)
+			}
+			if !isFull {
+				conciseItems(out.Next) // the courses list names them
 			}
 			return out, nil
 		})
@@ -299,12 +302,12 @@ type admissionIn struct {
 }
 
 type sheetLine struct {
-	Title    string     `json:"title,omitempty"`
-	Due      *time.Time `json:"due,omitempty"`
-	Achieved *float64   `json:"achieved"`
-	Max      *float64   `json:"max"`
-	Result   string     `json:"result"`
-	Expected bool       `json:"expected,omitempty"`
+	Title    string   `json:"title,omitempty"`
+	Due      *stamp   `json:"due,omitempty"`
+	Achieved *float64 `json:"achieved"`
+	Max      *float64 `json:"max"`
+	Result   string   `json:"result"`
+	Expected bool     `json:"expected,omitempty"`
 }
 
 type admissionCourse struct {
@@ -468,9 +471,13 @@ func (k *kit) admissionTool() *Tool {
 				if rule == nil && ac.Note == "" {
 					ac.Note = noRuleNote
 				}
+				if !isFull {
+					// Concise: the summary says the rest; the rule is the caller's own.
+					ac.Rule, ac.PerSheet, ac.Excluded = nil, nil, nil
+				}
 				ac.Sheets = []sheetLine{}
 				for _, s := range st.Sheets {
-					if !isFull && s.Expected {
+					if !isFull && (s.Expected || s.Result == admission.ResultPass || s.Result == admission.ResultBonus) {
 						continue
 					}
 					ac.Sheets = append(ac.Sheets, sheetLine{Title: s.Title, Due: dues[s.ID], Achieved: s.Achieved, Max: s.Max,
@@ -488,13 +495,13 @@ func (k *kit) admissionTool() *Tool {
 // sheetsOf turns a course's grade items into sheets: assignment items (and
 // quiz items when asked), joined with the assignments for due dates and
 // for a maximum where the grade item has none, in due order.
-func sheetsOf(courseID int64, items []moodle.GradeItem, assigns map[int64]moodle.Assignment, words []string, quizzes bool) ([]admission.Sheet, map[int64]*time.Time) {
+func sheetsOf(courseID int64, items []moodle.GradeItem, assigns map[int64]moodle.Assignment, words []string, quizzes bool) ([]admission.Sheet, map[int64]*stamp) {
 	type row struct {
 		s   admission.Sheet
 		due int64
 	}
 	var rows []row
-	dues := map[int64]*time.Time{}
+	dues := map[int64]*stamp{}
 	seen := map[int64]bool{}
 	match := func(title string) bool {
 		if len(words) == 0 {
@@ -531,7 +538,7 @@ func sheetsOf(courseID int64, items []moodle.GradeItem, assigns map[int64]moodle
 			s.Max = nil
 		}
 		rows = append(rows, row{s, due})
-		dues[s.ID] = unixAt(due)
+		dues[s.ID] = minuteAt(due)
 	}
 	// Assignments with points that have no grade item the user may see.
 	for _, a := range assigns {
@@ -540,7 +547,7 @@ func sheetsOf(courseID int64, items []moodle.GradeItem, assigns map[int64]moodle
 		}
 		s := admission.Sheet{ID: -a.ID, Title: a.Name, Max: ptr(a.Grade)}
 		rows = append(rows, row{s, a.DueDate})
-		dues[s.ID] = unixAt(a.DueDate)
+		dues[s.ID] = minuteAt(a.DueDate)
 	}
 	slices.SortStableFunc(rows, func(a, b row) int {
 		ad, bd := a.due, b.due

@@ -4,6 +4,7 @@
 package tools_test
 
 import (
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -280,5 +281,49 @@ func TestGradesWithoutMaximumOrHidden(t *testing.T) {
 	}
 	if obj(c["combined"])["open"] != float64(0) {
 		t.Errorf("a hidden grade counts as open: %v", c["combined"])
+	}
+}
+
+var minuteTime = regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\dZ$`)
+
+// Concise answers name each course once and keep only the ids a
+// follow-up call needs.
+func TestConciseAnswersAreLean(t *testing.T) {
+	e := newEnv(t)
+	v := e.ok(tools.ToolDue, `{"days":30}`)
+	for _, it := range items(v, "items") {
+		if it["id"] != nil || it["course"] != nil || it["courseId"] == nil {
+			t.Errorf("concise item: %v", it)
+		}
+		if d, _ := it["due"].(string); !minuteTime.MatchString(d) {
+			t.Errorf("due with seconds: %v", it["due"])
+		}
+	}
+	if names := obj(v["courseNames"]); names["12"] != "ALGO" || names["13"] != "DB" {
+		t.Errorf("course names: %v", v["courseNames"])
+	}
+	v = e.ok(tools.ToolDue, `{"days":30,"detail":"full"}`)
+	if it := items(v, "items")[0]; it["id"] == nil || it["course"] == nil || v["courseNames"] != nil {
+		t.Errorf("full item: %v", it)
+	}
+	for _, it := range items(e.ok(tools.ToolOverview, `{}`), "next") {
+		if it["id"] != nil || it["course"] != nil {
+			t.Errorf("overview next: %v", it)
+		}
+	}
+
+	rule := `"rule":{"combined":{"value":50,"unit":"percent"},"perSheet":{"value":5,"unit":"points"},"expectedSheets":4}`
+	c := items(e.ok(tools.ToolAdmission, `{"courseId":12,`+rule+`}`), "courses")[0]
+	if c["rule"] != nil || c["perSheet"] != nil || c["summary"] == "" || c["combined"] == nil || c["state"] == nil {
+		t.Errorf("concise admission: %v", c)
+	}
+	for _, s := range items(c, "sheets") {
+		if s["result"] != "open" && s["result"] != "fail" {
+			t.Errorf("concise admission lists a %v sheet", s["result"])
+		}
+	}
+	c = items(e.ok(tools.ToolAdmission, `{"courseId":12,"detail":"full",`+rule+`}`), "courses")[0]
+	if c["rule"] == nil || c["perSheet"] == nil || len(list(c["sheets"])) != 4 {
+		t.Errorf("full admission: %v", c)
 	}
 }

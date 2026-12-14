@@ -268,6 +268,27 @@ func teacherRefusal(err error) error {
 	return err
 }
 
+// stamp is a time to the minute, in UTC ("2026-12-14T14:40Z"):
+// deadlines need no seconds, and every character of an answer costs.
+type stamp time.Time
+
+// minuteAt is a Unix time as a stamp, nil for none.
+func minuteAt(sec int64) *stamp {
+	if sec <= 0 {
+		return nil
+	}
+	s := stamp(time.Unix(sec, 0))
+	return &s
+}
+
+// Unix is the stamp's Unix time.
+func (s stamp) Unix() int64 { return time.Time(s).Unix() }
+
+// MarshalJSON writes the stamp to the minute.
+func (s stamp) MarshalJSON() ([]byte, error) {
+	return []byte(`"` + time.Time(s).UTC().Format("2006-01-02T15:04Z") + `"`), nil
+}
+
 // ptr returns a pointer to v.
 func ptr[T any](v T) *T { return &v }
 

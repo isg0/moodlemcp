@@ -15,13 +15,15 @@ import (
 // dueItem is one thing with a deadline: an assignment (an exercise
 // sheet), a quiz or another activity of Moodle's timeline.
 type dueItem struct {
-	Kind     string     `json:"kind"`
-	ID       int64      `json:"id"`
-	CMID     int64      `json:"cmid,omitempty"`
-	CourseID int64      `json:"courseId"`
-	Course   string     `json:"course"`
-	Name     string     `json:"name"`
-	Due      *time.Time `json:"due,omitempty"`
+	Kind string `json:"kind"`
+	// ID and Course (detail full): the concise answer names the item by
+	// cmid and the course once in courseNames.
+	ID       int64  `json:"id,omitempty"`
+	CMID     int64  `json:"cmid,omitempty"`
+	CourseID int64  `json:"courseId"`
+	Course   string `json:"course,omitempty"`
+	Name     string `json:"name"`
+	Due      *stamp `json:"due,omitempty"`
 	// Status: assignments not_submitted, draft, submitted, graded,
 	// reopened, closed (the cut-off passed), teaching (the user grades
 	// it), unknown (not readable; it needs action until known); quizzes not_attempted, in_progress, attempted; other
@@ -36,14 +38,14 @@ type dueItem struct {
 	Submitted    *int64 `json:"submitted,omitempty"`
 	NeedsGrading *int64 `json:"needsGrading,omitempty"`
 	// Detail full.
-	Opens      *time.Time `json:"opens,omitempty"`
-	Cutoff     *time.Time `json:"cutoff,omitempty"`
-	Extension  *time.Time `json:"extension,omitempty"`
-	HandInStep bool       `json:"handInStep,omitempty"`
-	Attempts   *int       `json:"attempts,omitempty"`
-	Allowed    *int64     `json:"attemptsAllowed,omitempty"`
-	Action     string     `json:"action,omitempty"`
-	URL        string     `json:"url,omitempty"`
+	Opens      *stamp `json:"opens,omitempty"`
+	Cutoff     *stamp `json:"cutoff,omitempty"`
+	Extension  *stamp `json:"extension,omitempty"`
+	HandInStep bool   `json:"handInStep,omitempty"`
+	Attempts   *int   `json:"attempts,omitempty"`
+	Allowed    *int64 `json:"attemptsAllowed,omitempty"`
+	Action     string `json:"action,omitempty"`
+	URL        string `json:"url,omitempty"`
 }
 
 // dueCounts sum up a list of due items.
@@ -94,9 +96,11 @@ func countDue(items []dueItem) dueCounts {
 
 // dueWindow is the time window of a due list.
 type dueWindow struct {
-	From time.Time `json:"from"`
-	To   time.Time `json:"to"`
+	From stamp `json:"from"`
+	To   stamp `json:"to"`
 }
+
+func window(from, to time.Time) dueWindow { return dueWindow{From: stamp(from), To: stamp(to)} }
 
 type dueQuery struct {
 	courses   []moodle.Course
@@ -222,7 +226,7 @@ func (c *call) due(q dueQuery) (dueResult, error) {
 	var items []dueItem
 	for i, a := range assigns {
 		it := dueItem{Kind: "assignment", ID: a.ID, CMID: a.CMID, CourseID: a.Course, Course: names[a.Course], Name: a.Name,
-			Due: unixAt(a.DueDate), Status: statusUnknown, NeedsAction: true}
+			Due: minuteAt(a.DueDate), Status: statusUnknown, NeedsAction: true}
 		if a.Grade > 0 {
 			it.Points = ptr(a.Grade)
 		}
@@ -233,7 +237,7 @@ func (c *call) due(q dueQuery) (dueResult, error) {
 			assignState(&it, &st, a, q.now)
 		}
 		if q.full {
-			it.Opens, it.Cutoff, it.HandInStep = unixAt(a.AllowFrom), unixAt(a.CutoffDate), bool(a.SubmissionDrafts)
+			it.Opens, it.Cutoff, it.HandInStep = minuteAt(a.AllowFrom), minuteAt(a.CutoffDate), bool(a.SubmissionDrafts)
 			it.URL = site + "/mod/assign/view.php?id=" + strconv.FormatInt(a.CMID, 10)
 		}
 		items = append(items, it)
@@ -241,7 +245,7 @@ func (c *call) due(q dueQuery) (dueResult, error) {
 	for i, qz := range quizzes {
 		due := quizDue(qz)
 		it := dueItem{Kind: "quiz", ID: qz.ID, CMID: qz.CourseModule, CourseID: qz.Course, Course: names[qz.Course], Name: qz.Name,
-			Due: unixAt(due), Status: statusUnknown, NeedsAction: true}
+			Due: minuteAt(due), Status: statusUnknown, NeedsAction: true}
 		if qz.Grade > 0 {
 			it.Points = ptr(qz.Grade)
 		}
@@ -253,7 +257,7 @@ func (c *call) due(q dueQuery) (dueResult, error) {
 			}
 		}
 		if q.full {
-			it.Opens, it.Allowed = unixAt(qz.TimeOpen), ptr(qz.Attempts)
+			it.Opens, it.Allowed = minuteAt(qz.TimeOpen), ptr(qz.Attempts)
 			it.URL = site + "/mod/quiz/view.php?id=" + strconv.FormatInt(qz.CourseModule, 10)
 		}
 		items = append(items, it)
@@ -275,7 +279,7 @@ func (c *call) due(q dueQuery) (dueResult, error) {
 				continue
 			}
 			it := dueItem{Kind: "other", ID: e.ID, CourseID: e.Course.ID, Course: names[e.Course.ID], Name: e.Name,
-				Due: unixAt(e.TimeStart), Status: "open", NeedsAction: e.Action == nil || bool(e.Action.Actionable),
+				Due: minuteAt(e.TimeStart), Status: "open", NeedsAction: e.Action == nil || bool(e.Action.Actionable),
 				Overdue: bool(e.Overdue)}
 			if q.full {
 				it.URL = moodle.RedactURL(e.URL)
@@ -288,7 +292,7 @@ func (c *call) due(q dueQuery) (dueResult, error) {
 	}
 	keep := items[:0]
 	for _, it := range items {
-		past := it.Due != nil && it.Due.Before(q.now)
+		past := it.Due != nil && it.Due.Unix() < q.now.Unix()
 		if q.onlyOpen && !it.NeedsAction || past && !it.NeedsAction && !q.keepTaken {
 			continue
 		}
@@ -345,7 +349,7 @@ func assignState(it *dueItem, st *moodle.StatusWithSummary, a moodle.Assignment,
 	}
 	deadline := a.DueDate
 	if la := st.LastAttempt; la != nil && la.ExtensionDueDate != nil && *la.ExtensionDueDate > 0 {
-		it.Extension = unixAt(*la.ExtensionDueDate)
+		it.Extension = minuteAt(*la.ExtensionDueDate)
 		deadline = max(deadline, *la.ExtensionDueDate)
 	}
 	switch status {
@@ -406,15 +410,17 @@ type dueIn struct {
 }
 
 type dueOut struct {
-	Term       termView  `json:"term"`
-	Window     dueWindow `json:"window"`
-	Counts     dueCounts `json:"counts"`
-	Items      []dueItem `json:"items"`
-	Truncated  bool      `json:"truncated,omitempty"`
-	Omitted    int       `json:"omitted,omitempty"`
-	Errors     []string  `json:"errors,omitempty"`
-	Incomplete bool      `json:"incomplete,omitempty"`
-	Stored     bool      `json:"stored"`
+	Term   termView  `json:"term"`
+	Window dueWindow `json:"window"`
+	Counts dueCounts `json:"counts"`
+	Items  []dueItem `json:"items"`
+	// CourseNames (concise) map the courseId of the items to the course.
+	CourseNames map[string]string `json:"courseNames,omitempty"`
+	Truncated   bool              `json:"truncated,omitempty"`
+	Omitted     int               `json:"omitted,omitempty"`
+	Errors      []string          `json:"errors,omitempty"`
+	Incomplete  bool              `json:"incomplete,omitempty"`
+	Stored      bool              `json:"stored"`
 }
 
 func (k *kit) dueTool() *Tool {
@@ -458,11 +464,29 @@ func (k *kit) dueTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
-			return dueOut{Term: view, Window: dueWindow{From: from, To: to}, Counts: countDue(r.items), Items: nonNilList(r.items),
-				Truncated: r.truncated, Omitted: r.omitted, Errors: r.probs, Incomplete: r.probs.any()}, nil
+			out := dueOut{Term: view, Window: window(from, to), Counts: countDue(r.items), Items: nonNilList(r.items),
+				Truncated: r.truncated, Omitted: r.omitted, Errors: r.probs, Incomplete: r.probs.any()}
+			if !isFull {
+				out.CourseNames = conciseItems(out.Items)
+			}
+			return out, nil
 		})
 	t.OutputSchema = dueSchema
 	return t
+}
+
+// conciseItems drops the ids and course names a follow-up call does not
+// need and returns the course names by courseId.
+func conciseItems(items []dueItem) map[string]string {
+	names := map[string]string{}
+	for i := range items {
+		names[strconv.FormatInt(items[i].CourseID, 10)] = items[i].Course
+		items[i].ID, items[i].Course = 0, ""
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	return names
 }
 
 func nonNilList[T any](v []T) []T {
