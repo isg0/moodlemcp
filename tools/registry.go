@@ -120,10 +120,11 @@ func toolAllowedCtx(ctx context.Context, p Policy, t *Tool) (bool, error) {
 }
 
 // toolAllowed is the policy's ToolAllowed plus the registry's own rule:
-// the generic call needs the UnscopedPolicy opt-in. The policy is shown
-// t itself: callers pass a copy.
+// the generic call and the notifications (about every course of the
+// user) need the UnscopedPolicy opt-in. The policy is shown t itself:
+// callers pass a copy.
 func toolAllowed(p Policy, t *Tool) bool {
-	if t.Name == ToolCallReadOnly {
+	if t.Name == ToolCallReadOnly || t.Name == ToolNotifications {
 		u, ok := policyExtension[UnscopedPolicy](p)
 		if !ok || !u.AllowsUnscopedReads() {
 			return false

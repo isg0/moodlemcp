@@ -5,6 +5,7 @@ package tools_test
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -76,13 +77,15 @@ func TestNotificationsMarkNothingRead(t *testing.T) {
 }
 
 // The notifications span every course: with a course limit they are
-// refused. A user who turned them off gets none, while Moodle still
+// hidden. A user who turned them off gets none, while Moodle still
 // counts the unread ones: the note says so.
 func TestNotificationsScopeAndOff(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	e.pol.Courses = []int64{testmoodle.CourseAlgo}
-	e.fails(tools.ToolNotifications, `{}`, "course limit")
+	if _, err := e.reg.Call(t.Context(), e.sess, e.pol, tools.ToolNotifications, json.RawMessage(`{}`), tools.Confirm{}); !errors.Is(err, tools.ErrUnknownTool) {
+		t.Errorf("course limit: %v", err)
+	}
 	e = newEnv(t)
 	e.f.Lock(func() { e.f.Filter.NotificationsOff = true })
 	v := e.ok(tools.ToolNotifications, `{}`)

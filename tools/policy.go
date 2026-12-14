@@ -144,7 +144,8 @@ type StaticPolicy struct {
 	Write bool
 	// Courses limits the courses (Moodle ids); nil allows every course.
 	// With a course limit the generic read-only call is off, since its
-	// arguments cannot be scoped reliably (see UnscopedPolicy).
+	// arguments cannot be scoped reliably (see UnscopedPolicy), and so
+	// are the notifications, which are about every course.
 	Courses []int64
 	// Limit counts calls (nil: no limit).
 	Limit *Limiter
@@ -157,7 +158,7 @@ func (p *StaticPolicy) ToolAllowed(t *Tool) bool {
 	switch {
 	case t.Group == GroupWrite:
 		return p.Write
-	case t.Name == ToolCallReadOnly:
+	case t.Name == ToolCallReadOnly || t.Name == ToolNotifications:
 		return p.Courses == nil
 	}
 	return true

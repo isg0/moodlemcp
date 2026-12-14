@@ -145,11 +145,11 @@ func TestRegistryShape(t *testing.T) {
 		}
 	}
 	// Read-only: everything but the writes. A course limit with writes:
-	// everything but the generic call.
+	// everything but the generic call and the notifications.
 	if n := len(e.reg.Allowed(&tools.StaticPolicy{})); n != len(all)-groups[tools.GroupWrite] {
 		t.Errorf("read-only policy allows %d of %d tools", n, len(all))
 	}
-	if n := len(e.reg.Allowed(&tools.StaticPolicy{Write: true, Courses: []int64{12}})); n != len(all)-1 {
+	if n := len(e.reg.Allowed(&tools.StaticPolicy{Write: true, Courses: []int64{12}})); n != len(all)-2 {
 		t.Errorf("scoped write policy allows %d of %d tools", n, len(all))
 	}
 	if _, ok := e.reg.Lookup(tools.ToolListFunctions); !ok {
