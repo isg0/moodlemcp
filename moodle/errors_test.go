@@ -68,15 +68,15 @@ func siteOf(t *testing.T, ts *httptest.Server) *url.URL {
 	return u
 }
 
-// An address that is not the Moodle base (a redirect, a missing page, a
-// web page instead of JSON) says so.
+// An address that is not the Moodle base (a missing page, a web page
+// instead of JSON) says so; a redirect has its own text (classify_test.go).
 func TestNotTheMoodleBase(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		status int
 		body   string
 	}{
-		{http.StatusSeeOther, ""}, {http.StatusMovedPermanently, ""}, {http.StatusNotFound, "not found"},
+		{http.StatusNotFound, "not found"},
 		{http.StatusOK, "<!DOCTYPE html><html><body>Welcome</body></html>"},
 	} {
 		ts := answer(t, c.status, c.body)

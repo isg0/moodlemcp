@@ -227,12 +227,17 @@ func (s *WS) Call(ctx context.Context, function string, params url.Values, out a
 
 // call sends one function without the gate.
 func (s *WS) call(ctx context.Context, function string, params url.Values, out any) error {
+	err := s.send(ctx, function, params, out)
+	s.note(function, err)
+	return err
+}
+
+// send sends one function and counts the request; it notes nothing.
+func (s *WS) send(ctx context.Context, function string, params url.Values, out any) error {
 	s.mu.Lock()
 	s.Requests++
 	s.mu.Unlock()
-	err := s.c.Call(ctx, s.Base, s.token, function, params, out)
-	s.note(function, err)
-	return err
+	return s.c.Call(ctx, s.Base, s.token, function, params, out)
 }
 
 // One runs one request and decodes its answer.
@@ -416,11 +421,14 @@ func (s *WS) parallel(ctx context.Context, reqs []Req, out []Res, idx []int) err
 		})
 	}
 	wg.Wait()
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if run.Err() != nil {
-		return context.Cause(run)
+	// The end of ctx or a refused token counts only when an answer
+	// carries it: requests that all got their answer return none.
+	if cause := context.Cause(run); cause != nil {
+		for _, i := range idx {
+			if out[i].Err != nil && errors.Is(out[i].Err, cause) {
+				return cause
+			}
+		}
 	}
 	return nil
 }
@@ -498,7 +506,10 @@ func (s *WS) batch(ctx context.Context, reqs []Req, out []Res) (done int, untrus
 			Exception *string   `json:"exception"`
 		} `json:"responses"`
 	}
-	if err := s.call(ctx, BatchFunction, form, &answer); err != nil {
+	// Not noted: a batch refused as a whole for "function missing" names
+	// an inner function the site does not know, not the batch function;
+	// run turns batching off for the session.
+	if err := s.send(ctx, BatchFunction, form, &answer); err != nil {
 		return 0, false, err
 	}
 	if len(sent) > len(reqs) && len(answer.Responses) == len(sent) {
