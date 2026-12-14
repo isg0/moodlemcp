@@ -12,6 +12,7 @@ import (
 )
 
 func TestSupportedVersionsIsACopy(t *testing.T) {
+	t.Parallel()
 	v := mcpserver.SupportedVersions()
 	if len(v) == 0 || v[0] != mcpserver.Version20260728 {
 		t.Fatalf("versions: %v", v)
@@ -25,6 +26,7 @@ func TestSupportedVersionsIsACopy(t *testing.T) {
 // Read-only tools carry no destructiveHint, and the title lives in the
 // tool's title only.
 func TestToolAnnotations(t *testing.T) {
+	t.Parallel()
 	fx := newFixture(t, true)
 	r := fx.post(v2("tools/list", ""), "tools/list", 1, map[string]any{"_meta": meta(false)})
 	list, _ := r.Result["tools"].([]any)
@@ -61,6 +63,7 @@ func TestToolAnnotations(t *testing.T) {
 // An answer whose confirm field is not a boolean is not a yes, and it is
 // logged for debugging.
 func TestMRTRNonBoolConfirm(t *testing.T) {
+	t.Parallel()
 	fx := newFixture(t, true)
 	args := map[string]any{"cmid": 502}
 	r := fx.callV2(tools.ToolMarkDone, args, nil)
@@ -76,6 +79,7 @@ func TestMRTRNonBoolConfirm(t *testing.T) {
 }
 
 func TestInstructionsCarryTheSharedRules(t *testing.T) {
+	t.Parallel()
 	instructions := mcpserver.DefaultInstructions
 	for _, want := range []string{
 		"Every tool reads live from Moodle and stores nothing; only the write tools change anything.",

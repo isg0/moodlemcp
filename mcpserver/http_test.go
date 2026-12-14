@@ -4,7 +4,6 @@
 package mcpserver_test
 
 import (
-	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -23,7 +22,7 @@ func send(t *testing.T, h http.Handler, host, auth string) (int, http.Header, st
 	t.Helper()
 	srv := httptest.NewServer(h)
 	defer srv.Close()
-	req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, srv.URL+"/mcp", strings.NewReader(listBody))
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/mcp", strings.NewReader(listBody))
 	if host != "" {
 		req.Host = host
 	}
@@ -46,6 +45,7 @@ func send(t *testing.T, h http.Handler, host, auth string) (int, http.Header, st
 // echo the host. (The SDK refuses a foreign host on a loopback address
 // too, but quotes it; AllowedHosts also covers other addresses.)
 func TestHostHeaderCheck(t *testing.T) {
+	t.Parallel()
 	fx := newFixture(t, false)
 	h := mcpserver.HTTPHandler(fx.reg, mcpserver.BearerResolver(bearer, fx.sess, fx.pol),
 		mcpserver.Options{AllowedHosts: []string{"127.0.0.1", "localhost", "::1"}})
@@ -64,6 +64,7 @@ func TestHostHeaderCheck(t *testing.T) {
 // A resolver chooses the status of a refusal with HTTPError; any other
 // error is a 401. The error text never reaches the client.
 func TestResolverErrorStatus(t *testing.T) {
+	t.Parallel()
 	fx := newFixture(t, false)
 	for _, tc := range []struct {
 		err  error
@@ -89,6 +90,7 @@ func TestResolverErrorStatus(t *testing.T) {
 
 // A bearer token shorter than MinBearerLength refuses every request.
 func TestBearerMinimumLength(t *testing.T) {
+	t.Parallel()
 	fx := newFixture(t, false)
 	short := strings.Repeat("s", mcpserver.MinBearerLength-1)
 	h := mcpserver.HTTPHandler(fx.reg, mcpserver.BearerResolver(short, fx.sess, fx.pol), mcpserver.Options{})
