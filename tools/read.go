@@ -120,6 +120,8 @@ func readTool[In any](k *kit, name, title, desc string, schema map[string]any, f
 
 type coursesIn struct {
 	IncludeHidden bool   `json:"includeHidden,omitempty"`
+	Semester      string `json:"semester,omitempty"`
+	Teacher       string `json:"teacher,omitempty"`
 	Detail        string `json:"detail,omitempty"`
 }
 
@@ -139,6 +141,9 @@ type myCourse struct {
 	Category   int64  `json:"category,omitempty"`
 	Completed  bool   `json:"completed,omitempty"`
 	LastAccess *stamp `json:"lastAccess,omitempty"`
+	// Teachers are the course's contacts (Moodle's course contacts: the
+	// teachers by default), names only.
+	Teachers []string `json:"teachers,omitempty"`
 }
 
 type myCoursesOut struct {
@@ -150,23 +155,36 @@ type myCoursesOut struct {
 	// RolesOmitted counts the courses whose role was not read (role
 	// unknown): the role reads stop at maxCourseFanout courses, the
 	// ones that started last; Note says so.
-	RolesOmitted int    `json:"rolesOmitted,omitempty"`
-	Note         string `json:"note,omitempty"`
-	Stored       bool   `json:"stored"`
+	RolesOmitted int `json:"rolesOmitted,omitempty"`
+	// Semester and SemesterMatch: the semester filter and how the courses
+	// matched it (see termView).
+	Semester      string `json:"semester,omitempty"`
+	SemesterMatch string `json:"semesterMatch,omitempty"`
+	Note          string `json:"note,omitempty"`
+	Stored        bool   `json:"stored"`
 }
 
 func (k *kit) myCoursesTool() *Tool {
 	t := readTool(k, ToolMyCourses, "My Moodle courses",
-		"The courses the user is enrolled in (that this connection may reach): Moodle id, short and full name, the user's role (student, tutor, teacher), dates, progress, summary and whether the course shows grades; with detail full also id number, category, completion and last access.",
-		obj(map[string]any{"includeHidden": boolProp("also courses the user hid from the dashboard"), "detail": detailProp()}),
-		[]string{moodle.FnUsersCourses, moodle.FnCourseProfiles},
+		"The courses the user is enrolled in (that this connection may reach): Moodle id, short and full name, the user's role (student, tutor, teacher), dates, progress, summary and whether the course shows grades; with detail full also id number, category, completion, last access and teachers.",
+		obj(filterProps(map[string]any{"includeHidden": boolProp("also courses the user hid from the dashboard"), "detail": detailProp()})),
+		[]string{moodle.FnUsersCourses, moodle.FnCourseProfiles, moodle.FnCoursesByField},
 		func(c *call, in coursesIn) (any, error) {
 			isFull := wantsFull(in.Detail)
+			filter, err := courseFilterOf(in.Semester, in.Teacher)
+			if err != nil {
+				return nil, err
+			}
 			cs, err := c.courses(0)
 			if err != nil {
 				return nil, err
 			}
 			shown := slices.DeleteFunc(cs, func(co moodle.Course) bool { return bool(co.Hidden) && !in.IncludeHidden })
+			var view termView
+			shown, infos, err := c.narrow(shown, filter, &view)
+			if err != nil {
+				return nil, err
+			}
 			// The roles of the listed courses in one batch, at most
 			// maxCourseFanout of them (the ones that started last).
 			read, omitted := capCourses(shown)
@@ -176,12 +194,16 @@ func (k *kit) myCoursesTool() *Tool {
 			}
 			var probs problems
 			roles := c.roles(read, res, &probs)
-			out := myCoursesOut{Courses: []myCourse{}, RolesOmitted: omitted}
+			if isFull {
+				infos = c.teachersOf(shown, infos, &probs)
+			}
+			out := myCoursesOut{Courses: []myCourse{}, RolesOmitted: omitted, Semester: view.Semester, SemesterMatch: view.SemesterMatch}
 			out.failed(probs)
 			if omitted > 0 {
 				out.Note = "The roles of only the " + strconv.Itoa(maxCourseFanout) + " courses that started last were read; " +
 					strconv.Itoa(omitted) + " earlier ones show role unknown (moodle_overview with a term or termFrom and termTo that matches them reads their roles)."
 			}
+			out.Note = joinNote(out.Note, view.Note)
 			for _, co := range shown {
 				role := cmp.Or(roles[co.ID], moodle.RoleUnknown)
 				mc := myCourse{ID: co.ID, ShortName: co.ShortName, FullName: co.FullName, Role: role, Start: c.at(co.StartDate),
@@ -189,6 +211,9 @@ func (k *kit) myCoursesTool() *Tool {
 					Summary: text(co.Summary, 1000)}
 				if isFull {
 					mc.IDNumber, mc.Category, mc.Completed, mc.LastAccess = co.IDNumber, co.Category, bool(co.Completed), c.at(co.LastAccess)
+					if info, ok := infos[co.ID]; ok {
+						mc.Teachers = clipNames(info.Teachers())
+					}
 				}
 				out.Courses = append(out.Courses, mc)
 			}

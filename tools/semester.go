@@ -226,13 +226,14 @@ func courseText(co moodle.Course, category string) string {
 	return strings.Join([]string{co.FullName, co.ShortName, co.IDNumber, category}, " | ")
 }
 
-// narrow keeps the courses the filter matches, in their order, and
-// returns those it left out. The view learns the semester, how it was
+// narrow keeps the courses the filter matches, in their order, with the
+// course details it read (by id; none when it needed none). The view learns the semester, how it was
 // matched and (with the teacher filter) the teachers of the kept courses;
 // a course's categories and contacts are read only where needed.
-func (c *call) narrow(cs []moodle.Course, f courseFilter, view *termView) (kept, left []moodle.Course, err error) {
+func (c *call) narrow(cs []moodle.Course, f courseFilter, view *termView) (kept []moodle.Course, infos map[int64]moodle.CourseInfo, err error) {
+	infos = map[int64]moodle.CourseInfo{}
 	if !f.active() {
-		return cs, nil, nil
+		return cs, infos, nil
 	}
 	named := map[int64][]semester{}
 	var need []int64
@@ -242,7 +243,6 @@ func (c *call) narrow(cs []moodle.Course, f courseFilter, view *termView) (kept,
 			need = append(need, co.ID)
 		}
 	}
-	infos := map[int64]moodle.CourseInfo{}
 	if len(need) > 0 {
 		infos, err = c.courseInfos(need)
 		switch {
@@ -277,7 +277,6 @@ func (c *call) narrow(cs []moodle.Course, f courseFilter, view *termView) (kept,
 			ok = teacherMatches(info.Teachers(), f.teacher)
 		}
 		if !ok {
-			left = append(left, co)
 			continue
 		}
 		kept = append(kept, co)
@@ -300,7 +299,7 @@ func (c *call) narrow(cs []moodle.Course, f courseFilter, view *termView) (kept,
 			view.Note = joinNote(view.Note, semesterDatesNote)
 		}
 	}
-	return kept, left, nil
+	return kept, infos, nil
 }
 
 // startsIn tells whether a course starts within the semester's window
@@ -328,4 +327,29 @@ func joinNote(note, more string) string {
 		return more
 	}
 	return note + " " + more
+}
+
+// teachersOf completes infos (read by narrow, maybe none) with the
+// details of every course of cs, for the teachers of an answer with
+// detail full. A failed read is a problem of the answer; the courses
+// then name no teachers.
+func (c *call) teachersOf(cs []moodle.Course, infos map[int64]moodle.CourseInfo, probs *problems) map[int64]moodle.CourseInfo {
+	var need []int64
+	for _, co := range cs {
+		if _, ok := infos[co.ID]; !ok {
+			need = append(need, co.ID)
+		}
+	}
+	if len(need) == 0 {
+		return infos
+	}
+	more, err := c.courseInfos(need)
+	if err != nil {
+		probs.add("teachers", err)
+		return infos
+	}
+	for id, ci := range more {
+		infos[id] = ci
+	}
+	return infos
 }
