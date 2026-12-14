@@ -43,6 +43,15 @@ func personLeaks(v any, path string, person bool, out *[]string) {
 
 func TestTeachAnswersCarryNoPersonIDs(t *testing.T) {
 	t.Parallel()
+	// The walk itself finds what it looks for, so an empty result below
+	// is not vacuous.
+	var probe any
+	_ = json.Unmarshal([]byte(`{"people":[{"name":"A","id":5}],"x":{"fullName":"B","userid":6},"assignment":{"id":81}}`), &probe)
+	var found []string
+	personLeaks(probe, "", false, &found)
+	if len(found) != 2 {
+		t.Fatalf("the walk found %v, want the two person ids", found)
+	}
 	e := newEnv(t)
 	e.f.SeedTeacher()
 	calls := map[string][]string{
@@ -67,17 +76,5 @@ func TestTeachAnswersCarryNoPersonIDs(t *testing.T) {
 				t.Errorf("%s %s: person ids or addresses at %v", name, args, leaks)
 			}
 		}
-	}
-}
-
-// The walk itself finds what it looks for.
-func TestPersonLeaksFindsIDs(t *testing.T) {
-	t.Parallel()
-	var v any
-	_ = json.Unmarshal([]byte(`{"people":[{"name":"A","id":5}],"x":{"fullName":"B","userid":6},"assignment":{"id":81}}`), &v)
-	var leaks []string
-	personLeaks(v, "", false, &leaks)
-	if len(leaks) != 2 {
-		t.Errorf("leaks: %v", leaks)
 	}
 }

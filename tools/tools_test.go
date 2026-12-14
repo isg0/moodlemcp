@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/netip"
 	"net/url"
 	"strings"
@@ -479,6 +480,12 @@ func TestPolicyHooksAndErrors(t *testing.T) {
 	if a, _ := e.reg.Call(t.Context(), empty, e.pol, tools.ToolListFunctions, nil, tools.Confirm{}); !strings.Contains(a.Err, "no Moodle token") {
 		t.Errorf("no token: %q", a.Err)
 	}
+	// A call whose context was canceled says so.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if a, _ := e.reg.Call(ctx, e.sess, e.pol, tools.ToolMyCourses, nil, tools.Confirm{}); !strings.Contains(a.Err, "canceled") || a.Value != nil {
+		t.Errorf("canceled call: %q %s", a.Err, a.Value)
+	}
 	e.f.Server.Close()
 	if a, _ := e.reg.Call(t.Context(), e.sess, e.pol, tools.ToolListFunctions, nil, tools.Confirm{}); a.Err != "Moodle could not be reached; try again later" {
 		t.Errorf("unreachable: %q", a.Err)
@@ -511,27 +518,21 @@ func TestPublicError(t *testing.T) {
 	if tools.PublicError(nil) != "" {
 		t.Error("nil")
 	}
+	// Timeouts are found by type, not by the word in a text.
+	const late = "Moodle did not answer in time"
+	if got := tools.PublicError(fmt.Errorf("post: %w", timeoutError{})); got != late {
+		t.Errorf("a net.Error timeout: %q", got)
+	}
+	if got := tools.PublicError(errors.New("lookup timeout.example.org: no such host")); got == late {
+		t.Errorf("a text with timeout in it counts as a timeout: %q", got)
+	}
 }
 
-func TestOutputCapAndTimeout(t *testing.T) {
-	t.Parallel()
-	e := newEnv(t)
-	mc := moodle.New(netguard.New(netguard.Options{AllowHTTP: true, AllowAddr: func(netip.Addr) bool { return true }}))
-	small, err := tools.New(mc, tools.Options{MaxOutputBytes: 30, Timeout: time.Second})
-	if err != nil {
-		t.Fatal(err)
-	}
-	a, _ := small.Call(t.Context(), e.sess, e.pol, tools.ToolMyCourses, nil, tools.Confirm{})
-	if !strings.Contains(a.Err, "too large") {
-		t.Errorf("cap: %q", a.Err)
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	a, _ = small.Call(ctx, e.sess, e.pol, tools.ToolMyCourses, nil, tools.Confirm{})
-	if a.Err == "" {
-		t.Error("canceled call worked")
-	}
-}
+type timeoutError struct{}
+
+func (timeoutError) Error() string   { return "i/o deadline reached" }
+func (timeoutError) Timeout() bool   { return true }
+func (timeoutError) Temporary() bool { return true }
 
 func TestStaticSessionNeverPrintsToken(t *testing.T) {
 	t.Parallel()

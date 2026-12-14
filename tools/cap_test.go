@@ -40,6 +40,10 @@ func TestCappedAnswersSayWhichCoursesTheyKept(t *testing.T) {
 		if term["truncated"] != true || !strings.Contains(str(term["note"]), "started last") {
 			t.Errorf("%s: term %v", name, term)
 		}
+		// 62 current courses (the seed's two and 60 more): 60 kept, 2 left out.
+		if name == tools.ToolGradeSum && (len(list(v["courses"])) != 60 || term["omitted"] != float64(2)) {
+			t.Errorf("course cap: %d courses, term %v", len(list(v["courses"])), term)
+		}
 	}
 	if v := e.ok(tools.ToolGroups, `{}`); v["truncated"] != true || !strings.Contains(str(v["note"]), "started last") {
 		t.Errorf("groups: %v %v", v["truncated"], v["note"])
