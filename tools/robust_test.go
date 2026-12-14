@@ -45,6 +45,7 @@ func incomplete(t *testing.T, what string, v map[string]any, want ...string) {
 // A failed read is never "nothing there": the answer says what it could
 // not read and that it is incomplete.
 func TestDueReportsFailedReads(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	v := e.ok(tools.ToolDue, `{"days":30}`)
 	if v["incomplete"] != nil || v["errors"] != nil {
@@ -90,6 +91,7 @@ func TestDueReportsFailedReads(t *testing.T) {
 }
 
 func TestOverviewAndGradesReportFailedReads(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.f.Lock(func() { e.f.Missing[moodle.FnCourseGrades] = true })
 	incomplete(t, "overview grades", e.ok(tools.ToolOverview, `{}`), "course grades")
@@ -106,6 +108,7 @@ func TestOverviewAndGradesReportFailedReads(t *testing.T) {
 }
 
 func TestWhatsNewReportsFailedReads(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	// The contents read fails: the changes stay, named by their cmid.
 	e.f.Lock(func() { e.f.Missing[moodle.FnContents] = true })
@@ -139,6 +142,7 @@ func manyAssignments(e *env, n int) {
 
 // A cap keeps what is due closest to now and says what it left out.
 func TestCapsKeepTheClosestAndSayTruncated(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	manyAssignments(e, 62)
 	v := e.ok(tools.ToolDue, `{"days":60}`)
@@ -176,6 +180,7 @@ func TestCapsKeepTheClosestAndSayTruncated(t *testing.T) {
 }
 
 func TestAssignmentsTerm(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.f.Lock(func() {
 		e.f.Courses = append(e.f.Courses, map[string]any{"id": 20, "shortname": "LAST", "startdate": testmoodle.Now - 400*86400,
@@ -201,6 +206,7 @@ func TestAssignmentsTerm(t *testing.T) {
 }
 
 func TestCourseCap(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.f.Lock(func() {
 		for i := range 60 {
@@ -219,6 +225,7 @@ func TestCourseCap(t *testing.T) {
 }
 
 func TestSubmissionsAtTheLimit(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.f.SeedTeacher()
 	e.f.Lock(func() {
@@ -237,6 +244,7 @@ func TestSubmissionsAtTheLimit(t *testing.T) {
 // The term says which enrolled courses it left out, and an empty current
 // term says how to see the others.
 func TestTermSaysWhatItLeftOut(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	term := obj(e.ok(tools.ToolOverview, `{}`)["term"])
 	if term["excluded"] != float64(1) || term["excludedNames"] != nil || term["note"] != nil {
@@ -263,6 +271,7 @@ func TestTermSaysWhatItLeftOut(t *testing.T) {
 // A grade without a maximum does not inflate the points, and a hidden
 // grade is hidden, not open.
 func TestGradesWithoutMaximumOrHidden(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.f.Lock(func() {
 		e.f.GradeItems[testmoodle.CourseAlgo] = append(e.f.GradeItems[testmoodle.CourseAlgo],
@@ -293,6 +302,7 @@ var minuteTime = regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\dZ$`)
 // Concise answers name each course once and keep only the ids a
 // follow-up call needs.
 func TestConciseAnswersAreLean(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	v := e.ok(tools.ToolDue, `{"days":30}`)
 	for _, it := range items(v, "items") {
@@ -335,6 +345,7 @@ func TestConciseAnswersAreLean(t *testing.T) {
 // Tool texts stay short: the shared sentences (live, nothing stored, what
 // a term is) live in the server instructions, not in every description.
 func TestToolTextsLeaveSharedSentencesOut(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	for _, tl := range e.reg.Tools() {
 		if tl.Group != tools.GroupRead && tl.Group != tools.GroupTeach {
@@ -364,6 +375,7 @@ func TestToolTextsLeaveSharedSentencesOut(t *testing.T) {
 // The grade summary with a course and detail full gives everything a
 // grade item list gave.
 func TestGradeSummaryFullHasEveryGradeItemField(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	if _, ok := e.reg.Lookup("moodle_grade_items"); ok {
 		t.Error("moodle_grade_items is still a tool of its own")
@@ -422,6 +434,7 @@ func (e *env) conforms(name, args string) {
 // Every read tool declares an output schema, takes detail, and answers
 // both ways as its schema says.
 func TestEveryReadToolHasAnOutputSchemaAndDetail(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	seedSecondCourse(e.f)
 	e.f.SeedTeacher()
@@ -458,6 +471,7 @@ func TestEveryReadToolHasAnOutputSchemaAndDetail(t *testing.T) {
 
 // A lecturer in no group filters by the group's name.
 func TestTeacherToolsFilterByGroupName(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.f.SeedTeacher()
 	e.f.Lock(func() {

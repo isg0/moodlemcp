@@ -25,6 +25,7 @@ func rolesBy(v map[string]any, key string) map[string]any {
 // the role per course, and the teacher tools spend nothing on the
 // courses where the user studies.
 func TestMixedUserRolePerCourse(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.f.SeedTeacher()
 	// Moodle would list DB's assignment as gradable too: only the role
@@ -91,6 +92,7 @@ func TestMixedUserRolePerCourse(t *testing.T) {
 // grading summary and says unknown elsewhere; the teacher tools skip
 // nothing and Moodle decides.
 func TestRoleFallback(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.f.SeedTeacher()
 	e.f.Offer(moodle.FnCourseProfiles, false)
@@ -115,6 +117,7 @@ func TestRoleFallback(t *testing.T) {
 // A course Moodle does not let the user enter (hidden) has an unknown
 // role, and the rest of the answer stays whole.
 func TestHiddenCourseRoleIsUnknown(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	v := e.ok(tools.ToolOverview, `{"term":"all"}`)
 	if got := rolesBy(v, "courses"); got["OLD"] != "unknown" || got["ALGO"] != "student" || got["DB"] != "student" {

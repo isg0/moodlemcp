@@ -29,6 +29,7 @@ func partialTool(t *testing.T, e *env, name string, group tools.Group, err error
 }
 
 func TestTimeoutKeepsWhatWasRead(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	partialTool(t, e, "partial", tools.GroupRead, context.DeadlineExceeded)
 	a := e.call("partial", `{}`, tools.Confirm{})

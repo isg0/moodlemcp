@@ -52,6 +52,7 @@ var unused = map[string]bool{moodle.FnQuizAttemptsOld: true}
 // events read), and declares only functions it uses: Functions is exact,
 // and the session of each call is limited to it (moodle.WS.Only).
 func TestToolsCallOnlyTheirFunctions(t *testing.T) {
+	t.Parallel()
 	e := writeEnv(t)
 	seedSecondCourse(e.f)
 	e.f.SeedTeacher()

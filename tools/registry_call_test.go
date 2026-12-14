@@ -31,6 +31,7 @@ func probe(t *testing.T, e *env, schema map[string]any, value any) *int {
 }
 
 func TestArgumentsCheckedAgainstTheSchema(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	calls := probe(t, e, map[string]any{
 		"type": "object", "additionalProperties": false, "required": []string{"n"},
@@ -86,6 +87,7 @@ func TestArgumentsCheckedAgainstTheSchema(t *testing.T) {
 }
 
 func TestBuiltinArgumentsCheckedAgainstTheirSchemas(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	before := e.f.Requests
 	e.fails(tools.ToolMyCourses, `{"includeHidden":"yes"}`, "includeHidden has the wrong type")
@@ -96,6 +98,7 @@ func TestBuiltinArgumentsCheckedAgainstTheirSchemas(t *testing.T) {
 }
 
 func TestOversizeAnswerIsTrimmed(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	reg, err := tools.New(clientFor(), tools.Options{MaxOutputBytes: 2000, Now: func() time.Time { return time.Unix(testmoodle.Now, 0) }})
 	if err != nil {
@@ -134,6 +137,7 @@ func TestOversizeAnswerIsTrimmed(t *testing.T) {
 }
 
 func TestAnswersAreNotHTMLEscaped(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	probe(t, e, map[string]any{"type": "object"}, map[string]any{"note": "a < b && c > d"})
 	if a := e.call("probe", `{}`, tools.Confirm{}); !strings.Contains(string(a.Value), "a < b && c > d") {
@@ -142,6 +146,7 @@ func TestAnswersAreNotHTMLEscaped(t *testing.T) {
 }
 
 func TestArgumentRulesNamed(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	calls := probe(t, e, map[string]any{
 		"type": "object", "required": []any{"a"},

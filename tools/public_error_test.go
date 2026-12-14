@@ -18,6 +18,7 @@ func (timeoutError) Timeout() bool   { return true }
 func (timeoutError) Temporary() bool { return true }
 
 func TestPublicErrorFindsTimeoutsByType(t *testing.T) {
+	t.Parallel()
 	const late = "Moodle did not answer in time"
 	if got := tools.PublicError(fmt.Errorf("post: %w", timeoutError{})); got != late {
 		t.Errorf("a net.Error timeout: %q", got)

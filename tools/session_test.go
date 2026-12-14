@@ -13,6 +13,7 @@ import (
 // A handler gets the registry's per-call session; Unwrap hands back the
 // host's own, so a host tool can reach its extensions.
 func TestHandlerSessionUnwrapsToTheHostSession(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	var got tools.Session
 	err := e.reg.Add(&tools.Tool{Name: "unwrap", InputSchema: map[string]any{"type": "object"},

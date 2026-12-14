@@ -68,6 +68,7 @@ func lexical(r []map[string]any) []map[string]any {
 // answers in step: no status, grade, change, group or recording lands on
 // another assignment, course, quiz or room.
 func TestSwappedBatchAnswersLandOnTheirEntity(t *testing.T) {
+	t.Parallel()
 	calls := []struct{ name, args string }{
 		{tools.ToolOverview, `{"days":30,"detail":"full"}`},
 		{tools.ToolDue, `{"days":30,"detail":"full"}`},
@@ -90,6 +91,7 @@ func TestSwappedBatchAnswersLandOnTheirEntity(t *testing.T) {
 		{"text order", lexical},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			e := newEnv(t)
 			seedSecondCourse(e.f)
 			e.f.SeedTeacher()

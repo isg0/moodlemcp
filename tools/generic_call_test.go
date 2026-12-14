@@ -13,6 +13,7 @@ import (
 )
 
 func TestGenericCallOnlyTheCallersUserID(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	const fn = "gradereport_user_get_grade_items"
 	for _, args := range []string{
@@ -40,6 +41,7 @@ func TestGenericCallOnlyTheCallersUserID(t *testing.T) {
 }
 
 func TestGenericCallStripsOtherPeople(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	const fn = "core_course_get_recent_courses"
 	e.f.Offer(fn, true)
@@ -70,6 +72,7 @@ func TestGenericCallStripsOtherPeople(t *testing.T) {
 }
 
 func TestGenericCallDescriptionIsHonest(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	tl, _ := e.reg.Lookup(tools.ToolCallReadOnly)
 	for _, want := range []string{"own user id", "e-mail"} {

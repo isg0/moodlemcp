@@ -32,6 +32,7 @@ func shortEnv(t *testing.T, budget time.Duration) *env {
 // When Moodle stalls on a later read, the task tools answer what they
 // read before the deadline, marked incomplete, instead of failing.
 func TestTaskToolsKeepWhatTheyReadOnTimeout(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		tool, args, stall, want string
 	}{
@@ -60,6 +61,7 @@ func TestTaskToolsKeepWhatTheyReadOnTimeout(t *testing.T) {
 
 // When nothing could be read (the course list stalls), the call fails.
 func TestTimeoutBeforeAnythingWasReadFails(t *testing.T) {
+	t.Parallel()
 	e := shortEnv(t, 300*time.Millisecond)
 	e.f.Lock(func() { e.f.Stall = []string{moodle.FnUsersCourses} })
 	if a := e.call(tools.ToolDue, `{}`, tools.Confirm{}); a.Err == "" || a.Value != nil {

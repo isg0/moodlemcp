@@ -61,6 +61,7 @@ func items(v map[string]any, key string) []map[string]any {
 }
 
 func TestOverview(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	v := e.use(tools.ToolOverview, `{}`, 4)
 	c := obj(v["counts"])
@@ -95,6 +96,7 @@ func TestOverview(t *testing.T) {
 }
 
 func TestTermFilter(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.f.Lock(func() {
 		e.f.Courses = append(e.f.Courses,
@@ -138,6 +140,7 @@ func TestTermFilter(t *testing.T) {
 }
 
 func TestDue(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	v := e.use(tools.ToolDue, `{"days":30,"detail":"full"}`, 4)
 	its := items(v, "items")
@@ -180,6 +183,7 @@ func TestDue(t *testing.T) {
 }
 
 func TestDueStates(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.f.Lock(func() {
 		a := e.f.Assignments[testmoodle.CourseAlgo]
@@ -245,6 +249,7 @@ func TestDueStates(t *testing.T) {
 }
 
 func TestDueWithoutBatching(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.f.Offer(moodle.BatchFunction, false)
 	before := e.f.Requests
@@ -256,6 +261,7 @@ func TestDueWithoutBatching(t *testing.T) {
 }
 
 func TestGradeSummary(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	v := e.use(tools.ToolGradeSum, `{}`, 3)
 	cs := items(v, "courses")
@@ -305,6 +311,7 @@ func (s *ruleSession) AdmissionRule(context.Context, int64) (*admission.Rule, er
 }
 
 func TestAdmissionProgress(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	v := e.use(tools.ToolAdmission, `{"courseId":12,"detail":"full"}`, 3)
 	c := items(v, "courses")[0]
@@ -339,7 +346,7 @@ func TestAdmissionProgress(t *testing.T) {
 	// The host's saved rule, from the Policy or from the Session.
 	rp := &rulePolicy{rule: &admission.Rule{Combined: &admission.Min{Value: 8, Unit: admission.Points}}}
 	e.pol = &rp.recPolicy
-	a, err := e.reg.Call(context.Background(), e.sess, rp, tools.ToolAdmission, json.RawMessage(`{}`), tools.Confirm{})
+	a, err := e.reg.Call(t.Context(), e.sess, rp, tools.ToolAdmission, json.RawMessage(`{}`), tools.Confirm{})
 	if err != nil || a.Err != "" {
 		t.Fatal(err, a.Err)
 	}
@@ -353,18 +360,19 @@ func TestAdmissionProgress(t *testing.T) {
 		t.Errorf("host rule: %+v", out)
 	}
 	rp.err = errors.New("db down")
-	a, _ = e.reg.Call(context.Background(), e.sess, rp, tools.ToolAdmission, json.RawMessage(`{"courseId":12}`), tools.Confirm{})
+	a, _ = e.reg.Call(t.Context(), e.sess, rp, tools.ToolAdmission, json.RawMessage(`{"courseId":12}`), tools.Confirm{})
 	if !strings.Contains(string(a.Value), "could not read its saved") || strings.Contains(string(a.Value), "db down") {
 		t.Errorf("host error: %s", a.Value)
 	}
 	rs := &ruleSession{StaticSession: *e.sess, rule: &admission.Rule{PerSheet: &admission.Min{Value: 90, Unit: admission.Percent}}}
-	a, _ = e.reg.Call(context.Background(), rs, &recPolicy{}, tools.ToolAdmission, json.RawMessage(`{"courseId":12}`), tools.Confirm{})
+	a, _ = e.reg.Call(t.Context(), rs, &recPolicy{}, tools.ToolAdmission, json.RawMessage(`{"courseId":12}`), tools.Confirm{})
 	if !strings.Contains(string(a.Value), `"ruleSource":"host"`) || !strings.Contains(string(a.Value), `"state":"missed"`) {
 		t.Errorf("session rule: %s", a.Value)
 	}
 }
 
 func TestWhatsNew(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	v := e.use(tools.ToolWhatsNew, `{}`, 4)
 	acts := items(v, "activities")
@@ -412,6 +420,7 @@ func TestWhatsNew(t *testing.T) {
 }
 
 func TestGradingQueue(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	// A student: Moodle's capability filter returns no assignment.
 	v := e.use(tools.ToolGradingQ, `{}`, 3)
@@ -446,6 +455,7 @@ func TestGradingQueue(t *testing.T) {
 }
 
 func TestAssignmentSubmissions(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	// A student asking about their own course: a note, and Moodle is not
 	// asked for the participants.
@@ -494,6 +504,7 @@ type noTeach struct{ recPolicy }
 func (p *noTeach) ToolAllowed(t *tools.Tool) bool { return t.Group != tools.GroupTeach }
 
 func TestTeacherToolsCanBeHidden(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	p := &noTeach{}
 	for _, tl := range e.reg.Allowed(p) {
@@ -501,13 +512,14 @@ func TestTeacherToolsCanBeHidden(t *testing.T) {
 			t.Errorf("%s listed", tl.Name)
 		}
 	}
-	if _, err := e.reg.Call(context.Background(), e.sess, p, tools.ToolGradingQ, nil, tools.Confirm{}); !errors.Is(err, tools.ErrUnknownTool) {
+	if _, err := e.reg.Call(t.Context(), e.sess, p, tools.ToolGradingQ, nil, tools.Confirm{}); !errors.Is(err, tools.ErrUnknownTool) {
 		t.Errorf("hidden teacher tool: %v", err)
 	}
 }
 
 // Grade items carry their role by name; the exam is no admission sheet.
 func TestGradeRolesAndTheExam(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.f.Lock(func() {
 		e.f.GradeItems[testmoodle.CourseAlgo] = append(e.f.GradeItems[testmoodle.CourseAlgo],

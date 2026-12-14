@@ -30,6 +30,7 @@ func manyCourses(e *env, n int) {
 // Every answer the course cap cut says which courses it kept (the ones
 // that started last) and how to reach the others.
 func TestCappedAnswersSayWhichCoursesTheyKept(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	manyCourses(e, 60)
 	for _, name := range []string{tools.ToolOverview, tools.ToolDue, tools.ToolGradeSum, tools.ToolAdmission, tools.ToolWhatsNew,
@@ -50,6 +51,7 @@ func str(v any) string { s, _ := v.(string); return s }
 // Every course of the overview has a role of the schema's enum, also
 // when the site does not offer the profiles, batching or the grades.
 func TestOverviewRolesAlwaysInTheEnum(t *testing.T) {
+	t.Parallel()
 	for _, off := range []string{"", moodle.FnCourseProfiles, moodle.BatchFunction, moodle.FnCourseGrades} {
 		e := newEnv(t)
 		e.f.SeedTeacher()
@@ -68,6 +70,7 @@ func TestOverviewRolesAlwaysInTheEnum(t *testing.T) {
 // moodle_my_courses lists every course but reads the role of at most 60,
 // the ones that started last; the others are unknown, and it says so.
 func TestMyCoursesCapsTheRoleReads(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	manyCourses(e, 70)
 	v := e.ok(tools.ToolMyCourses, `{"includeHidden":true}`)
