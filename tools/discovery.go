@@ -42,6 +42,7 @@ var catalog = map[string]struct{ summary, args string }{
 	moodle.FnURLs:                  {"link activities", "courseids[]"},
 	moodle.FnFolders:               {"folder activities", "courseids[]"},
 	moodle.FnUserGroups:            {"the user's own groups in a course", "courseid, userid"},
+	moodle.FnCourseProfiles:        {"profiles with roles in a course; the tools ask only for the user's own role", "userlist[0][userid], userlist[0][courseid]"},
 	moodle.FnBBB:                   {"BigBlueButton rooms of courses", "courseids[]"},
 	moodle.FnBBBRecordings:         {"recordings of a BigBlueButton room", "bigbluebuttonbnid"},
 	moodle.FnCompletionStatuses:    {"completion state of every activity of a course", "courseid, userid"},
@@ -93,7 +94,7 @@ func (k *kit) listFunctionsTool() *Tool {
 			if err := decodeArgs(r.Args, &in); err != nil {
 				return nil, err
 			}
-			c, err := k.open(ctx, s, p)
+			c, err := k.open(ctx, s, p, moodle.SiteInfoFunction)
 			if err != nil {
 				return nil, err
 			}
@@ -149,7 +150,7 @@ func (k *kit) describeTool() *Tool {
 			return nil, err
 		}
 		fn := strings.TrimSpace(in.Function)
-		c, err := k.open(ctx, s, p)
+		c, err := k.open(ctx, s, p, moodle.SiteInfoFunction)
 		if err != nil {
 			return nil, err
 		}
@@ -218,6 +219,8 @@ func (k *kit) callReadOnlyTool() *Tool {
 					return nil, inputError("arguments must not carry a token or steer the web service call")
 				}
 			}
+			// The generic call opens without Only: it runs any function
+			// the read-only allowlist passes (checked above).
 			c, err := k.open(ctx, s, p)
 			if err != nil {
 				return nil, err

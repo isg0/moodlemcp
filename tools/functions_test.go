@@ -1,0 +1,105 @@
+// Copyright 2026 Alexander Butenschön
+// SPDX-License-Identifier: Apache-2.0
+
+package tools_test
+
+import (
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/isg0/moodlemcp/moodle"
+	"github.com/isg0/moodlemcp/tools"
+)
+
+// toolRuns are typical calls of every tool (each also runs with detail
+// full where the tool takes it); write tools run confirmed.
+var toolRuns = map[string][]string{
+	tools.ToolOverview:       {`{"days":30}`, `{"term":"all"}`},
+	tools.ToolDue:            {`{"days":30}`, `{"courseId":14}`},
+	tools.ToolGradeSum:       {`{}`, `{"courseId":12}`},
+	tools.ToolAdmission:      {`{}`, `{"courseId":12,"rule":{"combined":{"value":50,"unit":"percent"}}}`},
+	tools.ToolWhatsNew:       {`{}`, `{"courseId":12,"hours":336}`},
+	tools.ToolMyCourses:      {`{}`, `{"includeHidden":true}`},
+	tools.ToolCourseContents: {`{"courseId":12}`, `{"courseId":12,"moduleId":502}`},
+	tools.ToolAssignments:    {`{}`, `{"courseId":12}`},
+	tools.ToolCalendar:       {`{}`, `{"courseId":12}`},
+	tools.ToolForums:         {`{"courseId":12}`, `{"courseId":12,"forumId":32}`},
+	tools.ToolForumPosts:     {`{"discussionId":101}`},
+	tools.ToolParticipants:   {`{"courseId":12}`},
+	tools.ToolQuizzes:        {`{}`, `{"courseId":12}`},
+	tools.ToolResources:      {`{}`, `{"courseId":12}`},
+	tools.ToolGroups:         {`{}`, `{"courseId":12}`},
+	tools.ToolRecordings:     {`{}`, `{"courseId":12}`},
+	tools.ToolGradingQ:       {`{}`, `{"courseId":14,"group":"Tutorial B"}`},
+	tools.ToolSubmissions:    {`{"courseId":14,"assignmentId":81}`, `{"courseId":12,"assignment":"Sheet 1"}`},
+	tools.ToolListFunctions:  {`{}`},
+	tools.ToolDescribe:       {`{"function":"mod_assign_get_assignments"}`},
+	tools.ToolCallReadOnly:   {`{"function":"mod_assign_get_assignments","arguments":{"courseids":[12]}}`},
+	tools.ToolMarkDone:       {`{"cmid":502}`},
+	tools.ToolSaveSubmission: {`{"assignmentId":61,"text":"My answer"}`},
+	tools.ToolSubmit:         {`{"assignmentId":61}`},
+	tools.ToolForumPost:      {`{"discussionId":101,"message":"Thanks"}`, `{"forumId":32,"courseId":12,"subject":"Group","message":"Who joins?"}`},
+}
+
+// unused are declared functions the runs above need not reach: fallbacks
+// for older sites.
+var unused = map[string]bool{moodle.FnQuizAttemptsOld: true}
+
+// Every tool reaches Moodle only through the functions it declares (plus
+// the site info, the batch function and the batch's canary, an action
+// events read), and declares only functions it uses: Functions is exact,
+// and the session of each call is limited to it (moodle.WS.Only).
+func TestToolsCallOnlyTheirFunctions(t *testing.T) {
+	e := writeEnv(t)
+	seedSecondCourse(e.f)
+	e.f.SeedTeacher()
+	always := map[string]bool{moodle.SiteInfoFunction: true, moodle.BatchFunction: true, moodle.FnActionEvents: true}
+	for _, tl := range e.reg.Tools() {
+		runs, ok := toolRuns[tl.Name]
+		if !ok {
+			t.Errorf("%s: no typical call", tl.Name)
+			continue
+		}
+		_, detail := obj(tl.InputSchema["properties"])["detail"]
+		seen := map[string]bool{}
+		for _, args := range runs {
+			all := []string{args}
+			if detail {
+				all = append(all, strings.TrimSuffix(args, "}")+map[bool]string{true: "", false: ","}[args == "{}"]+`"detail":"full"}`)
+			}
+			for _, a := range all {
+				e.f.Lock(func() { e.f.Calls = map[string]int{} })
+				var ans *tools.Answer
+				if tl.Group == tools.GroupWrite {
+					ans = e.confirmed(tl.Name, a)
+				} else {
+					ans = e.call(tl.Name, a, tools.Confirm{})
+				}
+				if ans.Err != "" || strings.Contains(string(ans.Value), moodle.ErrNotForTool.Msg) {
+					t.Errorf("%s %s: %s %s", tl.Name, a, ans.Err, ans.Value)
+				}
+				var called map[string]int
+				e.f.Lock(func() { called = maps.Clone(e.f.Calls) })
+				for fn := range called {
+					seen[fn] = true
+					if tl.Name == tools.ToolCallReadOnly {
+						continue // any allowlisted function; it declares none
+					}
+					if !always[fn] && !slices.Contains(tl.Functions, fn) {
+						t.Errorf("%s %s called %s, which it does not declare", tl.Name, a, fn)
+					}
+				}
+			}
+		}
+		if tl.Name == tools.ToolCallReadOnly {
+			continue // any allowlisted function; it declares none
+		}
+		for _, fn := range tl.Functions {
+			if !seen[fn] && !unused[fn] {
+				t.Errorf("%s declares %s but never calls it", tl.Name, fn)
+			}
+		}
+	}
+}

@@ -23,9 +23,12 @@ type overviewIn struct {
 }
 
 type overviewCourse struct {
-	ID          int64      `json:"id"`
-	ShortName   string     `json:"shortName"`
-	FullName    string     `json:"fullName"`
+	ID        int64  `json:"id"`
+	ShortName string `json:"shortName"`
+	FullName  string `json:"fullName"`
+	// Role is the user's role in the course: student, tutor (non-editing
+	// teacher), teacher (editing teacher or manager) or unknown.
+	Role        string     `json:"role"`
 	Due         int        `json:"due"`
 	NeedsAction int        `json:"needsAction"`
 	Grade       string     `json:"grade,omitempty"`
@@ -56,7 +59,7 @@ type overviewOut struct {
 
 func (k *kit) overviewTool() *Tool {
 	t := readTool(k, ToolOverview, "My Moodle at a glance",
-		"Start here. The user's courses of this semester (or another term) with how many deadlines each has in the next days, "+
+		"Start here. The user's courses of this semester (or another term) with the user's role in each (student, tutor, teacher), how many deadlines each has in the next days, "+
 			"how many still need the user's action, the course grade, and the next deadlines across all courses. Answers \"how many "+
 			"courses am I in this semester\" and \"what is coming up\" in one call; moodle_due lists every item.",
 		obj(termProps(termCurrent, map[string]any{
@@ -64,7 +67,7 @@ func (k *kit) overviewTool() *Tool {
 			"detail": detailProp,
 		})),
 		[]string{moodle.FnUsersCourses, moodle.FnAssignments, moodle.FnQuizzes, moodle.FnActionEvents, moodle.FnSubmissionStatus,
-			moodle.FnQuizAttempts, moodle.FnQuizAttemptsOld, moodle.FnCourseGrades},
+			moodle.FnQuizAttempts, moodle.FnQuizAttemptsOld, moodle.FnCourseGrades, moodle.FnCourseProfiles},
 		func(c *call, in overviewIn) (any, error) {
 			isFull, err := full(in.Detail)
 			if err != nil {
@@ -81,7 +84,9 @@ func (k *kit) overviewTool() *Tool {
 			from, to := now.AddDate(0, 0, -defaultOverdueDays), now.AddDate(0, 0, cmp.Or(in.Days, defaultDueDays))
 			var extra []moodle.Req
 			if len(cs) > 0 {
+				// The roles ride in the first batch: no extra round trip.
 				extra = append(extra, moodle.CourseGradesReq(c.ws.Info.UserID))
+				extra = append(extra, c.roleReqs(cs)...)
 			}
 			r, err := c.due(dueQuery{courses: cs, from: from, to: to, now: now, full: isFull, extra: extra})
 			if err != nil {
@@ -98,10 +103,14 @@ func (k *kit) overviewTool() *Tool {
 					}
 				}
 			}
+			var roles map[int64]string
+			if len(more) > 0 {
+				roles = c.roles(cs, more[1:])
+			}
 			out := overviewOut{Term: view, Window: window(from, to), Courses: []overviewCourse{}, Next: []dueItem{},
 				Truncated: r.truncated, Errors: probs, Incomplete: probs.any()}
 			for _, co := range cs {
-				oc := overviewCourse{ID: co.ID, ShortName: co.ShortName, FullName: co.FullName, Grade: grades[co.ID]}
+				oc := overviewCourse{ID: co.ID, ShortName: co.ShortName, FullName: co.FullName, Role: roles[co.ID], Grade: grades[co.ID]}
 				if oc.Grade == "-" {
 					oc.Grade = ""
 				}
@@ -110,6 +119,11 @@ func (k *kit) overviewTool() *Tool {
 				}
 				for _, it := range items {
 					if it.CourseID == co.ID {
+						if it.Status == "teaching" && oc.Role == moodle.RoleUnknown {
+							// No role name: Moodle's grading summary shows the
+							// user grades here; tutor is the smaller claim.
+							oc.Role = moodle.RoleTutor
+						}
 						oc.Due++
 						if it.NeedsAction {
 							oc.NeedsAction++
@@ -131,7 +145,7 @@ func (k *kit) overviewTool() *Tool {
 			}
 			return out, nil
 		})
-	t.OutputSchema = outSchema[overviewOut](dueEnums)
+	t.OutputSchema = outSchema[overviewOut](dueEnums, roleEnums)
 	return t
 }
 

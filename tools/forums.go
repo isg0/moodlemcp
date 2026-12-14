@@ -65,7 +65,7 @@ func (k *kit) forumsTool() *Tool {
 			"perPage":  intProp("discussions per page (default 20)", 1, maxPerPage),
 			"detail":   detailProp,
 		}),
-		[]string{moodle.FnForums, moodle.FnDiscussions},
+		[]string{moodle.FnUsersCourses, moodle.FnForums, moodle.FnDiscussions},
 		func(c *call, in discussionsIn) (any, error) {
 			isFull, err := full(in.Detail)
 			if err != nil {

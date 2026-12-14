@@ -72,7 +72,7 @@ func readTool[In any](k *kit, name, title, desc string, schema map[string]any, f
 			if err := decodeArgs(r.Args, &in); err != nil {
 				return nil, err
 			}
-			c, err := k.open(ctx, s, p)
+			c, err := k.open(ctx, s, p, fns...)
 			if err != nil {
 				return nil, err
 			}
@@ -93,9 +93,11 @@ type coursesIn struct {
 }
 
 type myCourse struct {
-	ID          int64      `json:"id"`
-	ShortName   string     `json:"shortName"`
-	FullName    string     `json:"fullName"`
+	ID        int64  `json:"id"`
+	ShortName string `json:"shortName"`
+	FullName  string `json:"fullName"`
+	// Role is the user's role in the course (see overviewCourse).
+	Role        string     `json:"role"`
 	Start       *time.Time `json:"start,omitempty"`
 	End         *time.Time `json:"end,omitempty"`
 	Progress    *float64   `json:"progress,omitempty"`
@@ -116,9 +118,9 @@ type myCoursesOut struct {
 
 func (k *kit) myCoursesTool() *Tool {
 	t := readTool(k, ToolMyCourses, "My Moodle courses",
-		"The courses the user is enrolled in (that this connection may reach): Moodle id, short and full name, dates, progress, summary and whether the course shows grades; with detail full also id number, category, completion and last access.",
+		"The courses the user is enrolled in (that this connection may reach): Moodle id, short and full name, the user's role (student, tutor, teacher), dates, progress, summary and whether the course shows grades; with detail full also id number, category, completion and last access.",
 		obj(map[string]any{"includeHidden": boolProp("also courses the user hid from the dashboard"), "detail": detailProp}),
-		[]string{moodle.FnUsersCourses},
+		[]string{moodle.FnUsersCourses, moodle.FnCourseProfiles},
 		func(c *call, in coursesIn) (any, error) {
 			isFull, err := full(in.Detail)
 			if err != nil {
@@ -128,12 +130,16 @@ func (k *kit) myCoursesTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
+			shown := slices.DeleteFunc(cs, func(co moodle.Course) bool { return bool(co.Hidden) && !in.IncludeHidden })
+			// The roles of every listed course in one batch.
+			res, err := c.batch(c.roleReqs(shown))
+			if err != nil {
+				return nil, err
+			}
+			roles := c.roles(shown, res)
 			out := myCoursesOut{Courses: []myCourse{}}
-			for _, co := range cs {
-				if bool(co.Hidden) && !in.IncludeHidden {
-					continue
-				}
-				mc := myCourse{ID: co.ID, ShortName: co.ShortName, FullName: co.FullName, Start: unixAt(co.StartDate),
+			for _, co := range shown {
+				mc := myCourse{ID: co.ID, ShortName: co.ShortName, FullName: co.FullName, Role: roles[co.ID], Start: unixAt(co.StartDate),
 					End: unixAt(co.EndDate), Progress: co.Progress, GradesShown: co.ShowGrades == nil || bool(*co.ShowGrades),
 					Summary: text(co.Summary, 1000)}
 				if isFull {
@@ -144,7 +150,7 @@ func (k *kit) myCoursesTool() *Tool {
 			out.Count = len(out.Courses)
 			return out, nil
 		})
-	t.OutputSchema = outSchema[myCoursesOut]()
+	t.OutputSchema = outSchema[myCoursesOut](roleEnums)
 	return t
 }
 

@@ -93,3 +93,21 @@ func deref(p *jsonText) string {
 	}
 	return string(*p)
 }
+
+// A course profile names the user, not the course: another user's
+// profile is a mismatch, the user's own confirms nothing, so the canary
+// still decides whether the batch was in step.
+func TestCourseProfileCheck(t *testing.T) {
+	r := CourseRoleReq(42, 12)
+	for raw, want := range map[string]verdict{
+		`[{"id":42,"roles":[{"shortname":"student"}]}]`: unchecked,
+		`[{"id":7,"roles":[{"shortname":"teacher"}]}]`:  mismatched,
+		`[]`:                  unchecked,
+		`{"grades":[]}`:       mismatched,
+		`[{"id":"42","x":1}]`: unchecked,
+	} {
+		if got := checkAnswer(r, json.RawMessage(raw), 42); got != want {
+			t.Errorf("%s: %v, want %v", raw, got, want)
+		}
+	}
+}
