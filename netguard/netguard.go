@@ -14,7 +14,9 @@
 //     169.254.169.254 and its IPv6 forms;
 //   - the connection goes to the address that was checked (a custom
 //     DialContext), so a second DNS answer cannot swap in a private one
-//     (DNS rebinding);
+//     (DNS rebinding); IPv6 and IPv4 race as in net.Dialer (IPv4 starts
+//     300 ms later, or at once when IPv6 fails), each only to checked
+//     addresses;
 //   - redirects are checked again (scheme, user info, and the dial of the
 //     new host), at most three;
 //   - no environment proxy, no cookies, a time limit for the whole request
@@ -76,6 +78,10 @@ type Options struct {
 	MaxBytes int64
 	// MaxRedirects caps the redirects one request follows (default 3).
 	MaxRedirects int
+	// DialAddr connects to one checked address ("ip:port"); nil uses a
+	// net.Dialer with the timeout (tests stand in an address that never
+	// answers).
+	DialAddr func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 // Client performs guarded requests.
@@ -118,7 +124,10 @@ func New(o Options) *Client {
 	if maxRedirects <= 0 {
 		maxRedirects = DefaultMaxRedirects
 	}
-	dialer := &net.Dialer{Timeout: timeout}
+	dialAddr := o.DialAddr
+	if dialAddr == nil {
+		dialAddr = (&net.Dialer{Timeout: timeout}).DialContext
+	}
 	dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(addr)
 		if err != nil {
@@ -142,15 +151,9 @@ func New(o Options) *Client {
 				return nil, fmt.Errorf("%w: %s resolves to one", ErrPrivateAddress, host)
 			}
 		}
-		var last error
-		for _, a := range addrs {
-			conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(a.Unmap().String(), port))
-			if err == nil {
-				return conn, nil
-			}
-			last = err
-		}
-		return nil, last
+		return dialRace(ctx, addrs, func(ctx context.Context, a netip.Addr) (net.Conn, error) {
+			return dialAddr(ctx, network, net.JoinHostPort(a.Unmap().String(), port))
+		})
 	}
 	transport := &http.Transport{
 		Proxy:                 nil, // never through an environment proxy
@@ -159,7 +162,8 @@ func New(o Options) *Client {
 		TLSHandshakeTimeout:   timeout,
 		ResponseHeaderTimeout: timeout,
 		MaxIdleConns:          8,
-		IdleConnTimeout:       30 * time.Second,
+		MaxIdleConnsPerHost:   4, // a tool's single calls run four at a time
+		IdleConnTimeout:       90 * time.Second,
 		ForceAttemptHTTP2:     true,
 	}
 	c := &Client{maxBytes: maxBytes, allowHTTP: o.AllowHTTP}
@@ -324,4 +328,93 @@ var blockedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("2002::/16"),       // 6to4 tunnels to IPv4
 	netip.MustParsePrefix("fc00::/7"),        // unique local
 	netip.MustParsePrefix("fec0::/10"),       // site-local (deprecated)
+}
+
+// fallbackDelay is how long IPv6 has before IPv4 starts too (as
+// net.Dialer's FallbackDelay).
+const fallbackDelay = 300 * time.Millisecond
+
+// dialRace connects to one of addrs, all checked already: the IPv6
+// addresses one after another, and from fallbackDelay on (or as soon as
+// IPv6 failed) the IPv4 ones beside them; the first connection wins and
+// the other attempt is given up. A broken IPv6 route so costs the delay,
+// not the time limit.
+func dialRace(ctx context.Context, addrs []netip.Addr, dial func(context.Context, netip.Addr) (net.Conn, error)) (net.Conn, error) {
+	var v6, v4 []netip.Addr
+	for _, a := range addrs {
+		if a.Unmap().Is4() {
+			v4 = append(v4, a)
+		} else {
+			v6 = append(v6, a)
+		}
+	}
+	if len(v6) == 0 || len(v4) == 0 {
+		return dialSerial(ctx, addrs, dial)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type result struct {
+		conn    net.Conn
+		err     error
+		primary bool
+	}
+	results := make(chan result)
+	returned := make(chan struct{})
+	defer close(returned)
+	race := func(primary bool, addrs []netip.Addr) {
+		conn, err := dialSerial(ctx, addrs, dial)
+		select {
+		case results <- result{conn, err, primary}:
+		case <-returned:
+			if conn != nil {
+				_ = conn.Close()
+			}
+		}
+	}
+	go race(true, v6)
+	timer := time.NewTimer(fallbackDelay)
+	defer timer.Stop()
+	var firstErr error
+	started, failed := false, 0
+	for {
+		select {
+		case <-timer.C:
+			if !started {
+				started = true
+				go race(false, v4)
+			}
+		case r := <-results:
+			if r.err == nil {
+				return r.conn, nil
+			}
+			if r.primary {
+				firstErr = r.err
+			} else if firstErr == nil {
+				firstErr = r.err
+			}
+			if failed++; failed == 2 {
+				return nil, firstErr
+			}
+			if r.primary && !started {
+				started = true
+				go race(false, v4)
+			}
+		}
+	}
+}
+
+// dialSerial tries addrs in order until one connects.
+func dialSerial(ctx context.Context, addrs []netip.Addr, dial func(context.Context, netip.Addr) (net.Conn, error)) (net.Conn, error) {
+	var last error
+	for _, a := range addrs {
+		conn, err := dial(ctx, a)
+		if err == nil {
+			return conn, nil
+		}
+		last = err
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return nil, last
 }
