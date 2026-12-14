@@ -111,6 +111,8 @@ development state on `main`.
 - A web page in place of any web service answer (a login, portal or proxy
   page) says "this does not look like the Moodle base address", not only
   for the site info.
+- `termFrom`, `termTo` and `since` are checked against their form by the
+  input schema, before any request.
 - `moodle_describe_function` gives `core_user_get_course_user_profiles` the
   reason "other people's profiles and roles; moodle_overview and
   moodle_my_courses show the user's own role per course".
@@ -119,7 +121,13 @@ development state on `main`.
 
 - A failed sub-request no longer looks like "nothing there" in
   `moodle_due`, `moodle_overview`, `moodle_grade_summary`,
-  `moodle_admission_progress` and `moodle_whats_new`.
+  `moodle_admission_progress`, `moodle_whats_new`, `moodle_my_courses`,
+  `moodle_assignments`, `moodle_quizzes`, `moodle_course_resources`,
+  `moodle_my_groups`, `moodle_recordings` and `moodle_grading_queue`: the
+  answer has `incomplete` and `errors`. A role Moodle withholds (a hidden
+  course) stays `unknown` without an error.
+- On Moodle 5.x, `moodle_due` takes a quiz's due date as its deadline; a
+  quiz past its due date that is still open is overdue and still to do.
 - Caps keep what is due closest to now instead of an arbitrary part.
 - Items with an unknown state count as needing action, so `only: "open"`
   keeps them.
