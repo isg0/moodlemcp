@@ -114,132 +114,153 @@ func (k *kit) forumsTool() *Tool {
 				return nil, err
 			}
 			in.CourseID = id
-			isFull := wantsFull(in.Detail)
-			if in.CourseID < 0 || in.ForumID < 0 || in.Page < 0 || in.PerPage < 0 {
-				return nil, inputError("ids, page and perPage must not be negative")
+			if err := in.check(); err != nil {
+				return nil, err
 			}
-			announcements := in.Forum == forumAnnouncements
-			switch {
-			case in.Forum != "" && !announcements:
-				return nil, inputError("forum: announcements")
-			case announcements && in.ForumID != 0:
-				return nil, inputError("give forumId or forum, not both")
-			case announcements && in.CourseID == 0:
-				return nil, inputError("forum announcements: give courseId or course")
-			case in.CourseID == 0 && in.ForumID == 0:
-				return nil, inputError("give courseId (to list its forums) or forumId (to read discussions)")
-			}
-			var filter discussionFilter
-			filter.unread = in.Unread
-			if in.Since != "" {
-				now := k.now().UTC()
-				since, date, err := sinceOf(in.Since, 0, now)
-				if err != nil {
-					return nil, err
-				}
-				if date {
-					// A date: from the start of that day in the user's zone.
-					since = dayStart(since.Year(), since.Month(), since.Day(), c.location())
-				}
-				filter.since = &since
-			}
-			perPage := in.PerPage
-			if perPage == 0 {
-				perPage = defaultPerPage
-			}
-			perPage = min(perPage, maxPerPage)
-			out := discussionsOut{Page: in.Page, PerPage: perPage}
-			// The forums of the course, or (to check that a forum belongs to
-			// an allowed course) of every course the user may reach.
-			cs, err := c.courses(in.CourseID)
+			filter, err := c.discussionFilterOf(in, k.now().UTC())
 			if err != nil {
 				return nil, err
 			}
-			if len(cs) == 0 {
-				return nil, errNotInScope
-			}
-			res, err := c.one(moodle.ForumsReq(courseIDs(cs)))
-			if err != nil {
-				return nil, err
-			}
-			forums, err := moodle.TrackedForums(res)
-			if err != nil {
-				return nil, err
-			}
-			ids := make([]int64, 0, len(forums))
-			for _, f := range forums {
-				ids = append(ids, f.Course)
-			}
-			allowed, err := c.allowedSet(ids)
-			if err != nil {
-				return nil, err
-			}
-			if announcements {
-				i := slices.IndexFunc(forums, func(f moodle.TrackedForum) bool {
-					return allowed[f.Course] && f.Course == in.CourseID && f.Type == moodle.ForumNews
-				})
-				if i < 0 {
-					return nil, inputError("this course has no announcements forum the user may read")
-				}
-				in.ForumID = forums[i].ID
-			}
-			found := in.ForumID == 0
-			var tracked *bool
-			list := []forumItem{}
-			untracked := 0
-			for _, f := range forums {
-				if !allowed[f.Course] {
-					continue
-				}
-				if f.ID == in.ForumID {
-					found, tracked = true, ptr(bool(f.IsTracked))
-				}
-				if in.CourseID > 0 && f.Course == in.CourseID {
-					fi := forumItem{ID: f.ID, CMID: f.CMID, CourseID: f.Course, Type: f.Type, Name: f.Name, Discussions: f.NumDiscussions,
-						Tracked: bool(f.IsTracked)}
-					if fi.Tracked {
-						var n int64
-						if f.UnreadPosts != nil {
-							n = *f.UnreadPosts
-						}
-						fi.Unread = &n
-					}
-					if isFull {
-						fi.Intro = text(f.Intro, 2000)
-					}
-					if in.Unread && !fi.Tracked {
-						untracked++
-					}
-					if in.Unread && (fi.Unread == nil || *fi.Unread == 0) {
-						continue
-					}
-					list = append(list, fi)
-				}
-			}
-			if !found {
-				return nil, errNotInScope
-			}
-			if in.CourseID > 0 && !announcements {
-				out.Forums = list
-			}
-			if in.ForumID == 0 {
-				if untracked > 0 {
-					out.Note = strconv.Itoa(untracked) + map[bool]string{true: " forum does not", false: " forums do not"}[untracked == 1] +
-						" track read posts for the user: their unread posts are unknown (read their discussions with since)."
-				}
-				return out, nil
-			}
-			out.Tracked = tracked
-			if filter.unread && tracked != nil && !*tracked {
-				out.Note, filter.unread = untrackedNote, false
-			}
-			if filter.since != nil {
-				out.Since = ptr(c.in(*filter.since))
-			}
-			return c.discussions(out, in.ForumID, in.Page, perPage, isFull, filter)
+			return c.forums(in, filter)
 		})
 	t.OutputSchema = outSchema[discussionsOut]()
 	return t
+}
+
+// check refuses arguments that do not fit together.
+func (in discussionsIn) check() error {
+	announcements := in.Forum == forumAnnouncements
+	switch {
+	case in.CourseID < 0 || in.ForumID < 0 || in.Page < 0 || in.PerPage < 0:
+		return inputError("ids, page and perPage must not be negative")
+	case in.Forum != "" && !announcements:
+		return inputError("forum: announcements")
+	case announcements && in.ForumID != 0:
+		return inputError("give forumId or forum, not both")
+	case announcements && in.CourseID == 0:
+		return inputError("forum announcements: give courseId or course")
+	case in.CourseID == 0 && in.ForumID == 0:
+		return inputError("give courseId (to list its forums) or forumId (to read discussions)")
+	}
+	return nil
+}
+
+// discussionFilterOf reads the unread and since arguments; a since date
+// starts at midnight of the user's zone.
+func (c *call) discussionFilterOf(in discussionsIn, now time.Time) (discussionFilter, error) {
+	filter := discussionFilter{unread: in.Unread}
+	if in.Since == "" {
+		return filter, nil
+	}
+	since, date, err := sinceOf(in.Since, 0, now)
+	if err != nil {
+		return filter, err
+	}
+	if date {
+		since = dayStart(since.Year(), since.Month(), since.Day(), c.location())
+	}
+	filter.since = &since
+	return filter, nil
+}
+
+// forums answers moodle_forum_discussions: the course's forums, or a
+// page of one forum's discussions (forumId, or the course's
+// announcements forum).
+func (c *call) forums(in discussionsIn, filter discussionFilter) (any, error) {
+	isFull := wantsFull(in.Detail)
+	perPage := min(cmp.Or(in.PerPage, defaultPerPage), maxPerPage)
+	out := discussionsOut{Page: in.Page, PerPage: perPage}
+	// The forums of the course, or (to check that a forum belongs to
+	// an allowed course) of every course the user may reach.
+	cs, err := c.courses(in.CourseID)
+	if err != nil {
+		return nil, err
+	}
+	if len(cs) == 0 {
+		return nil, errNotInScope
+	}
+	res, err := c.one(moodle.ForumsReq(courseIDs(cs)))
+	if err != nil {
+		return nil, err
+	}
+	forums, err := moodle.TrackedForums(res)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]int64, 0, len(forums))
+	for _, f := range forums {
+		ids = append(ids, f.Course)
+	}
+	allowed, err := c.allowedSet(ids)
+	if err != nil {
+		return nil, err
+	}
+	forums = slices.DeleteFunc(forums, func(f moodle.TrackedForum) bool { return !allowed[f.Course] })
+	announcements := in.Forum == forumAnnouncements
+	if announcements {
+		i := slices.IndexFunc(forums, func(f moodle.TrackedForum) bool {
+			return f.Course == in.CourseID && f.Type == moodle.ForumNews
+		})
+		if i < 0 {
+			return nil, inputError("this course has no announcements forum the user may read")
+		}
+		in.ForumID = forums[i].ID
+	}
+	if in.ForumID == 0 {
+		var untracked int
+		out.Forums, untracked = forumList(forums, in.CourseID, in.Unread, isFull)
+		if untracked > 0 {
+			out.Note = strconv.Itoa(untracked) + map[bool]string{true: " forum does not", false: " forums do not"}[untracked == 1] +
+				" track read posts for the user: their unread posts are unknown (read their discussions with since)."
+		}
+		return out, nil
+	}
+	i := slices.IndexFunc(forums, func(f moodle.TrackedForum) bool { return f.ID == in.ForumID })
+	if i < 0 {
+		return nil, errNotInScope
+	}
+	if in.CourseID > 0 && !announcements {
+		out.Forums, _ = forumList(forums, in.CourseID, in.Unread, isFull)
+	}
+	out.Tracked = ptr(bool(forums[i].IsTracked))
+	if filter.unread && !*out.Tracked {
+		out.Note, filter.unread = untrackedNote, false
+	}
+	if filter.since != nil {
+		out.Since = ptr(c.in(*filter.since))
+	}
+	return c.discussions(out, in.ForumID, in.Page, perPage, isFull, filter)
+}
+
+// forumList lists the forums of a course with their tracking; unread
+// keeps those with unread posts and counts the untracked ones.
+func forumList(forums []moodle.TrackedForum, courseID int64, unread, isFull bool) (list []forumItem, untracked int) {
+	list = []forumItem{}
+	for _, f := range forums {
+		if f.Course != courseID {
+			continue
+		}
+		fi := forumItem{ID: f.ID, CMID: f.CMID, CourseID: f.Course, Type: f.Type, Name: f.Name, Discussions: f.NumDiscussions,
+			Tracked: bool(f.IsTracked)}
+		if fi.Tracked {
+			var n int64
+			if f.UnreadPosts != nil {
+				n = *f.UnreadPosts
+			}
+			fi.Unread = &n
+		}
+		if isFull {
+			fi.Intro = text(f.Intro, 2000)
+		}
+		if unread && !fi.Tracked {
+			untracked++
+		}
+		if unread && (fi.Unread == nil || *fi.Unread == 0) {
+			continue
+		}
+		list = append(list, fi)
+	}
+	return list, untracked
 }
 
 // discussions reads a page of a forum's discussions into out, within the
