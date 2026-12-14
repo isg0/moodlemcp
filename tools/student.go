@@ -70,15 +70,12 @@ func (k *kit) overviewTool() *Tool {
 			"courses am I in this semester\" and \"what is coming up\" in one call; moodle_due lists every item.",
 		obj(termProps(termCurrent, map[string]any{
 			"days":   intProp("deadline window in days ahead (default 7)", 1, maxDueDays),
-			"detail": detailProp,
+			"detail": detailProp(),
 		})),
 		[]string{moodle.FnUsersCourses, moodle.FnAssignments, moodle.FnQuizzes, moodle.FnActionEvents, moodle.FnSubmissionStatus,
 			moodle.FnQuizAttempts, moodle.FnQuizAttemptsOld, moodle.FnCourseGrades, moodle.FnCourseProfiles},
 		func(c *call, in overviewIn) (any, error) {
-			isFull, err := full(in.Detail)
-			if err != nil {
-				return nil, err
-			}
+			isFull := wantsFull(in.Detail)
 			if in.Days < 0 || in.Days > maxDueDays {
 				return nil, inputError("days: 1 to 60")
 			}
@@ -252,13 +249,10 @@ func (k *kit) gradeSummaryTool() *Tool {
 			"every grade item: type, module, grade, range, percentage, letter, weight, average, rank, number of users, feedback "+
 			"(\"what feedback did I get\"), graded date and role (bonus or exam, by its name). "+
 			"Hidden grades are counted as hidden; a grade without a maximum, or an exam grade on a scale not starting at 0, is listed in leftOut, not added to the points.",
-		obj(termProps(termCurrent, map[string]any{"courseId": optionalCourseProp, "detail": detailProp})),
+		obj(termProps(termCurrent, map[string]any{"courseId": optionalCourseProp, "detail": detailProp()})),
 		[]string{moodle.FnUsersCourses, moodle.FnGradeItems},
 		func(c *call, in gradeSumIn) (any, error) {
-			isFull, err := full(in.Detail)
-			if err != nil {
-				return nil, err
-			}
+			isFull := wantsFull(in.Detail)
 			cs, view, err := c.termCourses(in.CourseID, in.termIn, k.now().UTC(), termCurrent, isFull)
 			if err != nil {
 				return nil, err
@@ -465,14 +459,11 @@ func (k *kit) admissionTool() *Tool {
 			"rule":           ruleSchema,
 			"sheets":         map[string]any{"type": "array", "maxItems": 8, "items": strProp("title keyword", 1, 40), "description": "count only sheets whose title holds one of these words (for example Blatt, Sheet)"},
 			"includeQuizzes": boolProp("count graded quizzes as sheets too (default only assignments)"),
-			"detail":         detailProp,
+			"detail":         detailProp(),
 		})),
 		[]string{moodle.FnUsersCourses, moodle.FnAssignments, moodle.FnGradeItems, moodle.FnSubmissionStatus},
 		func(c *call, in admissionIn) (any, error) {
-			isFull, err := full(in.Detail)
-			if err != nil {
-				return nil, err
-			}
+			isFull := wantsFull(in.Detail)
 			var inRule *admission.Rule
 			if in.Rule != nil {
 				if in.CourseID == 0 {

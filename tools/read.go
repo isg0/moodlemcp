@@ -132,13 +132,10 @@ type myCoursesOut struct {
 func (k *kit) myCoursesTool() *Tool {
 	t := readTool(k, ToolMyCourses, "My Moodle courses",
 		"The courses the user is enrolled in (that this connection may reach): Moodle id, short and full name, the user's role (student, tutor, teacher), dates, progress, summary and whether the course shows grades; with detail full also id number, category, completion and last access.",
-		obj(map[string]any{"includeHidden": boolProp("also courses the user hid from the dashboard"), "detail": detailProp}),
+		obj(map[string]any{"includeHidden": boolProp("also courses the user hid from the dashboard"), "detail": detailProp()}),
 		[]string{moodle.FnUsersCourses, moodle.FnCourseProfiles},
 		func(c *call, in coursesIn) (any, error) {
-			isFull, err := full(in.Detail)
-			if err != nil {
-				return nil, err
-			}
+			isFull := wantsFull(in.Detail)
 			cs, err := c.courses(0)
 			if err != nil {
 				return nil, err
@@ -246,14 +243,11 @@ func (k *kit) contentsTool() *Tool {
 			"courseId":    courseIDProp,
 			"moduleId":    intProp("course module id (cmid) of one activity", 1, 0),
 			"includeText": boolProp("include section summaries and activity descriptions (default true)"),
-			"detail":      detailProp,
+			"detail":      detailProp(),
 		}, "courseId"),
 		[]string{moodle.FnContents},
 		func(c *call, in contentsIn) (any, error) {
-			isFull, err := full(in.Detail)
-			if err != nil {
-				return nil, err
-			}
+			isFull := wantsFull(in.Detail)
 			if in.CourseID < 1 || in.ModuleID < 0 {
 				return nil, inputError("courseId must be a positive number")
 			}
@@ -372,13 +366,10 @@ func (k *kit) assignmentsTool() *Tool {
 		"The assignments of this semester's courses or of one course: id, cmid, course, name, open, due and cut-off dates, maximum grade, the instructions as text and (withStatus, default true) the user's own submission status, grading status, grade and extension; with detail full also the grading due date and whether there is a hand-in step.",
 		obj(termProps(termCurrent, map[string]any{"courseId": optionalCourseProp,
 			"withStatus": boolProp("read the user's submission status of each assignment (default true, at most 60, the ones due closest to now)"),
-			"detail":     detailProp})),
+			"detail":     detailProp()})),
 		[]string{moodle.FnUsersCourses, moodle.FnAssignments, moodle.FnSubmissionStatus},
 		func(c *call, in assignmentsIn) (any, error) {
-			isFull, err := full(in.Detail)
-			if err != nil {
-				return nil, err
-			}
+			isFull := wantsFull(in.Detail)
 			now := k.now().UTC()
 			cs, view, err := c.termCourses(in.CourseID, in.termIn, now, termCurrent, isFull)
 			if err != nil {
@@ -535,14 +526,11 @@ func (k *kit) calendarTool() *Tool {
 			"courseId":   optionalCourseProp,
 			"pastDays":   intProp("whole days back before today (default 0)", 0, maxWindowDays),
 			"futureDays": intProp("whole days ahead after today (default 60; 0: today only)", 0, maxWindowDays),
-			"detail":     detailProp,
+			"detail":     detailProp(),
 		}),
 		[]string{moodle.FnUsersCourses, moodle.FnCalendarEvents},
 		func(c *call, in calendarIn) (any, error) {
-			isFull, err := full(in.Detail)
-			if err != nil {
-				return nil, err
-			}
+			isFull := wantsFull(in.Detail)
 			future := defaultFutureDays
 			if in.FutureDays != nil {
 				future = *in.FutureDays
@@ -627,13 +615,10 @@ type quizzesOut struct {
 func (k *kit) quizzesTool() *Tool {
 	t := readTool(k, ToolQuizzes, "Quizzes and my best grades",
 		"The quizzes of one course or every course: id, cmid, name, open and close times, time limit, attempts allowed, maximum grade and the user's best grade; with detail full also the description.",
-		obj(map[string]any{"courseId": optionalCourseProp, "detail": detailProp}),
+		obj(map[string]any{"courseId": optionalCourseProp, "detail": detailProp()}),
 		[]string{moodle.FnUsersCourses, moodle.FnQuizzes, moodle.FnQuizBestGrade},
 		func(c *call, in courseOptIn) (any, error) {
-			isFull, err := full(in.Detail)
-			if err != nil {
-				return nil, err
-			}
+			isFull := wantsFull(in.Detail)
 			acts, err := c.byCourses(moodle.FnQuizzes, in.CourseID)
 			if err != nil {
 				return nil, err
@@ -764,14 +749,11 @@ func (k *kit) resourcesTool() *Tool {
 			"courseId": optionalCourseProp,
 			"kinds": map[string]any{"type": "array", "description": "which kinds (default all)", "uniqueItems": true,
 				"items": map[string]any{"type": "string", "enum": []string{"page", "resource", "url", "folder"}}},
-			"detail": detailProp,
+			"detail": detailProp(),
 		}),
 		[]string{moodle.FnUsersCourses, moodle.FnPages, moodle.FnResources, moodle.FnURLs, moodle.FnFolders},
 		func(c *call, in resourcesIn) (any, error) {
-			isFull, err := full(in.Detail)
-			if err != nil {
-				return nil, err
-			}
+			isFull := wantsFull(in.Detail)
 			kinds := in.Kinds
 			if len(kinds) == 0 {
 				kinds = []string{"page", "resource", "url", "folder"}
@@ -860,13 +842,10 @@ type groupsOut struct {
 func (k *kit) groupsTool() *Tool {
 	t := readTool(k, ToolGroups, "My groups",
 		"The user's own groups (tutorial groups) in one course or every course: name and description. Never other people's groups or members.",
-		obj(map[string]any{"courseId": optionalCourseProp, "detail": detailProp}),
+		obj(map[string]any{"courseId": optionalCourseProp, "detail": detailProp()}),
 		[]string{moodle.FnUsersCourses, moodle.FnUserGroups},
 		func(c *call, in courseOptIn) (any, error) {
 			// Concise and full are the same: a group is short.
-			if _, err := full(in.Detail); err != nil {
-				return nil, err
-			}
 			cs, err := c.courses(in.CourseID)
 			if err != nil {
 				return nil, err
@@ -936,13 +915,10 @@ type recordingsOut struct {
 func (k *kit) recordingsTool() *Tool {
 	t := readTool(k, ToolRecordings, "Lecture recordings",
 		"The BigBlueButton rooms of one course or every course and their recordings: name, date and playback link; with detail full also the rooms' ids.",
-		obj(map[string]any{"courseId": optionalCourseProp, "detail": detailProp}),
+		obj(map[string]any{"courseId": optionalCourseProp, "detail": detailProp()}),
 		[]string{moodle.FnUsersCourses, moodle.FnBBB, moodle.FnBBBRecordings},
 		func(c *call, in courseOptIn) (any, error) {
-			isFull, err := full(in.Detail)
-			if err != nil {
-				return nil, err
-			}
+			isFull := wantsFull(in.Detail)
 			rooms, err := c.byCourses(moodle.FnBBB, in.CourseID)
 			if err != nil {
 				return nil, err

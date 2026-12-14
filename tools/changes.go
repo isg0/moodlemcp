@@ -90,16 +90,13 @@ func (k *kit) whatsNewTool() *Tool {
 			"miss in the forum this week\".",
 		obj(termProps(termCurrent, map[string]any{
 			"courseId": optionalCourseProp,
-			"since":    map[string]any{"type": "string", "description": "start time, RFC 3339 (2026-12-10T08:00:00+01:00) or a date YYYY-MM-DD (from the start of that day in any time zone); overrides hours"},
+			"since":    map[string]any{"type": "string", "pattern": sincePattern, "description": "start time, RFC 3339 (2026-12-10T08:00:00+01:00) or a date YYYY-MM-DD (from the start of that day in any time zone); overrides hours"},
 			"hours":    intProp("hours back (default 24, at most 336)", 1, maxNewHours),
-			"detail":   detailProp,
+			"detail":   detailProp(),
 		})),
 		[]string{moodle.FnUsersCourses, moodle.FnUpdatesSince, moodle.FnContents, moodle.FnDiscussions},
 		func(c *call, in whatsNewIn) (any, error) {
-			isFull, err := full(in.Detail)
-			if err != nil {
-				return nil, err
-			}
+			isFull := wantsFull(in.Detail)
 			now := k.now().UTC()
 			since, err := sinceOf(in.Since, in.Hours, now)
 			if err != nil {

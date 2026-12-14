@@ -478,15 +478,12 @@ func (k *kit) dueTool() *Tool {
 			"days":        intProp("days ahead (default 7)", 1, maxDueDays),
 			"overdueDays": intProp("days back for overdue work that still needs action (default 14; 0: none)", 0, maxDueDays),
 			"only":        map[string]any{"type": "string", "enum": []string{"open", "all"}, "description": "open: only what still needs the user's action; all (default)"},
-			"detail":      detailProp,
+			"detail":      detailProp(),
 		})),
 		[]string{moodle.FnUsersCourses, moodle.FnAssignments, moodle.FnQuizzes, moodle.FnActionEvents, moodle.FnSubmissionStatus,
 			moodle.FnQuizAttempts, moodle.FnQuizAttemptsOld},
 		func(c *call, in dueIn) (any, error) {
-			isFull, err := full(in.Detail)
-			if err != nil {
-				return nil, err
-			}
+			isFull := wantsFull(in.Detail)
 			if in.Days < 0 || in.Days > maxDueDays || in.OverdueDays != nil && (*in.OverdueDays < 0 || *in.OverdueDays > maxDueDays) {
 				return nil, inputError("days and overdueDays: 0 to 60")
 			}

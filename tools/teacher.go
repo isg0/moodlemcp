@@ -114,14 +114,11 @@ func (k *kit) gradingQueueTool() *Tool {
 			"courseId": optionalCourseProp,
 			"groupId":  intProp("only this group's counts (with courseId; group ids from moodle_my_groups)", 1, 0),
 			"group":    groupProp,
-			"detail":   detailProp,
+			"detail":   detailProp(),
 		})),
 		[]string{moodle.FnUsersCourses, moodle.FnAssignments, moodle.FnCourseProfiles, moodle.FnSubmissionStatus, moodle.FnListParticipants},
 		func(c *call, in gradingQIn) (any, error) {
-			isFull, err := full(in.Detail)
-			if err != nil {
-				return nil, err
-			}
+			isFull := wantsFull(in.Detail)
 			inGroup, err := groupFilter(in.CourseID, in.GroupID, in.Group)
 			if err != nil {
 				return nil, err
@@ -338,14 +335,11 @@ func (k *kit) submissionsTool() *Tool {
 			"groupId":      intProp("only this group (a tutor's group, ids from moodle_my_groups)", 1, 0),
 			"group":        groupProp,
 			"only":         map[string]any{"type": "string", "enum": submissionFilters, "description": "which people to list (default all)"},
-			"detail":       detailProp,
+			"detail":       detailProp(),
 		}, "courseId"),
 		[]string{moodle.FnUsersCourses, moodle.FnAssignments, moodle.FnCourseProfiles, moodle.FnListParticipants},
 		func(c *call, in submissionsIn) (any, error) {
-			isFull, err := full(in.Detail)
-			if err != nil {
-				return nil, err
-			}
+			isFull := wantsFull(in.Detail)
 			only := cmp.Or(in.Only, "all")
 			if !slices.Contains(submissionFilters, only) {
 				return nil, inputError("only: not_submitted, draft, submitted, needs_grading or all")
