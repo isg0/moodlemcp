@@ -33,7 +33,9 @@ func TestFullTimelineSaysUntilWhenItIsComplete(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	last := seedTimeline(e.f, 60)
-	want := time.Unix(last, 0).UTC().Format("2006-01-02T15:04Z")
+	// Moodle stops at the 50th event: the seed's two and 48 of the 60, so the
+	// timeline is complete up to the 48th, twelve hours before the last.
+	want := time.Unix(last-12*3600, 0).UTC().Format("2006-01-02T15:04Z")
 	for _, name := range []string{tools.ToolDue, tools.ToolOverview} {
 		v := e.ok(name, `{"days":30}`)
 		if v["truncated"] != true || v["completeUntil"] != want {
