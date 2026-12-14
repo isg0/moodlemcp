@@ -454,3 +454,33 @@ func TestEveryReadToolHasAnOutputSchemaAndDetail(t *testing.T) {
 		t.Errorf("calendar concise %d bytes, full %d", len(short), len(long))
 	}
 }
+
+// A lecturer in no group filters by the group's name.
+func TestTeacherToolsFilterByGroupName(t *testing.T) {
+	e := newEnv(t)
+	e.f.SeedTeacher()
+	e.f.Lock(func() {
+		e.f.AssignParticipants[82] = []map[string]any{}
+		e.f.AssignParticipants[83] = []map[string]any{}
+	})
+	v := e.ok(tools.ToolSubmissions, `{"courseId":14,"assignmentId":81,"group":"tutorial b"}`)
+	if ps := items(v, "people"); len(ps) != 2 || obj(v["counts"])["participants"] != float64(2) {
+		t.Errorf("submissions of a group by name: %v", v)
+	}
+	v = e.ok(tools.ToolGradingQ, `{"courseId":14,"group":"Tutorial A","detail":"full"}`)
+	var a81 map[string]any
+	for _, a := range items(items(v, "courses")[0], "assignments") {
+		if a["name"] == "Exercise 5" {
+			a81 = a
+		}
+	}
+	if a81 == nil || a81["participants"] != float64(2) || a81["submitted"] != float64(2) || a81["needsGrading"] != float64(1) || v["teaching"] != true {
+		t.Errorf("queue of a group by name: %v", v)
+	}
+	if strings.Contains(string(e.call(tools.ToolGradingQ, `{"courseId":14,"group":"Tutorial A","detail":"full"}`, tools.Confirm{}).Value), "Alex") {
+		t.Error("the queue shows names")
+	}
+	e.fails(tools.ToolGradingQ, `{"group":"Tutorial A"}`, "courseId")
+	e.fails(tools.ToolGradingQ, `{"courseId":14,"group":"A","groupId":2}`, "not both")
+	e.fails(tools.ToolSubmissions, `{"courseId":14,"assignmentId":81,"group":"A","groupId":2}`, "not both")
+}

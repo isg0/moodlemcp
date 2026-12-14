@@ -103,6 +103,7 @@ groups.
 | Question | Tool and arguments | Moodle calls | Requests |
 | --- | --- | --- | --- |
 | How many submissions are ungraded in my course? | `moodle_grading_queue` with `courseId` | as for tutors | 4 |
+| How far is tutorial group B with sheet 5? (a lecturer in no group) | `moodle_grading_queue` or `moodle_assignment_submissions` with `courseId` and `group: "Tutorial B"` (a part of the group's name; the queue then counts from the participants list) | site info, users_courses, batch [assignments], batch [list_participants ×n] | 4 |
 | What is my grading queue across all my courses? | `moodle_grading_queue` (this semester, most urgent first) | same | 4 (3 when the user grades nowhere) |
 | Who has not submitted sheet 5? | `moodle_assignment_submissions`, `only: "not_submitted"` | as for tutors | 4 |
 | How is participation across the assignments of my course? | `moodle_grading_queue` with `courseId`, `detail: "full"` (participants, submitted, drafts, not submitted per assignment) | same | 4 |
