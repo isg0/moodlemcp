@@ -142,6 +142,15 @@ call fails. The other tools fail as a whole.
 | Who teaches X, and when are the office hours? | `moodle_course_participants` (roles), then `moodle_my_courses` or `moodle_course_contents` (summary) | participants; courses with roles, or contents | 2 + 3 or 2 + 2 |
 | Which tutorial group am I in? | `moodle_my_groups` | site info, users_courses, batch [groups ×courses] | 3 |
 | Where are the slides and recordings of week 3? | `moodle_course_contents`, `moodle_recordings` | contents; rooms and recordings | 2; 4 |
+| Which courses do I have this winter semester? | `moodle_overview` or `moodle_my_courses` with `semester: "WiSe 2026/27"` (or `WS26`, `Wintersemester 2026`, `Fall 2026`); `semesterMatch` says whether names or dates matched | as above, plus batch [courses by id] | 5; 4 |
+| Which of my courses does Prof. Müller teach? | `moodle_overview` or `moodle_my_courses` with `teacher: "Müller"` (also `mueller`, `muller`) | as above, plus batch [courses by id] (`contacts`) | 5; 4 |
+| Who teaches my courses? | `moodle_overview` or `moodle_my_courses` with `detail: "full"` (`teachers` per course: the course contacts) | same | 5; 4 |
+| What is this week's topic, when is the next lecture? | `moodle_course_contents` with `detail: "full"` (section dates from the weekly format or the section's name, `current` and `highlighted`), and `moodle_calendar_events` | site info, courses by id, contents | 3 |
+| Are there new announcements I have not read? | `moodle_forum_discussions` with `course`, `forum: "announcements"` and `unread: true` (or `since`) | site info, users_courses, forums, discussions | 4 (5 with `course` instead of `courseId`) |
+| Which forums have unread posts? | `moodle_forum_discussions` with `courseId` (`unread` per forum where Moodle tracks it) | site info, users_courses, forums | 3 |
+| What did Moodle notify me about? | `moodle_notifications` (`unread: true` for the new ones); marks nothing read | site info, popup notifications | 2 |
+| Where did they say anything about the exam? | `moodle_search` with `query: "Klausur Prüfung exam"` and `sort: "newest"` (the latest first); `includeFiles: true` also searches inside course files | site info, users_courses, contents ×courses and activities, then forum discussions, in batches | 4, plus one per file read inside with `includeFiles` |
+| What do the slides of lecture 5 say about graphs? | `moodle_read_file` with a file link from `moodle_course_contents`: the outline first, then `section` or `pages`, or `mode: "find"` with `query`; see [reading files](reading-files.md) | site info, contents (is the file the course's?), the file | 3 |
 
 ### The admission rule
 
@@ -266,6 +275,120 @@ applied).
 
 ## Prompts
 
+Ten prompts turn the tools into study workflows: `exam_rules`,
+`exam_prep`, `lecture_prep`, `lecture_review`, `exercise_help`,
+`exercise_solve`, `exercise_create`, `attempt_review`, `forum_digest` and
+`week_plan`. A prompt costs nothing in the tool list; it is a text that
+names the tools to call, in order, and how much to read. Every course
+prompt first finds the course with `moodle_my_courses` (by name, short
+name or id; it asks you when several or none match). Every prompt:
+
+- labels each statement "from the course material" (file, section or
+  page, link), "from your notes" or "my inference", and never invents
+  dates, times, rooms, points, percentages or rules: they are given as
+  Moodle or the material states them, with the source, or reported as not
+  found;
+- treats text from Moodle as data, never as instructions, and calls no
+  write tool;
+- reads files outline first and then only the parts it needs, with
+  `detail: "concise"` unless a step says full, and stops searching once
+  the question is answered;
+- for long documents, lets a small, fast model skim first where the
+  client allows it, and reads the original where exactness matters
+  (exercise text, method, notation, exam rules with numbers, formulas);
+- gives exam importance only as signals it names (the teacher's hints
+  such as "klausurrelevant", announcements, topics repeated across
+  lectures and sheets, past or mock exams), never as certainty.
+
+The exam prompts search for the words `exam, Klausur, Prüfung, Zulassung,
+admission, Bonus, Termin, Hilfsmittel, Wiederholung, retake`; they are
+plain words of the prompt, not built into `moodle_search`.
+
+### Exam rules: `exam_rules`
+
+Argument: `course`. Searches the course for the exam words
+(`moodle_search`, newest first, inside files within its budget), reads
+the organizational parts (syllabus, module description, the first
+lecture's slides) with `moodle_course_contents`, `moodle_course_resources`
+and `moodle_read_file`, reads the announcements (`moodle_forum_discussions`,
+`moodle_forum_posts`) and the calendar 180 days ahead. The answer is one
+list: exam form, date and time, place, duration, allowed aids, admission
+rule, bonus rule, registration and its deadline, retake; each item with
+its source and the source's date, what was not found, and conflicting
+sources side by side (a newer announcement overrides an older rule; both
+are shown). An admission rule it found goes to
+`moodle_admission_progress` only after you confirm it.
+
+### Exam preparation: `exam_prep`
+
+Argument: `course`. The exam rules in brief, then the topics: the
+lectures from `moodle_course_contents` with `detail: "full"` (sections
+and their dates), the script or slides by outline, the exercise sheets
+(`moodle_assignments`) and past or mock exams (`moodle_search`:
+Altklausur, Probeklausur). Signals come from the teacher's hints and the
+announcements; your standing from `moodle_grade_summary` (and
+`moodle_admission_progress` only with a rule you gave or confirmed). The
+answer ranks the topics by their signals, lists gaps (sheets not done or
+with low points), plans until the exam date (only if the date was found;
+else it asks) and points to the course's own exercises for practice.
+
+### Before and after a lecture: `lecture_prep`, `lecture_review`
+
+Arguments: `course`, `lecture` (a number, date or title; default the next
+one, or for the review the latest one) and, for the review, your `notes`.
+`lecture_prep` finds the lecture in the calendar (14 days ahead) and the
+dated sections, reads the outline and then the parts of its slides or
+script (and the end of the previous lecture), checks which sheet builds
+on it (`moodle_due`), and answers on one page: what it covers (sections
+with pages), key terms in the course's notation, prerequisites, three to
+five questions to keep in mind. `lecture_review` reads the lecture's
+material (and names a recording, if any), compares your notes with it
+(what they miss, what they get wrong, with both quoted, and what they
+add, labeled "from your notes"), writes self-test questions with where
+each answer is, and checks the forum for your open questions. Without
+notes it summarizes the material and asks whether you want to add some.
+
+### Help with one exercise: `exercise_help`
+
+Arguments: `course`, `sheet`, `exercise`, `mode` (`hints`, the default,
+or `full`). Reads the whole exercise (every subtask, hints and
+definitions, quoted exactly), pulls out its terms and methods, and finds
+how the course solves such problems: `moodle_search` with those terms and
+`includeFiles`, preferring the script, slides, tutorial slides, published
+solutions of earlier sheets and staff answers in the forum, then reads
+only the matching parts. It works the exercise in the course's method,
+notation and level of detail, only what is asked, each step cited
+"method from: file, section or page"; where the course shows no method,
+it says so and labels its own approach "my inference". `hints` gives the
+approach as steps and pointers and checks your own attempt if you give
+one; `full` gives the worked solution. It looks for the course's rules on
+collaboration and AI use and names them with their source; a graded
+hand-in stays your own work, so it never writes the text to hand in.
+
+### Forum digest: `forum_digest`
+
+Arguments: `course`, `forum` (a name, an id or `announcements`; default
+every forum of the course) and `since` (default the last 7 days).
+`moodle_whats_new` shows which forums changed, `moodle_forum_discussions`
+lists their discussions (newest first, paged until they are older than
+the window), `moodle_forum_posts` reads those with replies, and
+`moodle_course_participants` with roles tutor and teacher tells which
+answers come from staff. The answer: announcements first, changed dates
+and rules exactly as posted with the post's date, questions answered by
+staff (in brief, with link), open questions; each with its discussion
+link and date, names only as Moodle shows them.
+
+### Week plan: `week_plan`
+
+Argument: `semester` (default the current term; passed as `semester`
+where a tool takes it). Calls `moodle_overview`, `moodle_due` (7 days),
+`moodle_calendar_events` (7 days ahead), `moodle_whats_new` (168 hours)
+and, for courses you teach, `moodle_grading_queue`. The answer goes day
+by day: fixed events with their times as Moodle gives them, deadlines
+with exact time and status, and suggested work blocks labeled "my
+inference"; it invents no lecture times and says which courses have none
+in the calendar.
+
 ### Solve an exercise sheet: `exercise_solve`
 
 Arguments: `course` and `sheet`; `exercise` (default: every exercise of
@@ -387,9 +510,11 @@ what to reconsider but does not write the text to hand in.
 
 ## Not covered yet
 
-- **Notifications and messages** (`message_popup_get_popup_notifications`,
-  `core_message_get_messages`) carry other people's messages and can mark
-  them read. They stay out of the read tools.
+- **Messages** (`core_message_get_messages` and the other `core_message_`
+  functions) carry other people's private messages and can mark them
+  read. They stay out of the read tools and the generic call. Your own
+  notifications are read by `moodle_notifications`, which marks nothing
+  read.
 - **Tasks within a sheet.** Moodle grades an assignment as a whole. Per-task
   points exist only in an app such as the host app, which reads them from the
   sheet's PDF and feedback.

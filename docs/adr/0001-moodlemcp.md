@@ -181,7 +181,8 @@ SDK.
 
 ## Later: `moodlemcp login`
 
-Not built yet. The design:
+Built in part on 2026-12-14; see the addendum "study features" at the end
+for what was built and what changed. The original design:
 
 - **Password login:** `moodlemcp login --site URL` asks for the user name
   and password on the terminal. It posts them to `login/token.php` with
@@ -210,7 +211,7 @@ Not built yet. The design:
   records writes and holds synthetic data. No test reaches a real Moodle.
 - Open points:
   - file uploads for submissions;
-  - token acquisition;
+  - token acquisition by single sign-on (the password login is built);
   - a Windows test of the launchers;
   - pushing to the remote, whose existing history this repository was not
     able to fetch.
@@ -662,7 +663,86 @@ earlier decision, it names it.
 - **Network and launcher.** `--allow-private-site` allows private addresses
   only for the site's own addresses and plain http only to them. A `dist/`
   binary runs only when its version is the wanted one. A release tag fails
-  without `scripts/minisign.pub`. `launch.ps1` stays untested.
+  without `scripts/minisign.pub`. `launch.ps1` stays untested. (Later:
+  the tests now run it under PowerShell 7 on Linux; see the addendum
+  "study features".)
 - **Not changed.** No proxy setting: moodlemcp ignores the environment's
   proxy and needs a direct connection. The output cap stays at 80 000
   bytes (about 20 000 tokens).
+
+## Addendum 2026-12-14: study features
+
+Course files, search, notifications, course filters, prompts and the
+token commands. What was decided:
+
+- **Workflows are prompts, not tools.** Ten MCP prompts (`exam_rules`,
+  `exam_prep`, `lecture_prep`, `lecture_review`, `exercise_help`,
+  `exercise_solve`, `exercise_create`, `attempt_review`, `forum_digest`,
+  `week_plan`) tell the model which tools to call in which order, how
+  much to read and how to label its sources (course material with file,
+  section or page; the user's notes; its own inference). They cost nothing
+  in the tool list, which every request carries, and they name no write
+  tool. A prompt names the tools it would use that the caller's server
+  does not offer.
+- **Documents are rendered in the client.** The solution and sheet
+  templates (Typst and LaTeX) are static MCP resources; the server serves
+  their text, writes no file and runs no program. The prompts tell the
+  model to compile on the user's machine without shell escape and never
+  over an existing file.
+- **No MCP sampling.** Protocol 2026-07-28, which the server prefers,
+  deprecates sampling and the SDK refuses a server-initiated request
+  there; the stateless HTTP transport cannot send one on the older
+  revisions either. The prompts, the server instructions and long
+  `moodle_read_file` answers (`readingHint`) advise the client to let a
+  small model skim instead and to read the original where exactness
+  matters.
+- **Files are read in memory, from the course only.** `moodle_read_file`
+  fetches a file link of the site whose file belongs to the named course,
+  from `webservice/pluginfile.php` with the token in the POST body, up to
+  10 MB, and reads it with the `doctext` package: bounded readers,
+  fuzz-tested PDF and archive readers, outline first for anything above
+  about 2,000 tokens. Text is the default; the original or an image
+  (at most 5 MB) comes only with `as`, after the text part has stated its
+  cost. Nothing is written to disk or cached.
+- **Search is live and stateless.** `moodle_search` reads the courses'
+  contents, activity descriptions and the newest forum discussions in
+  batches for every call; `includeFiles` reads inside at most 8 files and
+  40 MB per call. Whether a short in-memory text cache is worth it is
+  decided after the live test with real costs.
+- **Notifications only after the source proved them read-only.**
+  `message_popup_get_popup_notifications` only selects in 4.5.17 and
+  5.3.2 (`message/output/popup/classes/api.php`), so reading marks
+  nothing read; moodlemcp asks only for the user's own and drops any
+  other. Because notifications span every course, the tool needs the same
+  opt-in as the generic call (`UnscopedPolicy`): it is not offered under
+  a course limit. Messages stay out.
+- **Semester and teacher from Moodle's own fields.** A semester label is
+  matched against the course's names and category name first, and only
+  then against the start date (October to March, April to September:
+  an approximation that the answer names). Teachers are Moodle's course
+  contacts (`core_course_get_courses_by_field`), names only, read live.
+- **The token commands use the system's own tools.** `moodlemcp login`
+  (password login through `login/token.php`, the private token never
+  decoded) and `moodlemcp token set|status|delete` store the token in the
+  keyring through `secret-tool` or macOS `security`, the token on stdin,
+  never as an argument, or in a token file of mode 600. This replaces
+  "through a small pure-Go library" above: no new module is needed. The
+  Windows keyring is not supported, because `cmdkey` can store a
+  credential but not read it back; Windows uses a token file or
+  `MOODLE_TOKEN`. The first token found wins: `--token-file`,
+  `MOODLE_TOKEN`, `MOODLE_TOKEN_FILE`, the config's `tokenFile`, the
+  keyring entry for the site, the default token file. `token delete`
+  takes the place of the planned `logout`. The single sign-on launch flow
+  is not built.
+- **Tools can be picked.** `--tools` and `--deny-tools` (names or the
+  groups `read`, `discovery`, `teach`, `write`; deny wins) narrow the
+  tool list; they never turn writes on. `moodle_list_functions` shows the
+  setup (time zone, write mode, tools offered, where the token came from,
+  never the token).
+- **No new dependencies.** Every feature uses the standard library only
+  (zip, compression, XML, image decoding and scaling); the module still depends
+  only on the MCP SDK and jsonschema-go.
+- **`launch.ps1` is tested on Linux.** The tests run it under PowerShell 7
+  with the cases of `launch.sh`, and `scripts/check.sh scripts` lints it
+  with PSScriptAnalyzer 1.25.0. It is still untested on Windows itself,
+  and CI has no PowerShell yet, so those tests skip there.
