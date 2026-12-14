@@ -47,10 +47,17 @@ type whatsNewOut struct {
 	Term       termView          `json:"term"`
 	Counts     map[string]int    `json:"counts"`
 	Activities []changedActivity `json:"activities"`
-	Errors     []string          `json:"errors,omitempty"`
-	Incomplete bool              `json:"incomplete,omitempty"`
-	Stored     bool              `json:"stored"`
+	// DiscussionsOmitted counts the changed forums whose discussions were
+	// not read (more than maxForumReads; truncated is set).
+	DiscussionsOmitted int      `json:"discussionsOmitted,omitempty"`
+	Errors             []string `json:"errors,omitempty"`
+	Incomplete         bool     `json:"incomplete,omitempty"`
+	Stored             bool     `json:"stored"`
 }
+
+// maxForumReads caps the forums whose new discussions one call reads:
+// those changed last.
+const maxForumReads = 20
 
 // areaLabels name Moodle's update areas for people.
 var areaLabels = map[string]string{
@@ -79,7 +86,7 @@ func (k *kit) whatsNewTool() *Tool {
 	t := readTool(k, ToolWhatsNew, "What changed",
 		"What changed in the user's courses since a time (default the last 24 hours): per activity, new or changed files, "+
 			"settings, the user's new grades, forum discussions, comments and ratings, with counts. With detail full, the new forum "+
-			"discussions' subjects and authors (read live, never stored). Answers \"what changed since yesterday\" and \"what did I "+
+			"discussions' subjects and authors (read live, never stored; of the 20 forums changed last). Answers \"what changed since yesterday\" and \"what did I "+
 			"miss in the forum this week\".",
 		obj(termProps(termCurrent, map[string]any{
 			"courseId": optionalCourseProp,
@@ -190,6 +197,13 @@ func (k *kit) whatsNewTool() *Tool {
 				}
 			}
 			out.Counts["activities"] = len(out.Activities)
+			if len(forums) > maxForumReads {
+				slices.SortStableFunc(forums, func(a, b forumAt) int {
+					return cmp.Compare(timeSec(out.Activities[b.act].At), timeSec(out.Activities[a.act].At))
+				})
+				out.DiscussionsOmitted, out.Truncated = len(forums)-maxForumReads, true
+				forums = forums[:maxForumReads]
+			}
 			if len(forums) > 0 {
 				reqs = reqs[:0]
 				for _, f := range forums {
