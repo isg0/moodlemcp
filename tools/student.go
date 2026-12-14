@@ -726,17 +726,11 @@ func (c *call) closedSheets(cs []moodle.Course, items [][]moodle.GradeItem, errs
 	}
 	for i, a := range cands {
 		var st moodle.StatusWithSummary
-		var extra struct {
-			LastAttempt *struct {
-				SubmissionsEnabled *moodle.Bool `json:"submissionsenabled"`
-			} `json:"lastattempt"`
-		}
 		if err := moodle.Decode(res[i], &st); err != nil {
 			probs.add("status of "+a.Name, err)
 			continue
 		}
-		if err := moodle.Decode(res[i], &extra); err == nil && extra.LastAttempt != nil &&
-			extra.LastAttempt.SubmissionsEnabled != nil && !bool(*extra.LastAttempt.SubmissionsEnabled) {
+		if la := st.LastAttempt; la != nil && la.SubmissionsEnabled != nil && !bool(*la.SubmissionsEnabled) {
 			continue // handed in on paper or not at all: nothing to miss online
 		}
 		if notHandedIn(st, now) {

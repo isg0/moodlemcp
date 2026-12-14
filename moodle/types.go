@@ -260,6 +260,9 @@ type SubmissionStatus struct {
 		Locked         Bool        `json:"locked"`
 		CanEdit        Bool        `json:"canedit"`
 		CanSubmit      Bool        `json:"cansubmit"`
+		// SubmissionsEnabled is false for an assignment without
+		// submission plugins (handed in on paper or not at all).
+		SubmissionsEnabled *Bool `json:"submissionsenabled"`
 		// ExtensionDueDate is an extension granted to the user.
 		ExtensionDueDate *int64 `json:"extensionduedate"`
 	} `json:"lastattempt"`
@@ -631,10 +634,12 @@ type Discussion struct {
 	Subject      string `json:"subject"`
 	Message      string `json:"message"`
 	UserFullName string `json:"userfullname"`
-	Created      int64  `json:"created"`
-	TimeModified int64  `json:"timemodified"`
-	NumReplies   int64  `json:"numreplies"`
-	Pinned       bool   `json:"pinned"`
+	// UserID is the user who started the discussion.
+	UserID       int64 `json:"userid"`
+	Created      int64 `json:"created"`
+	TimeModified int64 `json:"timemodified"`
+	NumReplies   int64 `json:"numreplies"`
+	Pinned       bool  `json:"pinned"`
 }
 
 // DiscussionID is the discussion's id (older sites answer only id).
@@ -671,6 +676,8 @@ type Post struct {
 	TimeCreated  int64  `json:"timecreated"`
 	TimeModified int64  `json:"timemodified"`
 	Author       struct {
+		// ID is the author's user id, nil when the forum hides it.
+		ID       *int64 `json:"id"`
 		FullName string `json:"fullname"`
 	} `json:"author"`
 	Attachments []struct {
