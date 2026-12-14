@@ -319,10 +319,10 @@ func TestForumsPostsParticipants(t *testing.T) {
 	e.fails(tools.ToolForumPosts, `{"discussionId":0}`, "positive")
 	e.fails(tools.ToolForumPosts, `{"discussionId":555}`, "invalidrecord")
 	v = e.ok(tools.ToolParticipants, `{"courseId":12}`)
-	if v["count"] != float64(2) || strings.Contains(string(e.call(tools.ToolParticipants, `{"courseId":12}`, tools.Confirm{}).Value), "@") {
+	if v["count"] != float64(1) || v["studentCount"] != float64(1) || strings.Contains(string(e.call(tools.ToolParticipants, `{"courseId":12}`, tools.Confirm{}).Value), "@") {
 		t.Errorf("participants: %v", v)
 	}
-	if p := obj(list(v["participants"])[0]); list(p["roles"])[0] != "editingteacher" || len(p) != 2 {
+	if p := obj(list(v["participants"])[0]); list(p["roles"])[0] != "teacher" || len(p) != 2 {
 		t.Errorf("participant fields: %v", p)
 	}
 	// A unit-scoped caller reads only its course's discussions: the course
