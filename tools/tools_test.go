@@ -139,10 +139,10 @@ func TestRegistryShape(t *testing.T) {
 	if n := len(e.reg.Allowed(&tools.StaticPolicy{Write: true, Courses: []int64{12}})); n != 26 {
 		t.Errorf("scoped write policy allows %d tools", n)
 	}
-	if _, ok := e.reg.Lookup(tools.ToolSiteInfo); !ok {
+	if _, ok := e.reg.Lookup(tools.ToolListFunctions); !ok {
 		t.Error("Lookup")
 	}
-	if err := e.reg.Add(&tools.Tool{Name: tools.ToolSiteInfo, InputSchema: map[string]any{"type": "object"},
+	if err := e.reg.Add(&tools.Tool{Name: tools.ToolListFunctions, InputSchema: map[string]any{"type": "object"},
 		Handler: func(context.Context, tools.Session, tools.Policy, tools.Request) (*tools.Result, error) {
 			return nil, nil
 		}}); err == nil {
@@ -162,16 +162,23 @@ func TestRegistryShape(t *testing.T) {
 	}
 }
 
-func TestSiteInfoAndCourses(t *testing.T) {
+func TestSiteHeaderAndCourses(t *testing.T) {
 	e := newEnv(t)
-	v := e.ok(tools.ToolSiteInfo, `{}`)
-	if v["site"] != "Fake Moodle" || obj(v["user"])["id"] != float64(42) || v["batching"] != true {
-		t.Errorf("site info: %v", v)
+	// moodle_list_functions starts with what moodle_site_info gave, also
+	// with a filter that lists nothing.
+	for _, args := range []string{`{}`, `{"filter":"nothing_matches_this"}`} {
+		v := e.ok(tools.ToolListFunctions, args)
+		u := obj(v["user"])
+		if v["site"] != "Fake Moodle" || v["siteUrl"] == nil || v["release"] != "4.5.2+ (Build: 20250221)" || v["version"] == nil ||
+			v["lang"] != "en" || u["id"] != float64(42) || u["fullName"] == nil || u["username"] == nil ||
+			v["callable"] != float64(len(testmoodle.AllFunctions())) || v["batching"] != true {
+			t.Errorf("site header %s: %v", args, v)
+		}
 	}
-	if strings.Contains(string(e.call(tools.ToolSiteInfo, "", tools.Confirm{}).Value), "privkey") {
-		t.Error("site info hands out the private access key")
+	if strings.Contains(string(e.call(tools.ToolListFunctions, "", tools.Confirm{}).Value), "privkey") {
+		t.Error("the site header hands out the private access key")
 	}
-	v = e.ok(tools.ToolMyCourses, `{}`)
+	v := e.ok(tools.ToolMyCourses, `{}`)
 	if v["count"] != float64(2) {
 		t.Errorf("courses: %v", v["count"])
 	}
@@ -431,12 +438,12 @@ func TestCallReadOnly(t *testing.T) {
 
 func TestPolicyHooksAndErrors(t *testing.T) {
 	e := newEnv(t)
-	e.ok(tools.ToolSiteInfo, `{}`)
+	e.ok(tools.ToolListFunctions, `{}`)
 	if len(e.pol.events) != 1 || e.pol.events[0].Outcome != tools.OutcomeOK || e.pol.events[0].Requests != 1 || e.pol.events[0].Session == "" {
 		t.Errorf("event: %+v", e.pol.events)
 	}
 	e.pol.refuse = errors.New("too many calls")
-	e.fails(tools.ToolSiteInfo, `{}`, "too many calls")
+	e.fails(tools.ToolListFunctions, `{}`, "too many calls")
 	e.pol.refuse = nil
 	if _, err := e.reg.Call(context.Background(), e.sess, e.pol, "nope", nil, tools.Confirm{}); !errors.Is(err, tools.ErrUnknownTool) {
 		t.Error("unknown tool")
@@ -445,16 +452,16 @@ func TestPolicyHooksAndErrors(t *testing.T) {
 		t.Error("write tool reachable without Write")
 	}
 	bad := &tools.StaticSession{SiteURL: e.sess.SiteURL, TokenValue: "wrong-token-0000"}
-	a, _ := e.reg.Call(context.Background(), bad, e.pol, tools.ToolSiteInfo, nil, tools.Confirm{})
+	a, _ := e.reg.Call(context.Background(), bad, e.pol, tools.ToolListFunctions, nil, tools.Confirm{})
 	if a.Err != moodle.ErrAuth.Error() {
 		t.Errorf("bad token: %q", a.Err)
 	}
 	empty := &tools.StaticSession{SiteURL: e.sess.SiteURL}
-	if a, _ := e.reg.Call(context.Background(), empty, e.pol, tools.ToolSiteInfo, nil, tools.Confirm{}); !strings.Contains(a.Err, "no Moodle token") {
+	if a, _ := e.reg.Call(context.Background(), empty, e.pol, tools.ToolListFunctions, nil, tools.Confirm{}); !strings.Contains(a.Err, "no Moodle token") {
 		t.Errorf("no token: %q", a.Err)
 	}
 	e.f.Server.Close()
-	if a, _ := e.reg.Call(context.Background(), e.sess, e.pol, tools.ToolSiteInfo, nil, tools.Confirm{}); a.Err != "Moodle could not be reached; try again later" {
+	if a, _ := e.reg.Call(context.Background(), e.sess, e.pol, tools.ToolListFunctions, nil, tools.Confirm{}); a.Err != "Moodle could not be reached; try again later" {
 		t.Errorf("unreachable: %q", a.Err)
 	}
 	lim := tools.NewLimiter(2, time.Minute)

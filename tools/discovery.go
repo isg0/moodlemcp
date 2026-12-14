@@ -78,10 +78,11 @@ type listFunctionsIn struct {
 
 func (k *kit) listFunctionsTool() *Tool {
 	return &Tool{
-		Name: ToolListFunctions, Title: "Functions the site offers", Group: GroupDiscovery,
-		Description: "The web service functions this Moodle site offers to the token, each marked read (the generic " +
-			"moodle_call_readonly may run it), write (a confirmed write tool may run it) or denied, with the reason. " +
-			"filter matches part of the name.",
+		Name: ToolListFunctions, Title: "Moodle site, user and functions", Group: GroupDiscovery,
+		Description: "The Moodle site (name, address, release, language), the signed-in user (name, user id), how many " +
+			"web service functions the token may call and whether batching is on; then those functions, each marked " +
+			"read (the generic moodle_call_readonly may run it), write (a confirmed write tool may run it) or denied, " +
+			"with the reason. filter matches part of the name and access picks one kind; the site part always comes.",
 		InputSchema: obj(map[string]any{
 			"filter": strProp("part of the function name, such as forum or grade", 0, 100),
 			"access": map[string]any{"type": "string", "enum": []string{"all", "read", "write", "denied"}, "description": "only this access (default all)"},
@@ -118,7 +119,13 @@ func (k *kit) listFunctionsTool() *Tool {
 				list = append(list, item)
 			}
 			slices.SortFunc(list, func(a, b map[string]any) int { return strings.Compare(a["name"].(string), b["name"].(string)) })
-			return c.result(map[string]any{"functions": list, "count": len(list), "totals": counts, "stored": false}), nil
+			i := c.ws.Info
+			return c.result(map[string]any{
+				"site": i.SiteName, "siteUrl": i.SiteURL, "release": i.Release, "version": i.Version, "lang": i.Lang,
+				"user":     map[string]any{"id": i.UserID, "username": i.Username, "fullName": i.FullName},
+				"callable": len(i.Functions), "batching": c.ws.Batching(),
+				"functions": list, "count": len(list), "totals": counts, "stored": false,
+			}), nil
 		},
 	}
 }
