@@ -386,6 +386,22 @@ taken while fixing them:
 - **Partial results.** When a read handler returns a value together with a
   timeout, the registry answers that value with `incomplete: true` and a
   note in `errors` instead of failing the call. Writes never do this.
+  `moodle_due`, `moodle_overview`, `moodle_grade_summary`,
+  `moodle_admission_progress` and `moodle_whats_new` use it: a timeout of
+  one of their runs leaves the unread answers with the error (each one in
+  `errors`), the tool goes on with what it has, and later runs end at
+  once. A timeout before anything was read still fails the call.
+- **Every course cap says so.** The term view and `moodle_my_groups` carry
+  a `note` that names the 60 courses kept (the ones that started last), how
+  many earlier ones were left out and how to reach them.
+  `moodle_my_courses` reads roles for the same 60 courses only and counts
+  the others in `rolesOmitted`, with a `note`.
+- **A site that is down or not Moodle.** An HTTP 5xx answers "the Moodle
+  site is unavailable right now (HTTP 503: maintenance, overload or a
+  failing proxy); try again later" (the status as sent, Moodle error code
+  `unavailable`). A web page (HTML) in place of any web service answer,
+  not only the site info, is `moodle.ErrNotMoodle`. Moodle's `debuginfo`
+  never reaches an answer.
 
 ### Enforcement moved into the code
 
@@ -485,11 +501,24 @@ taken while fixing them:
   answers a student's course with a `note` instead of asking Moodle for the
   participants. With `unknown`, nothing is skipped and Moodle decides.
 - **The generic call stays closed.** `core_user_get_course_user_profiles`
-  is denied there with its own reason (it shows other people's profiles
-  and roles), like the rest of the `core_user_` area.
+  is denied there with its own reason, like the rest of the `core_user_`
+  area: "other people's profiles and roles; moodle_overview and
+  moodle_my_courses show the user's own role per course".
 - **Server instructions** say that the overview shows the role per course
   and that the teacher tools are for courses where the user is a tutor or
   teacher. The tool list is the same for everyone.
+
+### A strict fake Moodle
+
+- The fake Moodle in `internal/testmoodle` checks each function's
+  parameters as Moodle 4.5 declares them and refuses an unknown or a
+  missing required one, or an integer that is not one, with Moodle's
+  `invalid_parameter_exception`. A test fails when the code sent such a
+  call. It found that `moodle_forum_post` sent `messageformat` to
+  `mod_forum_add_discussion`, which Moodle does not take, so a new
+  discussion failed on a real site.
+- `moodle.FormParams` names a refused argument by its place in name order,
+  never by the name sent.
 
 ### Not changed
 

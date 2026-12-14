@@ -25,7 +25,9 @@ One batch carries at most 24 requests (25 with the check request at its
 end). The user's role is read with one request per course, so many courses
 need more batches: `moodle_overview` sends one more request above 20
 courses in the term, `moodle_grading_queue` above 23 and `moodle_my_courses`
-above 24, and one more for every further 24 courses.
+above 24, and one more for every further 24 courses. Roles are read for
+at most 60 courses, the ones that started last: `moodle_my_courses` shows
+the others as `unknown` and counts them in `rolesOmitted`, with a `note`.
 
 **Role per course.** `moodle_overview` and `moodle_my_courses` show the
 user's `role` in each course: `student`, `tutor` (non-editing teacher),
@@ -42,8 +44,10 @@ last semester's courses. Courses hidden from the dashboard are left out.
 `term` can also be `past`, `future` or `all`. `termFrom`/`termTo` picks the
 courses that start between two dates, for an exact semester. Naming a
 `courseId` ignores the term. The answer's `term` counts the courses it left
-out (`excluded`, with `detail: "full"` also their names), and an empty
-current term says how to reach the others in a `note`.
+out (`excluded`, with `detail: "full"` also their names). Its `note` says
+how to reach the others when the current term is empty, or when the course
+cap kept only the 60 courses that started last (`moodle_my_groups` says the
+same in its own `note`).
 
 **Detail.** `detail: "concise"` is the default. It returns counts and the
 fields needed for a follow-up call, roughly a third of the tokens.
@@ -56,6 +60,14 @@ site lacks) never looks like "nothing there": the answer lists it in
 60 courses, 50 timeline events) sets `truncated` with the number
 `omitted`. Assignments and quizzes keep what is due closest to now, courses
 the ones that started last.
+
+**Timeouts.** When Moodle does not answer within the tool's time,
+`moodle_due`, `moodle_overview`, `moodle_grade_summary`,
+`moodle_admission_progress` and `moodle_whats_new` answer what they read
+so far: each read that was cut short is in `errors`, named and followed
+by "Moodle did not answer in time"; the answer adds "Moodle did not answer in time; the
+answer is incomplete" and sets `incomplete`. If nothing was read yet, the
+call fails. The other tools fail as a whole.
 
 ## Students
 
