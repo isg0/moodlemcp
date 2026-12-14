@@ -23,7 +23,7 @@ var declared = map[string][]string{
 	SiteInfoFunction: {"sitename", "siteurl", "username", "fullname", "lang", "userid", "release", "version",
 		"functions", "functions.name", "functions.version"},
 	FnUsersCourses: {"id", "shortname", "fullname", "idnumber", "summary", "startdate", "enddate", "category", "progress",
-		"completed", "lastaccess", "hidden", "showgrades"},
+		"completed", "lastaccess", "hidden", "visible", "showgrades"},
 	FnContents: {"id", "name", "section", "summary", "visible", "uservisible", "availabilityinfo", "modules", "modules.id",
 		"modules.name", "modules.instance", "modules.modname", "modules.url", "modules.description", "modules.visible",
 		"modules.uservisible", "modules.availabilityinfo", "modules.dates", "modules.dates.label", "modules.dates.timestamp",

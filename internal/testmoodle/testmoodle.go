@@ -588,7 +588,13 @@ func (f *Fake) answerBase(fn string, form url.Values) any {
 		if id("userid") != UserID {
 			return map[string]any{"exception": "required_capability_exception", "errorcode": "nopermissions"}
 		}
-		return nonNil(f.Courses)
+		out := make([]map[string]any, 0, len(f.Courses))
+		for _, c := range f.Courses {
+			c = maps.Clone(c)
+			c["visible"] = visible(c)
+			out = append(out, c)
+		}
+		return out
 	case "core_course_get_contents":
 		secs := nonNil(f.Contents[id("courseid")])
 		if form.Get("options[0][name]") == "cmid" {
@@ -808,8 +814,10 @@ func (f *Fake) profiles(form url.Values) any {
 	out := []map[string]any{}
 	for _, u := range users {
 		i := slices.IndexFunc(f.Courses, func(c map[string]any) bool { return toInt(c["id"]) == courseOf[u] })
-		if i < 0 || f.Courses[i]["hidden"] == true {
-			// Moodle's require_login: a course the user may not enter.
+		if i < 0 || (visible(f.Courses[i]) == 0 && !slices.ContainsFunc(f.Roles[courseOf[u]], seesHidden)) {
+			// Moodle's require_login: a course the user may not enter
+			// (not enrolled, or hidden from a user without
+			// moodle/course:viewhiddencourses).
 			return map[string]any{"exception": "require_login_exception", "errorcode": "requireloginerror",
 				"message": "Course or activity not accessible."}
 		}
@@ -821,6 +829,37 @@ func (f *Fake) profiles(form url.Values) any {
 			"enrolledcourses": []map[string]any{}, "roles": roles})
 	}
 	return out
+}
+
+// visible is a course's visibility as core_enrol_get_users_courses sends
+// it: the seeded value, else 1. A seed without one that hides the course
+// from the dashboard (hidden true) is taken as hidden from students too:
+// the seeds that predate the field meant a course the user may not enter.
+func visible(c map[string]any) int64 {
+	switch v := c["visible"].(type) {
+	case nil:
+		if c["hidden"] == true {
+			return 0
+		}
+		return 1
+	case bool:
+		if v {
+			return 1
+		}
+		return 0
+	}
+	return toInt(c["visible"])
+}
+
+// seesHidden tells whether a role holds moodle/course:viewhiddencourses
+// in Moodle's default archetypes: the teacher roles, the manager and the
+// course creator.
+func seesHidden(role string) bool {
+	switch role {
+	case "teacher", "editingteacher", "manager", "coursecreator":
+		return true
+	}
+	return false
 }
 
 // usersByField answers core_user_get_users_by_field for the field id:

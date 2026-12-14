@@ -25,7 +25,7 @@ func (f *Fake) seed() {
 		{"id": CourseDB, "shortname": "DB", "fullname": "Databases", "idnumber": "DB-W26", "summary": "",
 			"startdate": Now - 60*day, "enddate": Now + 60*day, "category": 5, "progress": nil, "completed": "0",
 			"lastaccess": Now - 2*day, "hidden": false, "showgrades": true},
-		{"id": 99, "shortname": "OLD", "fullname": "Hidden old course", "category": 1, "hidden": true},
+		{"id": 99, "shortname": "OLD", "fullname": "Hidden old course", "category": 1, "hidden": true, "visible": 0},
 	}
 	f.Contents = map[int64][]map[string]any{
 		CourseAlgo: {

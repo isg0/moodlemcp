@@ -60,9 +60,21 @@ type Course struct {
 	Progress   *float64 `json:"progress"`
 	Completed  Bool     `json:"completed"`
 	LastAccess int64    `json:"lastaccess"`
-	Hidden     Hidden   `json:"hidden"`
-	ShowGrades *Bool    `json:"showgrades"`
+	// Hidden: the user hid the course from the dashboard (a flag of the
+	// user's own, not the course's visibility).
+	Hidden Hidden `json:"hidden"`
+	// Visible is the course's visibility: 0 means hidden from students
+	// (only roles that may see hidden courses enter it); nil when the
+	// answer has none. See Invisible.
+	Visible    *Bool `json:"visible"`
+	ShowGrades *Bool `json:"showgrades"`
 }
+
+// Invisible tells whether the course is hidden from students (visible 0,
+// or a value that is not 1: the careful choice). Moodle refuses most reads
+// of such a course to a student; a course without the field reads
+// visible.
+func (c Course) Invisible() bool { return c.Visible != nil && !bool(*c.Visible) }
 
 // UsersCoursesReq lists the courses the user is enrolled in.
 func UsersCoursesReq(userID int64) Req {
