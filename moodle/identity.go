@@ -74,6 +74,7 @@ var signature = map[string]string{
 
 var listAnswer = map[string]bool{
 	FnContents: true, FnUsersCourses: true, FnParticipants: true, FnListParticipants: true, FnForums: true,
+	FnCourseProfiles: true,
 }
 
 // foreign tells whether an object answer holds the signature of another
@@ -191,6 +192,16 @@ func checkAnswer(r Req, raw json.RawMessage, userID int64) verdict {
 		for _, g := range items(obj["groups"]) {
 			c.same(param(p, "courseid"), field(g, "courseid"))
 		}
+	case FnCourseProfiles:
+		// The profile names the user, not the course: another user is a
+		// mismatch, the right one confirms nothing (every profile request
+		// of a batch is for the same user), so the canary guards the course.
+		want := param(p, "userlist[0][userid]")
+		for _, u := range list {
+			if id, ok := idValue(field(u, "id")); ok && want > 0 && id != want {
+				return mismatched
+			}
+		}
 	}
 	return c.v
 }
@@ -200,7 +211,7 @@ func comparesIDs(r Req) bool {
 	switch r.Function {
 	case FnSubmissionStatus, FnGradeItems, FnCourseModule, FnModuleByInstance, FnAssignments, FnForums,
 		FnPages, FnResources, FnURLs, FnFolders, FnQuizzes, FnBBB, FnQuizAttempts, FnQuizAttemptsOld, FnPosts,
-		FnUserGroups:
+		FnUserGroups, FnCourseProfiles:
 		return true
 	case FnContents:
 		return optionValue(r.Params, "cmid") > 0

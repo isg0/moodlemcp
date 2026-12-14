@@ -1,0 +1,84 @@
+// Copyright 2026 Alexander Butenschön
+// SPDX-License-Identifier: Apache-2.0
+
+package moodle_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/isg0/moodlemcp/internal/testmoodle"
+	"github.com/isg0/moodlemcp/moodle"
+)
+
+func TestRoleOf(t *testing.T) {
+	for _, c := range []struct {
+		names []string
+		want  string
+	}{
+		{nil, moodle.RoleUnknown},
+		{[]string{"guest"}, moodle.RoleUnknown},
+		{[]string{"student"}, moodle.RoleStudent},
+		{[]string{"teacher"}, moodle.RoleTutor},
+		{[]string{"editingteacher"}, moodle.RoleTeacher},
+		{[]string{"manager"}, moodle.RoleTeacher},
+		{[]string{"coursecreator"}, moodle.RoleTeacher},
+		// Several roles: the highest.
+		{[]string{"student", "teacher"}, moodle.RoleTutor},
+		{[]string{"teacher", "student", "editingteacher"}, moodle.RoleTeacher},
+		{[]string{"own-tutor-role", "student"}, moodle.RoleStudent},
+		{[]string{" Student "}, moodle.RoleStudent},
+	} {
+		if got := moodle.RoleOf(c.names); got != c.want {
+			t.Errorf("%v: %s, want %s", c.names, got, c.want)
+		}
+	}
+}
+
+// The role comes from the user's own course profile, one course per
+// request, all in one batch.
+func TestCourseRoleOfTheUser(t *testing.T) {
+	f := testmoodle.New(t)
+	f.SeedTeacher()
+	f.Lock(func() { f.Courses = append(f.Courses, map[string]any{"id": 15, "shortname": "NOROLE"}) })
+	ws := open(t, f)
+	courses := []int64{testmoodle.CourseAlgo, testmoodle.CourseTeach, 15, 77}
+	var reqs []moodle.Req
+	for _, id := range courses {
+		reqs = append(reqs, moodle.CourseRoleReq(testmoodle.UserID, id))
+	}
+	before := f.Requests
+	res, err := ws.Run(context.Background(), reqs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Requests-before != 1 {
+		t.Errorf("%d requests, want one batch", f.Requests-before)
+	}
+	// 77: not enrolled, Moodle leaves the user out.
+	for i, want := range []string{moodle.RoleStudent, moodle.RoleTutor, moodle.RoleUnknown, moodle.RoleUnknown} {
+		got, err := moodle.CourseRole(res[i], testmoodle.UserID)
+		if err != nil || got != want {
+			t.Errorf("course %d: %s %v, want %s", courses[i], got, err, want)
+		}
+	}
+	// Another user's id is refused, as Moodle refuses a missing capability.
+	res, err = ws.Run(context.Background(), []moodle.Req{moodle.CourseRoleReq(7, testmoodle.CourseAlgo)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if role, err := moodle.CourseRole(res[0], testmoodle.UserID); err == nil || role != moodle.RoleUnknown {
+		t.Errorf("another user: %s %v", role, err)
+	}
+}
+
+// The generic call never reaches profiles and roles, the user's own
+// included: the area is denied with a reason.
+func TestCourseProfilesStayOutOfTheGenericCall(t *testing.T) {
+	if moodle.IsReadOnly(moodle.FnCourseProfiles) || moodle.Classify(moodle.FnCourseProfiles) != moodle.AccessDenied {
+		t.Fatal("core_user_get_course_user_profiles is open to the generic call")
+	}
+	if r := moodle.DeniedReason(moodle.FnCourseProfiles); r == "" {
+		t.Error("no reason")
+	}
+}

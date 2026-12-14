@@ -96,6 +96,10 @@ type Fake struct {
 	Reordered int
 	// Params keeps the parameters of the last call of each function.
 	Params map[string]url.Values
+	// Roles are the role short names of the user (UserID) per course,
+	// for core_user_get_course_user_profiles; a course without an entry
+	// answers a profile without roles.
+	Roles map[int64][]string
 	// Extra answers further functions by name (the generic call).
 	Extra map[string]any
 }
@@ -116,7 +120,7 @@ func AllFunctions() []string {
 		"core_completion_update_activity_completion_status_manually", "mod_assign_save_submission",
 		"mod_assign_submit_for_grading", "mod_forum_add_discussion_post", "mod_forum_add_discussion",
 		"core_course_get_updates_since", "mod_quiz_get_user_quiz_attempts", "mod_quiz_get_user_attempts",
-		"mod_assign_list_participants",
+		"mod_assign_list_participants", "core_user_get_course_user_profiles",
 	}
 }
 
@@ -469,6 +473,8 @@ func (f *Fake) answer(fn string, form url.Values) any {
 			ps = in
 		}
 		return nonNil(ps)
+	case "core_user_get_course_user_profiles":
+		return f.profiles(form)
 	case "mod_quiz_get_user_best_grade":
 		g, ok := f.BestGrades[id("quizid")]
 		if !ok {
@@ -528,6 +534,46 @@ func (f *Fake) write(fn string, form url.Values) any {
 	default:
 		return map[string]any{"discussionid": 7001, "warnings": []any{}}
 	}
+}
+
+// profiles answers core_user_get_course_user_profiles as Moodle does:
+// the courses of the list are keyed by user id (a user named twice gets
+// the last course), a user the token may not see is refused (the fake
+// knows no other user's profile), and a course the user is not enrolled
+// in leaves the user out.
+func (f *Fake) profiles(form url.Values) any {
+	courseOf := map[int64]int64{}
+	var users []int64
+	for i := 0; ; i++ {
+		k := "userlist[" + strconv.Itoa(i) + "]"
+		if form.Get(k+"[userid]") == "" {
+			break
+		}
+		u, _ := strconv.ParseInt(form.Get(k+"[userid]"), 10, 64)
+		c, _ := strconv.ParseInt(form.Get(k+"[courseid]"), 10, 64)
+		if u != UserID {
+			return map[string]any{"exception": "required_capability_exception", "errorcode": "nopermissions",
+				"message": "Sorry, but you do not currently have permissions to do that (View user profiles)."}
+		}
+		if _, seen := courseOf[u]; !seen {
+			users = append(users, u)
+		}
+		courseOf[u] = c
+	}
+	out := []map[string]any{}
+	for _, u := range users {
+		enrolled := slices.ContainsFunc(f.Courses, func(c map[string]any) bool { return toInt(c["id"]) == courseOf[u] })
+		if !enrolled {
+			continue
+		}
+		roles := []map[string]any{}
+		for i, name := range f.Roles[courseOf[u]] {
+			roles = append(roles, map[string]any{"roleid": 100 + i, "name": name, "shortname": name, "sortorder": i})
+		}
+		out = append(out, map[string]any{"id": u, "fullname": "Sam Student", "email": "sam@example.org",
+			"enrolledcourses": []map[string]any{}, "roles": roles})
+	}
+	return out
 }
 
 // oneModule is get_contents with the cmid option.

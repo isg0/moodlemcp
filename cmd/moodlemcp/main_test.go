@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -83,7 +84,7 @@ func TestCheck(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("check: %d %s", code, errs)
 	}
-	for _, want := range []string{"Fake Moodle", "Sam Student", "37 available", "Writes:    off"} {
+	for _, want := range []string{"Fake Moodle", "Sam Student", strconv.Itoa(len(testmoodle.AllFunctions())) + " available", "Writes:    off"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("check output lacks %q:\n%s", want, out)
 		}

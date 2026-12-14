@@ -174,19 +174,25 @@ func (f *Fake) seed() {
 	f.QuizAttempts = map[int64][]map[string]any{71: {{"state": "finished", "timestart": LastWeek, "timefinish": LastWeek + 600, "sumgrades": 7.5}}}
 	f.Gradable = map[int64]bool{}
 	f.AssignParticipants = map[int64][]map[string]any{}
+	// The user studies in every seeded course; SeedTeacher adds a course
+	// the user tutors.
+	f.Roles = map[int64][]string{CourseAlgo: {"student"}, CourseDB: {"student"}, 99: {"student"}}
 }
 
 // CourseTeach is the course SeedTeacher adds, which the user teaches.
 const CourseTeach = 14
 
-// SeedTeacher adds a course the user teaches (a tutor's view): two
-// assignments with grading summaries, a gradable course for the
-// capability filter and synthetic participants of the first assignment.
+// SeedTeacher adds a course the user teaches as a tutor (Moodle's
+// non-editing teacher), so the user studies in ALGO and DB and tutors in
+// PROG: three assignments with grading summaries, a gradable course for
+// the capability filter and synthetic participants of the first
+// assignment.
 func (f *Fake) SeedTeacher() {
 	f.Lock(func() {
 		f.Courses = append(f.Courses, map[string]any{"id": CourseTeach, "shortname": "PROG", "fullname": "Programming 1 (tutorial)",
 			"startdate": Now - 30*day, "enddate": Now + 90*day, "category": 5, "hidden": false})
 		f.Gradable[CourseTeach] = true
+		f.Roles[CourseTeach] = []string{"teacher"}
 		f.Assignments[CourseTeach] = []map[string]any{
 			{"id": 81, "cmid": 801, "course": CourseTeach, "name": "Exercise 5", "duedate": Now - 2*day, "gradingduedate": Now + 5*day, "grade": 20},
 			{"id": 82, "cmid": 802, "course": CourseTeach, "name": "Exercise 6", "duedate": Now + 4*day, "grade": 20},

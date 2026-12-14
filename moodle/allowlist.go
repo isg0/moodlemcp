@@ -116,6 +116,7 @@ var deniedFunctions = map[string]string{
 	"core_enrol_get_enrolled_users_with_capability": "lists other people",                                                                     //nolint:misspell // British on purpose: Moodle function name
 	"core_course_get_enrolled_users_by_cmid":        "lists other people",
 	"core_user_get_users_by_field":                  "other people's profiles",
+	"core_user_get_course_user_profiles":            "other people's profiles and roles; moodle_overview shows the user's own role per course",
 	"core_message_get_messages":                     "private messages; can mark them read",
 	"core_files_get_unused_draft_itemid":            "creates a draft area",
 	"tool_mobile_get_autologin_key":                 "a sign-in key",
