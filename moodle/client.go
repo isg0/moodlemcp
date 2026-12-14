@@ -50,10 +50,10 @@ var (
 
 // Texts of a refused token by cause.
 const (
-	authToken   = "the Moodle site refused the token: it is wrong, was reset or has expired; copy the key again under Preferences, Security keys"
-	authService = "the Moodle site refused the token: the site has the mobile app service off or the token is not one for it; " +
+	refusedKey     = "the Moodle site refused the token: it is wrong, was reset or has expired; copy the key again under Preferences, Security keys"
+	refusedService = "the Moodle site refused the token: the site has the mobile app service off or the token is not one for it; " +
 		"copy the key of the Moodle mobile web service under Preferences, Security keys, or ask the site's administrators"
-	authProfile = "the Moodle site refused the token: your Moodle profile is not complete; sign in to Moodle in a browser and complete it"
+	refusedProfile = "the Moodle site refused the token: your Moodle profile is not complete; sign in to Moodle in a browser and complete it"
 )
 
 // Error is a public error of the remote side. Msg is a fixed text (with a
@@ -256,11 +256,11 @@ func wsFailure(function string, we wsError) error {
 	code := safeCode(we.ErrorCode)
 	switch {
 	case we.ErrorCode == "usernotfullysetup":
-		return &Error{Msg: authProfile, Code: code, err: ErrAuth}
+		return &Error{Msg: refusedProfile, Code: code, err: ErrAuth}
 	case authCodes[we.ErrorCode]:
-		return &Error{Msg: authToken, Code: code, err: ErrAuth}
+		return &Error{Msg: refusedKey, Code: code, err: ErrAuth}
 	case function == SiteInfoFunction && serviceOff[we.ErrorCode]:
-		return &Error{Msg: authService, Code: code, err: ErrAuth}
+		return &Error{Msg: refusedService, Code: code, err: ErrAuth}
 	}
 	if code == "invalidrecord" && strings.Contains(we.Message, "external_functions") {
 		// Not a missing course or module: the site has no such function.

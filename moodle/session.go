@@ -66,7 +66,7 @@ var writeVerbs = map[string]bool{
 	"save": true, "submit": true, "add": true, "delete": true, "update": true, "create": true, "set": true,
 	"send": true, "edit": true, "remove": true, "mark": true, "start": true, "process": true, "launch": true,
 	"import": true, "upload": true, "toggle": true, "lock": true, "unlock": true, "copy": true, "move": true,
-	"duplicate": true, "unenrol": true, "unassign": true, //nolint:misspell // British on purpose: Moodle's word
+	"duplicate": true, "unenrol": true, "unassign": true,
 }
 
 // gate tells whether the read path may send function.
