@@ -174,19 +174,24 @@ type gradeLine struct {
 }
 
 type gradeCourse struct {
-	CourseID  int64       `json:"courseId"`
-	Course    string      `json:"course"`
-	Graded    int         `json:"graded"`
-	Items     int         `json:"items"`
-	Points    float64     `json:"points"`
-	MaxGraded float64     `json:"maxGraded"`
-	Percent   *float64    `json:"percent,omitempty"`
-	MaxAll    float64     `json:"maxAll"`
-	Total     string      `json:"total,omitempty"`
-	Rank      *int        `json:"rank,omitempty"`
-	Users     *int        `json:"users,omitempty"`
-	Lines     []gradeLine `json:"lines,omitempty"`
-	Error     string      `json:"error,omitempty"`
+	CourseID  int64    `json:"courseId"`
+	Course    string   `json:"course"`
+	Graded    int      `json:"graded"`
+	Items     int      `json:"items"`
+	Points    float64  `json:"points"`
+	MaxGraded float64  `json:"maxGraded"`
+	Percent   *float64 `json:"percent,omitempty"`
+	MaxAll    float64  `json:"maxAll"`
+	Total     string   `json:"total,omitempty"`
+	Rank      *int     `json:"rank,omitempty"`
+	Users     *int     `json:"users,omitempty"`
+	// Hidden counts the grade items whose grade is hidden from the user.
+	Hidden int `json:"hidden,omitempty"`
+	// LeftOut names graded items without a maximum: their points are not
+	// added, so the percentage stays true.
+	LeftOut []string    `json:"leftOut,omitempty"`
+	Lines   []gradeLine `json:"lines,omitempty"`
+	Error   string      `json:"error,omitempty"`
 }
 
 type gradeSumOut struct {
@@ -202,7 +207,7 @@ func (k *kit) gradeSummaryTool() *Tool {
 		"Per course of this semester (or one course): how many activities are graded, the points so far against the maximum of "+
 			"the graded ones (and of all), the percentage, the course total and rank where the course shows them. With detail full "+
 			"every graded item with its grade, average, feedback (\"what feedback did I get\") and role (bonus or exam, by its name). "+
-			"Hidden grades are left out.",
+			"Hidden grades are counted as hidden; a grade without a maximum is listed in leftOut, not added to the points.",
 		obj(termProps(termCurrent, map[string]any{"courseId": optionalCourseProp, "detail": detailProp})),
 		[]string{moodle.FnUsersCourses, moodle.FnGradeItems},
 		func(c *call, in gradeSumIn) (any, error) {
@@ -230,6 +235,9 @@ func (k *kit) gradeSummaryTool() *Tool {
 				}
 				for _, g := range items[i] {
 					if g.GradeIsHidden {
+						if g.ItemType != "course" && g.ItemType != "category" {
+							gc.Hidden++
+						}
 						continue
 					}
 					if g.ItemType == "course" {
@@ -247,8 +255,10 @@ func (k *kit) gradeSummaryTool() *Tool {
 						continue
 					}
 					gc.Graded++
-					gc.Points += *g.GradeRaw
-					if g.GradeMax != nil {
+					if g.GradeMax == nil || *g.GradeMax <= 0 {
+						gc.LeftOut = append(gc.LeftOut, g.ItemName)
+					} else {
+						gc.Points += *g.GradeRaw
 						gc.MaxGraded += *g.GradeMax
 					}
 					if isFull {
@@ -503,8 +513,8 @@ func sheetsOf(courseID int64, items []moodle.GradeItem, assigns map[int64]moodle
 		if g.ItemType != "mod" || !counted || !match(g.ItemName) {
 			continue
 		}
-		s := admission.Sheet{ID: g.ID, Title: g.ItemName, Max: g.GradeMax}
-		if !g.GradeIsHidden {
+		s := admission.Sheet{ID: g.ID, Title: g.ItemName, Max: g.GradeMax, Hidden: bool(g.GradeIsHidden)}
+		if !s.Hidden {
 			s.Achieved = g.GradeRaw
 		}
 		var due int64
@@ -552,10 +562,12 @@ func sheetsOf(courseID int64, items []moodle.GradeItem, assigns map[int64]moodle
 // admissionSummary is one sentence for the user.
 func admissionSummary(st admission.Status, withRule bool) string {
 	t := st.Combined
-	graded, open := 0, 0
+	graded, open, hidden := 0, 0, 0
 	for _, s := range st.Sheets {
 		switch {
 		case s.Bonus:
+		case s.Hidden:
+			hidden++
 		case s.Graded:
 			graded++
 		default:
@@ -563,6 +575,9 @@ func admissionSummary(st admission.Status, withRule bool) string {
 		}
 	}
 	s := fmt.Sprintf("%s of %s points so far on %d graded sheets; %s points still open on %d sheets", num(t.Achieved), num(t.Total), graded, num(t.Open), open)
+	if hidden > 0 {
+		s += fmt.Sprintf("; %d sheets with a hidden grade", hidden)
+	}
 	switch {
 	case !withRule:
 		return s + "; no admission rule known."

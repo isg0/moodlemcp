@@ -254,3 +254,31 @@ func TestTermSaysWhatItLeftOut(t *testing.T) {
 		t.Errorf("empty current term: %v", term)
 	}
 }
+
+// A grade without a maximum does not inflate the points, and a hidden
+// grade is hidden, not open.
+func TestGradesWithoutMaximumOrHidden(t *testing.T) {
+	e := newEnv(t)
+	e.f.Lock(func() {
+		e.f.GradeItems[testmoodle.CourseAlgo] = append(e.f.GradeItems[testmoodle.CourseAlgo],
+			map[string]any{"id": 7, "itemname": "Extra", "itemtype": "manual", "graderaw": 5.0},
+			map[string]any{"id": 8, "itemname": "Sheet 1", "itemtype": "mod", "itemmodule": "assign", "iteminstance": 61,
+				"gradeishidden": 1, "grademax": 10})
+	})
+	c := items(e.ok(tools.ToolGradeSum, `{"courseId":12}`), "courses")[0]
+	if c["points"] != float64(8) || c["percent"] != float64(80) || c["hidden"] != float64(2) {
+		t.Errorf("grade summary: %v", c)
+	}
+	if lo := list(c["leftOut"]); len(lo) != 1 || lo[0] != "Extra" {
+		t.Errorf("left out: %v", c["leftOut"])
+	}
+	c = items(e.ok(tools.ToolAdmission, `{"courseId":12}`), "courses")[0]
+	for _, s := range items(c, "sheets") {
+		if s["title"] == "Sheet 1" && s["result"] != "hidden" {
+			t.Errorf("hidden sheet: %v", s)
+		}
+	}
+	if obj(c["combined"])["open"] != float64(0) {
+		t.Errorf("a hidden grade counts as open: %v", c["combined"])
+	}
+}
