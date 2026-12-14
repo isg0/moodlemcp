@@ -702,6 +702,27 @@ func (d *Doc) lineRange(sel Selection) (start, end int, err error) {
 // for whole rows) of a sheet (1-based), one line per row, at most maxRunes
 // characters.
 func (d *Doc) Cells(sheet int, rng string, maxRunes int) (Chunk, error) {
+	return d.cells(sheet, rng, maxRunes, false)
+}
+
+// Formulas is Cells with the formula text ("=A1*2") in place of the
+// computed value where a cell has a formula; its cursor starts with
+// "formulas ".
+func (d *Doc) Formulas(sheet int, rng string, maxRunes int) (Chunk, error) {
+	return d.cells(sheet, rng, maxRunes, true)
+}
+
+// HasFormulas tells whether a sheet of the document has a formula.
+func (d *Doc) HasFormulas() bool {
+	for _, g := range d.sheets {
+		if len(g.formulas) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (d *Doc) cells(sheet int, rng string, maxRunes int, formulas bool) (Chunk, error) {
 	if sheet < 1 || sheet > len(d.sheets) {
 		return Chunk{}, ErrNoSheet
 	}
@@ -718,10 +739,23 @@ func (d *Doc) Cells(sheet int, rng string, maxRunes int) (Chunk, error) {
 		}
 		cells := g.cells[i]
 		lo, hi := min(c1-1, len(cells)), min(c2, len(cells))
-		row := "R" + strconv.Itoa(r) + ": " + strings.Join(cells[lo:hi], " | ")
+		shown := cells[lo:hi]
+		if formulas && len(g.formulas) > 0 {
+			shown = slices.Clone(shown)
+			for j := range shown {
+				if f, ok := g.formulas[[2]int{i, lo + j + 1}]; ok {
+					shown[j] = f
+				}
+			}
+		}
+		row := "R" + strconv.Itoa(r) + ": " + strings.Join(shown, " | ")
 		if maxRunes > 0 && n+len(row) > maxRunes && n > 0 {
+			prefix := "cells "
+			if formulas {
+				prefix = "formulas "
+			}
 			return Chunk{Text: b.String(), From: first, To: last, Tokens: EstimateTokens(n),
-				Continue: "cells " + cellName(c1, r) + ":" + cellName(c2, min(r2, 1<<20))}, nil
+				Continue: prefix + cellName(c1, r) + ":" + cellName(c2, min(r2, 1<<20))}, nil
 		}
 		if first == 0 {
 			first = r

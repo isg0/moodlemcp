@@ -94,6 +94,8 @@ func readZip(ctx context.Context, kind string, data []byte, lim Limits) (*Doc, e
 		return readXlsx(ctx, a, lim)
 	case KindOdt:
 		return readODF(ctx, a, lim, false)
+	case KindOds:
+		return readOds(ctx, a, lim)
 	default:
 		return readODF(ctx, a, lim, true)
 	}
@@ -492,6 +494,21 @@ type grid struct {
 	rows  []int
 	cells [][]string
 	cols  int
+	// formulas are the formula texts of cells that have one, by row
+	// index (into rows) and column (1-based).
+	formulas map[[2]int]string
+}
+
+// formula records the formula text of the cell at row index i, column
+// col.
+func (g *grid) formula(i, col int, f string) {
+	if f == "" {
+		return
+	}
+	if g.formulas == nil {
+		g.formulas = map[[2]int]string{}
+	}
+	g.formulas[[2]int{i, col}] = f
 }
 
 // sheet adds a sheet as a unit: a heading with its size, then its rows.
@@ -511,62 +528,115 @@ func (b *builder) sheet(name string, g grid) {
 
 // xlsxGrid reads the cells of a sheet part.
 func xlsxGrid(data []byte, shared []string, stop func() bool) (grid, error) {
-	var g grid
-	var row []string
-	var cur strings.Builder
-	typ, ref, inV, rowN := "", "", false, 0
+	r := &xlsxReader{shared: shared, masters: map[string]string{}}
 	err := xmlWalk(data, stop, func(t xml.Token) {
 		switch e := t.(type) {
 		case xml.StartElement:
-			switch e.Name.Local {
-			case "row":
-				row = nil
-				rowN, _ = strconv.Atoi(attr(e, "r"))
-				if rowN <= 0 {
-					rowN = len(g.rows) + 1
-				}
-			case "c":
-				typ, ref = attr(e, "t"), attr(e, "r")
-				cur.Reset()
-			case "v", "t":
-				inV = true
-			}
+			r.start(e)
 		case xml.EndElement:
-			switch e.Name.Local {
-			case "v", "t":
-				inV = false
-			case "c":
-				v := cur.String()
-				if typ == "s" {
-					if i, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && i >= 0 && i < len(shared) {
-						v = shared[i]
-					}
-				}
-				col := len(row) + 1
-				if c, _, ok := parseCell(ref); ok && c >= col && c-col < 1000 {
-					col = c
-				}
-				for len(row) < col-1 {
-					row = append(row, "")
-				}
-				row = append(row, strings.Join(strings.Fields(v), " "))
-			case "row":
-				for len(row) > 0 && row[len(row)-1] == "" {
-					row = row[:len(row)-1]
-				}
-				if len(row) > 0 {
-					g.rows = append(g.rows, rowN)
-					g.cells = append(g.cells, row)
-					g.cols = max(g.cols, len(row))
-				}
-			}
+			r.end(e.Name.Local)
 		case xml.CharData:
-			if inV {
-				cur.Write(e)
+			switch {
+			case r.inF:
+				r.f.Write(e)
+			case r.inV:
+				r.cur.Write(e)
 			}
 		}
 	})
-	return g, err
+	return r.g, err
+}
+
+// xlsxReader is the state of reading a sheet part.
+type xlsxReader struct {
+	shared   []string
+	g        grid
+	row      []string
+	cur, f   strings.Builder
+	typ, ref string
+	inV, inF bool
+	rowN     int
+	// A shared formula's followers have no text: they name the cell
+	// that holds it (by its si).
+	shareOf     string
+	masters     map[string]string
+	rowFormulas map[int]string
+}
+
+func (r *xlsxReader) start(e xml.StartElement) {
+	switch e.Name.Local {
+	case "row":
+		r.row, r.rowFormulas = nil, nil
+		r.rowN, _ = strconv.Atoi(attr(e, "r"))
+		if r.rowN <= 0 {
+			r.rowN = len(r.g.rows) + 1
+		}
+	case "c":
+		r.typ, r.ref, r.shareOf = attr(e, "t"), attr(e, "r"), ""
+		r.cur.Reset()
+		r.f.Reset()
+	case "v", "t":
+		r.inV = true
+	case "f":
+		r.inF = true
+		if attr(e, "t") == "shared" {
+			r.shareOf = attr(e, "si")
+		}
+	}
+}
+
+func (r *xlsxReader) end(name string) {
+	switch name {
+	case "v", "t":
+		r.inV = false
+	case "f":
+		r.inF = false
+	case "c":
+		r.cell()
+	case "row":
+		for len(r.row) > 0 && r.row[len(r.row)-1] == "" {
+			r.row = r.row[:len(r.row)-1]
+		}
+		if len(r.row) > 0 {
+			for col, ft := range r.rowFormulas {
+				r.g.formula(len(r.g.rows), col, ft)
+			}
+			r.g.rows = append(r.g.rows, r.rowN)
+			r.g.cells = append(r.g.cells, r.row)
+			r.g.cols = max(r.g.cols, len(r.row))
+		}
+	}
+}
+
+// cell places a finished cell (its cached value, its formula) in the row.
+func (r *xlsxReader) cell() {
+	v := r.cur.String()
+	if r.typ == "s" {
+		if i, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && i >= 0 && i < len(r.shared) {
+			v = r.shared[i]
+		}
+	}
+	col := len(r.row) + 1
+	if c, _, ok := parseCell(r.ref); ok && c >= col && c-col < 1000 {
+		col = c
+	}
+	for len(r.row) < col-1 {
+		r.row = append(r.row, "")
+	}
+	r.row = append(r.row, strings.Join(strings.Fields(v), " "))
+	ft := strings.TrimSpace(r.f.String())
+	switch {
+	case ft != "" && r.shareOf != "":
+		r.masters[r.shareOf] = r.ref
+	case ft == "" && r.shareOf != "" && r.masters[r.shareOf] != "":
+		ft = "(shared formula of " + r.masters[r.shareOf] + ")"
+	}
+	if ft != "" {
+		if r.rowFormulas == nil {
+			r.rowFormulas = map[int]string{}
+		}
+		r.rowFormulas[col] = "=" + ft
+	}
 }
 
 // parseCell reads a cell name ("C12": column 3, row 12).
@@ -734,4 +804,187 @@ func (r *odfReader) paragraph() {
 	if !r.slides || r.u > 0 {
 		b.add(text, r.u, lv)
 	}
+}
+
+// readOds reads the sheets of an OpenDocument spreadsheet as readXlsx
+// does: repeated rows and columns are spread out (empty ones only
+// counted), a cell's text is its paragraphs, else its value; formulas are
+// kept for Formulas. Annotations (comments) are left out.
+func readOds(ctx context.Context, a *archive, lim Limits) (*Doc, error) {
+	b := newBuilder(ctx, KindOds, UnitSheet, lim)
+	data, err := a.read("content.xml")
+	if err != nil {
+		return nil, archiveErr(err)
+	}
+	r := &odsReader{b: b, lim: lim}
+	if err := xmlWalk(data, b.stop, r.token); err != nil {
+		return nil, err
+	}
+	return b.finish(), nil
+}
+
+// Caps of an OpenDocument sheet: the copies of a repeated row or column
+// that holds something, and the columns of a row.
+const (
+	maxOdsRepeat = 1000
+	maxOdsCols   = 16384
+)
+
+// odsReader is the state of reading an OpenDocument spreadsheet.
+type odsReader struct {
+	b    *builder
+	lim  Limits
+	name string
+	g    grid
+	// row: the cells of the current row; rowN its number, rowRep its
+	// repeat count; rowFormulas its formulas by column.
+	row         []string
+	rowFormulas map[int]string
+	rowN        int
+	rowRep      int
+	// col is the next column (1-based); colRep, value and formula are
+	// of the current cell, cur its text, paras its paragraphs so far.
+	col            int
+	colRep         int
+	value, formula string
+	cur            strings.Builder
+	inCell, inP    bool
+	paras, annot   int
+	sheets         int
+}
+
+func repeat(e xml.StartElement, local string) int {
+	n, err := strconv.Atoi(attr(e, local))
+	if err != nil || n < 1 {
+		return 1
+	}
+	return n
+}
+
+func (r *odsReader) token(t xml.Token) {
+	switch e := t.(type) {
+	case xml.StartElement:
+		r.start(e)
+	case xml.EndElement:
+		r.end(e.Name.Local)
+	case xml.CharData:
+		if r.inP && r.annot == 0 {
+			r.cur.Write(e)
+		}
+	}
+}
+
+func (r *odsReader) start(e xml.StartElement) {
+	switch e.Name.Local {
+	case "table":
+		r.name, r.g, r.rowN = attr(e, "name"), grid{}, 1
+	case "table-row":
+		r.row, r.rowFormulas, r.col, r.rowRep = nil, nil, 1, repeat(e, "number-rows-repeated")
+	case "table-cell", "covered-table-cell":
+		r.inCell, r.paras, r.colRep = true, 0, repeat(e, "number-columns-repeated")
+		r.cur.Reset()
+		r.value = cmpOr(attr(e, "value"), attr(e, "date-value"), attr(e, "time-value"), attr(e, "boolean-value"), attr(e, "string-value"))
+		r.formula = strings.TrimSpace(attr(e, "formula"))
+	case "annotation":
+		r.annot++
+	case "p", "h":
+		if r.inCell && r.annot == 0 {
+			if r.paras > 0 {
+				r.cur.WriteByte(' ')
+			}
+			r.paras++
+			r.inP = true
+		}
+	case "s":
+		if r.inP {
+			r.cur.WriteByte(' ')
+		}
+	case "tab", "line-break":
+		if r.inP {
+			r.cur.WriteByte(' ')
+		}
+	}
+}
+
+func (r *odsReader) end(name string) {
+	switch name {
+	case "annotation":
+		r.annot--
+	case "p", "h":
+		r.inP = false
+	case "table-cell", "covered-table-cell":
+		r.inCell = false
+		r.cell()
+	case "table-row":
+		r.endRow()
+	case "table":
+		r.sheets++
+		if r.lim.MaxUnits <= 0 || r.sheets <= r.lim.MaxUnits {
+			r.b.sheet(r.name, r.g)
+		}
+	}
+}
+
+// cell places a finished cell (repeated) in the row; an empty one only
+// moves the column.
+func (r *odsReader) cell() {
+	text := strings.Join(strings.Fields(r.cur.String()), " ")
+	if text == "" {
+		text = strings.TrimSpace(r.value)
+	}
+	if text == "" && r.formula == "" {
+		r.col += r.colRep
+		return
+	}
+	for range min(r.colRep, maxOdsRepeat) {
+		if r.col > maxOdsCols {
+			return
+		}
+		for len(r.row) < r.col-1 {
+			r.row = append(r.row, "")
+		}
+		r.row = append(r.row, text)
+		if r.formula != "" {
+			if r.rowFormulas == nil {
+				r.rowFormulas = map[int]string{}
+			}
+			// OpenFormula names its namespace first ("of:=SUM(...)").
+			f := r.formula
+			if i := strings.Index(f, ":="); i > 0 && i <= 8 && !strings.ContainsAny(f[:i], "[(.") {
+				f = f[i+1:]
+			}
+			r.rowFormulas[r.col] = f
+		}
+		r.col++
+	}
+	r.col += r.colRep - min(r.colRep, maxOdsRepeat)
+}
+
+// endRow adds a finished row (repeated) to the sheet; an empty one only
+// moves the row number.
+func (r *odsReader) endRow() {
+	if len(r.row) == 0 {
+		r.rowN += r.rowRep
+		return
+	}
+	for range min(r.rowRep, maxOdsRepeat) {
+		for col, f := range r.rowFormulas {
+			r.g.formula(len(r.g.rows), col, f)
+		}
+		r.g.rows = append(r.g.rows, r.rowN)
+		r.g.cells = append(r.g.cells, r.row)
+		r.g.cols = max(r.g.cols, len(r.row))
+		r.rowN++
+	}
+	r.rowN += r.rowRep - min(r.rowRep, maxOdsRepeat)
+}
+
+// cmpOr is the first non-empty string.
+func cmpOr(ss ...string) string {
+	for _, s := range ss {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
 }

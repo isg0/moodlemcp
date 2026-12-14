@@ -285,6 +285,16 @@ development state on `main`.
   names the file, the outline entry and the page for `moodle_read_file`.
   Takes `courseId`, `term`, `semester`, `teacher`, `kinds` and `limit`;
   reads live in one batch and stores nothing.
+- `moodle_read_file` sends more than text on request (`as`): `original`
+  the file itself (a PDF as an embedded resource, an image as image
+  content; at most 5 MB), `image` an image downscaled to 1024 pixels,
+  `source` an SVG's markup without its drawing data or a sheet's formulas.
+  The text part comes first and states the cost; text stays the default
+  and an SVG is never rasterized. It also reads OpenDocument spreadsheets
+  (ods) and RTF. `moodle_overview` names each course's teachers with
+  detail full. Under a course limit `moodle_notifications` is no longer
+  listed (it spans every course), and a course's JSON file shaped like
+  Moodle's error answer is read as a file.
 
 ### Changed
 

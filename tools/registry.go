@@ -120,10 +120,11 @@ func toolAllowedCtx(ctx context.Context, p Policy, t *Tool) (bool, error) {
 }
 
 // toolAllowed is the policy's ToolAllowed plus the registry's own rule:
-// the generic call needs the UnscopedPolicy opt-in. The policy is shown
-// t itself: callers pass a copy.
+// the generic call and the notifications (about every course of the
+// user) need the UnscopedPolicy opt-in. The policy is shown t itself:
+// callers pass a copy.
 func toolAllowed(p Policy, t *Tool) bool {
-	if t.Name == ToolCallReadOnly {
+	if t.Name == ToolCallReadOnly || t.Name == ToolNotifications {
 		u, ok := policyExtension[UnscopedPolicy](p)
 		if !ok || !u.AllowsUnscopedReads() {
 			return false
@@ -224,7 +225,25 @@ type Result struct {
 	// or with warnings) makes the audit event OutcomeRefused instead of
 	// OutcomeWritten; nil means accepted. The answer itself is unchanged.
 	Accepted *bool
+	// Attachments, from a read handler: binary content answered next to
+	// Value (an image, a file). Value states what they cost first.
+	Attachments []Attachment
 }
+
+// Attachment is binary content of an answer: an image (MIME image/...)
+// or a file. Its bytes are sent as they are (redaction never touches
+// them); its name is redacted.
+type Attachment struct {
+	MIME string
+	Data []byte
+	Name string
+}
+
+// MaxAttachmentBytes caps the attachments of one answer (5 MB in all).
+const MaxAttachmentBytes = 5 << 20
+
+// errAttachmentTooLarge is the public text of attachments past the cap.
+var errAttachmentTooLarge = inputError("the file is larger than 5 MB, the most sent as a file or image; read its text instead")
 
 // Preview describes a write before it happens.
 type Preview struct {
@@ -504,6 +523,9 @@ type Answer struct {
 	Err string
 	// Pending is set when a write waits for a confirmation.
 	Pending *Pending
+	// Attachments are the binary content of a finished read call, their
+	// names redacted.
+	Attachments []Attachment
 }
 
 // Pending is a write waiting for its confirmation.
@@ -701,6 +723,10 @@ func (cr *callRun) answer(ctx context.Context, res *Result, err error, req Reque
 	if err != nil {
 		return cr.fail(err, requests)
 	}
+	atts, err := attachments(res.Attachments, token)
+	if err != nil {
+		return cr.fail(err, requests)
+	}
 	outcome := OutcomeOK
 	switch {
 	case req.Confirmed && res.Accepted != nil && !*res.Accepted:
@@ -708,7 +734,25 @@ func (cr *callRun) answer(ctx context.Context, res *Result, err error, req Reque
 	case req.Confirmed:
 		outcome = OutcomeWritten
 	}
-	return cr.finish(&Answer{Value: clean}, outcome, requests)
+	return cr.finish(&Answer{Value: clean, Attachments: atts}, outcome, requests)
+}
+
+// attachments checks the size of a handler's attachments and redacts
+// their names; the bytes stay as they are.
+func attachments(as []Attachment, token string) ([]Attachment, error) {
+	if len(as) == 0 {
+		return nil, nil
+	}
+	total := 0
+	out := make([]Attachment, 0, len(as))
+	for _, a := range as {
+		total += len(a.Data)
+		if total > MaxAttachmentBytes {
+			return nil, errAttachmentTooLarge
+		}
+		out = append(out, Attachment{MIME: a.MIME, Data: a.Data, Name: moodle.RedactString(a.Name, token)})
+	}
+	return out, nil
 }
 
 // zone is the user's zone for a pending write's expiry: the handler's

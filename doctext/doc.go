@@ -3,8 +3,9 @@
 
 // Package doctext reads the text and the structure of a document held in
 // memory: PDF, Word (docx), PowerPoint (pptx), Excel (xlsx), OpenDocument
-// text and presentations (odt, odp), HTML, Markdown, plain text, CSV and
-// source code. Nothing is written to disk and nothing is fetched.
+// text, presentations and spreadsheets (odt, odp, ods), RTF, HTML,
+// Markdown, plain text, CSV and source code. Nothing is written to disk
+// and nothing is fetched.
 //
 // Extract turns the bytes into a Doc. A Doc offers three views:
 //
@@ -24,6 +25,7 @@
 package doctext
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"path"
@@ -97,6 +99,8 @@ const (
 	KindXlsx     = "xlsx"
 	KindOdt      = "odt"
 	KindOdp      = "odp"
+	KindOds      = "ods"
+	KindRTF      = "rtf"
 	KindHTML     = "html"
 	KindMarkdown = "markdown"
 	KindText     = "text"
@@ -546,6 +550,8 @@ func Detect(name, mime string, data []byte) string {
 		return KindPDF
 	case ext == "pdf" || mime == "application/pdf":
 		return KindPDF
+	case bytes.HasPrefix(data, []byte(`{\rtf`)):
+		return KindRTF
 	}
 	if k, ok := byExt[ext]; ok {
 		return k
@@ -567,7 +573,7 @@ func Detect(name, mime string, data []byte) string {
 
 var byExt = map[string]string{
 	"docx": KindDocx, "docm": KindDocx, "pptx": KindPptx, "pptm": KindPptx, "ppsx": KindPptx, "xlsx": KindXlsx, "xlsm": KindXlsx,
-	"odt": KindOdt, "odp": KindOdp, "html": KindHTML, "htm": KindHTML, "xhtml": KindHTML, "md": KindMarkdown,
+	"odt": KindOdt, "odp": KindOdp, "ods": KindOds, "rtf": KindRTF, "html": KindHTML, "htm": KindHTML, "xhtml": KindHTML, "md": KindMarkdown,
 	"markdown": KindMarkdown, "txt": KindText, "text": KindText, "log": KindText, "csv": KindCSV, "tsv": KindCSV,
 	"tex": KindLaTeX, "sty": KindLaTeX, "cls": KindLaTeX, "bib": KindBibTeX, "ipynb": KindNotebook, "json": KindData,
 	"yaml": KindData, "yml": KindData, "svg": KindSVG, "zip": KindArchive, "tar": KindArchive, "tgz": KindArchive,
@@ -581,6 +587,8 @@ var byMIME = map[string]string{
 	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":         KindXlsx,
 	"application/vnd.oasis.opendocument.text":                                   KindOdt,
 	"application/vnd.oasis.opendocument.presentation":                           KindOdp,
+	"application/vnd.oasis.opendocument.spreadsheet":                            KindOds,
+	"application/rtf": KindRTF, "text/rtf": KindRTF,
 	"text/html": KindHTML, "application/xhtml+xml": KindHTML, "text/markdown": KindMarkdown, "text/csv": KindCSV,
 	"text/plain": KindText, "application/json": KindData, "image/svg+xml": KindSVG, "application/zip": KindArchive,
 	"application/x-tar": KindArchive, "application/gzip": KindArchive, "application/x-ipynb+json": KindNotebook, "application/xml": KindText, "text/xml": KindText,
@@ -594,8 +602,10 @@ func Extract(ctx context.Context, data []byte, name, mime string, lim Limits) (*
 	switch kind {
 	case KindPDF:
 		return readPDF(ctx, data, lim)
-	case KindDocx, KindPptx, KindXlsx, KindOdt, KindOdp:
+	case KindDocx, KindPptx, KindXlsx, KindOdt, KindOdp, KindOds:
 		return readZip(ctx, kind, data, lim)
+	case KindRTF:
+		return readRTF(ctx, data, lim)
 	case KindHTML:
 		return readHTML(ctx, toUTF8(data), lim), nil
 	case KindMarkdown:

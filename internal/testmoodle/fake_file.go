@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 )
@@ -24,7 +25,8 @@ const FileScript = "/webservice/pluginfile.php"
 type File struct {
 	MIME string
 	Data []byte
-	// Name, when set, is sent as the Content-Disposition file name.
+	// Name, when set, is sent as the Content-Disposition file name (else
+	// the last part of the path, as Moodle does).
 	Name string
 	// Chunked leaves out Content-Length (Moodle sends it).
 	Chunked bool
@@ -108,9 +110,12 @@ func (f *Fake) serveFile(w http.ResponseWriter, r *http.Request) {
 	if !file.Chunked {
 		w.Header().Set("Content-Length", strconv.Itoa(len(file.Data)))
 	}
-	if file.Name != "" {
-		w.Header().Set("Content-Disposition", `inline; filename="`+file.Name+`"`)
+	// Moodle's send_file names every file (Content-Disposition).
+	name := file.Name
+	if name == "" {
+		name = path.Base(r.URL.Path)
 	}
+	w.Header().Set("Content-Disposition", `inline; filename="`+name+`"`)
 	_, _ = w.Write(file.Data)
 }
 

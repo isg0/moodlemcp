@@ -132,6 +132,9 @@ type termView struct {
 	// Teachers are the kept courses' teachers (Moodle's course contacts)
 	// when the teacher filter was given.
 	Teachers []courseTeachers `json:"teachers,omitempty"`
+	// infos are the course details the filters read (by id), for the
+	// teachers of an answer with detail full.
+	infos map[int64]moodle.CourseInfo
 	// Note says how to reach the other courses: when the current term
 	// has none, or when the course cap left some out (capNote); and how
 	// the semester filter matched.

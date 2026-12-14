@@ -73,6 +73,7 @@ var signature = map[string]string{
 	FnQuizzes:          "quizzes",
 	FnBBB:              "bigbluebuttonbns",
 	FnMobileConfig:     "settings",
+	FnNotifications:    "notifications",
 }
 
 var listAnswer = map[string]bool{

@@ -285,6 +285,7 @@ func (c *call) narrow(cs []moodle.Course, f courseFilter, view *termView) (kept 
 				Names: clipNames(info.Teachers())})
 		}
 	}
+	view.infos = infos
 	if f.sem != nil {
 		view.Semester = f.sem.String()
 		switch {

@@ -6,6 +6,7 @@ package tools
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -36,6 +37,8 @@ type overviewCourse struct {
 	Progress    *float64 `json:"progress,omitempty"`
 	Start       *stamp   `json:"start,omitempty"`
 	End         *stamp   `json:"end,omitempty"`
+	// Teachers (detail full) are the course's contacts, names only.
+	Teachers []string `json:"teachers,omitempty"`
 }
 
 type overviewCounts struct {
@@ -113,6 +116,10 @@ func (k *kit) overviewTool() *Tool {
 				roleRes = more[1:]
 			}
 			roles := c.roles(cs, roleRes, &probs)
+			var teachers map[int64][]string
+			if isFull {
+				teachers = c.overviewTeachers(cs, view, &probs)
+			}
 			out := overviewOut{Term: view, Window: window(from, to), Courses: []overviewCourse{}, Next: []dueItem{},
 				Truncated: r.truncated, Omitted: r.omitted, CompleteUntil: r.completeUntil, Errors: probs, Incomplete: probs.any(),
 				Note: dueNote(r)}
@@ -123,6 +130,7 @@ func (k *kit) overviewTool() *Tool {
 				}
 				if isFull {
 					oc.Progress, oc.Start, oc.End = co.Progress, c.at(co.StartDate), c.at(co.EndDate)
+					oc.Teachers = teachers[co.ID]
 				}
 				for _, it := range items {
 					if it.CourseID == co.ID {
@@ -154,6 +162,20 @@ func (k *kit) overviewTool() *Tool {
 		})
 	t.OutputSchema = outSchema[overviewOut](dueEnums, roleEnums)
 	return t
+}
+
+// overviewTeachers names the teachers of the courses: from the course
+// details the filters read, the others in one more read.
+func (c *call) overviewTeachers(cs []moodle.Course, view termView, probs *problems) map[int64][]string {
+	infos := maps.Clone(view.infos)
+	if infos == nil {
+		infos = map[int64]moodle.CourseInfo{}
+	}
+	out := map[int64][]string{}
+	for id, info := range c.teachersOf(cs, infos, probs) {
+		out[id] = clipNames(info.Teachers())
+	}
+	return out
 }
 
 // gradeBatch reads the grade items of every course in one batch, with

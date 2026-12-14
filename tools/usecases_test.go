@@ -76,7 +76,8 @@ func TestOverview(t *testing.T) {
 	if len(next) != 1 || next[0]["name"] != "Sheet 1" || next[0]["status"] != "draft" || next[0]["url"] != nil {
 		t.Errorf("next: %v", next)
 	}
-	v = e.use(tools.ToolOverview, `{"days":30,"detail":"full"}`, 4)
+	// Full detail reads the teachers too.
+	v = e.use(tools.ToolOverview, `{"days":30,"detail":"full"}`, 5)
 	if c := obj(v["counts"]); c["due"] != float64(4) || c["needsAction"] != float64(2) {
 		t.Errorf("30 days: %v", c)
 	}

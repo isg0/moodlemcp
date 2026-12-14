@@ -30,7 +30,8 @@ import (
 // it does for every other request, never in the address. The service
 // must allow file downloads ("downloadfiles"), as moodle_mobile_app does.
 // Errors are answered as JSON (AJAX_SCRIPT): {"error", "errorcode"}; a
-// missing file also with HTTP 404 (send_file_not_found).
+// missing file also with HTTP 404 (send_file_not_found). Files come with
+// Content-Disposition (send_file, lib/filelib.php), errors without.
 
 // FileScript is the path of Moodle's file script for web service clients.
 const FileScript = "/webservice/pluginfile.php"
@@ -173,8 +174,13 @@ func (s *WS) File(ctx context.Context, filePath string, limit int64) (FileData, 
 	if int64(buf.Len()) > limit {
 		return FileData{}, ErrFileTooLarge(limit)
 	}
-	if err := moodleFileError(ctype, buf.Bytes()); err != nil {
-		return FileData{}, err
+	// Moodle sends every file with Content-Disposition (send_file), its
+	// JSON errors without one: a course's JSON file shaped like an error
+	// stays a file.
+	if resp.Header.Get("Content-Disposition") == "" {
+		if err := moodleFileError(ctype, buf.Bytes()); err != nil {
+			return FileData{}, err
+		}
 	}
 	name := path.Base(filePath)
 	if n, err := url.PathUnescape(name); err == nil {
