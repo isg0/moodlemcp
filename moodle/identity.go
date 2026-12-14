@@ -55,6 +55,7 @@ var signature = map[string]string{
 	FnQuizBestGrade:    "hasgrade",
 	FnBBBRecordings:    "status",
 	FnUserGroups:       "groups",
+	FnActivityGroups:   "groups",
 	FnQuizAttempts:     "attempts",
 	FnQuizAttemptsOld:  "attempts",
 	FnUpdatesSince:     "instances",

@@ -62,6 +62,7 @@ var readOnlyFunctions = map[string]bool{
 	"core_block_get_course_blocks":                                true,
 	"core_group_get_course_user_groups":                           true,
 	"core_group_get_activity_groupmode":                           true,
+	"core_group_get_activity_allowed_groups":                      true,
 	"core_calendar_get_calendar_events":                           true,
 	"core_calendar_get_action_events_by_courses":                  true,
 	"core_calendar_get_action_events_by_course":                   true,

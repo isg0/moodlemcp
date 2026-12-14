@@ -701,6 +701,16 @@ const MaxParticipants = 1000
 // at most MaxParticipants.
 func ParticipantsReq(courseID int64) Req { return ParticipantsUpToReq(courseID, MaxParticipants) }
 
+// ParticipantsPageReq reads one page of a course's members (full name and
+// roles only): limit members from the from-th on (Moodle's limitfrom and
+// limitnumber options, 4.5 and 5.3).
+func ParticipantsPageReq(courseID int64, from, limit int) Req {
+	r := ParticipantsUpToReq(courseID, limit)
+	r.Params.Set("options[2][name]", "limitfrom")
+	r.Params.Set("options[2][value]", strconv.Itoa(from))
+	return r
+}
+
 // ParticipantsUpToReq is ParticipantsReq with another limit: a caller
 // that asks for one more than it shows (MaxParticipants+1) can tell a
 // course with more members from one with exactly that many.

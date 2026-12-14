@@ -71,7 +71,9 @@ var declared = map[string][]string{
 	FnParticipants:  {"fullname", "roles", "roles.shortname", "roles.name"},
 	FnQuizBestGrade: {"hasgrade", "grade"},
 	FnUserGroups:    {"groups", "groups.id", "groups.name", "groups.description", "groups.courseid"},
-	FnBBBRecordings: {"status", "tabledata", "tabledata.data"},
+	// group_description, the same structure as the user's groups.
+	FnActivityGroups: {"groups", "groups.id", "groups.name", "groups.description", "groups.courseid"},
+	FnBBBRecordings:  {"status", "tabledata", "tabledata.data"},
 	FnUpdatesSince: {"instances", "instances.contextlevel", "instances.id", "instances.updates", "instances.updates.name",
 		"instances.updates.timeupdated", "instances.updates.itemids"},
 	FnQuizAttempts:     {"attempts", "attempts.quiz", "attempts.userid", "attempts.state", "attempts.timestart"},
@@ -159,6 +161,7 @@ func TestDecodedFieldsAreDeclared(t *testing.T) {
 		{FnPosts, "", DiscussionPosts{}},
 		{FnParticipants, "", Participant{}},
 		{FnUserGroups, "groups.", Group{}},
+		{FnActivityGroups, "groups.", Group{}},
 		{FnUpdatesSince, "instances.", UpdatedInstance{}},
 		{FnQuizAttempts, "attempts.", QuizAttempt{}},
 		{FnQuizAttemptsOld, "attempts.", QuizAttempt{}},

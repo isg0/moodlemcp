@@ -17,7 +17,27 @@ const (
 	FnQuizAttempts     = "mod_quiz_get_user_quiz_attempts"
 	FnQuizAttemptsOld  = "mod_quiz_get_user_attempts"
 	FnListParticipants = "mod_assign_list_participants"
+	// FnActivityGroups lists the groups the user may see in an activity
+	// (moodle_mobile_app in 4.5 and 5.3).
+	FnActivityGroups = "core_group_get_activity_allowed_groups"
 )
+
+// ActivityGroupsReq reads the groups the user may see in an activity, by
+// its course module id. The user is the token's: the optional userid
+// (another user needs moodle/course:managegroups) is never sent.
+func ActivityGroupsReq(cmid int64) Req {
+	return Req{Function: FnActivityGroups, Params: url.Values{"cmid": {itoa(cmid)}}}
+}
+
+// ActivityGroups decodes the groups of an activity: id, name and
+// description of each (group_description in group/externallib.php).
+func ActivityGroups(r Res) ([]Group, error) {
+	var out struct {
+		Groups []Group `json:"groups"`
+	}
+	err := Decode(r, &out)
+	return out.Groups, err
+}
 
 // Fallback names the function the tools use in fn's place on a site
 // without fn ("" when none): FnQuizAttemptsOld for FnQuizAttempts.
@@ -120,7 +140,11 @@ func QuizAttempts(r Res) ([]QuizAttempt, error) {
 const MaxListedParticipants = 500
 
 // ListParticipantsReq lists an assignment's participants with their
-// submission state (a teacher's view), optionally of one group.
+// submission state (a teacher's view), optionally of one group: groupID
+// 0 lists all, another id only the members of that group (Moodle's
+// groupid parameter, VALUE_REQUIRED in 4.5 and 5.3). Moodle names a
+// participant's group (GroupName) only in a team submission assignment;
+// to filter by group, pass its id (ActivityGroups resolves a name).
 func ListParticipantsReq(assignID, groupID int64) Req {
 	return Req{Function: FnListParticipants, Params: url.Values{
 		"assignid": {itoa(assignID)}, "groupid": {itoa(groupID)}, "filter": {""},

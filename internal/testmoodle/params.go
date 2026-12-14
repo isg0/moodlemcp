@@ -69,7 +69,8 @@ var signatures = map[string][]string{
 	"mod_quiz_get_user_attempts":      {"quizid:int!", "userid:int", "status:alpha", "includepreviews:bool"},
 	"mod_assign_list_participants": {"assignid:int!", "groupid:int!", "filter!", "skip:int", "limit:int", "onlyids:bool",
 		"includeenrolments:bool", "tablesort:bool"},
-	"core_user_get_course_user_profiles": {"userlist[]!", "userlist[][userid]:int!", "userlist[][courseid]:int!"},
+	"core_user_get_course_user_profiles":     {"userlist[]!", "userlist[][userid]:int!", "userlist[][courseid]:int!"},
+	"core_group_get_activity_allowed_groups": {"cmid:int!", "userid:int"},
 	"tool_mobile_call_external_functions": {"requests[]!", "requests[][function]:alphanumext!", "requests[][arguments]",
 		"requests[][settingraw]:bool", "requests[][settingfilter]:bool", "requests[][settingfileurl]:bool", "requests[][settinglang]"},
 }

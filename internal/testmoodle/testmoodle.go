@@ -148,8 +148,16 @@ type Fake struct {
 	Gradable map[int64]bool
 	// AssignParticipants answer mod_assign_list_participants per
 	// assignment id; an assignment without an entry is refused as Moodle
-	// refuses a user without mod/assign:viewgrades.
+	// refuses a user without mod/assign:viewgrades. A participant's
+	// "groupid" is the group it belongs to: the groupid filter reads it
+	// always, the answer names it (groupid, groupname) only for a team
+	// submission assignment ("teamsubmission" 1 in Assignments), as
+	// Moodle does. skip and limit page the list.
 	AssignParticipants map[int64][]map[string]any
+	// ActivityGroups answer core_group_get_activity_allowed_groups per
+	// course module id (id, name, description; courseid is added); a
+	// module without an entry and not in Modules is not found.
+	ActivityGroups map[int64][]map[string]any
 	// Reorder, when set, changes the answers of each batch before they
 	// are sent (a Moodle that answers out of step, for tests of the
 	// answer checks); Reordered counts the batches it changed.
@@ -241,6 +249,7 @@ func allFunctions() []string {
 		"mod_assign_submit_for_grading", "mod_forum_add_discussion_post", "mod_forum_add_discussion",
 		"core_course_get_updates_since", "mod_quiz_get_user_quiz_attempts", "mod_quiz_get_user_attempts",
 		"mod_assign_list_participants", "core_user_get_course_user_profiles", "tool_mobile_get_config",
+		"core_group_get_activity_allowed_groups",
 	}
 }
 
@@ -677,15 +686,18 @@ func (f *Fake) answerBase(fn string, form url.Values) any {
 		return p
 	case "core_enrol_get_enrolled_users": //nolint:misspell // British on purpose: Moodle function name
 		ps := nonNil(f.Participants[id("courseid")])
+		from, limit := 0, 0
 		for i := 0; form.Get("options["+strconv.Itoa(i)+"][name]") != ""; i++ {
-			// Moodle's limitnumber option (0: no limit).
-			if form.Get("options["+strconv.Itoa(i)+"][name]") == "limitnumber" {
-				if n := id("options[" + strconv.Itoa(i) + "][value]"); n > 0 && int(n) < len(ps) {
-					ps = ps[:n]
-				}
+			// Moodle's limitfrom and limitnumber options (SQL limits;
+			// limitnumber 0: no limit).
+			switch form.Get("options[" + strconv.Itoa(i) + "][name]") {
+			case "limitfrom":
+				from = int(id("options[" + strconv.Itoa(i) + "][value]"))
+			case "limitnumber":
+				limit = int(id("options[" + strconv.Itoa(i) + "][value]"))
 			}
 		}
-		return ps
+		return page(ps, from, limit)
 	case "core_course_get_updates_since":
 		return map[string]any{"instances": nonNil(f.Updates[id("courseid")]), "warnings": []any{}}
 	case "mod_quiz_get_user_quiz_attempts":
@@ -699,16 +711,15 @@ func (f *Fake) answerBase(fn string, form url.Values) any {
 			return map[string]any{"exception": "required_capability_exception", "errorcode": "nopermissions",
 				"message": "Sorry, but you do not currently have permissions to do that (View grades)."}
 		}
-		if g := id("groupid"); g > 0 {
-			var in []map[string]any
-			for _, p := range ps {
-				if toInt(p["groupid"]) == g {
-					in = append(in, p)
-				}
-			}
-			ps = in
+		return f.assignParticipants(ps, id("assignid"), id("groupid"), int(id("skip")), int(id("limit")))
+	case "core_group_get_activity_allowed_groups":
+		gs, ok := f.ActivityGroups[id("cmid")]
+		cm, known := f.Modules[id("cmid")]
+		if !ok && !known {
+			return noRecord()
 		}
-		return nonNil(ps)
+		out := withIDs(gs, "courseid", toInt(cm["course"]), "description", "", "descriptionformat", 1, "idnumber", "")
+		return map[string]any{"groups": out, "canaccessallgroups": false, "warnings": []any{}}
 	case "core_user_get_course_user_profiles":
 		return f.profiles(form)
 	case "core_user_get_users_by_field":
@@ -829,6 +840,42 @@ func (f *Fake) profiles(form url.Values) any {
 			"enrolledcourses": []map[string]any{}, "roles": roles})
 	}
 	return out
+}
+
+// page is rows from the from-th on, at most limit of them (0: all).
+func page(rows []map[string]any, from, limit int) []map[string]any {
+	rows = rows[min(max(from, 0), len(rows)):]
+	if limit > 0 && limit < len(rows) {
+		rows = rows[:limit]
+	}
+	return rows
+}
+
+// assignParticipants answers mod_assign_list_participants: the members of
+// group (0: all), a page of them (skip, limit 0: all), with the group
+// named only for a team submission assignment.
+func (f *Fake) assignParticipants(ps []map[string]any, assignID, group int64, skip, limit int) []map[string]any {
+	team := false
+	for _, as := range f.Assignments {
+		for _, a := range as {
+			if toInt(a["id"]) == assignID {
+				team = toInt(a["teamsubmission"]) == 1
+			}
+		}
+	}
+	var in []map[string]any
+	for _, p := range ps {
+		if group > 0 && toInt(p["groupid"]) != group {
+			continue
+		}
+		p = maps.Clone(p)
+		if !team {
+			delete(p, "groupid")
+			delete(p, "groupname")
+		}
+		in = append(in, p)
+	}
+	return page(nonNil(in), skip, limit)
 }
 
 // visible is a course's visibility as core_enrol_get_users_courses sends
