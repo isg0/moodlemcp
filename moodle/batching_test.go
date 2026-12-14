@@ -23,7 +23,8 @@ import (
 
 // doer wraps the test client: it can hold each request a while (to see
 // how many run at once), refuse batches over a number of functions as too
-// large, and cancel a context after some requests.
+// large, and cancel a context when a request starts (cancelAt counts
+// from 1).
 type doer struct {
 	inner    moodle.Doer
 	hold     time.Duration
@@ -45,7 +46,9 @@ func (d *doer) Do(req *http.Request) (*http.Response, error) {
 	body, _ := io.ReadAll(req.Body)
 	req.Body = io.NopCloser(bytes.NewReader(body))
 	if n := d.sent.Add(1); d.cancel != nil && n == d.cancelAt {
-		defer d.cancel()
+		// Before the request goes on: a worker that starts another
+		// request afterwards sees the context ended.
+		d.cancel()
 	}
 	now := d.inFlight.Add(1)
 	defer d.inFlight.Add(-1)
@@ -122,7 +125,8 @@ func TestOutOfStepBatchTurnsBatchingOff(t *testing.T) {
 	}
 }
 
-// Two batches that stop early in one run: the rest goes one by one.
+// Two batches that stop early in one run and few requests left (at most
+// four): the rest goes one by one.
 func TestTwoEarlyStopsSwitchToSingleCalls(t *testing.T) {
 	t.Parallel()
 	f := testmoodle.New(t)
@@ -151,8 +155,8 @@ func TestTwoEarlyStopsSwitchToSingleCalls(t *testing.T) {
 	}
 }
 
-// A batch whose answer is over the size cap is split in half until it
-// fits, down to single calls.
+// A batch whose answer is over the size cap goes one by one; the session
+// keeps batching.
 func TestTooLargeBatchIsSplit(t *testing.T) {
 	t.Parallel()
 	for _, maxFns := range []int{7, 1} {
@@ -191,7 +195,10 @@ func TestSingleCallsRunConcurrently(t *testing.T) {
 }
 
 // A context that ends stops the single calls; what was not asked carries
-// the error, never an empty answer.
+// the error, never an empty answer. The context ends when the second
+// request starts; each of the other workers may have passed its check
+// already and sends at most one more, so at most 2+3 requests go out,
+// however the goroutines are scheduled.
 func TestSingleCallsStopWithTheContext(t *testing.T) {
 	t.Parallel()
 	f := testmoodle.New(t)
@@ -204,7 +211,7 @@ func TestSingleCallsStopWithTheContext(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("Run = %v", err)
 	}
-	if n := d.sent.Load(); n > 8 {
+	if n := d.sent.Load(); n > 5 {
 		t.Errorf("%d requests sent after the context ended", n)
 	}
 	for i, r := range res {
