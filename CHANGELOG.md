@@ -298,6 +298,12 @@ development state on `main`.
 
 ### Changed
 
+- Docs: the README lists every tool with its arguments, the ten prompts and
+  the template resources, and has troubleshooting rows for the messages of
+  the file reader, search, forum and notification tools, the prompts and
+  `moodlemcp login` and `token`; `docs/use-cases.md` covers the new
+  questions and every prompt, `docs/moodle-versions.md` the functions and
+  fields the study features read, and the ADR an addendum on them.
 - Course id arguments say to take the id from `moodle_overview`.
 - The write answer keeps Moodle's ids and status only, not a new post's
   whole export.

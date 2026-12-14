@@ -27,13 +27,21 @@ security fixes.
 ## Scope
 
 **In scope:** moodlemcp itself, including:
-- token handling and redaction;
+- token handling and redaction, including where `moodlemcp login` and
+  `moodlemcp token` store the token (the system keyring through
+  `secret-tool` or `security`, or a token file of mode 600, by default
+  `token` in the `moodlemcp` folder of your user config directory);
 - the SSRF-safe HTTP client (`netguard`);
 - the function allowlists, the generic call's own-user-id check and the
   write confirmation (including a shared `ConfirmStore`);
 - HTTP mode (bearer token, loopback bind, `Host` header check);
 - the plugin launcher and its release checks (digests and the optional
-  minisign signature).
+  minisign signature);
+- the file reader (`moodle_read_file`, the `doctext` package): fetching
+  only the course's own files, and its limits against damaged files and
+  compression bombs;
+- the scope of `moodle_notifications` (the user's own only, not offered
+  under a course limit) and of `moodle_search`.
 
 **Out of scope:** problems in Moodle itself, or in your institution's Moodle
 site. Report those to the Moodle project (<https://moodle.org/security>) or

@@ -137,6 +137,68 @@ and applies Moodle's rule; see docs/use-cases.md for the fallbacks.
   `lib/moodlelib.php`; used as `usergetmidnight(time()) + courseduration` in
   `course/lib.php`); the term rule ignores an end date within a day of it.
 
+## Functions and fields of the study features
+
+Read in both lines' source (4.5.17 and 5.3.2, the same in both; 5.3 paths
+under `public/`); the fake Moodle declares each with these parameters.
+
+- `core_course_get_courses_by_field` with `field` `ids` and a
+  comma-separated `value` (`PARAM_SEQUENCE`), at most 30 courses per
+  request, in a batch: `categoryname`, `contacts` (the course contacts,
+  the teachers by default through `$CFG->coursecontact`; only `fullname`
+  is read), `format`, `startdate` and `marker` (the highlighted section)
+  (`course/externallib.php`, `get_course_public_information` plus the
+  fields for a user who may enter the course). The `semester` and
+  `teacher` filters, `teachers` in the answers and the section dates use
+  it; an answer about a course not asked for is dropped.
+- `mod_forum_get_forums_by_courses`: `istracked`, and `unreadpostscount`
+  only for a forum the user tracks (`forum_tp_count_forum_unread_posts`);
+  `type` `news` is the announcements forum.
+- `mod_forum_get_forum_discussions`: `numunread` (0 when the forum is not
+  tracked for the user) and `starred`; Moodle lists pinned, then starred
+  discussions first.
+- `message_popup_get_popup_notifications` with `useridto` (always the
+  user's own id), `newestfirst` 1, `limit` and `offset`: `notifications`
+  with `useridto`, `subject`, `text` (`message_format_message_text`),
+  `contexturl`, `contexturlname`, `timecreated`, `timeread` (null while
+  unread), `component` and `eventtype`, and `unreadcount`. The function
+  only selects (`message/output/popup/classes/api.php`): reading marks
+  nothing read. A notification addressed to anyone else is dropped. It is
+  in the mobile service, a curated read only: the generic call refuses
+  every `message` function.
+- `core_course_get_contents`: each file of an activity's `contents` has
+  `timecreated` and `timemodified` (`PARAM_INT`), and
+  `contentsinfo.lastmodified` is the latest `timemodified` of the
+  module's files (computed even with `excludecontents`); `moodle_search`
+  dates its hits with them. A module's `contextid` tells
+  `moodle_read_file` which files belong to the course. No line declares
+  dates for a section: in the weekly format section n is the n-th week
+  from the course start (`course/format/weeks/lib.php`,
+  `get_section_dates`); other sections get dates only from their names.
+  A course with relative dates starts at the user's enrolment, which the
+  answer cannot tell.
+- The `*_by_courses` functions of pages, resources, folders, links and
+  quizzes, and `mod_assign_get_assignments`: `intro`, for a page its
+  `content`, and `timemodified` where declared; `moodle_search` reads them.
+- Search hits on a section link `course/section.php?id=<section id>`, the
+  section's own page since Moodle 4.4 (both supported lines have it).
+- Files: `webservice/pluginfile.php/<contextid>/<component>/<filearea>/...`
+  reads the token with `required_param`, which takes POST before GET
+  (`lib/classes/param.php`), so moodlemcp sends it in the POST body. The
+  service must allow file downloads (`downloadfiles`, as
+  `moodle_mobile_app` does). Errors come as JSON (`error`, `errorcode`;
+  `AJAX_SCRIPT`), a missing file also with HTTP 404
+  (`send_file_not_found`); a file comes with `Content-Disposition`
+  (`send_file`, `lib/filelib.php`) and an error without, which is how
+  moodlemcp tells a course's JSON file from an error answer.
+- `moodlemcp login`: `login/token.php` takes a POST of `username`,
+  `password` and `service` (`moodle_mobile_app`) and answers `token` and
+  `privatetoken`, or `error` and `errorcode`. moodlemcp maps the codes
+  `invalidlogin`, `enablewsdescription`, `servicenotavailable`,
+  `sitemaintenance`, `usernotconfirmed`, `noguest`, `passwordisexpired`
+  and `restoredaccountresetpassword` to its own texts, never shows
+  Moodle's message, and does not even decode `privatetoken`.
+
 ## Fields Moodle does not send
 
 Reading the declarations showed three fields moodlemcp used to promise
