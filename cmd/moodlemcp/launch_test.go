@@ -480,7 +480,7 @@ func TestLauncherChecksTheSignature(t *testing.T) {
 	// plugin's key.
 	fake := t.TempDir()
 	stub := "#!/bin/sh\nkey= sig=\nwhile [ $# -gt 0 ]; do case $1 in -p) key=$2; shift ;; -x) sig=$2; shift ;; esac; shift; done\n" +
-		"grep -q RWTEST \"$key\" && grep -q good \"$sig\"\n"
+		"grep -q RWTEST \"$key\" && grep -q good \"$sig\" && echo 'Trusted comment: moodlemcp 1.2.3 SHA256SUMS'\n"
 	if err := os.WriteFile(filepath.Join(fake, "minisign"), []byte(stub), 0o700); err != nil { //nolint:gosec // executable stub
 		t.Fatal(err)
 	}

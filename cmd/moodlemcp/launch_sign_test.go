@@ -1,0 +1,217 @@
+// Copyright 2026 Alexander Butenschön
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// Release signing (scripts/sign.sh), the release check
+// (scripts/release-check.sh) and what the launcher demands of a signature
+// and of its download directory.
+
+// needMinisign skips a test that needs the real minisign tool.
+func needMinisign(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("minisign"); err != nil {
+		t.Skip("minisign is not installed: the signing tests need it (https://jedisct1.github.io/minisign/)")
+	}
+}
+
+// minisignKey makes a throwaway key pair without a password in a test
+// directory and returns the public and the secret key file.
+func minisignKey(t *testing.T) (string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	pub, sec := filepath.Join(dir, "test.pub"), filepath.Join(dir, "test.key")
+	cmd := exec.CommandContext(t.Context(), "minisign", "-G", "-W", "-p", pub, "-s", sec) //nolint:gosec // test: paths in the test's own temp dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("minisign -G: %v %s", err, out)
+	}
+	return pub, sec
+}
+
+// scriptEnv is the environment without any CI or signing variable, so a
+// key or a tag of the pipeline running the tests never leaks in.
+func scriptEnv(extra ...string) []string {
+	var out []string
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "MINISIGN_") || strings.HasPrefix(kv, "CI_") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, extra...)
+}
+
+// runScript runs scripts/<name> of root with env and returns stdout,
+// stderr and the error.
+func runScript(t *testing.T, root, name string, env []string, args ...string) (string, string, error) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "sh", append([]string{filepath.Join(root, "scripts", name)}, args...)...) //nolint:gosec // test: runs the script under test
+	cmd.Env = env
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	err := cmd.Run()
+	return out.String(), errb.String(), err
+}
+
+// scriptRoot is a temporary checkout holding the named scripts of this
+// repository.
+func scriptRoot(t *testing.T, names ...string) string {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "scripts"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range names {
+		b, err := os.ReadFile(filepath.Join(repoRoot(t), "scripts", n)) //nolint:gosec // test: a script of this repository
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "scripts", n), b, 0o755); err != nil { //nolint:gosec // executable script
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+// signSums signs body as SHA256SUMS of version with sign.sh and returns
+// the signature file's content.
+func signSums(t *testing.T, sec, version, body string) string {
+	t.Helper()
+	root := scriptRoot(t, "sign.sh")
+	if err := os.MkdirAll(filepath.Join(root, "dist"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "dist", "SHA256SUMS"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, errs, err := runScript(t, root, "sign.sh", scriptEnv("MINISIGN_SECRET_KEY="+sec, "CI_COMMIT_TAG=v"+version), version); err != nil {
+		t.Fatalf("sign.sh %s: %v %s %s", version, err, out, errs)
+	}
+	sig, err := os.ReadFile(filepath.Join(root, "dist", "SHA256SUMS.minisig")) //nolint:gosec // test: the test's own temp dir
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(sig)
+}
+
+// A valid signature of another release's SHA256SUMS must not stand in for
+// this one: the signed trusted comment names the release.
+func TestLauncherRequiresTheTrustedCommentOfTheRelease(t *testing.T) {
+	t.Parallel()
+	plat := launcherOS(t)
+	needCurl(t)
+	needMinisign(t)
+	pub, sec := minisignKey(t)
+	name := "moodlemcp-" + plat
+	sums := sumsFor(name, fakeBinary)
+	rel := newRelease(t, "1.2.3", "")
+	rel.set("SHA256SUMS", sums)
+	rel.set(name, fakeBinary)
+	root := fakeRoot(t)
+	key, err := os.ReadFile(pub) //nolint:gosec // test file
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "scripts", "minisign.pub"), key, 0o600); err != nil { //nolint:gosec // test: the test's own temp dir
+		t.Fatal(err)
+	}
+
+	rel.set("SHA256SUMS.minisig", signSums(t, sec, "1.2.2", sums))
+	_, errs, err := launch(t, root, rel.env(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3"), "x")
+	if err == nil || !strings.Contains(errs, "is not the one of release 1.2.3") {
+		t.Errorf("a signature of release 1.2.2 was taken for 1.2.3: %v %s", err, errs)
+	}
+
+	rel.set("SHA256SUMS.minisig", signSums(t, sec, "1.2.3", sums))
+	out, errs, err := launch(t, root, rel.env(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3"), "ok")
+	if err != nil || out != "prebuilt ok\n" {
+		t.Errorf("the release's own signature: %v %q %s", err, out, errs)
+	}
+}
+
+// releaseDir lists the launcher's cache directory of a release.
+func releaseDir(t *testing.T, data, version string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(data, "bin", "release-"+version))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	slices.Sort(names)
+	return names
+}
+
+// Downloads go into a private directory of their own in the temp
+// directory: nothing half-checked is ever next to the cached binary, and
+// the checked binary is moved out of the temp directory.
+func TestLauncherDownloadLeavesOnlyTheCheckedBinary(t *testing.T) {
+	t.Parallel()
+	plat := launcherOS(t)
+	needCurl(t)
+	name := "moodlemcp-" + plat
+	rel := newRelease(t, "1.2.3", "")
+	rel.set("SHA256SUMS", sumsFor(name, "another binary"))
+	rel.set(name, fakeBinary)
+	root := fakeRoot(t)
+	data, tmp := t.TempDir(), t.TempDir()
+	env := rel.env(root, data, "MOODLEMCP_VERSION=1.2.3", "TMPDIR="+tmp)
+
+	if _, errs, err := launch(t, root, env, "x"); err == nil || !strings.Contains(errs, "does not match its SHA256SUMS") {
+		t.Fatalf("a wrong digest: %v %s", err, errs)
+	}
+	if got := releaseDir(t, data, "1.2.3"); len(got) != 0 {
+		t.Errorf("a refused download left %v", got)
+	}
+
+	rel.set("SHA256SUMS", sumsFor(name, fakeBinary))
+	if out, errs, err := launch(t, root, env, "y"); err != nil || out != "prebuilt y\n" {
+		t.Fatalf("download: %v %q %s", err, out, errs)
+	}
+	if got, want := releaseDir(t, data, "1.2.3"), []string{name, name + ".sha256"}; !slices.Equal(got, want) {
+		t.Errorf("release directory = %v, want %v", got, want)
+	}
+	runs, err := filepath.Glob(filepath.Join(tmp, "*"))
+	if err != nil || len(runs) != 2 {
+		t.Fatalf("want one download directory per run in TMPDIR, got %v %v", runs, err)
+	}
+	left := 0
+	for _, run := range runs {
+		if info, err := os.Stat(run); err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
+			t.Errorf("download directory %s is not private: %v %v", run, info, err)
+		}
+		if _, err := os.Stat(filepath.Join(run, name)); err == nil {
+			left++
+		}
+	}
+	// The refused binary stays in its run's directory; the checked one
+	// was moved into the cache.
+	if left != 1 {
+		t.Errorf("%d binaries left in the temp directory, want 1", left)
+	}
+}
+
+// A GitLab address without https is refused with a fixed text, before
+// anything is downloaded or built.
+func TestLauncherRefusesAGitLabWithoutHTTPS(t *testing.T) {
+	t.Parallel()
+	launcherOS(t)
+	root := fakeRoot(t)
+	env := cleanEnv("CLAUDE_PLUGIN_ROOT="+root, "CLAUDE_PLUGIN_DATA="+t.TempDir(),
+		"MOODLEMCP_VERSION=1.2.3", "MOODLEMCP_GITLAB_URL=http://127.0.0.1:9")
+	if _, errs, err := launch(t, root, env, "x"); err == nil || !strings.Contains(errs, "MOODLEMCP_GITLAB_URL must start with https://") {
+		t.Errorf("plain http: %v %s", err, errs)
+	}
+}
