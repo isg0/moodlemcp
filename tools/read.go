@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -112,7 +113,12 @@ type myCourse struct {
 type myCoursesOut struct {
 	Courses []myCourse `json:"courses"`
 	Count   int        `json:"count"`
-	Stored  bool       `json:"stored"`
+	// RolesOmitted counts the courses whose role was not read (role
+	// unknown): the role reads stop at maxCourseFanout courses, the
+	// ones that started last; Note says so.
+	RolesOmitted int    `json:"rolesOmitted,omitempty"`
+	Note         string `json:"note,omitempty"`
+	Stored       bool   `json:"stored"`
 }
 
 func (k *kit) myCoursesTool() *Tool {
@@ -130,15 +136,22 @@ func (k *kit) myCoursesTool() *Tool {
 				return nil, err
 			}
 			shown := slices.DeleteFunc(cs, func(co moodle.Course) bool { return bool(co.Hidden) && !in.IncludeHidden })
-			// The roles of every listed course in one batch.
-			res, err := c.batch(c.roleReqs(shown))
+			// The roles of the listed courses in one batch, at most
+			// maxCourseFanout of them (the ones that started last).
+			read, omitted := capCourses(shown)
+			res, err := c.batch(c.roleReqs(read))
 			if err != nil {
 				return nil, err
 			}
-			roles := c.roles(shown, res)
-			out := myCoursesOut{Courses: []myCourse{}}
+			roles := c.roles(read, res)
+			out := myCoursesOut{Courses: []myCourse{}, RolesOmitted: omitted}
+			if omitted > 0 {
+				out.Note = "The roles of only the " + strconv.Itoa(maxCourseFanout) + " courses that started last were read; " +
+					strconv.Itoa(omitted) + " earlier ones show role unknown (moodle_overview with a term or termFrom and termTo that matches them reads their roles)."
+			}
 			for _, co := range shown {
-				mc := myCourse{ID: co.ID, ShortName: co.ShortName, FullName: co.FullName, Role: roles[co.ID], Start: unixAt(co.StartDate),
+				role := cmp.Or(roles[co.ID], moodle.RoleUnknown)
+				mc := myCourse{ID: co.ID, ShortName: co.ShortName, FullName: co.FullName, Role: role, Start: unixAt(co.StartDate),
 					End: unixAt(co.EndDate), Progress: co.Progress, GradesShown: co.ShowGrades == nil || bool(*co.ShowGrades),
 					Summary: text(co.Summary, 1000)}
 				if isFull {

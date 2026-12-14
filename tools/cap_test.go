@@ -64,3 +64,30 @@ func TestOverviewRolesAlwaysInTheEnum(t *testing.T) {
 		}
 	}
 }
+
+// moodle_my_courses lists every course but reads the role of at most 60,
+// the ones that started last; the others are unknown, and it says so.
+func TestMyCoursesCapsTheRoleReads(t *testing.T) {
+	e := newEnv(t)
+	manyCourses(e, 70)
+	v := e.ok(tools.ToolMyCourses, `{"includeHidden":true}`)
+	cs := list(v["courses"])
+	if len(cs) != 73 {
+		t.Fatalf("courses: %d", len(cs))
+	}
+	if n := e.f.Count(moodle.FnCourseProfiles); n != 60 {
+		t.Errorf("role reads: %d", n)
+	}
+	unknown := 0
+	for _, co := range cs {
+		if str(obj(co)["role"]) == moodle.RoleUnknown {
+			unknown++
+			if id := obj(co)["id"].(float64); id >= 300 && id < 360 {
+				t.Errorf("one of the 60 newest courses lost its role: %v", id)
+			}
+		}
+	}
+	if unknown != 13 || v["rolesOmitted"] != float64(13) || !strings.Contains(str(v["note"]), "started last") {
+		t.Errorf("unknown %d, rolesOmitted %v, note %v", unknown, v["rolesOmitted"], v["note"])
+	}
+}
