@@ -117,6 +117,7 @@ type myCourse struct {
 }
 
 type myCoursesOut struct {
+	answerMeta
 	Courses []myCourse `json:"courses"`
 	Count   int        `json:"count"`
 	// RolesOmitted counts the courses whose role was not read (role
@@ -227,6 +228,7 @@ type contentSection struct {
 }
 
 type contentsOut struct {
+	answerMeta
 	CourseID      int64            `json:"courseId"`
 	Sections      []contentSection `json:"sections"`
 	LeftOut       []string         `json:"leftOut,omitempty"`
@@ -352,6 +354,7 @@ type assignItem struct {
 }
 
 type assignmentsOut struct {
+	answerMeta
 	Term            termView     `json:"term"`
 	Assignments     []assignItem `json:"assignments"`
 	Count           int          `json:"count"`
@@ -492,7 +495,7 @@ func submissionStatus(st *moodle.SubmissionStatus, isFull bool) *assignStatus {
 type calendarIn struct {
 	CourseID   int64  `json:"courseId,omitempty"`
 	PastDays   int    `json:"pastDays,omitempty"`
-	FutureDays int    `json:"futureDays,omitempty"`
+	FutureDays *int   `json:"futureDays,omitempty"`
 	Detail     string `json:"detail,omitempty"`
 }
 
@@ -523,8 +526,8 @@ func (k *kit) calendarTool() *Tool {
 		"Course, group and activity events (lectures, exams, deadlines) of one course or every course in a window around today: name, type, module, start and duration; with detail full also the description as text and the event ids. Never the user's private events.",
 		obj(map[string]any{
 			"courseId":   optionalCourseProp,
-			"pastDays":   intProp("days back from today (default 0)", 0, maxWindowDays),
-			"futureDays": intProp("days ahead (default 60)", 0, maxWindowDays),
+			"pastDays":   intProp("whole days back before today (default 0)", 0, maxWindowDays),
+			"futureDays": intProp("whole days ahead after today (default 60; 0: today only)", 0, maxWindowDays),
 			"detail":     detailProp,
 		}),
 		[]string{moodle.FnUsersCourses, moodle.FnCalendarEvents},
@@ -533,16 +536,22 @@ func (k *kit) calendarTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
-			if in.PastDays < 0 || in.FutureDays < 0 || in.PastDays > maxWindowDays || in.FutureDays > maxWindowDays {
+			future := defaultFutureDays
+			if in.FutureDays != nil {
+				future = *in.FutureDays
+			}
+			if in.PastDays < 0 || future < 0 || in.PastDays > maxWindowDays || future > maxWindowDays {
 				return nil, inputError("pastDays and futureDays must be between 0 and 400")
 			}
-			future := cmp.Or(in.FutureDays, defaultFutureDays)
 			cs, err := c.courses(in.CourseID)
 			if err != nil {
 				return nil, err
 			}
-			now := k.now()
-			from, to := now.AddDate(0, 0, -in.PastDays), now.AddDate(0, 0, future)
+			// Whole UTC days: today starts at 00:00 UTC, so this
+			// morning's events are in the window.
+			now := k.now().UTC()
+			today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+			from, to := today.AddDate(0, 0, -in.PastDays), today.AddDate(0, 0, future+1).Add(-time.Second)
 			out := calendarOut{From: from.UTC(), To: to.UTC(), Events: []calendarEvent{}}
 			if len(cs) == 0 {
 				return out, nil
@@ -600,6 +609,7 @@ type quizItem struct {
 }
 
 type quizzesOut struct {
+	answerMeta
 	Quizzes            []quizItem `json:"quizzes"`
 	BestGradeTruncated bool       `json:"bestGradeTruncated,omitempty"`
 	BestGradeOmitted   int        `json:"bestGradeOmitted,omitempty"`
@@ -689,18 +699,21 @@ type resourcesIn struct {
 }
 
 type resourceItem struct {
-	ID       int64      `json:"id"`
-	CMID     int64      `json:"cmid"`
-	CourseID int64      `json:"courseId"`
-	Name     string     `json:"name"`
-	Intro    string     `json:"intro,omitempty"`
-	Content  string     `json:"content,omitempty"`
-	Target   string     `json:"target,omitempty"`
-	Modified *time.Time `json:"modified,omitempty"`
+	ID       int64  `json:"id"`
+	CMID     int64  `json:"cmid"`
+	CourseID int64  `json:"courseId"`
+	Name     string `json:"name"`
+	Intro    string `json:"intro,omitempty"`
+	Content  string `json:"content,omitempty"`
+	// ContentTruncated: the page's content was cut (or left out) to fit.
+	ContentTruncated bool       `json:"contentTruncated,omitempty"`
+	Target           string     `json:"target,omitempty"`
+	Modified         *time.Time `json:"modified,omitempty"`
 }
 
 // resourcesOut has a list per kind asked for, or the error of its read.
 type resourcesOut struct {
+	answerMeta
 	Pages         *[]resourceItem `json:"pages,omitempty"`
 	Resources     *[]resourceItem `json:"resources,omitempty"`
 	URLs          *[]resourceItem `json:"urls,omitempty"`
@@ -724,6 +737,10 @@ func (o *resourcesOut) slot(kind string) (**[]resourceItem, *string) {
 	}
 	return &o.Folders, &o.FolderError
 }
+
+// kindMissing is the error of a kind whose function the site does not
+// offer to the token.
+const kindMissing = "this Moodle site does not offer this kind to the token"
 
 var resourceKinds = map[string]string{"page": moodle.FnPages, "resource": moodle.FnResources, "url": moodle.FnURLs, "folder": moodle.FnFolders}
 
@@ -752,12 +769,17 @@ func (k *kit) resourcesTool() *Tool {
 			}
 			var reqs []moodle.Req
 			var names []string
+			var out resourcesOut
 			for _, kind := range kinds {
 				fn, ok := resourceKinds[kind]
 				if !ok {
 					return nil, inputError("kinds: page, resource, url or folder")
 				}
-				if len(cs) > 0 && c.ws.Has(fn) {
+				switch {
+				case !c.ws.Has(fn):
+					_, msg := out.slot(kind)
+					*msg = kindMissing
+				case len(cs) > 0:
 					reqs = append(reqs, moodle.ByCoursesReq(fn, courseIDs(cs)))
 					names = append(names, kind)
 				}
@@ -766,7 +788,6 @@ func (k *kit) resourcesTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
-			var out resourcesOut
 			budget := textBudget
 			for i, kind := range names {
 				dst, msg := out.slot(kind)
@@ -784,8 +805,8 @@ func (k *kit) resourcesTool() *Tool {
 					if isFull {
 						item.Modified = unixAt(a.TimeModified)
 					}
-					if kind == "page" && budget > 0 {
-						item.Content = text(a.Content, min(maxTextPerItem, budget))
+					if kind == "page" {
+						item.Content, item.ContentTruncated = clipText(a.Content, min(maxTextPerItem, max(budget, 0)))
 						budget -= len([]rune(item.Content))
 					}
 					if kind == "url" {
@@ -884,6 +905,7 @@ type roomItem struct {
 }
 
 type recordingsOut struct {
+	answerMeta
 	Rooms               []roomItem `json:"rooms"`
 	RecordingsTruncated bool       `json:"recordingsTruncated,omitempty"`
 	RecordingsOmitted   int        `json:"recordingsOmitted,omitempty"`

@@ -28,11 +28,12 @@ type dueItem struct {
 	// reopened, closed (the cut-off passed), teaching (the user grades
 	// it), unknown (not readable; it needs action until known); quizzes not_attempted, in_progress, attempted; other
 	// activities open.
-	Status      string   `json:"status"`
-	NeedsAction bool     `json:"needsAction"`
-	Overdue     bool     `json:"overdue,omitempty"`
-	Points      *float64 `json:"points,omitempty"`
-	Grade       string   `json:"grade,omitempty"`
+	Status      string `json:"status"`
+	NeedsAction bool   `json:"needsAction"`
+	Overdue     bool   `json:"overdue,omitempty"`
+	// MaxPoints is the item's maximum grade.
+	MaxPoints *float64 `json:"maxPoints,omitempty"`
+	Grade     string   `json:"grade,omitempty"`
 	// Teacher counts (status teaching).
 	Participants *int64 `json:"participants,omitempty"`
 	Submitted    *int64 `json:"submitted,omitempty"`
@@ -123,7 +124,14 @@ type dueResult struct {
 	// truncated is also set when the timeline may hold more events.
 	omitted   int
 	truncated bool
+	// completeUntil is set when the timeline held more events than one
+	// read takes: the time of the last event read.
+	completeUntil *stamp
 }
+
+// timelineNote tells the model how to read past completeUntil.
+const timelineNote = "The timeline holds more events than one call reads: other activities are complete only until " +
+	"completeUntil. Ask again with a shorter days window for the rest."
 
 // maxActionEvents caps the timeline events of one due read.
 const maxActionEvents = 50
@@ -183,7 +191,7 @@ func (c *call) due(q dueQuery) (dueResult, error) {
 			probs.add("quizzes", err)
 		} else {
 			for _, qz := range qs {
-				if _, ok := names[qz.Course]; ok && (in(qz.TimeClose) || qz.TimeClose == 0 && in(qz.TimeOpen)) {
+				if _, ok := names[qz.Course]; ok && (in(qz.TimeClose) || qz.TimeClose == 0 && in(qz.TimeOpen) || openNow(qz, q.now)) {
 					quizzes = append(quizzes, qz)
 				}
 			}
@@ -228,7 +236,7 @@ func (c *call) due(q dueQuery) (dueResult, error) {
 		it := dueItem{Kind: "assignment", ID: a.ID, CMID: a.CMID, CourseID: a.Course, Course: names[a.Course], Name: a.Name,
 			Due: minuteAt(a.DueDate), Status: statusUnknown, NeedsAction: true}
 		if a.Grade > 0 {
-			it.Points = ptr(a.Grade)
+			it.MaxPoints = ptr(a.Grade)
 		}
 		var st moodle.StatusWithSummary
 		if err := moodle.Decode(answers[i], &st); err != nil {
@@ -244,10 +252,16 @@ func (c *call) due(q dueQuery) (dueResult, error) {
 	}
 	for i, qz := range quizzes {
 		due := quizDue(qz)
+		if qz.TimeClose == 0 && qz.TimeOpen <= q.now.Unix() {
+			due = 0 // open, with no deadline
+		}
 		it := dueItem{Kind: "quiz", ID: qz.ID, CMID: qz.CourseModule, CourseID: qz.Course, Course: names[qz.Course], Name: qz.Name,
 			Due: minuteAt(due), Status: statusUnknown, NeedsAction: true}
+		if due == 0 {
+			it.Opens = minuteAt(qz.TimeOpen)
+		}
 		if qz.Grade > 0 {
-			it.Points = ptr(qz.Grade)
+			it.MaxPoints = ptr(qz.Grade)
 		}
 		if attemptsFn != "" {
 			if atts, err := moodle.QuizAttempts(answers[len(assigns)+i]); err != nil {
@@ -255,6 +269,10 @@ func (c *call) due(q dueQuery) (dueResult, error) {
 			} else {
 				quizState(&it, atts, qz, q.now)
 			}
+		}
+		inWindow := in(qz.TimeClose) || qz.TimeClose == 0 && in(qz.TimeOpen)
+		if !it.NeedsAction && !inWindow {
+			continue // open now, outside the window, nothing left to do
 		}
 		if q.full {
 			it.Opens, it.Allowed = minuteAt(qz.TimeOpen), ptr(qz.Attempts)
@@ -270,6 +288,14 @@ func (c *call) due(q dueQuery) (dueResult, error) {
 		probs.add("timeline", err)
 	}
 	truncated := omitted > 0 || len(evs) >= maxActionEvents
+	var completeUntil *stamp
+	if len(evs) >= maxActionEvents {
+		var last int64
+		for _, e := range evs {
+			last = max(last, e.TimeStart)
+		}
+		completeUntil = minuteAt(last)
+	}
 	if err == nil {
 		for _, e := range evs {
 			if e.ModuleName == "assign" || e.ModuleName == "quiz" || e.Course == nil {
@@ -301,7 +327,16 @@ func (c *call) due(q dueQuery) (dueResult, error) {
 	slices.SortStableFunc(keep, func(a, b dueItem) int {
 		return cmp.Or(cmp.Compare(dueSec(a), dueSec(b)), cmp.Compare(a.Course, b.Course), cmp.Compare(a.Name, b.Name))
 	})
-	return dueResult{items: keep, extra: res[3:], probs: probs, omitted: omitted, truncated: truncated}, nil
+	return dueResult{items: keep, extra: res[3:], probs: probs, omitted: omitted, truncated: truncated,
+		completeUntil: completeUntil}, nil
+}
+
+// openNow tells whether a quiz with a date is open at now: opened (or
+// without an open date) and not closed (or without a close date). A quiz
+// without any date is not a deadline; moodle_quizzes lists it.
+func openNow(qz moodle.Activity, now time.Time) bool {
+	t := now.Unix()
+	return (qz.TimeOpen > 0 || qz.TimeClose > 0) && qz.TimeOpen <= t && (qz.TimeClose == 0 || t < qz.TimeClose)
 }
 
 // quizDue is a quiz's deadline: its close time, else its open time.
@@ -423,16 +458,19 @@ type dueOut struct {
 	CourseNames map[string]string `json:"courseNames,omitempty"`
 	Truncated   bool              `json:"truncated,omitempty"`
 	Omitted     int               `json:"omitted,omitempty"`
-	Errors      []string          `json:"errors,omitempty"`
-	Incomplete  bool              `json:"incomplete,omitempty"`
-	Stored      bool              `json:"stored"`
+	// CompleteUntil and Note: the timeline was cut (see timelineNote).
+	CompleteUntil *stamp   `json:"completeUntil,omitempty"`
+	Note          string   `json:"note,omitempty"`
+	Errors        []string `json:"errors,omitempty"`
+	Incomplete    bool     `json:"incomplete,omitempty"`
+	Stored        bool     `json:"stored"`
 }
 
 func (k *kit) dueTool() *Tool {
 	t := readTool(k, ToolDue, "What is due",
 		"Everything with a deadline in a window (default the next 7 days, plus overdue work of the last 14 days that is still open): "+
 			"assignments (exercise sheets) with the user's submission state (not_submitted, draft, submitted, graded, reopened, closed), "+
-			"quizzes with the user's attempts, and other timeline activities, with points and counts. Answers \"what do I have to "+
+			"quizzes (also those open now that close later and still need an attempt) with the user's attempts, and other timeline activities, with points and counts. Answers \"what do I have to "+
 			"hand in this week\" and \"which sheets are still drafts\" in one call. For a course the user teaches, an assignment shows "+
 			"status teaching with the submitted and needs-grading counts (the deadlines the user set).",
 		obj(termProps(termCurrent, map[string]any{
@@ -470,7 +508,10 @@ func (k *kit) dueTool() *Tool {
 				return nil, err
 			}
 			out := dueOut{Term: view, Window: window(from, to), Counts: countDue(r.items), Items: nonNilList(r.items),
-				Truncated: r.truncated, Omitted: r.omitted, Errors: r.probs, Incomplete: r.probs.any()}
+				Truncated: r.truncated, Omitted: r.omitted, CompleteUntil: r.completeUntil, Errors: r.probs, Incomplete: r.probs.any()}
+			if r.completeUntil != nil {
+				out.Note = timelineNote
+			}
 			if !isFull {
 				out.CourseNames = conciseItems(out.Items)
 			}

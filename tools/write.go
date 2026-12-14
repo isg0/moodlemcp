@@ -22,8 +22,9 @@ import (
 // write as a Preview; only a confirmed call (Request.Confirmed) sends it,
 // once, through moodle.WS.Write and the write allowlist.
 
-const writeNote = "Changes data in Moodle under the user's name: every call needs the user's confirmation " +
-	"(the client asks; clients without that get a preview and a one-time confirm token)."
+// writeNote ends every write tool's description: the server instructions
+// explain the confirmation flow.
+const writeNote = "Needs the user's confirmation; shows a preview first."
 
 // writeTool builds a write tool: plan checks and returns the preview and
 // the request to send.
@@ -68,19 +69,28 @@ func writeTool[In any](k *kit, name, title, desc string, schema map[string]any, 
 // not come back readable: Moodle may have applied it.
 var errMaybeWritten = errors.New("the write may have been applied; check Moodle before trying again")
 
-// afterSend maps an error of a sent write. Moodle's own refusal (an error
-// code), a refused token and a check that stopped the write before it
-// left keep their text; a timeout, a cancellation, a cut or unreadable
-// answer or an HTTP error after sending may hide an applied write.
+// afterSend maps an error of a sent write. Moodle's own refusal (an
+// exception answer with its error code), a refused token and a check that
+// stopped the write before it left keep their text; a timeout, a
+// cancellation, a cut or unreadable answer, an HTTP error or web page of
+// a proxy in front of Moodle (codes in sentCodes) may hide an applied
+// write.
 func afterSend(err error) error {
 	var me *moodle.Error
 	switch {
-	case errors.As(err, &me) && me.Code != "",
-		errors.Is(err, moodle.ErrAuth), errors.Is(err, moodle.ErrNotWritable),
+	case errors.Is(err, moodle.ErrAuth), errors.Is(err, moodle.ErrNotWritable),
 		errors.Is(err, netguard.ErrBlocked):
+		return err
+	case errors.As(err, &me) && me.Code != "" && !sentCodes[me.Code]:
 		return err
 	}
 	return errMaybeWritten
+}
+
+// sentCodes are the codes moodle gives answers that did not come from
+// Moodle's web service: the request may have reached Moodle behind them.
+var sentCodes = map[string]bool{
+	"unavailable": true, "refused": true, "notmoodle": true, moodle.CodeMismatch: true,
 }
 
 // writeAnswer is the answer of a sent write. accepted is false when Moodle

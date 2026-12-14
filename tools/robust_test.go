@@ -238,10 +238,9 @@ func TestTermSaysWhatItLeftOut(t *testing.T) {
 	if term := obj(e.ok(tools.ToolDue, `{"courseId":12}`)["term"]); term["excluded"] != nil {
 		t.Errorf("a course has no term: %v", term)
 	}
-	// A year-long course started 300 days ago is not current.
+	// A course without an end date started 300 days ago is not current.
 	e.f.Lock(func() {
-		e.f.Courses = []map[string]any{{"id": 12, "shortname": "ALGO", "startdate": testmoodle.Now - 300*86400,
-			"enddate": testmoodle.Now + 60*86400}}
+		e.f.Courses = []map[string]any{{"id": 12, "shortname": "ALGO", "startdate": testmoodle.Now - 300*86400}}
 	})
 	term = obj(e.ok(tools.ToolGradeSum, `{}`)["term"])
 	if note, _ := term["note"].(string); term["excluded"] != float64(1) || !strings.Contains(note, `"all"`) || !strings.Contains(note, "termFrom") {

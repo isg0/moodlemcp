@@ -5,6 +5,9 @@
 package tools
 
 import (
+	"cmp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -258,8 +261,9 @@ func (k *kit) postsTool() *Tool {
 // moodle_course_participants
 
 type participantsIn struct {
-	CourseID int64  `json:"courseId"`
-	Detail   string `json:"detail,omitempty"`
+	CourseID int64    `json:"courseId"`
+	Roles    []string `json:"roles,omitempty"`
+	Detail   string   `json:"detail,omitempty"`
 }
 
 type participantItem struct {
@@ -271,24 +275,53 @@ type participantsOut struct {
 	CourseID     int64             `json:"courseId"`
 	Participants []participantItem `json:"participants"`
 	Count        int               `json:"count"`
-	Truncated    bool              `json:"truncated,omitempty"`
-	Stored       bool              `json:"stored"`
+	// StudentCount counts the participants whose only role is student
+	// (concise leaves them out of the list).
+	StudentCount int    `json:"studentCount"`
+	Truncated    bool   `json:"truncated,omitempty"`
+	Note         string `json:"note,omitempty"`
+	Stored       bool   `json:"stored"`
 }
+
+// participantRoles are the tools' words for Moodle's standard roles; any
+// other role keeps its name.
+var participantRoles = map[string]string{
+	"student": moodle.RoleStudent, "teacher": moodle.RoleTutor,
+	"editingteacher": moodle.RoleTeacher, "manager": moodle.RoleTeacher, "coursecreator": moodle.RoleTeacher,
+}
+
+// participantsNote says a course has more participants than one call reads.
+var participantsNote = "The course has more than " + strconv.Itoa(moodle.MaxParticipants) +
+	" participants; only the first were read. Filter with roles to find the tutors and teachers."
 
 func (k *kit) participantsTool() *Tool {
 	t := readTool(k, ToolParticipants, "Course participants",
-		"The participants of a course with full name and roles only (at most 1000), for questions such as who the tutors are. Never e-mail addresses or profiles.",
-		obj(map[string]any{"courseId": courseIDProp, "detail": detailProp}, "courseId"),
+		"The participants of a course with full name and roles only (student, tutor = non-editing teacher, teacher; other roles "+
+			"by their name), for questions such as who the tutors are. Concise lists everyone but the students and counts them; "+
+			"full lists all; roles filters. Never e-mail addresses or profiles.",
+		obj(map[string]any{
+			"courseId": courseIDProp,
+			"roles": map[string]any{"type": "array", "maxItems": 10, "description": "only these roles, e.g. [\"tutor\",\"teacher\"]",
+				"items": map[string]any{"type": "string", "minLength": 1, "maxLength": 60}},
+			"detail": detailProp,
+		}, "courseId"),
 		[]string{moodle.FnParticipants},
 		func(c *call, in participantsIn) (any, error) {
-			// Concise and full are the same: names and roles only.
-			if _, err := full(in.Detail); err != nil {
+			isFull, err := full(in.Detail)
+			if err != nil {
 				return nil, err
 			}
 			if err := c.allowed(in.CourseID); err != nil {
 				return nil, err
 			}
-			res, err := c.one(moodle.ParticipantsReq(in.CourseID))
+			want := map[string]bool{}
+			for _, r := range in.Roles {
+				want[strings.ToLower(strings.TrimSpace(r))] = true
+			}
+			// One more than the cap: a course with more says truncated.
+			req := moodle.ParticipantsReq(in.CourseID)
+			req.Params.Set("options[1][value]", strconv.Itoa(moodle.MaxParticipants+1))
+			res, err := c.one(req)
 			if err != nil {
 				return nil, err
 			}
@@ -297,18 +330,29 @@ func (k *kit) participantsTool() *Tool {
 				return nil, err
 			}
 			out := participantsOut{CourseID: in.CourseID, Participants: []participantItem{}}
+			if len(ps) > moodle.MaxParticipants {
+				ps = ps[:moodle.MaxParticipants]
+				out.Truncated, out.Note = true, participantsNote
+			}
 			for _, p := range ps {
-				if len(out.Participants) >= moodle.MaxParticipants {
-					out.Truncated = true
-					break
-				}
 				roles := []string{}
+				student, match := len(p.Roles) > 0, len(want) == 0
 				for _, r := range p.Roles {
-					name := r.ShortName
+					name := participantRoles[strings.ToLower(r.ShortName)]
 					if name == "" {
-						name = r.Name
+						name = moodle.Clip(cmp.Or(r.ShortName, r.Name), 60)
 					}
-					roles = append(roles, name)
+					if !slices.Contains(roles, name) {
+						roles = append(roles, name)
+					}
+					student = student && name == moodle.RoleStudent
+					match = match || want[strings.ToLower(name)]
+				}
+				if student {
+					out.StudentCount++
+				}
+				if !match || student && !isFull && !want[moodle.RoleStudent] {
+					continue
 				}
 				out.Participants = append(out.Participants, participantItem{FullName: moodle.Clip(p.FullName, 200), Roles: roles})
 			}

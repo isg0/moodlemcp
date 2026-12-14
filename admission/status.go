@@ -14,12 +14,15 @@ import (
 // Sheet is one exercise sheet with its points: Max and Achieved are nil
 // when unknown; Achieved set means graded. Hidden: the sheet may be graded
 // but the grade is hidden from the user, so its points are unknown.
+// Closed: not graded, not handed in, and its cut-off has passed: it adds
+// nothing and its maximum is lost.
 type Sheet struct {
 	ID       int64
 	Title    string
 	Max      *float64
 	Achieved *float64
 	Hidden   bool
+	Closed   bool
 }
 
 // State is where a condition or the whole admission stands.
@@ -56,12 +59,14 @@ const (
 type SheetStatus struct {
 	// ID is the sheet's id (the Moodle assignment id); 0 for a sheet the
 	// rule expects that is not published yet.
-	ID       int64    `json:"id,omitempty"`
-	Title    string   `json:"title,omitempty"`
-	Group    string   `json:"group,omitempty"`
-	Bonus    bool     `json:"bonus,omitempty"`
-	Expected bool     `json:"expected,omitempty"`
-	Hidden   bool     `json:"hidden,omitempty"`
+	ID       int64  `json:"id,omitempty"`
+	Title    string `json:"title,omitempty"`
+	Group    string `json:"group,omitempty"`
+	Bonus    bool   `json:"bonus,omitempty"`
+	Expected bool   `json:"expected,omitempty"`
+	Hidden   bool   `json:"hidden,omitempty"`
+	// Closed: not handed in before the cut-off; lost, result fail.
+	Closed   bool     `json:"closed,omitempty"`
 	Graded   bool     `json:"graded"`
 	Max      *float64 `json:"max"`
 	Achieved *float64 `json:"achieved"`
@@ -216,6 +221,7 @@ func Compute(rule *Rule, sheets []Sheet) Status {
 		}
 		ss := SheetStatus{ID: s.ID, Title: s.Title, Bonus: IsBonus(s.Title), Hidden: s.Hidden, Graded: s.Achieved != nil && !s.Hidden,
 			Max: s.Max}
+		ss.Closed = s.Closed && !ss.Graded && !s.Hidden
 		if ss.Graded {
 			ss.Achieved = s.Achieved
 		}
@@ -243,7 +249,7 @@ func Compute(rule *Rule, sheets []Sheet) Status {
 		if s.Estimated {
 			st.Estimated = true
 		}
-		if !s.Bonus && (s.Hidden || !s.Graded && s.Max == nil) {
+		if !s.Bonus && (s.Hidden || !s.Graded && !s.Closed && s.Max == nil) {
 			st.Incomplete = true
 		}
 		if rule == nil {
@@ -313,7 +319,7 @@ func Compute(rule *Rule, sheets []Sheet) Status {
 		t := totals(st.Sheets, func(s *SheetStatus) bool { return s.Group == name }, &gmin)
 		incomplete := false
 		for _, s := range st.Sheets {
-			if s.Group == name && !s.Bonus && (s.Hidden || !s.Graded && s.Max == nil) {
+			if s.Group == name && !s.Bonus && (s.Hidden || !s.Graded && !s.Closed && s.Max == nil) {
 				incomplete = true
 			}
 		}
@@ -327,11 +333,17 @@ func Compute(rule *Rule, sheets []Sheet) Status {
 
 // openLost is what a sheet can still add and what it lost: a graded sheet
 // lost what it missed of its maximum; an ungraded one is open with its
-// maximum. Bonus sheets and hidden grades neither open nor lose anything.
+// maximum; a closed one lost its maximum. Bonus sheets and hidden grades
+// neither open nor lose anything.
 func openLost(s SheetStatus) (float64, float64) {
 	switch {
 	case s.Bonus, s.Hidden:
 		return 0, 0
+	case s.Closed:
+		if s.Max == nil {
+			return 0, 0
+		}
+		return 0, *s.Max
 	case s.Graded:
 		if s.Max == nil {
 			return 0, 0
@@ -416,6 +428,8 @@ func sheetResult(s *SheetStatus, per *Min, failsCounted bool) string {
 		return ResultBonus
 	case s.Hidden:
 		return ResultHidden
+	case s.Closed:
+		return ResultFail
 	case !s.Graded:
 		return ResultOpen
 	case per != nil && s.Required != nil:
