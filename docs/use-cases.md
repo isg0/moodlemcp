@@ -264,6 +264,40 @@ For a host's audit log, every call ends in one outcome: `ok`, `error`,
 Moodle did not accept) or `unknown` (a confirmed write that may have been
 applied).
 
+## Prompts
+
+### Solve an exercise sheet: `exercise_solve`
+
+Arguments: `course` and `sheet`; `exercise` (default: every exercise of
+the sheet, in order), `format` (`none`, the default, answers in the chat;
+`latex` or `typst` makes a document) and `lang` (default: the sheet's
+language).
+
+The model reads the whole sheet or exercise (outline first), looks for
+how the course solves such problems (script, slides, tutorial slides,
+published solutions, staff answers in the forum) and reads only the
+matching parts. It then solves every subtask completely in the course's
+method, notation and level of detail, only what is asked, with each step
+cited as "method from: file, section or page", checks every result
+(units, plausibility, a numeric check where possible) and states open
+assumptions. If the course has a rule on collaboration or AI use, the
+answer names it in one line; the prompt does not refuse.
+
+With `latex` or `typst` the prompt attaches the matching template, which
+is also a resource:
+
+| Resource | Compile on your machine |
+|---|---|
+| `moodlemcp://templates/solution.typ` | `typst compile solution.typ` |
+| `moodlemcp://templates/solution.tex` | `latexmk -pdf -no-shell-escape -interaction=nonstopmode -halt-on-error solution.tex` |
+
+The model fills in the template (citations as footnotes, code listings
+with their language) and, where the client can run commands, compiles it
+into a new folder named after the course and sheet (or where you say),
+never over an existing file. Without Typst or a TeX distribution it hands
+over the source and names the program to install. moodlemcp itself only
+serves the template text: it writes no file and runs no program.
+
 ## Not covered yet
 
 - **Notifications and messages** (`message_popup_get_popup_notifications`,

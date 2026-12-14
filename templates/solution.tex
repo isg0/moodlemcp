@@ -1,0 +1,82 @@
+% moodlemcp solution template (LaTeX).
+% Compile: latexmk -pdf -no-shell-escape -interaction=nonstopmode -halt-on-error solution.tex
+% Fill in the fields below, replace the example after "Solutions" with the
+% real solution, and keep the rest. Only packages of a basic TeX
+% installation are used; nothing needs shell escape.
+\documentclass[11pt,a4paper]{article}
+
+\newcommand{\course}{Analysis I}     % the course name as Moodle shows it
+\newcommand{\sheet}{Übungsblatt 3}   % the sheet's name or number
+\newcommand{\solutionauthor}{}       % empty unless the user gives a name
+% The sheet's language: ngerman, english, ...
+\usepackage[ngerman]{babel}
+
+\usepackage[utf8]{inputenc}
+\IfFileExists{lmodern.sty}{\usepackage[T1]{fontenc}\usepackage{lmodern}}{}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage[hidelinks]{hyperref}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  frame=single,
+  backgroundcolor=\color{black!4},
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  % Umlauts in listings under pdfLaTeX.
+  literate={ä}{{\"a}}1 {ö}{{\"o}}1 {ü}{{\"u}}1 {Ä}{{\"A}}1 {Ö}{{\"O}}1 {Ü}{{\"U}}1 {ß}{{\ss}}1,
+}
+
+% One exercise of the sheet, title included: \exercise{Aufgabe 1 (Title)}.
+\newcommand{\exercise}[1]{\section*{#1}}
+% One subtask: \task{(a)}.
+\newcommand{\task}[1]{\subsection*{#1}}
+% Where the method comes from, as a footnote:
+% \source{Method from: Skript.pdf, Section 2.3, p. 14}
+\newcommand{\source}[1]{\footnote{#1}}
+% An open assumption, set apart from the solution.
+\newcommand{\assumption}[1]{\par\smallskip\noindent\textit{Assumption:} #1\par\smallskip}
+% A check of the result (units, plausibility, a numeric test).
+\newcommand{\verify}[1]{\par\smallskip\noindent\textit{Check:} #1\par\smallskip}
+% The final result of a subtask, boxed.
+\newcommand{\result}[1]{\par\medskip\noindent\fbox{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax}{#1}}\par\medskip}
+
+\title{\course\\[2pt]\large\sheet}
+\author{\solutionauthor}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+% Solutions. Everything below is an example: replace it.
+
+\exercise{Aufgabe 1 (Grenzwert einer Folge)}
+
+\task{(a)}
+Zu zeigen ist $\lim_{n\to\infty}\left(1+\frac{1}{n}\right)^n = e$. Für alle
+$n \geq 1$ gilt nach dem binomischen
+Lehrsatz\source{Methode aus: Skript.pdf, Abschnitt 2.3, S.~14}
+\[
+  \left(1+\frac{1}{n}\right)^n = \sum_{k=0}^{n} \binom{n}{k}\frac{1}{n^k}
+  \leq \sum_{k=0}^{n} \frac{1}{k!} < e.
+\]
+
+\result{Die Folge ist monoton wachsend und durch $e$ beschränkt, also konvergent.}
+
+\task{(b)}
+\assumption{Die Folge $(a_n)$ ist reell; die Aufgabe sagt nichts anderes.}
+Numerische Prüfung der ersten Glieder:
+
+\begin{lstlisting}[language=Python]
+# Näherungen für (1 + 1/n)^n, Größe der Abweichung von e
+import math
+for n in (1, 10, 100, 1000):
+    print(n, (1 + 1 / n) ** n, math.e - (1 + 1 / n) ** n)
+\end{lstlisting}
+
+\verify{Für $n = 1000$ ist die Abweichung kleiner als $0.002$; das passt zu (a).}
+
+\end{document}

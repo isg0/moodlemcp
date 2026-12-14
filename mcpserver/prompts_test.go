@@ -17,7 +17,7 @@ import (
 
 // promptNames are the prompts the server offers.
 var promptNames = []string{
-	"exam_rules", "exam_prep", "lecture_prep", "lecture_review", "exercise_help", "forum_digest", "week_plan",
+	"exam_rules", "exam_prep", "lecture_prep", "lecture_review", "exercise_help", "exercise_solve", "forum_digest", "week_plan",
 }
 
 // laterTools are tools the prompts name that a registry may lack
@@ -30,6 +30,8 @@ func promptArgs(name string) map[string]any {
 	switch name {
 	case "exercise_help":
 		return map[string]any{"course": "Analysis I", "sheet": "Blatt 3", "exercise": "Aufgabe 2"}
+	case "exercise_solve":
+		return map[string]any{"course": "Analysis I", "sheet": "Blatt 3"}
 	case "week_plan":
 		return map[string]any{}
 	default:

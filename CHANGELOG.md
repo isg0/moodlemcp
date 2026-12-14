@@ -171,6 +171,19 @@ development state on `main`.
   `scripts/check.sh doctor` lists the programs each step needs, found or
   missing, with their versions and install hints. The tests run
   `launch.ps1` under PowerShell 7 with the cases of `launch.sh`.
+- The `exercise_solve` prompt solves one exercise of a sheet, or the
+  whole sheet in order, completely: it reads the sheet and the course's
+  own method (script, slides, tutorial slides, published solutions),
+  solves every subtask in the course's method, notation and language
+  (or `lang`), cites each step, checks the results (units, plausibility,
+  a numeric check) and states open assumptions; it names the course's
+  rule on AI use in one line if it finds one. With `format` `latex` or
+  `typst` the model fills in a solution template and compiles it on your
+  machine (`latexmk -pdf -no-shell-escape ...` or `typst compile`), into a
+  new folder by default and never over an existing file. The templates
+  are MCP resources (`moodlemcp://templates/solution.tex` and
+  `solution.typ`, attached to the prompt too); the server serves their
+  text and writes nothing.
 
 ### Changed
 
