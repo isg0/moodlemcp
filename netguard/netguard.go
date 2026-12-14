@@ -42,6 +42,10 @@ import (
 var (
 	// ErrBlocked: the URL or an address it resolves to is not allowed.
 	ErrBlocked = errors.New("address not allowed")
+	// ErrPrivateAddress: the host is, or resolves to, a private or
+	// reserved address (loopback, private network, link-local, ...). It
+	// wraps ErrBlocked.
+	ErrPrivateAddress = fmt.Errorf("%w: a private or reserved address", ErrBlocked)
 	// ErrTooLarge: the response body is over the size limit.
 	ErrTooLarge = errors.New("response too large")
 )
@@ -135,7 +139,7 @@ func New(o Options) *Client {
 		// address that was checked, so a second lookup cannot swap it.
 		for _, a := range addrs {
 			if !allow(a) {
-				return nil, fmt.Errorf("%w: %s resolves to a non-public address", ErrBlocked, host)
+				return nil, fmt.Errorf("%w: %s resolves to one", ErrPrivateAddress, host)
 			}
 		}
 		var last error
@@ -200,7 +204,7 @@ func (c *Client) check(u *url.URL) error {
 		return fmt.Errorf("%w: no host", ErrBlocked)
 	}
 	if ip, err := netip.ParseAddr(strings.Trim(u.Hostname(), "[]")); err == nil && !c.allowLiteral(ip) {
-		return fmt.Errorf("%w: non-public address", ErrBlocked)
+		return ErrPrivateAddress
 	}
 	return nil
 }
@@ -282,7 +286,7 @@ func RedactString(raw string) string {
 
 // PublicAddr allows only global unicast addresses outside private,
 // loopback, link-local, shared (CGNAT), documentation, benchmark, reserved,
-// IPv4-compatible, discard-only, ORCHID and NAT64 ranges.
+// IPv4-compatible, IPv4-translated, discard-only, ORCHID and NAT64 ranges.
 func PublicAddr(a netip.Addr) bool {
 	a = a.Unmap()
 	if !a.IsValid() || !a.IsGlobalUnicast() || a.IsPrivate() || a.IsLoopback() ||
@@ -307,13 +311,16 @@ var blockedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("203.0.113.0/24"),  // documentation
 	netip.MustParsePrefix("240.0.0.0/4"),     // reserved and broadcast
 	netip.MustParsePrefix("::/96"),           // IPv4-compatible (deprecated): ::7f00:1 is 127.0.0.1
+	netip.MustParsePrefix("::ffff:0:0:0/96"), // IPv4-translated (SIIT): ::ffff:0:7f00:1 is 127.0.0.1
 	netip.MustParsePrefix("64:ff9b::/96"),    // NAT64 can reach IPv4 inside
 	netip.MustParsePrefix("64:ff9b:1::/48"),  // local-use NAT64
 	netip.MustParsePrefix("100::/64"),        // discard-only
 	netip.MustParsePrefix("2001::/32"),       // Teredo tunnels to IPv4
+	netip.MustParsePrefix("2001:2::/48"),     // benchmarking
 	netip.MustParsePrefix("2001:10::/28"),    // ORCHID (deprecated)
 	netip.MustParsePrefix("2001:20::/28"),    // ORCHIDv2
 	netip.MustParsePrefix("2001:db8::/32"),   // documentation
+	netip.MustParsePrefix("3fff::/20"),       // documentation (RFC 9637)
 	netip.MustParsePrefix("2002::/16"),       // 6to4 tunnels to IPv4
 	netip.MustParsePrefix("fc00::/7"),        // unique local
 	netip.MustParsePrefix("fec0::/10"),       // site-local (deprecated)

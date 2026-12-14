@@ -10,9 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"maps"
 	"net/url"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -22,12 +23,7 @@ import (
 // and lists become name[key] and name[0]; booleans 1 and 0.
 func FormParams(args map[string]any) (url.Values, error) {
 	out := url.Values{}
-	keys := make([]string, 0, len(args))
-	for k := range args {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
+	for _, k := range slices.Sorted(maps.Keys(args)) {
 		if err := flatten(out, k, args[k], 0); err != nil {
 			return nil, err
 		}
@@ -98,16 +94,38 @@ func clipName(s string) string {
 func TokenParam(k string) bool {
 	base, _, _ := strings.Cut(strings.ToLower(k), "[")
 	switch base {
-	case "wstoken", "token", "wsfunction", "moodlewsrestformat", "privatetoken":
+	case "wsfunction", "moodlewsrestformat":
 		return true
 	}
-	return tokenKeys[base]
+	return Credential(base)
 }
 
 // tokenKeys are JSON keys and URL parameters that carry a credential.
 var tokenKeys = map[string]bool{
 	"token": true, "wstoken": true, "privatetoken": true, "filestoken": true, "access_token": true, "accesstoken": true,
 	"key": true, "sesskey": true, "autologinkey": true, "password": true, "secret": true,
+	"userprivateaccesskey": true, "privatekey": true, "api_key": true, "apikey": true,
+}
+
+// credentialParts are parts of a key that name a credential wherever they
+// stand ("mytokenvalue", "userPrivateAccessKey").
+var credentialParts = []string{"token", "privatekey", "privateaccesskey", "accesskey", "password", "secret", "sesskey"}
+
+// Credential tells whether a JSON key or URL parameter names a credential
+// (case is ignored): one of the known names, or a name that holds "token",
+// "privatekey", "accesskey", "password", "secret" or "sesskey". Such keys
+// are dropped from every answer.
+func Credential(k string) bool {
+	k = strings.ToLower(k)
+	if tokenKeys[k] {
+		return true
+	}
+	for _, p := range credentialParts {
+		if strings.Contains(k, p) {
+			return true
+		}
+	}
+	return false
 }
 
 var reTokenFile = regexp.MustCompile(`/tokenpluginfile\.php/[^/?#]+/`)
@@ -125,7 +143,7 @@ func RedactURL(raw string) string {
 	if u.RawQuery != "" {
 		q := u.Query()
 		for k := range q {
-			if tokenKeys[strings.ToLower(k)] {
+			if Credential(k) {
 				q.Del(k)
 			}
 		}
@@ -144,7 +162,13 @@ func Redact(raw json.RawMessage, secrets ...string) (json.RawMessage, error) {
 	if err := dec.Decode(&v); err != nil {
 		return nil, err
 	}
-	return json.Marshal(RedactValue(v, secrets...))
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false) // "<" and "&" stay as they are
+	if err := enc.Encode(RedactValue(v, secrets...)); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), nil
 }
 
 // RedactValue is Redact on a decoded value.
@@ -152,11 +176,20 @@ func RedactValue(v any, secrets ...string) any {
 	switch x := v.(type) {
 	case map[string]any:
 		for k, e := range x {
-			if tokenKeys[strings.ToLower(k)] {
+			if Credential(k) {
 				delete(x, k)
 				continue
 			}
-			x[k] = RedactValue(e, secrets...)
+			clean := RedactString(k, secrets...)
+			if clean != k {
+				// A key that holds a secret is renamed; a clash keeps
+				// the value already there.
+				delete(x, k)
+				if _, taken := x[clean]; taken {
+					continue
+				}
+			}
+			x[clean] = RedactValue(e, secrets...)
 		}
 		return x
 	case []any:
@@ -170,7 +203,9 @@ func RedactValue(v any, secrets ...string) any {
 	return v
 }
 
-// RedactString removes tokens from URLs in s and replaces the secrets.
+// RedactString removes tokens from URLs in s, the values of credentials
+// written as name=value in plain text ("token=...", "key=...") and every
+// occurrence of the secrets.
 func RedactString(s string, secrets ...string) string {
 	if strings.Contains(s, "://") || strings.Contains(s, "tokenpluginfile.php") {
 		if !strings.ContainsAny(s, " \n\t\"<>") {
@@ -179,6 +214,15 @@ func RedactString(s string, secrets ...string) string {
 			s = reURLInText.ReplaceAllStringFunc(s, RedactURL)
 			s = reTokenFile.ReplaceAllString(s, "/pluginfile.php/")
 		}
+	}
+	if strings.Contains(s, "=") {
+		s = reCredentialInText.ReplaceAllStringFunc(s, func(m string) string {
+			sub := reCredentialInText.FindStringSubmatch(m)
+			if !Credential(sub[2]) {
+				return m
+			}
+			return sub[1] + sub[2] + "=[redacted]"
+		})
 	}
 	for _, sec := range secrets {
 		if len(sec) >= 8 {
@@ -189,6 +233,11 @@ func RedactString(s string, secrets ...string) string {
 }
 
 var reURLInText = regexp.MustCompile(`https?://[^\s"'<>]+`)
+
+// reCredentialInText finds name=value pairs in text: the name stands on
+// its own (not after a letter, digit, "_" or "-"), the value runs to a
+// space, quote, bracket or separator.
+var reCredentialInText = regexp.MustCompile(`(^|[^A-Za-z0-9_\-])([A-Za-z0-9_]+)=([^\s&"'<>#;,()\[\]{}]+)`)
 
 var (
 	reBlockTag = regexp.MustCompile(`(?i)<\s*(br|/p|/div|/li|/h[1-6]|/tr|p|li)\b[^>]*>`)
@@ -210,11 +259,16 @@ func HTMLText(s string) string {
 		return ' '
 	}, s)
 	s = reSpaces.ReplaceAllString(s, " ")
-	lines := strings.Split(s, "\n")
-	for i, l := range lines {
-		lines[i] = strings.TrimSpace(l)
+	var b strings.Builder
+	first := true
+	for l := range strings.SplitSeq(s, "\n") {
+		if !first {
+			b.WriteByte('\n')
+		}
+		first = false
+		b.WriteString(strings.TrimSpace(l))
 	}
-	s = strings.Join(lines, "\n")
+	s = b.String()
 	return strings.TrimSpace(reBlank.ReplaceAllString(s, "\n"))
 }
 

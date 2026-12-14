@@ -1,0 +1,227 @@
+// Copyright 2026 Alexander Butenschön
+// SPDX-License-Identifier: Apache-2.0
+
+package moodle_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/netip"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/isg0/moodlemcp/internal/testmoodle"
+	"github.com/isg0/moodlemcp/moodle"
+	"github.com/isg0/moodlemcp/netguard"
+)
+
+// doer wraps the test client: it can hold each request a while (to see
+// how many run at once), refuse batches over a number of functions as too
+// large, and cancel a context after some requests.
+type doer struct {
+	inner    moodle.Doer
+	hold     time.Duration
+	maxFns   int // batches with more functions fail with ErrTooLarge (0: no limit)
+	cancelAt int64
+	cancel   context.CancelFunc
+
+	sent     atomic.Int64
+	inFlight atomic.Int64
+	mu       sync.Mutex
+	most     int64
+}
+
+type tooLarge struct{}
+
+func (tooLarge) Read([]byte) (int, error) { return 0, netguard.ErrTooLarge }
+
+func (d *doer) Do(req *http.Request) (*http.Response, error) {
+	body, _ := io.ReadAll(req.Body)
+	req.Body = io.NopCloser(bytes.NewReader(body))
+	if n := d.sent.Add(1); d.cancel != nil && n == d.cancelAt {
+		defer d.cancel()
+	}
+	now := d.inFlight.Add(1)
+	defer d.inFlight.Add(-1)
+	d.mu.Lock()
+	d.most = max(d.most, now)
+	d.mu.Unlock()
+	time.Sleep(d.hold)
+	resp, err := d.inner.Do(req)
+	if err == nil && d.maxFns > 0 && strings.Count(string(body), "%5Bfunction%5D") > d.maxFns {
+		_ = resp.Body.Close()
+		resp.Body = io.NopCloser(tooLarge{})
+	}
+	return resp, err
+}
+
+func (d *doer) peak() int64 {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.most
+}
+
+// session opens a session on f whose requests go through d.
+func session(t *testing.T, f *testmoodle.Fake, d *doer) *moodle.WS {
+	t.Helper()
+	ws := open(t, f)
+	d.inner = netguard.New(netguard.Options{AllowHTTP: true, AllowAddr: func(netip.Addr) bool { return true }})
+	return moodle.New(d).NewWS(ws.Base, ws.Token(), ws.Info)
+}
+
+func bestGrades(f *testmoodle.Fake, n int) []moodle.Req {
+	var reqs []moodle.Req
+	f.Lock(func() {
+		for i := range n {
+			f.BestGrades[int64(2000+i)] = float64(i)
+		}
+	})
+	for i := range n {
+		reqs = append(reqs, moodle.QuizBestGradeReq(int64(2000+i)))
+	}
+	return reqs
+}
+
+func checkGrades(t *testing.T, res []moodle.Res) {
+	t.Helper()
+	for i, r := range res {
+		g, err := moodle.QuizBestGrade(r)
+		if err != nil || g == nil || *g != float64(i) {
+			t.Errorf("answer %d: %v %v", i, g, err)
+		}
+	}
+}
+
+// A batch found out of step turns batching off for the rest of the
+// session: later runs go one by one at once, not batch then recheck.
+func TestOutOfStepBatchTurnsBatchingOff(t *testing.T) {
+	f := testmoodle.New(t)
+	ws := open(t, f)
+	f.Lock(func() { f.Reorder = reverse })
+	if _, err := ws.Run(context.Background(), bestGrades(f, 3)); err != nil {
+		t.Fatal(err)
+	}
+	if ws.Batching() {
+		t.Error("batching stays on after a batch out of step")
+	}
+	batches := f.Count(moodle.BatchFunction)
+	res, err := ws.Run(context.Background(), bestGrades(f, 3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkGrades(t, res)
+	if n := f.Count(moodle.BatchFunction); n != batches {
+		t.Errorf("%d more batches after the session turned batching off", n-batches)
+	}
+}
+
+// Two batches that stop early in one run: the rest goes one by one.
+func TestTwoEarlyStopsSwitchToSingleCalls(t *testing.T) {
+	f := testmoodle.New(t)
+	ws := open(t, f)
+	reqs := []moodle.Req{
+		moodle.CourseModuleReq(999999), moodle.QuizBestGradeReq(71), moodle.CourseModuleReq(999998),
+		moodle.QuizBestGradeReq(71), moodle.QuizBestGradeReq(71), moodle.QuizBestGradeReq(71),
+	}
+	before := f.Requests
+	res, err := ws.Run(context.Background(), reqs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, r := range res {
+		if (i == 0 || i == 2) != (r.Err != nil) {
+			t.Errorf("answer %d: %v", i, r.Err)
+		}
+	}
+	// Two batches (each stopped by a missing module), then three single
+	// calls; a third batch would have been one request.
+	if n := f.Requests - before; n != 5 {
+		t.Errorf("%d HTTP requests, want 5", n)
+	}
+	if !ws.Batching() {
+		t.Error("early stops turned batching off for the whole session")
+	}
+}
+
+// A batch whose answer is over the size cap is split in half until it
+// fits, down to single calls.
+func TestTooLargeBatchIsSplit(t *testing.T) {
+	for _, maxFns := range []int{7, 1} {
+		f := testmoodle.New(t)
+		d := &doer{maxFns: maxFns}
+		ws := session(t, f, d)
+		res, err := ws.Run(context.Background(), bestGrades(f, 20))
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkGrades(t, res)
+		if !ws.Batching() {
+			t.Errorf("max %d: a batch over the cap turned batching off", maxFns)
+		}
+	}
+}
+
+// Without batching the requests run four at a time, answers in order.
+func TestSingleCallsRunConcurrently(t *testing.T) {
+	f := testmoodle.New(t)
+	f.Offer(moodle.BatchFunction, false)
+	d := &doer{hold: 20 * time.Millisecond}
+	ws := session(t, f, d)
+	res, err := ws.Run(context.Background(), bestGrades(f, 12))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkGrades(t, res)
+	if p := d.peak(); p != 4 {
+		t.Errorf("%d requests at once, want 4", p)
+	}
+	if ws.Requests != 12 {
+		t.Errorf("Requests = %d", ws.Requests)
+	}
+}
+
+// A context that ends stops the single calls; what was not asked carries
+// the error, never an empty answer.
+func TestSingleCallsStopWithTheContext(t *testing.T) {
+	f := testmoodle.New(t)
+	f.Offer(moodle.BatchFunction, false)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	d := &doer{hold: 10 * time.Millisecond, cancelAt: 2, cancel: cancel}
+	ws := session(t, f, d)
+	res, err := ws.Run(ctx, bestGrades(f, 20))
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run = %v", err)
+	}
+	if n := d.sent.Load(); n > 8 {
+		t.Errorf("%d requests sent after the context ended", n)
+	}
+	for i, r := range res {
+		if r.Err == nil && r.Raw == nil {
+			t.Errorf("answer %d is empty without an error", i)
+		}
+	}
+}
+
+// A refused token ends the single calls too.
+func TestSingleCallsStopOnAuth(t *testing.T) {
+	f := testmoodle.New(t)
+	f.Offer(moodle.BatchFunction, false)
+	ws := open(t, f)
+	bad := client().NewWS(ws.Base, "wrong-token-123", ws.Info)
+	res, err := bad.Run(context.Background(), bestGrades(f, 10))
+	if !errors.Is(err, moodle.ErrAuth) {
+		t.Fatalf("Run = %v", err)
+	}
+	for i, r := range res {
+		if r.Err == nil {
+			t.Errorf("answer %d has no error", i)
+		}
+	}
+}

@@ -60,7 +60,7 @@ type Course struct {
 	Progress   *float64 `json:"progress"`
 	Completed  Bool     `json:"completed"`
 	LastAccess int64    `json:"lastaccess"`
-	Hidden     Bool     `json:"hidden"`
+	Hidden     Hidden   `json:"hidden"`
 	ShowGrades *Bool    `json:"showgrades"`
 }
 
@@ -111,7 +111,6 @@ type ActivityDate struct {
 type Completion struct {
 	State         int   `json:"state"`
 	TimeCompleted int64 `json:"timecompleted"`
-	HasCompletion *Bool `json:"hascompletion,omitempty"`
 	IsAutomatic   *Bool `json:"isautomatic,omitempty"`
 }
 
@@ -291,7 +290,7 @@ type GradeItem struct {
 	WeightRaw       *float64 `json:"weightraw"`
 	GradeRaw        *float64 `json:"graderaw"`
 	GradeDateGraded *int64   `json:"gradedategraded"`
-	GradeIsHidden   Bool     `json:"gradeishidden"`
+	GradeIsHidden   Hidden   `json:"gradeishidden"`
 	GradeFormatted  string   `json:"gradeformatted"`
 	GradeMin        *float64 `json:"grademin"`
 	GradeMax        *float64 `json:"grademax"`
@@ -330,7 +329,6 @@ func CourseGradesReq(userID int64) Req {
 type CourseGrade struct {
 	CourseID int64  `json:"courseid"`
 	Grade    Scalar `json:"grade"`
-	RawGrade Scalar `json:"rawgrade"`
 	Rank     *int   `json:"rank"`
 }
 
@@ -434,7 +432,6 @@ type Activity struct {
 	Name         string  `json:"name"`
 	Intro        string  `json:"intro"`
 	Content      string  `json:"content"`
-	Revision     int64   `json:"revision"`
 	TimeModified int64   `json:"timemodified"`
 	ExternalURL  string  `json:"externalurl"`
 	TimeOpen     int64   `json:"timeopen"`

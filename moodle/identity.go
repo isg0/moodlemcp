@@ -88,11 +88,19 @@ func foreign(obj map[string]any) bool {
 }
 
 // checkAnswer compares an answer with its request; userID is the token's
-// user, for answers that name the user.
+// user, for answers that name the user. An answer whose check compares no
+// id is judged by its shape alone, without decoding its values.
 func checkAnswer(r Req, raw json.RawMessage, userID int64) verdict {
 	t := bytes.TrimSpace(raw)
 	if len(t) == 0 || string(t) == "null" {
 		return unchecked
+	}
+	key, signed := signature[r.Function]
+	if !signed && !listAnswer[r.Function] && r.Function != FnSubmissionStatus {
+		return unchecked
+	}
+	if !comparesIDs(r) {
+		return shape(r.Function, key, t)
 	}
 	dec := json.NewDecoder(bytes.NewReader(t))
 	dec.UseNumber()
@@ -102,8 +110,8 @@ func checkAnswer(r Req, raw json.RawMessage, userID int64) verdict {
 	}
 	obj, isObj := v.(map[string]any)
 	list, isList := v.([]any)
-	switch key, ok := signature[r.Function]; {
-	case ok:
+	switch {
+	case signed:
 		if !isObj {
 			return mismatched
 		}
@@ -118,8 +126,6 @@ func checkAnswer(r Req, raw json.RawMessage, userID int64) verdict {
 		if !isObj || foreign(obj) {
 			return mismatched
 		}
-	default:
-		return unchecked
 	}
 	var c idCheck
 	p := r.Params
@@ -187,6 +193,47 @@ func checkAnswer(r Req, raw json.RawMessage, userID int64) verdict {
 		}
 	}
 	return c.v
+}
+
+// comparesIDs tells whether checkAnswer compares an id of r's answer.
+func comparesIDs(r Req) bool {
+	switch r.Function {
+	case FnSubmissionStatus, FnGradeItems, FnCourseModule, FnModuleByInstance, FnAssignments, FnForums,
+		FnPages, FnResources, FnURLs, FnFolders, FnQuizzes, FnBBB, FnQuizAttempts, FnQuizAttemptsOld, FnPosts,
+		FnUserGroups:
+		return true
+	case FnContents:
+		return optionValue(r.Params, "cmid") > 0
+	}
+	return false
+}
+
+// present reads any JSON value and keeps nothing of it.
+type present struct{}
+
+func (*present) UnmarshalJSON([]byte) error { return nil }
+
+// shape is checkAnswer for answers it compares no id of: a list answer by
+// its first byte, an object answer by its top-level keys (key: the
+// function's signature key).
+func shape(function, key string, t []byte) verdict {
+	if listAnswer[function] {
+		if t[0] != '[' {
+			return mismatched
+		}
+		return unchecked
+	}
+	if t[0] != '{' {
+		return mismatched
+	}
+	var top map[string]present
+	if json.Unmarshal(t, &top) != nil {
+		return unchecked // Decode reports it as unreadable
+	}
+	if _, has := top[key]; !has {
+		return mismatched
+	}
+	return unchecked
 }
 
 // idCheck collects the comparisons of one answer.
