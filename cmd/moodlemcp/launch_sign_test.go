@@ -215,3 +215,116 @@ func TestLauncherRefusesAGitLabWithoutHTTPS(t *testing.T) {
 		t.Errorf("plain http: %v %s", err, errs)
 	}
 }
+
+func TestSignScript(t *testing.T) {
+	t.Parallel()
+	launcherOS(t)
+	root := scriptRoot(t, "sign.sh")
+	if err := os.MkdirAll(filepath.Join(root, "dist"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "dist", "SHA256SUMS"), []byte("00  moodlemcp-linux-amd64\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sig := filepath.Join(root, "dist", "SHA256SUMS.minisig")
+
+	// A tagged release without a key fails; any other run says it skips.
+	if _, errs, err := runScript(t, root, "sign.sh", scriptEnv("CI_COMMIT_TAG=v1.2.3"), "1.2.3"); err == nil || !strings.Contains(errs, "a tagged release must be signed") {
+		t.Errorf("tag without a key: %v %s", err, errs)
+	}
+	if out, errs, err := runScript(t, root, "sign.sh", scriptEnv(), "1.2.3"); err != nil || !strings.Contains(out, "stays unsigned") {
+		t.Errorf("untagged without a key: %v %s %s", err, out, errs)
+	}
+	if _, err := os.Stat(sig); err == nil {
+		t.Error("a signature without a key")
+	}
+	if _, _, err := runScript(t, root, "sign.sh", scriptEnv()); err == nil {
+		t.Error("no version: want a usage error")
+	}
+
+	needMinisign(t)
+	pub, sec := minisignKey(t)
+	if out, errs, err := runScript(t, root, "sign.sh", scriptEnv("MINISIGN_SECRET_KEY="+sec, "CI_COMMIT_TAG=v1.2.3"), "1.2.3"); err != nil {
+		t.Fatalf("sign: %v %s %s", err, out, errs)
+	}
+	cmd := exec.CommandContext(t.Context(), "minisign", "-V", "-p", pub, "-m", filepath.Join(root, "dist", "SHA256SUMS"), "-x", sig) //nolint:gosec // test
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "Trusted comment: moodlemcp 1.2.3 SHA256SUMS\n") {
+		t.Errorf("signature: %v %s", err, out)
+	}
+
+	// With the repository's public key of another key pair, signing fails.
+	other, _ := minisignKey(t)
+	key, err := os.ReadFile(other) //nolint:gosec // test file
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "scripts", "minisign.pub"), key, 0o600); err != nil { //nolint:gosec // test: the test's own temp dir
+		t.Fatal(err)
+	}
+	if _, errs, err := runScript(t, root, "sign.sh", scriptEnv("MINISIGN_SECRET_KEY="+sec), "1.2.3"); err == nil || !strings.Contains(errs, "wrong key") {
+		t.Errorf("a key that does not match scripts/minisign.pub: %v %s", err, errs)
+	}
+}
+
+func TestReleaseCheck(t *testing.T) {
+	t.Parallel()
+	launcherOS(t)
+	root := scriptRoot(t, "release-check.sh")
+	if err := os.MkdirAll(filepath.Join(root, ".claude-plugin"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".claude-plugin", "plugin.json"), []byte("{\n  \"name\": \"moodlemcp\",\n  \"version\": \"1.2.3\"\n}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	changelog := func(body string) {
+		if err := os.WriteFile(filepath.Join(root, "CHANGELOG.md"), []byte("# Changelog\n\n"+body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name, tag, changelog, want string
+	}{
+		{"released", "v1.2.3", "## [1.2.3] - 2026-12-20\n\n## [1.2.2] - 2026-11-01\n", ""},
+		{"not vX.Y.Z", "1.2.3", "## [1.2.3] - 2026-12-20\n", "the tag must be vX.Y.Z"},
+		{"another plugin version", "v1.2.4", "## [1.2.4] - 2026-12-20\n", `.claude-plugin/plugin.json has version "1.2.3"`},
+		{"no heading", "v1.2.3", "## [1.2.2] - 2026-11-01\n", `has no heading "## [1.2.3]"`},
+		{"dots are not wildcards", "v1.2.3", "## [1x2x3] - 2026-12-20\n", `has no heading "## [1.2.3]"`},
+		{"still unreleased", "v1.2.3", "## [1.2.3] - Unreleased\n", "must be \"## [1.2.3] - YYYY-MM-DD\""},
+	} {
+		changelog(tc.changelog)
+		out, errs, err := runScript(t, root, "release-check.sh", scriptEnv(), tc.tag)
+		if tc.want == "" {
+			if err != nil {
+				t.Errorf("%s: %v %s", tc.name, err, errs)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(errs, tc.want) {
+			t.Errorf("%s: %v %q %s, want %q", tc.name, err, out, errs, tc.want)
+		}
+	}
+}
+
+// The CI publish job runs the release check and the signing step before
+// it uploads anything.
+func TestReleaseJobChecksAndSigns(t *testing.T) {
+	t.Parallel()
+	ci, err := os.ReadFile(filepath.Join(repoRoot(t), ".gitlab-ci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := string(ci)
+	i := strings.Index(job, "\nrelease:publish:")
+	if i < 0 {
+		t.Fatal("no release:publish job")
+	}
+	job = job[i:]
+	check, sign, upload := strings.Index(job, "scripts/release-check.sh"), strings.Index(job, "scripts/sign.sh"), strings.Index(job, "--upload-file")
+	if check < 0 || sign < 0 || upload < 0 || check > sign || sign > upload {
+		t.Errorf("release:publish must run release-check.sh, then sign.sh, then upload: %d %d %d", check, sign, upload)
+	}
+	if strings.Contains(job[:upload], "if [ -n \"${MINISIGN_SECRET_KEY") {
+		t.Error("release:publish signs only when the key exists; sign.sh must decide (and fail on a tag)")
+	}
+}
