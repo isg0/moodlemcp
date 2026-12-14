@@ -23,8 +23,15 @@ import (
 // and lists become name[key] and name[0]; booleans 1 and 0.
 func FormParams(args map[string]any) (url.Values, error) {
 	out := url.Values{}
-	for _, k := range slices.Sorted(maps.Keys(args)) {
+	for i, k := range slices.Sorted(maps.Keys(args)) {
+		if !reArgName.MatchString(k) {
+			return nil, fmt.Errorf("argument %d (in name order) has an invalid name: use letters, digits and underscores, up to 60", i+1)
+		}
 		if err := flatten(out, k, args[k], 0); err != nil {
+			if errors.Is(err, errInnerName) {
+				return nil, fmt.Errorf("an argument name inside argument %d (in name order) is invalid: "+
+					"use letters, digits and underscores, up to 60", i+1)
+			}
 			return nil, err
 		}
 	}
@@ -36,12 +43,13 @@ func FormParams(args map[string]any) (url.Values, error) {
 
 var reArgName = regexp.MustCompile(`^[a-zA-Z0-9_]{1,60}$`)
 
+// errInnerName: a name inside an argument is invalid; FormParams names the
+// argument by its place, never by the text sent.
+var errInnerName = errors.New("invalid inner argument name")
+
 func flatten(out url.Values, name string, v any, depth int) error {
 	if depth > 4 {
 		return errors.New("arguments nest too deep")
-	}
-	if depth == 0 && !reArgName.MatchString(name) {
-		return fmt.Errorf("invalid argument name %q", clipName(name))
 	}
 	switch x := v.(type) {
 	case nil:
@@ -49,7 +57,7 @@ func flatten(out url.Values, name string, v any, depth int) error {
 	case map[string]any:
 		for k, e := range x {
 			if !reArgName.MatchString(k) {
-				return fmt.Errorf("invalid argument name %q", clipName(k))
+				return errInnerName
 			}
 			if err := flatten(out, name+"["+k+"]", e, depth+1); err != nil {
 				return err
@@ -80,13 +88,6 @@ func flatten(out url.Values, name string, v any, depth int) error {
 		return fmt.Errorf("unsupported argument type %T", v)
 	}
 	return nil
-}
-
-func clipName(s string) string {
-	if len(s) > 60 {
-		return s[:60]
-	}
-	return s
 }
 
 // TokenParam tells whether a form parameter would carry a credential or
