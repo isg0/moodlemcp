@@ -14,8 +14,9 @@
 //
 // The registry holds no per-user state and no global state; nothing a tool
 // reads is stored. The one thing it keeps in memory is the set of pending
-// write confirmations (random tokens and used nonces, each with a short
-// lifetime), never their content.
+// write confirmations (hashes of random tokens and used nonces, each with
+// a short lifetime), never their content, in a ConfirmStore a host with
+// several replicas shares.
 package tools
 
 import (
@@ -180,8 +181,13 @@ type Options struct {
 	ConfirmTTL time.Duration
 	// ConfirmKey signs MRTR request states; empty draws a random key, so
 	// pending confirmations end with the process. Hosts with several
-	// instances share one key (at least 32 bytes).
+	// instances share one key (at least 32 bytes) and one ConfirmStore.
 	ConfirmKey []byte
+	// ConfirmStore keeps pending tokens and used nonces; nil uses an
+	// in-memory store of this registry. Hosts with several replicas must
+	// share one (see ConfirmStore), or a confirmation used on one replica
+	// verifies once more on another.
+	ConfirmStore ConfirmStore
 	// Now is the clock (tests).
 	Now func() time.Time
 	// Log receives operational messages, never tokens or content.
@@ -222,7 +228,7 @@ func New(client *moodle.Client, opts Options) (*Registry, error) {
 	if opts.Log == nil {
 		opts.Log = slog.New(slog.DiscardHandler)
 	}
-	c, err := newConfirmer(opts.ConfirmKey, opts.ConfirmTTL, opts.Now)
+	c, err := newConfirmer(opts.ConfirmKey, opts.ConfirmTTL, opts.Now, opts.ConfirmStore)
 	if err != nil {
 		return nil, err
 	}
@@ -369,12 +375,12 @@ func (r *Registry) Call(ctx context.Context, s Session, p Policy, name string, a
 		bind = binding(t.Name, clean, s.ID())
 		switch {
 		case c.Mode == ModeToken && confirmToken != "":
-			if err := r.confirm.redeem(confirmToken, bind); err != nil {
+			if err := r.confirm.redeem(ctx, confirmToken, bind); err != nil {
 				return fail(err, 0)
 			}
 			req.Confirmed = true
 		case c.Mode == ModeMRTR && c.State != "":
-			if err := r.confirm.verifyState(c.State, bind); err != nil {
+			if err := r.confirm.verifyState(ctx, c.State, bind); err != nil {
 				return fail(err, 0)
 			}
 			if !c.Answered || !c.Accepted {
@@ -406,7 +412,7 @@ func (r *Registry) Call(ctx context.Context, s Session, p Policy, name string, a
 		if c.Mode == ModeMRTR {
 			pend.State, err = r.confirm.newState(bind)
 		} else {
-			pend.Token, err = r.confirm.issue(bind)
+			pend.Token, err = r.confirm.issue(ctx, bind)
 		}
 		if err != nil {
 			return fail(err, requests)
