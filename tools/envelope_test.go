@@ -81,7 +81,7 @@ func TestTrimmedAnswersMatchTheirSchemas(t *testing.T) {
 		if inst["truncated"] != true {
 			t.Errorf("%s: trimmed answer not marked truncated: %s", tl.Name, a.Value)
 		}
-		if err := resolved(t, tl.OutputSchema).Validate(map[string]any(inst)); err != nil {
+		if err := resolved(t, tl.OutputSchema).Validate(inst); err != nil {
 			t.Errorf("%s: trimmed answer does not match the output schema: %v\n%s", tl.Name, err, a.Value)
 		}
 	}

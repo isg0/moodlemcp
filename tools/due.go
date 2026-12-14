@@ -270,7 +270,8 @@ func (c *call) due(q dueQuery) (dueResult, error) {
 				quizState(&it, atts, qz, q.now)
 			}
 		}
-		if !it.NeedsAction && !in(qz.TimeClose) && !(qz.TimeClose == 0 && in(qz.TimeOpen)) {
+		inWindow := in(qz.TimeClose) || qz.TimeClose == 0 && in(qz.TimeOpen)
+		if !it.NeedsAction && !inWindow {
 			continue // open now, outside the window, nothing left to do
 		}
 		if q.full {
