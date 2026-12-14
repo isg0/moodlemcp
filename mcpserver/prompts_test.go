@@ -17,7 +17,7 @@ import (
 
 // promptNames are the prompts the server offers.
 var promptNames = []string{
-	"exam_rules", "exam_prep", "lecture_prep", "lecture_review", "exercise_help", "exercise_solve", "forum_digest", "week_plan",
+	"exam_rules", "exam_prep", "lecture_prep", "lecture_review", "exercise_help", "exercise_solve", "exercise_create", "forum_digest", "week_plan",
 }
 
 // laterTools are tools the prompts name that a registry may lack

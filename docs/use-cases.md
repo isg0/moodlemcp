@@ -298,6 +298,44 @@ never over an existing file. Without Typst or a TeX distribution it hands
 over the source and names the program to install. moodlemcp itself only
 serves the template text: it writes no file and runs no program.
 
+### Create exercises: `exercise_create`
+
+For tutors and for exam preparation. Arguments: `course`; `topic` and
+`sections` (default: the latest lectures), `kind` (`practice`, the
+default, `exam` or `tutorial`), `count` (1 to 30), `difficulty` (`easy`,
+`medium`, `hard`, `exam level`, or free text), `format` (`none`, `latex`,
+`typst`) and `solutions` (`yes`, the default, `no` or `separate`).
+
+The model takes the scope from the course (exam rules, the named parts of
+script and slides, existing sheets and past exams: style, task types,
+point scale, language, notation, each cited) and designs new tasks in
+that style. No task is a copy: each names the task that inspired it and
+what differs, and gives its points, time, the skill it trains and where
+the course teaches the method.
+
+Each task is verified by an executed check, never by reasoning alone:
+a script with its output for a computed answer, a reference solution and
+its test run for a programming task, a complete proof for a proof (Lean 4
+with Mathlib where installed, else marked "proof checked by hand, not
+machine-checked"), and a check that the given data is consistent and
+sufficient. The prompt names one tool family per line (Python's
+`fractions` and `decimal`, SymPy, NumPy/SciPy, Octave, Julia, R, PARI/GP,
+GAP, Maxima, Sage, Z3, Lean 4, the course language's test runner, pint)
+and asks for two independent checks where possible. Every task carries a
+line with tool, version, command, result and status (`verified`, or
+`unverified` with the reason); a task that cannot be verified is fixed or
+dropped. `exercise_solve` uses the same tools for its result checks.
+
+With `latex` or `typst` the sheet template is attached:
+
+| Resource | With solutions | Without solutions |
+|---|---|---|
+| `moodlemcp://templates/sheet.typ` | `typst compile sheet.typ sheet-solutions.pdf` | `typst compile --input solutions=false sheet.typ sheet.pdf` |
+| `moodlemcp://templates/sheet.tex` | `latexmk -pdf -no-shell-escape -interaction=nonstopmode -halt-on-error -jobname=sheet-solutions sheet.tex` | the same with `-usepretex='\def\hidesolutions{}'` and without `-jobname` |
+
+`solutions: separate` compiles both. Files, compiling and missing
+programs work as for `exercise_solve`; the server writes nothing.
+
 ## Not covered yet
 
 - **Notifications and messages** (`message_popup_get_popup_notifications`,

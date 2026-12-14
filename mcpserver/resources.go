@@ -12,46 +12,83 @@ import (
 	"github.com/isg0/moodlemcp/templates"
 )
 
-// The solution templates are static resources: the exercise_solve prompt
-// attaches one, and a client may also list and read them. The server
+// The templates are static resources: the exercise_solve and
+// exercise_create prompts attach one, and a client may also list and read them. The server
 // only serves their text; the client's model fills one in and compiles
 // it on the user's machine. Nothing is written here.
 
 // Template URIs and their media types (Typst and TeX have no registered
 // type; these are the common ones).
 const (
-	uriTypst  = "moodlemcp://templates/solution.typ"
-	uriLaTeX  = "moodlemcp://templates/solution.tex"
-	mimeTypst = "text/x-typst"
-	mimeLaTeX = "text/x-tex"
+	uriTypst      = "moodlemcp://templates/solution.typ"
+	uriLaTeX      = "moodlemcp://templates/solution.tex"
+	uriSheetTypst = "moodlemcp://templates/sheet.typ"
+	uriSheetLaTeX = "moodlemcp://templates/sheet.tex"
+	mimeTypst     = "text/x-typst"
+	mimeLaTeX     = "text/x-tex"
+)
+
+// Template kinds: a worked solution (exercise_solve) and an exercise
+// sheet (exercise_create).
+const (
+	kindSolution = "solution"
+	kindSheet    = "sheet"
 )
 
 // errResourceNotFound is the fixed text for a URI the server does not
 // offer; unlike the SDK's own error it does not echo the URI.
 const errResourceNotFound = "resource not found"
 
-// solutionTemplate is one template resource.
-type solutionTemplate struct {
+// docTemplate is one template resource.
+type docTemplate struct {
+	kind, format                       string
 	uri, name, title, desc, mime, text string
 }
 
-// solutionTemplates are the templates, by output format of exercise_solve.
-func solutionTemplates() map[string]solutionTemplate {
-	return map[string]solutionTemplate{
-		formatTypst: {uri: uriTypst, name: "solution.typ", title: "Solution template (Typst)", mime: mimeTypst,
-			desc: "Typst template for a worked exercise solution (exercise, task, source footnotes, assumptions, " +
-				"checks, boxed results, code listings). Compile with: typst compile solution.typ",
+const helpers = " (exercise, task, source footnotes, "
+
+// docTemplates are the templates the server offers.
+func docTemplates() []docTemplate {
+	return []docTemplate{
+		{kind: kindSolution, format: formatTypst, uri: uriTypst, name: "solution.typ", title: "Solution template (Typst)", mime: mimeTypst,
+			desc: "Typst template for a worked exercise solution" + helpers + "assumptions, checks, boxed results, " +
+				"code listings). Compile with: typst compile solution.typ",
 			text: templates.Typst()},
-		formatLaTeX: {uri: uriLaTeX, name: "solution.tex", title: "Solution template (LaTeX)", mime: mimeLaTeX,
-			desc: "LaTeX template for a worked exercise solution (exercise, task, source footnotes, assumptions, " +
-				"checks, boxed results, code listings). Compile with: " +
-				"latexmk -pdf -no-shell-escape -interaction=nonstopmode -halt-on-error solution.tex",
+		{kind: kindSolution, format: formatLaTeX, uri: uriLaTeX, name: "solution.tex", title: "Solution template (LaTeX)", mime: mimeLaTeX,
+			desc: "LaTeX template for a worked exercise solution" + helpers + "assumptions, checks, boxed results, " +
+				"code listings). Compile with: " + cmdLaTeX + " solution.tex",
 			text: templates.LaTeX()},
+		{kind: kindSheet, format: formatTypst, uri: uriSheetTypst, name: "sheet.typ", title: "Exercise sheet template (Typst)", mime: mimeTypst,
+			desc: "Typst template for an exercise sheet" + helpers + "points and time, solutions and verification lines " +
+				"that a switch shows or hides). Compile with: typst compile sheet.typ; without solutions: " + cmdTypstNoSolutions,
+			text: templates.SheetTypst()},
+		{kind: kindSheet, format: formatLaTeX, uri: uriSheetLaTeX, name: "sheet.tex", title: "Exercise sheet template (LaTeX)", mime: mimeLaTeX,
+			desc: "LaTeX template for an exercise sheet" + helpers + "points and time, solutions and verification lines " +
+				"that a switch shows or hides). Compile with: " + cmdLaTeX + " sheet.tex; without solutions add " + preLaTeXNoSolutions,
+			text: templates.SheetLaTeX()},
 	}
 }
 
+// Compile commands the templates and prompts give. LaTeX runs without
+// shell escape; Typst has none.
+const (
+	cmdLaTeX            = "latexmk -pdf -no-shell-escape -interaction=nonstopmode -halt-on-error"
+	cmdTypstNoSolutions = "typst compile --input solutions=false sheet.typ sheet.pdf"
+	preLaTeXNoSolutions = `-usepretex='\def\hidesolutions{}'`
+)
+
+// templateFor is the template of a kind in a format.
+func templateFor(kind, format string) (docTemplate, bool) {
+	for _, t := range docTemplates() {
+		if t.kind == kind && t.format == format {
+			return t, true
+		}
+	}
+	return docTemplate{}, false
+}
+
 // contents is the template as resource contents.
-func (st solutionTemplate) contents() *mcp.ResourceContents {
+func (st docTemplate) contents() *mcp.ResourceContents {
 	return &mcp.ResourceContents{URI: st.uri, MIMEType: st.mime, Text: st.text}
 }
 
@@ -59,7 +96,7 @@ func (st solutionTemplate) contents() *mcp.ResourceContents {
 // any other URI with a fixed text.
 func addResources(srv *mcp.Server) {
 	known := map[string]bool{}
-	for _, st := range solutionTemplates() {
+	for _, st := range docTemplates() {
 		known[st.uri] = true
 		srv.AddResource(&mcp.Resource{
 			URI: st.uri, Name: st.name, Title: st.title, Description: st.desc, MIMEType: st.mime, Size: int64(len(st.text)),

@@ -184,6 +184,19 @@ development state on `main`.
   are MCP resources (`moodlemcp://templates/solution.tex` and
   `solution.typ`, attached to the prompt too); the server serves their
   text and writes nothing.
+- The `exercise_create` prompt makes new exercises or a whole sheet for
+  tutors and for exam preparation (`kind` practice, exam or tutorial;
+  `topic`, `sections`, `count`, `difficulty`): scoped by the course's exam
+  rules, script, slides, sheets and past exams, in the course's style,
+  never a copy of an existing task, each with points, time, the skill it
+  trains and where the course teaches the method. Every task is verified
+  by an executed computation, test run or complete proof, with a
+  verification line (tool, version, command, result, verified or
+  unverified); never by reasoning alone. Both prompts list the check tools
+  per task family (exact fractions, SymPy, NumPy/SciPy, R, PARI/GP, Z3,
+  Lean 4, test runners, pint). With `format` the sheet comes from the
+  sheet template (`moodlemcp://templates/sheet.typ` and `sheet.tex`), whose
+  switch shows or hides the solutions (`solutions` yes, no or separate).
 
 ### Changed
 

@@ -1,0 +1,89 @@
+% moodlemcp exercise sheet template (LaTeX).
+% Compile with solutions:
+%   latexmk -pdf -no-shell-escape -interaction=nonstopmode -halt-on-error -jobname=sheet-solutions sheet.tex
+% Compile without solutions:
+%   latexmk -pdf -no-shell-escape -interaction=nonstopmode -halt-on-error -usepretex='\def\hidesolutions{}' sheet.tex
+% Fill in the fields below, replace the example after "Exercises" with the
+% real tasks, and keep the rest. Only packages of a basic TeX
+% installation are used; nothing needs shell escape.
+\documentclass[11pt,a4paper]{article}
+
+\newcommand{\course}{Analysis I}                       % the course name as Moodle shows it
+\newcommand{\sheet}{Übungsblatt 4 (Übung zur Klausur)} % the sheet's title
+% The course's language: ngerman, english, ...
+\usepackage[ngerman]{babel}
+
+% Solutions are shown unless \hidesolutions is defined (see above) or
+% \solutionstrue below is changed to \solutionsfalse.
+\newif\ifsolutions
+\solutionstrue
+\ifdefined\hidesolutions\solutionsfalse\fi
+
+\usepackage[utf8]{inputenc}
+% Where the Latin Modern fonts are fully installed, add
+% \usepackage[T1]{fontenc} and \usepackage{lmodern} (better hyphenation).
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage[hidelinks]{hyperref}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  frame=single,
+  backgroundcolor=\color{black!4},
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  % Umlauts in listings under pdfLaTeX.
+  literate={ä}{{\"a}}1 {ö}{{\"o}}1 {ü}{{\"u}}1 {Ä}{{\"A}}1 {Ö}{{\"O}}1 {Ü}{{\"U}}1 {ß}{{\ss}}1,
+}
+
+% One task: \exercise{Aufgabe 1 (Title)}{6}{15} (points, minutes; leave empty to omit).
+\newcommand{\exercise}[3]{\section*{#1\hfill\normalfont\small\if\relax\detokenize{#2}\relax\else #2~P.\fi
+  \if\relax\detokenize{#3}\relax\else, ca.~#3~min\fi}}
+% One subtask, its points in the text: \task{(a)} statement (2 P.)
+\newcommand{\task}[1]{\par\medskip\noindent\textbf{#1}~}
+% Where the course teaches the method, as a footnote.
+\newcommand{\source}[1]{\footnote{#1}}
+% The solution of a task or subtask; hidden when solutions are off. Code
+% listings go into a solutionblock environment instead (see the example).
+\newcommand{\solution}[1]{\ifsolutions\par\smallskip\noindent
+  \colorbox{green!6}{\parbox{\dimexpr\linewidth-2\fboxsep\relax}{\textbf{Lösung / Solution.} #1}}\par\smallskip\fi}
+% How the task was verified (method, command, result, status); shown with the solutions.
+\newcommand{\verification}[1]{\ifsolutions\par\smallskip\noindent
+  \fbox{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax}{\small\textbf{Verification:} #1}}\par\smallskip\fi}
+
+\title{\course\\[2pt]\large\sheet\ifsolutions\\[2pt]\normalsize\emph{mit Lösungen / with solutions}\fi}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+
+% Exercises. Everything below is an example: replace it.
+
+\exercise{Aufgabe 1 (Grenzwerte)}{6}{15}
+Bestimmen Sie die Grenzwerte.\source{Methode: Skript.pdf, Abschnitt 2.3, S.~14}
+
+\task{(a)} $\displaystyle\lim_{n\to\infty}\frac{3n^2+1}{n^2-n}$ \hfill (3 P.)
+\solution{Kürzen durch $n^2$: $\frac{3+1/n^2}{1-1/n}\to 3$.}
+
+\task{(b)} $\displaystyle\lim_{n\to\infty}\left(1+\frac{2}{n}\right)^n$ \hfill (3 P.)
+\solution{Mit $(1+x/n)^n\to e^x$ folgt der Grenzwert $e^2\approx 7.389$.}
+\verification{Python: \texttt{python3 check.py} $\to$ \texttt{7.389056}; status: verified.}
+
+\exercise{Aufgabe 2 (Programmieren)}{4}{10}
+Schreiben Sie eine Funktion \texttt{mittel(xs)}, die das arithmetische
+Mittel einer nicht leeren Liste liefert.
+\ifsolutions
+\par\smallskip\noindent\textbf{Lösung / Solution.}
+\begin{lstlisting}[language=Python]
+def mittel(xs):
+    # Größe der Liste ist > 0 nach Aufgabe
+    return sum(xs) / len(xs)
+\end{lstlisting}
+\fi
+\verification{\texttt{python3 -m unittest test\_mittel} $\to$ 3 tests OK; status: verified.}
+
+\end{document}

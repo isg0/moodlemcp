@@ -16,6 +16,8 @@ import (
 var templateURIs = map[string]string{
 	"moodlemcp://templates/solution.typ": "text/x-typst",
 	"moodlemcp://templates/solution.tex": "text/x-tex",
+	"moodlemcp://templates/sheet.typ":    "text/x-typst",
+	"moodlemcp://templates/sheet.tex":    "text/x-tex",
 }
 
 // sdkClient connects the SDK's own client to srv in memory.
@@ -92,7 +94,13 @@ func TestTemplatesRead(t *testing.T) {
 			t.Errorf("%s: uri %v, type %v, %d bytes, listed %v", uri, c["uri"], c["mimeType"], len(text), sizes[uri])
 		}
 		want := []string{"typst compile", "#let exercise", "#let source", "#let verify", "#let result", "Übungsblatt", "```python"}
-		if mime == "text/x-tex" {
+		switch {
+		case strings.HasSuffix(uri, "sheet.typ"):
+			want = []string{"typst compile --input solutions=false", "#let exercise", "#let solution", "#let verification", "```python"}
+		case strings.HasSuffix(uri, "sheet.tex"):
+			want = []string{"latexmk -pdf -no-shell-escape", `\hidesolutions`, `\newcommand{\solution}`,
+				`\newcommand{\verification}`, "language=Python"}
+		case mime == "text/x-tex":
 			want = []string{"latexmk -pdf -no-shell-escape", `\newcommand{\exercise}`, `\newcommand{\source}`,
 				`\newcommand{\verify}`, `\newcommand{\result}`, "Übungsblatt", "language=Python"}
 		}
