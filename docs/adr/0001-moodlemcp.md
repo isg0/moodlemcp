@@ -457,7 +457,8 @@ taken while fixing them:
   current user. Startup errors name the plugin setting to change.
 - **HTTP.** A non-loopback bind needs `--allow-remote`; the `Host` header
   must name the bind address or a loopback name (DNS rebinding); a bearer
-  token needs at least 32 characters. A resolver may return
+  token needs at least 32 characters. `--allowed-host` adds names (a
+  reverse proxy's) to the `Host` list. A resolver may return
   `mcpserver.HTTPError{Status}` to choose the status (401 by default).
 - **The launcher downloads by default.** Without `MOODLEMCP_VERSION`, it
   downloads the plugin's own version (`version` in
@@ -470,8 +471,12 @@ taken while fixing them:
 - **Optional minisign signatures.** When the plugin holds
   `scripts/minisign.pub`, a release's `SHA256SUMS` must carry a valid
   `SHA256SUMS.minisig`, or the launcher refuses it. Without a key it
-  checks digests only and says so. CI signs with `scripts/sign.sh` only
-  when the `MINISIGN_SECRET_KEY` variable exists. The key itself, and the
+  checks digests only and says so. The signature's trusted comment must
+  name the release, so an old signature cannot be replayed. CI signs every
+  tagged release with `scripts/sign.sh` and fails it without the
+  `MINISIGN_SECRET_KEY` variable; `scripts/release-check.sh` fails a tag
+  that does not match the plugin version and a dated CHANGELOG heading.
+  The key itself, and the
   GitLab project settings (protected tags, no duplicate package uploads),
   are the maintainer's job.
 - **CI calls `scripts/check.sh`**, so CI and the local gate run the same

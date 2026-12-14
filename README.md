@@ -75,17 +75,19 @@ Download details:
 | Setting | Meaning |
 | --- | --- |
 | `MOODLEMCP_VERSION` | A release such as `1.2.3` (digits and dots, an optional `-suffix`), or `source`. Anything else is refused |
-| `MOODLEMCP_GITLAB_URL`, `MOODLEMCP_GITLAB_PROJECT` | Another GitLab and project, for a private fork (default `https://gitlab.com`, `isg0%2Fmoodlemcp`) |
+| `MOODLEMCP_GITLAB_URL`, `MOODLEMCP_GITLAB_PROJECT` | Another GitLab and project, for a private fork (default `https://gitlab.com`, `isg0%2Fmoodlemcp`). The URL must start with `https://` |
 | `MOODLEMCP_GITLAB_TOKEN` | Sent only to the GitLab in `MOODLEMCP_GITLAB_URL`, never to the default one and never across a redirect. A generic `GITLAB_TOKEN` is not used |
 
 **Signed releases (optional).** When the plugin holds a public key in
 `scripts/minisign.pub`, the launcher also downloads `SHA256SUMS.minisig`
 and refuses a release whose `SHA256SUMS` has no valid signature from that
 key (it needs the `minisign` tool then; without it, it builds from source).
-Without a key it checks the digests only and says so on stderr. The
-project does not ship a key yet. CI signs a release with `scripts/sign.sh`
-only when the CI variable `MINISIGN_SECRET_KEY` (type File, with
-`MINISIGN_PASSWORD` if the key has one) exists.
+The signature's trusted comment must name the release it downloads
+(`moodlemcp 1.2.3 SHA256SUMS`), so an older signed `SHA256SUMS` cannot
+stand in for a newer release. Without a key it checks the digests only
+and says so on stderr. The project does not ship a key yet. CI signs every
+tagged release with `scripts/sign.sh` and fails the release without the
+key (see [CONTRIBUTING.md](CONTRIBUTING.md#releases)).
 
 On Windows the plugin needs `sh`, which Git for Windows provides. Clients
 that start PowerShell instead can use `scripts/launch.ps1`, which follows
@@ -146,9 +148,10 @@ moodlemcp check
 `check` reads only the site info and never prints the token. It prints:
 
 ```text
-Site:      Example University (moodle.example.org), Moodle 4.5.1 (Build: 20241007)
+Site:      Example University (moodle.example.org), Moodle 4.5.17 (Build: 20261207)
+Support:   Moodle 4.5.17: supported (LTS 4.5)
 User:      Alex Example (alex, id 1234)
-Functions: 412 available: 160 readable by the generic call, 4 writable by the write tools, 248 denied
+Functions: 412 available: 160 readable by the generic call, 5 writable by the write tools, 247 denied
 Batching:  on
 Writes:    off (turn on with --allow-write, MOODLEMCP_ALLOW_WRITE=true or the plugin's Allow writes setting)
 ```
@@ -156,7 +159,15 @@ Writes:    off (turn on with --allow-write, MOODLEMCP_ALLOW_WRITE=true or the pl
 `Batching: off (slower)` means the site lacks
 `tool_mobile_call_external_functions`, so each tool sends single requests.
 A `Missing:` line names a Moodle function the token cannot call and the
-tools that then answer with less or not at all.
+tools that then answer with less or not at all, for example:
+
+```text
+Missing:   core_user_get_course_user_profiles (the token cannot call it; moodle_overview, moodle_my_courses, moodle_grading_queue, moodle_assignment_submissions answer with less or not at all)
+Missing:   core_user_get_users_by_field (the token cannot call it; times are in the site's time zone or UTC, not the user's own)
+```
+
+The `Support:` line says whether moodlemcp supports the site's Moodle
+release ([Supported Moodle versions](#supported-moodle-versions)).
 
 ### Configuration
 
@@ -173,6 +184,8 @@ the first one that sets a value wins.
 | `--rate` | | `ratePerMinute` | Most tool calls per minute, at least 1 (default 60) |
 | `--http 127.0.0.1:8765` | | `http` | Serve Streamable HTTP instead of stdio |
 | `--allow-remote` | | `allowRemote` | Let `--http` listen on an address other computers can reach (default: loopback only) |
+| `--allowed-host mcp.example.org` | | | A further host name the HTTP server answers to, such as a reverse proxy's name (repeatable; no scheme or port) |
+| `--max-output` | | | Most bytes of one tool answer, at least 10000 (default 80000); longer lists are cut and marked `truncated` |
 | | `MOODLEMCP_HTTP_TOKEN` | | Bearer token HTTP clients must send (required for `--http`, at least 32 characters) |
 | `--log-level` | | `logLevel` | `debug`, `info` (default), `warn` or `error` (stderr); anything else is an error |
 | `--allow-private-site` | | `allowPrivateSite` | Allow plain http and private addresses (a local test Moodle only) |
@@ -254,7 +267,8 @@ The server stays on this computer: an address other computers can reach
 answers only requests whose `Host` header names the bind address,
 `localhost`, `127.0.0.1` or `::1` (against DNS rebinding; a wildcard bind
 has no such list), refuses credentials in the URL and cross-site browser
-requests, and is stateless. Anyone who reaches the port and has the bearer
+requests, and is stateless. Behind a reverse proxy with its own name,
+add that name with `--allowed-host`. Anyone who reaches the port and has the bearer
 token can use your Moodle.
 
 ## Troubleshooting
@@ -285,6 +299,11 @@ Starting up:
 | `the log level must be debug, info, warn or error (--log-level, config logLevel)` | Use one of these |
 | `the config file … does not exist (--config)` | Fix the `--config` path |
 | `config file … must not hold a token (…)` | Move the token into a token file and name it in `"tokenFile"` |
+| `config file … is not valid JSON` / `… is not a JSON object` / `… has an unknown key; the keys are …` | Fix the file; only the keys listed are allowed |
+| `--max-output must be at least 10000 (bytes)` | Use 10000 or more, or leave it out |
+| `--allowed-host takes a host name or IP address without scheme or port, such as mcp.example.org` | Give the bare name, such as `mcp.example.org` |
+| `--http must be host:port, such as 127.0.0.1:8765` / `cannot listen on …` | Fix the address, or pick a port nothing else uses |
+| `unknown command "…"` / `unexpected argument "…"` | Run `moodlemcp help` for the commands and flags |
 | `HTTP mode needs MOODLEMCP_HTTP_TOKEN, a bearer token of at least 32 characters (for example: openssl rand -hex 32)` | Set a long bearer token |
 | `--http on an address other computers can reach needs --allow-remote; use 127.0.0.1:port to stay on this computer` | Bind `127.0.0.1`, or add `--allow-remote` if you mean it |
 
@@ -295,20 +314,37 @@ Reaching Moodle (`check` and every tool):
 | `the Moodle site refused the token: it is wrong, was reset or has expired; copy the key again under Preferences, Security keys` | Copy the key again |
 | `the Moodle site refused the token: the site has the mobile app service off or the token is not one for it; …` | Use the key of the **Moodle mobile web service**, or ask the site's administrators |
 | `the Moodle site refused the token: your Moodle profile is not complete; sign in to Moodle in a browser and complete it` | Complete your profile in Moodle |
+| `the Moodle site refused the token: it may be wrong, reset or expired, or the site has the mobile app service off; …` | Moodle gave no reason: copy the key again; if that does not help, ask the site's administrators about the mobile service |
 | `this does not look like the Moodle base address (use the address of the Moodle home page)` | The address redirects, is not Moodle's base address, or a web page (HTML) answered instead of the web service, such as a login, portal or proxy page in front of the site; use the home page address |
 | `the Moodle site is unavailable right now (HTTP 503: maintenance, overload or a failing proxy); try again later` | The site answered with a server error (5xx, the number in parentheses), for example during maintenance; try again later |
+| `the site refused the request (HTTP …); a firewall or login page may be in front of Moodle` | A web page answered with an error status (such as 403). Use the address of the Moodle home page; from outside the campus network you may need its VPN |
+| `Moodle answered …` | Another HTTP status (the number); try again later, and report it if it stays |
 | `the Moodle site could not be found: check the address and your connection` | Check the spelling of the address and your network |
-| `the Moodle address points to a private or reserved network address, which is not allowed (…)` | moodlemcp only talks to public addresses; `--allow-private-site` is for a local test site |
+| `the Moodle address points to a private or reserved network address, which is not allowed (…)` / `the Moodle address is not allowed` | moodlemcp only talks to public addresses; `--allow-private-site` is for a local test site |
+| `Moodle sent too much data` / `the answer is too large; narrow the request (one course, a smaller page)` | Ask for less: one course, a shorter window, `detail: "concise"` |
+| `Moodle sent an unreadable answer to …` / `Moodle's answer to … was about another item than the one asked for; it was left out` | Moodle's answer did not fit its declared shape or the request; try again, and report it with your Moodle release if it stays |
 | `Moodle did not answer in time` / `Moodle could not be reached; try again later` | The site is slow or down; try again later. The task tools keep what they read before the time ran out (see `errors` below) |
 | `argument … (in name order) has an invalid name: use letters, digits and underscores, up to 60` / `an argument name inside argument … (in name order) is invalid: …` | An argument name of `moodle_call_readonly`; arguments are counted in name order, and the name itself is never repeated |
 | `this Moodle site does not offer … to this token` / `Moodle refused … (code)` | The site or your role does not allow that function; `check` lists what is missing |
+| `this Moodle function is not on the read-only allowlist` / `this Moodle function changes data; only a confirmed write tool may call it` | `moodle_call_readonly` runs only allowlisted read functions; `moodle_describe_function` gives the reason |
+| `this tool may not call this Moodle function` | A tool asked for a function it does not declare: a bug in moodlemcp; please report it |
 | `too many Moodle calls; try again in … seconds` | The `--rate` limit; wait, or raise it |
 | `this Moodle course is not part of this connection's access` | The course is outside `--courses` |
 | `Moodle refused: the token's user may not see other participants' submissions here (a teacher or tutor role in this course is needed)` | Teacher tools need a teacher or tutor role in that course |
 | `the write may have been applied; check Moodle before trying again` | Look in Moodle before you repeat the write |
-| `this confirmation is unknown, used or expired; …` / `the preview changed since the confirmation …` | Call the write tool again without `confirm` for a new preview |
+| `this confirmation is unknown, used or expired; …` / `the preview changed since the confirmation …` / `this confirmation belongs to another call: …` | Call the write tool again without `confirm` for a new preview, with exactly the same arguments when you confirm |
+| `too many pending confirmations; try again later` / `confirmation storage is unavailable; try again` | Wait a little; unconfirmed previews expire after 10 minutes |
+| `the call was canceled` | The client stopped the call; ask again |
 
-The plugin launcher:
+HTTP mode (the client sees the status and the text):
+
+| Message | Fix |
+| --- | --- |
+| `missing or invalid bearer token` (401) | Send `Authorization: Bearer <MOODLEMCP_HTTP_TOKEN>` |
+| `send credentials in the Authorization header, never in the URL` (401) | Take the token out of the URL |
+| `this server does not answer to that host name; start moodlemcp with --allowed-host <name> …` (403) | Connect by the bind address or `localhost`, or add the proxy's name with `--allowed-host` |
+
+The plugin launcher (its messages start with `moodlemcp launcher:`):
 
 | Message | Fix |
 | --- | --- |
@@ -317,6 +353,12 @@ The plugin launcher:
 | `MOODLEMCP_VERSION (or the plugin version) must be a release such as 1.2.3, or "source"` | Fix `MOODLEMCP_VERSION` |
 | `the download of … does not match its SHA256SUMS; not using it` / `dist/… does not match dist/SHA256SUMS; refusing to run it` | A broken or changed download; try again, and report it if it stays |
 | `the SHA256SUMS of release … has no valid signature from the plugin's key; refusing it` | The release is not signed by the plugin's key; do not use it, and report it |
+| `the signed SHA256SUMS is not the one of release …; refusing it` | The signature belongs to another release (an old one replayed); do not use it, and report it |
+| `the plugin has a signing key but minisign is missing, so release … cannot be checked; building from source instead` | Install `minisign` to use the release, or let it build |
+| `curl is missing, so release … cannot be downloaded; building from source instead` | Install `curl`, or let it build |
+| `MOODLEMCP_GITLAB_URL must start with https://` | Use an `https://` address |
+| `the build failed (it needs Go 1.27.4 or later; …)` | Update Go, or set `MOODLEMCP_VERSION` to a released version or `MOODLEMCP_BIN` |
+| `unsupported system …` / `unsupported CPU …` | No build for your platform; build it yourself and set `MOODLEMCP_BIN` |
 
 ## Supported Moodle versions
 
@@ -364,7 +406,7 @@ teacher questions to them.
 | Tool | Answers |
 | --- | --- |
 | `moodle_overview` | How many courses am I in this semester, what is coming up: courses with your role, due and open counts, grade, the next deadlines |
-| `moodle_due` | What do I have to hand in this week: assignments (sheets) and quizzes with my state (not submitted, draft, submitted, graded), overdue work, points |
+| `moodle_due` | What do I have to hand in this week: assignments (sheets) and quizzes with my state (not submitted, draft, submitted, graded), overdue work, quizzes open now, the maximum points (`maxPoints`) |
 | `moodle_grade_summary` | My points per course so far against the maximum, course total and rank; with `detail: "full"` every grade item with range, letter, weight, average, rank, feedback and graded date |
 | `moodle_admission_progress` | How many points I still need for the exam admission, under the rule you state (or the host app's saved rule; never an invented one) |
 | `moodle_whats_new` | What changed since yesterday (or any time): files, settings, my new grades, new forum discussions |
@@ -388,9 +430,9 @@ Detail tools (always on):
 | `moodle_calendar_events` | Course, group and activity events around today |
 | `moodle_forum_discussions` | Forums of a course, or the discussions of one forum |
 | `moodle_forum_posts` | The posts of one discussion |
-| `moodle_course_participants` | Names and roles only |
+| `moodle_course_participants` | Names and roles only; `roles` picks roles. Concise lists everyone but the students and counts them in `studentCount`; `detail: "full"` lists all |
 | `moodle_quizzes` | Quizzes with your best grade |
-| `moodle_course_resources` | Pages, files, links and folders |
+| `moodle_course_resources` | Pages, files, links and folders; a kind the site does not offer says so in `pageError`, `resourceError`, `urlError` or `folderError` |
 | `moodle_my_groups` | Your groups per course |
 | `moodle_recordings` | BigBlueButton recordings |
 
@@ -402,6 +444,7 @@ A few fields can appear in any answer:
 | --- | --- |
 | `timezone`, `timezoneNote` | Every answer with times names the zone they are in: your Moodle time zone (an IANA name such as `Europe/Berlin`). Each time is to the minute with its offset (`2026-12-15T00:00+01:00`; UTC ends in `Z`). `timezoneNote` says why it is not your own zone when that could not be read (hidden by the site, not a zone name): then the site's zone, else UTC |
 | `errors`, `incomplete` | A part could not be read (Moodle refused it, a function the site lists failed, time ran out). The answer lists what is missing instead of looking empty. When the time runs out, `moodle_due`, `moodle_overview`, `moodle_grade_summary`, `moodle_admission_progress` and `moodle_whats_new` answer what they read so far, with "Moodle did not answer in time; the answer is incomplete" in `errors` (and each read it cut short, followed by "Moodle did not answer in time"); they fail only if nothing was read yet |
+| `completeUntil` | `moodle_due` and `moodle_overview`: the timeline held more events than one call reads. Everything up to this time is complete; a `note` says to ask with a shorter `days` window for the rest |
 | `truncated`, `omitted` | A list hit a cap (for example 60 assignments or 60 courses) and counts what it left out. Assignments and quizzes keep what is due closest to now, courses the ones that started last. An answer above the output cap loses list entries and is marked `truncated` instead of failing |
 | `term.excluded`, `term.note` | How many of your courses the term left out (names with `detail: "full"`). The `note` says how to reach the others: when the current term is empty, or when the course cap kept only the 60 courses that started last. `moodle_my_groups` has the same cap and `note` |
 | `rolesOmitted`, `note` | `moodle_my_courses` reads the roles of at most 60 courses, the ones that started last; the others show role `unknown`, counted in `rolesOmitted` and explained in `note` |
@@ -435,7 +478,7 @@ skip only the courses where your role is `student`; with `unknown`, Moodle
 decides.
 
 Discovery: `moodle_list_functions` starts with the site (name, address,
-Moodle release), you (name and user id), how many functions the token may
+Moodle release and whether moodlemcp supports it, `support`), you (name and user id), how many functions the token may
 call and whether batching is on, then lists those functions, each marked
 read, write or denied. `moodle_describe_function` explains one function and
 `moodle_call_readonly` runs any allowlisted read-only function.
@@ -522,7 +565,7 @@ scripts/release.sh v0.1.0 # all release binaries into dist/
 ```
 
 Steps can run alone: `scripts/check.sh fmt lint test`. CI runs the same
-script. The coverage floor is in `scripts/go-coverage-min` (now 91.5%); it
+script. The coverage floor is in `scripts/go-coverage-min` (now 93.7%); it
 is raised when coverage rises and never lowered. Building needs Go 1.27.4
 or later.
 
