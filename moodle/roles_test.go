@@ -5,6 +5,7 @@ package moodle_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/isg0/moodlemcp/internal/testmoodle"
@@ -81,7 +82,8 @@ func TestCourseProfilesStayOutOfTheGenericCall(t *testing.T) {
 	if moodle.IsReadOnly(moodle.FnCourseProfiles) || moodle.Classify(moodle.FnCourseProfiles) != moodle.AccessDenied {
 		t.Fatal("core_user_get_course_user_profiles is open to the generic call")
 	}
-	if r := moodle.DeniedReason(moodle.FnCourseProfiles); r == "" {
-		t.Error("no reason")
+	// The reason names both tools that show the user's own role.
+	if r := moodle.DeniedReason(moodle.FnCourseProfiles); !strings.Contains(r, "moodle_overview") || !strings.Contains(r, "moodle_my_courses") {
+		t.Errorf("reason %q", r)
 	}
 }
