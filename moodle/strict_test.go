@@ -4,7 +4,6 @@
 package moodle_test
 
 import (
-	"context"
 	"errors"
 	"net/url"
 	"strings"
@@ -18,11 +17,12 @@ import (
 // HTML page and an HTTP error: a fixed text that says to try later,
 // never the page.
 func TestOutagePagesGiveAFixedText(t *testing.T) {
+	t.Parallel()
 	for name, o := range map[string]*testmoodle.Outage{"maintenance": testmoodle.Maintenance(), "proxy": testmoodle.ProxyError()} {
 		f := testmoodle.New(t)
 		f.Outage = o
 		site, _ := moodle.ParseSite(f.URL(), true)
-		_, err := client().Open(context.Background(), site, testmoodle.Token)
+		_, err := client().Open(t.Context(), site, testmoodle.Token)
 		var me *moodle.Error
 		if !errors.As(err, &me) || me.Code != "unavailable" || !strings.Contains(err.Error(), "try again later") {
 			t.Errorf("%s: %v", name, err)
@@ -36,6 +36,7 @@ func TestOutagePagesGiveAFixedText(t *testing.T) {
 // An HTML page in place of a web service answer, also mid-session and for
 // a batch, is "not Moodle", not an unreadable answer.
 func TestHTMLAnswerIsNotMoodle(t *testing.T) {
+	t.Parallel()
 	f := testmoodle.New(t)
 	ws := open(t, f)
 	f.Lock(func() {
@@ -43,10 +44,10 @@ func TestHTMLAnswerIsNotMoodle(t *testing.T) {
 			Functions: []string{moodle.BatchFunction, moodle.FnContents}}
 	})
 	var out any
-	if err := ws.Call(context.Background(), moodle.FnContents, url.Values{"courseid": {"12"}}, &out); !errors.Is(err, moodle.ErrNotMoodle) {
+	if err := ws.Call(t.Context(), moodle.FnContents, url.Values{"courseid": {"12"}}, &out); !errors.Is(err, moodle.ErrNotMoodle) {
 		t.Errorf("single call: %v", err)
 	}
-	res, err := ws.Run(context.Background(), []moodle.Req{
+	res, err := ws.Run(t.Context(), []moodle.Req{
 		{Function: moodle.FnContents, Params: url.Values{"courseid": {"12"}}},
 		{Function: moodle.FnContents, Params: url.Values{"courseid": {"13"}}},
 	})
@@ -63,15 +64,16 @@ func TestHTMLAnswerIsNotMoodle(t *testing.T) {
 // Moodle's debuginfo (a site with debugging on) never reaches an error,
 // single or batched.
 func TestDebugInfoNeverLeaks(t *testing.T) {
+	t.Parallel()
 	f := testmoodle.New(t)
 	f.Debug = true
 	ws := open(t, f)
 	var out any
-	err := ws.Call(context.Background(), moodle.FnGradeItems, url.Values{"courseid": {"13"}}, &out)
+	err := ws.Call(t.Context(), moodle.FnGradeItems, url.Values{"courseid": {"13"}}, &out)
 	if err == nil || strings.Contains(err.Error(), "debuginfo") || strings.Contains(err.Error(), "mdl_user") {
 		t.Errorf("single: %v", err)
 	}
-	res, err := ws.Run(context.Background(), []moodle.Req{
+	res, err := ws.Run(t.Context(), []moodle.Req{
 		{Function: moodle.FnGradeItems, Params: url.Values{"courseid": {"12"}}},
 		{Function: moodle.FnGradeItems, Params: url.Values{"courseid": {"13"}}},
 	})
@@ -87,6 +89,7 @@ func TestDebugInfoNeverLeaks(t *testing.T) {
 // invalid_parameter_exception: the error has the code, never the name or
 // value sent.
 func TestInvalidParametersAreRefused(t *testing.T) {
+	t.Parallel()
 	f := testmoodle.New(t)
 	f.AllowInvalid = true
 	f.Debug = true
@@ -97,13 +100,13 @@ func TestInvalidParametersAreRefused(t *testing.T) {
 		{},                              // courseid missing
 		{"courseid": {"planted-value"}}, // not an integer
 	} {
-		err := ws.Call(context.Background(), moodle.FnContents, p, &out)
+		err := ws.Call(t.Context(), moodle.FnContents, p, &out)
 		var me *moodle.Error
 		if !errors.As(err, &me) || me.Code != "invalidparameter" || strings.Contains(err.Error(), "planted") {
 			t.Errorf("%v: %v", p, err)
 		}
 	}
-	res, err := ws.Run(context.Background(), []moodle.Req{
+	res, err := ws.Run(t.Context(), []moodle.Req{
 		{Function: moodle.FnContents, Params: url.Values{"courseid": {"12"}}},
 		{Function: moodle.FnContents, Params: url.Values{"courseid": {"12"}, "planted_name": {"x"}}},
 	})

@@ -8,6 +8,7 @@ import "testing"
 // Every function the curated tools and the generic call read passes the
 // gate of the read path.
 func TestGatePassesEveryRead(t *testing.T) {
+	t.Parallel()
 	ws := &WS{}
 	reads := append(ReadOnlyNames(), FnUsersCourses, FnContents, FnCourseModule, FnModuleByInstance, FnAssignments,
 		FnSubmissionStatus, FnGradeItems, FnCourseGrades, FnCalendarEvents, FnActionEvents, FnForums, FnDiscussions,

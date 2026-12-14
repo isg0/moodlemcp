@@ -13,6 +13,7 @@ import (
 // A refused argument name is never quoted back: the error names its
 // place, not the text the caller sent.
 func TestFormParamsErrorsDoNotQuoteNames(t *testing.T) {
+	t.Parallel()
 	const planted = "evil<script>name"
 	cases := []struct {
 		args map[string]any

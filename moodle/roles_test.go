@@ -4,7 +4,6 @@
 package moodle_test
 
 import (
-	"context"
 	"strings"
 	"testing"
 
@@ -13,6 +12,7 @@ import (
 )
 
 func TestRoleOf(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		names []string
 		want  string
@@ -39,6 +39,7 @@ func TestRoleOf(t *testing.T) {
 // The role comes from the user's own course profile, one course per
 // request, all in one batch.
 func TestCourseRoleOfTheUser(t *testing.T) {
+	t.Parallel()
 	f := testmoodle.New(t)
 	f.SeedTeacher()
 	f.Lock(func() { f.Courses = append(f.Courses, map[string]any{"id": 15, "shortname": "NOROLE"}) })
@@ -48,7 +49,7 @@ func TestCourseRoleOfTheUser(t *testing.T) {
 	for _, id := range courses {
 		reqs = append(reqs, moodle.CourseRoleReq(testmoodle.UserID, id))
 	}
-	res, err := ws.Run(context.Background(), reqs)
+	res, err := ws.Run(t.Context(), reqs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +68,7 @@ func TestCourseRoleOfTheUser(t *testing.T) {
 		t.Errorf("empty: %s %v", got, err)
 	}
 	// Another user's id is refused, as Moodle refuses a missing capability.
-	res, err = ws.Run(context.Background(), []moodle.Req{moodle.CourseRoleReq(7, testmoodle.CourseAlgo)})
+	res, err = ws.Run(t.Context(), []moodle.Req{moodle.CourseRoleReq(7, testmoodle.CourseAlgo)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,6 +80,7 @@ func TestCourseRoleOfTheUser(t *testing.T) {
 // The generic call never reaches profiles and roles, the user's own
 // included: the area is denied with a reason.
 func TestCourseProfilesStayOutOfTheGenericCall(t *testing.T) {
+	t.Parallel()
 	if moodle.IsReadOnly(moodle.FnCourseProfiles) || moodle.Classify(moodle.FnCourseProfiles) != moodle.AccessDenied {
 		t.Fatal("core_user_get_course_user_profiles is open to the generic call")
 	}

@@ -9,6 +9,7 @@ import "testing"
 // still refused: checked with an allowlist of its own, the package's
 // stays untouched.
 func TestDenyWordsBeatTheAllowlist(t *testing.T) {
+	t.Parallel()
 	allow := map[string]bool{"mod_forum_get_set_things": true, "core_auth_get_x": true, "mod_x_save_get_y": true}
 	for fn := range allow {
 		if checkReadOnly(fn, allow) == nil {

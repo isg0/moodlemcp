@@ -4,7 +4,6 @@
 package moodle_test
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"net/netip"
@@ -28,7 +27,7 @@ func open(t *testing.T, f *testmoodle.Fake) *moodle.WS {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ws, err := client().Open(context.Background(), site, testmoodle.Token)
+	ws, err := client().Open(t.Context(), site, testmoodle.Token)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,6 +35,7 @@ func open(t *testing.T, f *testmoodle.Fake) *moodle.WS {
 }
 
 func TestParseSite(t *testing.T) {
+	t.Parallel()
 	//nolint:gocritic // mapKey: the leading space tests that ParseSite trims it.
 	for raw, want := range map[string]string{
 		"moodle.example.org":          "https://moodle.example.org",
@@ -57,6 +57,7 @@ func TestParseSite(t *testing.T) {
 }
 
 func TestOpenAndAuth(t *testing.T) {
+	t.Parallel()
 	f := testmoodle.New(t)
 	ws := open(t, f)
 	if ws.Info.UserID != testmoodle.UserID || !ws.Batching() || !ws.Has(moodle.FnContents) {
@@ -66,13 +67,14 @@ func TestOpenAndAuth(t *testing.T) {
 		t.Error("WS prints its token")
 	}
 	site, _ := moodle.ParseSite(f.URL(), true)
-	_, err := client().Open(context.Background(), site, "wrong-token-123")
+	_, err := client().Open(t.Context(), site, "wrong-token-123")
 	if !errors.Is(err, moodle.ErrAuth) {
 		t.Fatalf("wrong token: %v", err)
 	}
 }
 
 func TestRunBatchesInOrderBeyondTen(t *testing.T) {
+	t.Parallel()
 	f := testmoodle.New(t)
 	ws := open(t, f)
 	f.Lock(func() {
@@ -85,7 +87,7 @@ func TestRunBatchesInOrderBeyondTen(t *testing.T) {
 		reqs = append(reqs, moodle.QuizBestGradeReq(int64(1000+i)))
 	}
 	before := f.Requests
-	res, err := ws.Run(context.Background(), reqs)
+	res, err := ws.Run(t.Context(), reqs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,6 +108,7 @@ func TestRunBatchesInOrderBeyondTen(t *testing.T) {
 }
 
 func TestRunStopsAndContinuesAfterFailure(t *testing.T) {
+	t.Parallel()
 	f := testmoodle.New(t)
 	ws := open(t, f)
 	reqs := []moodle.Req{
@@ -113,7 +116,7 @@ func TestRunStopsAndContinuesAfterFailure(t *testing.T) {
 		moodle.CourseModuleReq(999999), // no such module: Moodle stops the batch here
 		moodle.QuizBestGradeReq(71),
 	}
-	res, err := ws.Run(context.Background(), reqs)
+	res, err := ws.Run(t.Context(), reqs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,11 +130,12 @@ func TestRunStopsAndContinuesAfterFailure(t *testing.T) {
 }
 
 func TestRunWithoutBatchingAndMissingFunction(t *testing.T) {
+	t.Parallel()
 	f := testmoodle.New(t)
 	f.Offer(moodle.BatchFunction, false)
 	f.Lock(func() { f.Missing[moodle.FnQuizBestGrade] = true })
 	ws := open(t, f)
-	res, err := ws.Run(context.Background(), []moodle.Req{moodle.QuizBestGradeReq(71), moodle.UserGroupsReq(12, 42)})
+	res, err := ws.Run(t.Context(), []moodle.Req{moodle.QuizBestGradeReq(71), moodle.UserGroupsReq(12, 42)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,20 +151,22 @@ func TestRunWithoutBatchingAndMissingFunction(t *testing.T) {
 }
 
 func TestBatchFallsBackWhenBatchingIsRefused(t *testing.T) {
+	t.Parallel()
 	f := testmoodle.New(t)
 	ws := open(t, f)
 	f.Lock(func() { f.Missing[moodle.BatchFunction] = true })
-	res, err := ws.Run(context.Background(), []moodle.Req{moodle.QuizBestGradeReq(71)})
+	res, err := ws.Run(t.Context(), []moodle.Req{moodle.QuizBestGradeReq(71)})
 	if err != nil || res[0].Err != nil || ws.Batching() {
 		t.Fatalf("fallback: %v %v", err, res[0].Err)
 	}
 }
 
 func TestDecodeSectionsLenient(t *testing.T) {
+	t.Parallel()
 	f := testmoodle.New(t)
 	ws := open(t, f)
 	var raw json.RawMessage
-	if err := ws.One(context.Background(), moodle.ContentsReq(12, 0), &raw); err != nil {
+	if err := ws.One(t.Context(), moodle.ContentsReq(12, 0), &raw); err != nil {
 		t.Fatal(err)
 	}
 	secs, err := moodle.DecodeSections(moodle.Res{Function: moodle.FnContents, Raw: raw})
@@ -189,6 +195,7 @@ func TestDecodeSectionsLenient(t *testing.T) {
 }
 
 func TestCheckReadOnly(t *testing.T) {
+	t.Parallel()
 	ok := []string{"core_course_get_contents", "gradereport_user_get_grade_items", "core_calendar_get_action_events_by_timesort",
 		"core_course_get_updates_since", "mod_bigbluebuttonbn_get_recordings", "mod_quiz_get_user_best_grade"}
 	for _, fn := range ok {
@@ -211,6 +218,7 @@ func TestCheckReadOnly(t *testing.T) {
 }
 
 func TestClassifyAndWriteAllowlist(t *testing.T) {
+	t.Parallel()
 	cases := map[string]moodle.Access{
 		"core_course_get_contents":           moodle.AccessRead,
 		moodle.FnSaveSubmission:              moodle.AccessWrite,
@@ -247,6 +255,7 @@ func TestClassifyAndWriteAllowlist(t *testing.T) {
 }
 
 func TestRedact(t *testing.T) {
+	t.Parallel()
 	tok := testmoodle.Token
 	raw := json.RawMessage(`{"token":"` + tok + `","Wstoken":"x","privatetoken":"p","nested":{"sesskey":"s","url":"https://m.example.org/webservice/pluginfile.php/1/a.pdf?token=` + tok + `&forcedownload=1"},
 		"file":"https://m.example.org/tokenpluginfile.php/` + tok + `/1/a.pdf","text":"see https://u:pw@m.example.org/x?wstoken=abc&id=2 and ` + tok + `","n":12345678901234567890,
@@ -275,6 +284,7 @@ func TestRedact(t *testing.T) {
 }
 
 func TestFormParamsAndTokenParam(t *testing.T) {
+	t.Parallel()
 	var args map[string]any
 	dec := json.NewDecoder(strings.NewReader(`{"courseid":12,"events":{"courseids":[1,2]},"flag":true,"off":false,"name":"x","none":null}`))
 	dec.UseNumber()
@@ -322,6 +332,7 @@ func TestFormParamsAndTokenParam(t *testing.T) {
 }
 
 func TestHTMLTextAndClip(t *testing.T) {
+	t.Parallel()
 	got := moodle.HTMLText("<p>Hello&nbsp;<b>World</b></p><p>Line\u0007 two</p><br><br>")
 	if got != "Hello World\nLine two" {
 		t.Errorf("HTMLText = %q", got)
@@ -332,17 +343,18 @@ func TestHTMLTextAndClip(t *testing.T) {
 }
 
 func TestWriteGate(t *testing.T) {
+	t.Parallel()
 	f := testmoodle.New(t)
 	ws := open(t, f)
-	if _, err := ws.Write(context.Background(), moodle.Req{Function: "core_course_get_contents"}); !errors.Is(err, moodle.ErrNotWritable) {
+	if _, err := ws.Write(t.Context(), moodle.Req{Function: "core_course_get_contents"}); !errors.Is(err, moodle.ErrNotWritable) {
 		t.Errorf("a read function went through Write: %v", err)
 	}
 	f.Offer(moodle.FnAddPost, false)
 	ws = open(t, f)
-	if _, err := ws.Write(context.Background(), moodle.AddPostReq(1, "s", "m")); err == nil {
+	if _, err := ws.Write(t.Context(), moodle.AddPostReq(1, "s", "m")); err == nil {
 		t.Error("a function the site does not offer was written")
 	}
-	raw, err := ws.Write(context.Background(), moodle.CompletionReq(502, true))
+	raw, err := ws.Write(t.Context(), moodle.CompletionReq(502, true))
 	if err != nil || !strings.Contains(string(raw), "status") {
 		t.Fatalf("write: %s %v", raw, err)
 	}
@@ -352,10 +364,11 @@ func TestWriteGate(t *testing.T) {
 }
 
 func TestErrors(t *testing.T) {
+	t.Parallel()
 	f := testmoodle.New(t)
 	ws := open(t, f)
 	var out any
-	err := ws.Call(context.Background(), "core_nothing_get_x", nil, &out)
+	err := ws.Call(t.Context(), "core_nothing_get_x", nil, &out)
 	if !moodle.FeatureOff(err) || !strings.Contains(err.Error(), "accessexception") {
 		t.Errorf("refused: %v", err)
 	}
@@ -363,7 +376,7 @@ func TestErrors(t *testing.T) {
 	f.Lock(func() { f.Extra["core_course_get_recent_courses"] = []any{1, 2} })
 	f.Offer("core_course_get_recent_courses", true)
 	var bad struct{ X string }
-	err = ws.Call(context.Background(), "core_course_get_recent_courses", nil, &bad)
+	err = ws.Call(t.Context(), "core_course_get_recent_courses", nil, &bad)
 	if err == nil || !strings.Contains(err.Error(), "unreadable") {
 		t.Errorf("unreadable: %v", err)
 	}

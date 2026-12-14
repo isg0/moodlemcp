@@ -22,23 +22,24 @@ import (
 // A refused token names its likely cause and the next step; every kind
 // stays an ErrAuth.
 func TestAuthErrorsNameTheCause(t *testing.T) {
+	t.Parallel()
 	if s := moodle.ErrAuth.Error(); !strings.Contains(s, "wrong, reset or expired") || !strings.Contains(s, "mobile app service") ||
 		!strings.Contains(s, "Preferences, Security keys") {
 		t.Errorf("ErrAuth = %q", s)
 	}
 	f := testmoodle.New(t)
 	site, _ := moodle.ParseSite(f.URL(), true)
-	_, err := client().Open(context.Background(), site, "wrong-token-123")
+	_, err := client().Open(t.Context(), site, "wrong-token-123")
 	if !errors.Is(err, moodle.ErrAuth) || !strings.Contains(err.Error(), "wrong, was reset or has expired") || !strings.Contains(err.Error(), "Security keys") {
 		t.Errorf("wrong token: %v", err)
 	}
 	f.Offer(moodle.SiteInfoFunction, false) // the service does not offer even the site info
-	_, err = client().Open(context.Background(), site, testmoodle.Token)
+	_, err = client().Open(t.Context(), site, testmoodle.Token)
 	if !errors.Is(err, moodle.ErrAuth) || !strings.Contains(err.Error(), "mobile app service") {
 		t.Errorf("service off: %v", err)
 	}
 	ts := answer(t, http.StatusOK, `{"exception":"moodle_exception","errorcode":"usernotfullysetup","message":"x"}`)
-	_, err = client().Open(context.Background(), siteOf(t, ts), "tok-0123456789")
+	_, err = client().Open(t.Context(), siteOf(t, ts), "tok-0123456789")
 	if !errors.Is(err, moodle.ErrAuth) || !strings.Contains(err.Error(), "profile") {
 		t.Errorf("profile: %v", err)
 	}
@@ -70,6 +71,7 @@ func siteOf(t *testing.T, ts *httptest.Server) *url.URL {
 // An address that is not the Moodle base (a redirect, a missing page, a
 // web page instead of JSON) says so.
 func TestNotTheMoodleBase(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		status int
 		body   string
@@ -78,18 +80,19 @@ func TestNotTheMoodleBase(t *testing.T) {
 		{http.StatusOK, "<!DOCTYPE html><html><body>Welcome</body></html>"},
 	} {
 		ts := answer(t, c.status, c.body)
-		_, err := client().Open(context.Background(), siteOf(t, ts), "tok-0123456789")
+		_, err := client().Open(t.Context(), siteOf(t, ts), "tok-0123456789")
 		if !errors.Is(err, moodle.ErrNotMoodle) || !strings.Contains(err.Error(), "address of the Moodle home page") {
 			t.Errorf("%d: %v", c.status, err)
 		}
 	}
 	ts := answer(t, http.StatusInternalServerError, "")
-	if _, err := client().Open(context.Background(), siteOf(t, ts), "tok-0123456789"); errors.Is(err, moodle.ErrNotMoodle) || err == nil {
+	if _, err := client().Open(t.Context(), siteOf(t, ts), "tok-0123456789"); errors.Is(err, moodle.ErrNotMoodle) || err == nil {
 		t.Errorf("500: %v", err)
 	}
 }
 
 func TestParseSiteStripsPagesAndExplainsHTTPS(t *testing.T) {
+	t.Parallel()
 	for raw, want := range map[string]string{
 		"https://m.example.org/my/":                  "https://m.example.org",
 		"https://m.example.org/my":                   "https://m.example.org",
@@ -115,23 +118,24 @@ func TestParseSiteStripsPagesAndExplainsHTTPS(t *testing.T) {
 // A host that does not resolve asks to check the address; a private
 // address says why it is refused.
 func TestNetworkErrorsNameTheCause(t *testing.T) {
+	t.Parallel()
 	site, _ := moodle.ParseSite("https://moodle.invalid", false)
 	nx := moodle.New(netguard.New(netguard.Options{LookupIP: func(_ context.Context, host string) ([]netip.Addr, error) {
 		return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
 	}}))
-	_, err := nx.Open(context.Background(), site, "tok-0123456789")
+	_, err := nx.Open(t.Context(), site, "tok-0123456789")
 	if err == nil || !strings.Contains(err.Error(), "check the address and your connection") || strings.Contains(err.Error(), "invalid") {
 		t.Errorf("unknown host: %v", err)
 	}
 	private := moodle.New(netguard.New(netguard.Options{LookupIP: func(context.Context, string) ([]netip.Addr, error) {
 		return []netip.Addr{netip.MustParseAddr("10.0.0.5")}, nil
 	}}))
-	_, err = private.Open(context.Background(), site, "tok-0123456789")
+	_, err = private.Open(t.Context(), site, "tok-0123456789")
 	if !errors.Is(err, netguard.ErrBlocked) || !strings.Contains(err.Error(), "private or reserved") || strings.Contains(err.Error(), "10.0.0.5") {
 		t.Errorf("private address: %v", err)
 	}
 	// A canceled call is not "check the address".
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, err := nx.Open(ctx, site, "tok-0123456789"); err == nil || strings.Contains(err.Error(), "check the address") {
 		t.Errorf("canceled: %v", err)
