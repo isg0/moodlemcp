@@ -133,9 +133,10 @@ func TestBatchFallsBackWhenBatchingIsRefused(t *testing.T) {
 	f := testmoodle.New(t)
 	ws := open(t, f)
 	f.Lock(func() { f.Missing[moodle.BatchFunction] = true })
-	res, err := ws.Run(t.Context(), []moodle.Req{moodle.QuizBestGradeReq(71)})
-	if err != nil || res[0].Err != nil || ws.Batching() {
-		t.Fatalf("fallback: %v %v", err, res[0].Err)
+	// Two requests: a single one is never sent as a batch.
+	res, err := ws.Run(t.Context(), []moodle.Req{moodle.QuizBestGradeReq(71), moodle.QuizBestGradeReq(71)})
+	if err != nil || res[0].Err != nil || res[1].Err != nil || ws.Batching() {
+		t.Fatalf("fallback: %v %v %v", err, res[0].Err, res[1].Err)
 	}
 }
 
