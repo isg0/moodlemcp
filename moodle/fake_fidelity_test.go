@@ -107,3 +107,24 @@ func toID(v any) int64 {
 	n, _ := v.(float64)
 	return int64(n)
 }
+
+// The fake answers at most limitnum action events, the first by timesort.
+func TestFakeActionEventsHonorTheLimit(t *testing.T) {
+	t.Parallel()
+	f := testmoodle.New(t)
+	f.Lock(func() {
+		f.ActionEvents = nil
+		for i, ts := range []int64{500, 100, 300, 300, 200} {
+			f.ActionEvents = append(f.ActionEvents, map[string]any{"id": 10 + i, "name": "E", "timesort": ts})
+		}
+	})
+	ws := open(t, f)
+	res, err := ws.Run(t.Context(), []moodle.Req{moodle.ActionEventsReq(time.Unix(0, 0), time.Unix(1000, 0), 2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs, err := moodle.ActionEvents(res[0])
+	if err != nil || len(evs) != 2 || evs[0].ID != 11 || evs[1].ID != 14 {
+		t.Errorf("events: %+v %v", evs, err)
+	}
+}

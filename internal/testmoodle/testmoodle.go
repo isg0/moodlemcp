@@ -848,8 +848,9 @@ func (f *Fake) profiles(form url.Values) any {
 // (default 20); the events whose timesort (a seeded event without one
 // sorts by its timestart) lies in timesortfrom..timesortto (both
 // inclusive, no upper bound without timesortto), sorted by timesort then
-// id; with aftereventid (an event of the list), only those after it: a
-// later timesort, or the same timesort and a higher id. firstid and
+// id, at most limitnum of them; with aftereventid (an event of the list),
+// only those after it: a later timesort, or the same timesort and a
+// higher id. firstid and
 // lastid name the first and the last event (null without events). Every
 // event carries its timesort.
 func (f *Fake) actionEvents(form url.Values) any {
@@ -898,6 +899,9 @@ func (f *Fake) actionEvents(form url.Values) any {
 			continue
 		case after != nil && toInt(after["timesort"]) >= from && !afterEvent(ts, id, after):
 			continue
+		}
+		if int64(len(out)) == limit {
+			break
 		}
 		out = append(out, e)
 	}
