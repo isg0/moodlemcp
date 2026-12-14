@@ -26,6 +26,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -34,6 +35,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	// The binary carries the time zone database: user zones work on
@@ -166,7 +168,7 @@ type app struct {
 func newApp(cfg *config, log *slog.Logger) (*app, error) {
 	site, err := moodle.ParseSite(cfg.Site, cfg.AllowPrivateSite)
 	if err != nil {
-		return nil, fmt.Errorf("%w %s", err, pluginSite)
+		return nil, withHint(err, cfg.hint(cfg.siteFromEnv, pluginSite))
 	}
 	token, err := cfg.token()
 	if err != nil {
@@ -175,11 +177,8 @@ func newApp(cfg *config, log *slog.Logger) (*app, error) {
 	if runtime.GOOS == "windows" && cfg.tokenValue == "" {
 		log.Warn("on Windows the token file's permissions and owner are not checked: keep it in your own profile folder")
 	}
-	nopts := netguard.Options{Timeout: 20 * time.Second, MaxBytes: 10 << 20}
-	if cfg.AllowPrivateSite {
-		nopts.AllowHTTP = true
-		nopts.AllowAddr = func(a netip.Addr) bool { return a.IsValid() }
-	}
+	nopts := netOptions(site, cfg.AllowPrivateSite, nil)
+	nopts.Timeout, nopts.MaxBytes = 20*time.Second, 10<<20
 	mc := moodle.New(netguard.New(nopts))
 	reg, err := tools.New(mc, tools.Options{Log: log, MaxOutputBytes: cfg.MaxOutput})
 	if err != nil {
@@ -408,6 +407,10 @@ type config struct {
 
 	tokenValue string // from MOODLE_TOKEN; never from a file setting
 	HTTPToken  string `json:"-"`
+
+	// plugin: run by the Claude Code plugin (CLAUDE_PLUGIN_ROOT set);
+	// *FromEnv: the value came from the environment the plugin sets.
+	plugin, siteFromEnv, tokenFileFromEnv bool
 }
 
 func (c *config) logLevel() slog.Level {
@@ -436,6 +439,76 @@ const minMaxOutput = 10_000
 
 // minBearer is the shortest bearer token HTTP mode accepts.
 const minBearer = mcpserver.MinBearerLength
+
+// netOptions are the network guards for the site. Without allowPrivate
+// they are netguard's defaults (https, public addresses). With it
+// (--allow-private-site, a local test site) the site's own addresses may
+// be private, as its name resolves when the client dials (or its IP
+// literal); every other address must still be public, so a redirect or a
+// second name never reaches a cloud metadata service or the local
+// network. Plain http is allowed only for an http:// site, and then only
+// to the site's own non-public addresses. lookup resolves names (nil: the
+// system resolver).
+func netOptions(site *url.URL, allowPrivate bool, lookup func(context.Context, string) ([]netip.Addr, error)) netguard.Options {
+	if !allowPrivate {
+		return netguard.Options{}
+	}
+	if lookup == nil {
+		lookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
+			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+		}
+	}
+	host := strings.Trim(site.Hostname(), "[]")
+	var mu sync.Mutex
+	siteAddrs := map[netip.Addr]bool{}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		siteAddrs[ip.Unmap()] = true
+	}
+	isSite := func(a netip.Addr) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return siteAddrs[a.Unmap()]
+	}
+	plainHTTP := site.Scheme == "http"
+	return netguard.Options{
+		AllowHTTP: plainHTTP,
+		LookupIP: func(ctx context.Context, name string) ([]netip.Addr, error) {
+			addrs, err := lookup(ctx, name)
+			if err == nil && strings.EqualFold(name, host) {
+				mu.Lock()
+				for _, a := range addrs {
+					siteAddrs[a.Unmap()] = true
+				}
+				mu.Unlock()
+			}
+			return addrs, err
+		},
+		AllowAddr: func(a netip.Addr) bool {
+			if plainHTTP {
+				return isSite(a) && !netguard.PublicAddr(a)
+			}
+			return netguard.PublicAddr(a) || isSite(a)
+		},
+	}
+}
+
+// hint is a plugin setting's name for an error, only when moodlemcp runs
+// from the Claude Code plugin (CLAUDE_PLUGIN_ROOT) and the value came
+// from the plugin's environment (fromEnv), or is missing everywhere.
+func (c *config) hint(fromEnv bool, setting string) string {
+	if c.plugin && fromEnv {
+		return setting
+	}
+	return ""
+}
+
+// withHint adds a plugin hint to an error ("" adds nothing).
+func withHint(err error, hint string) error {
+	if hint == "" {
+		return err
+	}
+	return fmt.Errorf("%w %s", err, hint)
+}
 
 // The plugin settings named in startup errors.
 const (
@@ -565,11 +638,12 @@ func loadConfig(args []string, getenv env, _ io.Writer) (*config, error) {
 		}
 	}
 	// The environment overrides the file; flags override both.
+	c.plugin = getenv("CLAUDE_PLUGIN_ROOT") != ""
 	if v := getenv("MOODLE_URL"); v != "" {
-		c.Site = v
+		c.Site, c.siteFromEnv = v, true
 	}
 	if v := getenv("MOODLE_TOKEN_FILE"); v != "" {
-		c.TokenFile = v
+		c.TokenFile, c.tokenFileFromEnv = v, true
 	}
 	switch strings.ToLower(strings.TrimSpace(getenv("MOODLEMCP_ALLOW_WRITE"))) {
 	case "":
@@ -578,15 +652,15 @@ func loadConfig(args []string, getenv env, _ io.Writer) (*config, error) {
 	case "0", "false":
 		c.AllowWrite = false
 	default:
-		return nil, errors.New("MOODLEMCP_ALLOW_WRITE must be true or false (or 1 or 0) " + pluginAllowWrite)
+		return nil, withHint(errors.New("MOODLEMCP_ALLOW_WRITE must be true or false (or 1 or 0)"), c.hint(true, pluginAllowWrite))
 	}
 	c.tokenValue = strings.TrimSpace(getenv("MOODLE_TOKEN"))
 	c.HTTPToken = strings.TrimSpace(getenv("MOODLEMCP_HTTP_TOKEN"))
 	if set["site"] {
-		c.Site = *site
+		c.Site, c.siteFromEnv = *site, false
 	}
 	if set["token-file"] {
-		c.TokenFile, c.tokenValue = *tokenFile, ""
+		c.TokenFile, c.tokenValue, c.tokenFileFromEnv = *tokenFile, "", false
 	}
 	if set["allow-write"] {
 		c.AllowWrite = *allowWrite
@@ -628,7 +702,7 @@ func loadConfig(args []string, getenv env, _ io.Writer) (*config, error) {
 		c.RatePerMinute = 60
 	}
 	if c.Site == "" {
-		return nil, errors.New("no Moodle site: pass --site, set MOODLE_URL or put \"site\" in the config file " + pluginSite)
+		return nil, withHint(errors.New("no Moodle site: pass --site, set MOODLE_URL or put \"site\" in the config file"), c.hint(true, pluginSite))
 	}
 	return c, nil
 }

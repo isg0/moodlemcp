@@ -105,31 +105,44 @@ func (c *config) token() (string, error) {
 	if c.tokenValue != "" {
 		t, err := checkToken(c.tokenValue)
 		if err != nil {
-			return "", fmt.Errorf("%w %s", err, pluginToken)
+			return "", withHint(err, c.hint(true, pluginToken))
 		}
 		return t, nil
 	}
 	if c.TokenFile == "" {
-		return "", errors.New("no Moodle token: set MOODLE_TOKEN, or MOODLE_TOKEN_FILE / --token-file / \"tokenFile\" to a file that holds it " + pluginToken)
+		return "", withHint(errors.New("no Moodle token: set MOODLE_TOKEN, or MOODLE_TOKEN_FILE / --token-file / \"tokenFile\" to a file that holds it"),
+			c.hint(true, pluginToken))
 	}
 	t, err := c.tokenFromFile()
 	if err != nil {
-		return "", fmt.Errorf("%w %s", err, pluginTokenFile)
+		return "", withHint(err, c.hint(c.tokenFileFromEnv, pluginTokenFile))
 	}
 	return t, nil
 }
 
 // tokenFromFile reads the token file: a regular file of the current user
-// that nobody else can read (the owner and mode checks need Unix).
+// that nobody else can read (the owner and mode checks need Unix). It is
+// checked before it is opened, so a FIFO or a device is refused without
+// waiting on it, and opened without blocking (tokenOpenFlags) in case it
+// was swapped in between; the opened file must be the one checked.
 func (c *config) tokenFromFile() (string, error) {
 	path := expandHome(c.TokenFile)
-	f, err := os.Open(path) //nolint:gosec // the user's own token file
+	pre, err := os.Stat(path)
+	switch {
+	case absent(err):
+		return "", fmt.Errorf("the token file %s does not exist", path)
+	case err != nil:
+		return "", fmt.Errorf("cannot read the token file %s", path)
+	case !pre.Mode().IsRegular():
+		return "", fmt.Errorf("the token file %s is not a regular file", path)
+	}
+	f, err := os.OpenFile(path, tokenOpenFlags, 0) //nolint:gosec // the user's own token file
 	if err != nil {
 		return "", fmt.Errorf("cannot read the token file %s", path)
 	}
 	defer func() { _ = f.Close() }()
 	st, err := f.Stat()
-	if err != nil || !st.Mode().IsRegular() {
+	if err != nil || !st.Mode().IsRegular() || !os.SameFile(pre, st) {
 		return "", fmt.Errorf("the token file %s is not a regular file", path)
 	}
 	if runtime.GOOS != "windows" && st.Mode().Perm()&0o077 != 0 {

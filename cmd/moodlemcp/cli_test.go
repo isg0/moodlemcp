@@ -65,23 +65,30 @@ func TestConfigFileSettingsAreValidated(t *testing.T) {
 //nolint:paralleltest // isolate sets environment variables (t.Setenv)
 func TestStartupErrorsNameThePluginSetting(t *testing.T) {
 	isolate(t)
-	_, _, errs := runCmd(t, []string{"check"}, nil, "")
+	plugin := func(e map[string]string) map[string]string {
+		if e == nil {
+			e = map[string]string{}
+		}
+		e["CLAUDE_PLUGIN_ROOT"] = "/plugin"
+		return e
+	}
+	_, _, errs := runCmd(t, []string{"check"}, plugin(nil), "")
 	if !strings.Contains(errs, "(plugin: the Moodle site URL setting)") {
 		t.Errorf("no site: %s", errs)
 	}
-	_, _, errs = runCmd(t, []string{"check"}, map[string]string{"MOODLE_URL": "https://moodle.example.org"}, "")
+	_, _, errs = runCmd(t, []string{"check"}, plugin(map[string]string{"MOODLE_URL": "https://moodle.example.org"}), "")
 	if !strings.Contains(errs, "(plugin: the Moodle token setting)") {
 		t.Errorf("no token: %s", errs)
 	}
-	_, _, errs = runCmd(t, []string{"check"}, map[string]string{"MOODLE_URL": "https://moodle.example.org", "MOODLE_TOKEN": "short"}, "")
+	_, _, errs = runCmd(t, []string{"check"}, plugin(map[string]string{"MOODLE_URL": "https://moodle.example.org", "MOODLE_TOKEN": "short"}), "")
 	if !strings.Contains(errs, "(plugin: the Moodle token setting)") {
 		t.Errorf("bad token: %s", errs)
 	}
-	_, _, errs = runCmd(t, []string{"check"}, map[string]string{"MOODLE_URL": "https://moodle.example.org", "MOODLE_TOKEN_FILE": "/does/not/exist"}, "")
+	_, _, errs = runCmd(t, []string{"check"}, plugin(map[string]string{"MOODLE_URL": "https://moodle.example.org", "MOODLE_TOKEN_FILE": "/does/not/exist"}), "")
 	if !strings.Contains(errs, "(plugin: the Moodle token file setting)") {
 		t.Errorf("bad token file: %s", errs)
 	}
-	_, _, errs = runCmd(t, []string{"check"}, map[string]string{"MOODLE_URL": "ftp://moodle.example.org", "MOODLE_TOKEN": testmoodle.Token}, "")
+	_, _, errs = runCmd(t, []string{"check"}, plugin(map[string]string{"MOODLE_URL": "ftp://moodle.example.org", "MOODLE_TOKEN": testmoodle.Token}), "")
 	if !strings.Contains(errs, "(plugin: the Moodle site URL setting)") {
 		t.Errorf("bad site: %s", errs)
 	}
