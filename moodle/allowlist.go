@@ -186,7 +186,8 @@ func checkReadOnly(function string, allow map[string]bool) error {
 		}
 	}
 	// Write verbs before the "get" (mod_x_save_get_...) are caught too.
-	head := "_" + strings.SplitN(function, "_get_", 2)[0] + "_"
+	before, _, _ := strings.Cut(function, "_get_")
+	head := "_" + before + "_"
 	for _, w := range []string{"save", "submit", "add", "delete", "update", "create", "set", "send"} {
 		if strings.Contains(head, "_"+w+"_") {
 			return ErrNotReadOnly
@@ -281,8 +282,10 @@ func DeniedReason(function string) string {
 		}
 	}
 	for _, w := range denyWords {
-		if slices.Contains(strings.Split(function, "_"), w) {
-			return "writes, administrates or reaches private data (" + w + ")"
+		for part := range strings.SplitSeq(function, "_") {
+			if part == w {
+				return "writes, administrates or reaches private data (" + w + ")"
+			}
 		}
 	}
 	return "not on the read-only allowlist"

@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -139,13 +140,8 @@ func endpoint(base *url.URL, path string) string {
 // "requests[10]" before "requests[2]" and misalign the answers of a batch
 // of more than ten requests.
 func encodeForm(v url.Values) string {
-	keys := make([]string, 0, len(v))
-	for k := range v {
-		keys = append(keys, k)
-	}
-	slices.SortFunc(keys, naturalCompare)
 	var b strings.Builder
-	for _, k := range keys {
+	for _, k := range slices.SortedFunc(maps.Keys(v), naturalCompare) {
 		ek := url.QueryEscape(k)
 		for _, val := range v[k] {
 			if b.Len() > 0 {

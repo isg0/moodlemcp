@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/url"
 	"slices"
 	"strconv"
@@ -515,12 +516,7 @@ func (s *WS) batch(ctx context.Context, reqs []Req, out []Res) (done int, untrus
 // Values stay strings; Moodle's parameter check takes them.
 func nestParams(v url.Values) (string, error) {
 	root := map[string]any{}
-	keys := make([]string, 0, len(v))
-	for k := range v {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	for _, k := range keys {
+	for _, k := range slices.Sorted(maps.Keys(v)) {
 		path := splitKey(k)
 		cur := root
 		for i, p := range path {
@@ -546,7 +542,7 @@ func splitKey(k string) []string {
 		return []string{k}
 	}
 	out := []string{k[:i]}
-	for _, part := range strings.Split(k[i+1:], "[") {
+	for part := range strings.SplitSeq(k[i+1:], "[") {
 		out = append(out, strings.TrimSuffix(part, "]"))
 	}
 	return out

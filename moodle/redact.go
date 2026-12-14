@@ -10,9 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"maps"
 	"net/url"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -22,12 +23,7 @@ import (
 // and lists become name[key] and name[0]; booleans 1 and 0.
 func FormParams(args map[string]any) (url.Values, error) {
 	out := url.Values{}
-	keys := make([]string, 0, len(args))
-	for k := range args {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
+	for _, k := range slices.Sorted(maps.Keys(args)) {
 		if err := flatten(out, k, args[k], 0); err != nil {
 			return nil, err
 		}
@@ -166,7 +162,13 @@ func Redact(raw json.RawMessage, secrets ...string) (json.RawMessage, error) {
 	if err := dec.Decode(&v); err != nil {
 		return nil, err
 	}
-	return json.Marshal(RedactValue(v, secrets...))
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false) // "<" and "&" stay as they are
+	if err := enc.Encode(RedactValue(v, secrets...)); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), nil
 }
 
 // RedactValue is Redact on a decoded value.
@@ -257,11 +259,16 @@ func HTMLText(s string) string {
 		return ' '
 	}, s)
 	s = reSpaces.ReplaceAllString(s, " ")
-	lines := strings.Split(s, "\n")
-	for i, l := range lines {
-		lines[i] = strings.TrimSpace(l)
+	var b strings.Builder
+	first := true
+	for l := range strings.SplitSeq(s, "\n") {
+		if !first {
+			b.WriteByte('\n')
+		}
+		first = false
+		b.WriteString(strings.TrimSpace(l))
 	}
-	s = strings.Join(lines, "\n")
+	s = b.String()
 	return strings.TrimSpace(reBlank.ReplaceAllString(s, "\n"))
 }
 

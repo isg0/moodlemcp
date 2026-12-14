@@ -7,6 +7,7 @@ package moodle
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"reflect"
 	"slices"
 	"strconv"
@@ -165,11 +166,7 @@ func DecodeSections(r Res) ([]Section, error) {
 		if err := json.Unmarshal(raw, &keyed); err != nil {
 			return nil, unreadable(r.Function, err)
 		}
-		keys := make([]string, 0, len(keyed))
-		for k := range keyed {
-			keys = append(keys, k)
-		}
-		slices.SortFunc(keys, func(a, b string) int {
+		keys := slices.SortedFunc(maps.Keys(keyed), func(a, b string) int {
 			x, _ := strconv.Atoi(a)
 			y, _ := strconv.Atoi(b)
 			return x - y

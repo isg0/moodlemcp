@@ -119,3 +119,15 @@ func FuzzRedact(f *testing.F) {
 		}
 	})
 }
+
+// Redaction keeps the text as it is: no < for "<" or & for "&",
+// which cost tokens and read badly.
+func TestRedactKeepsHTMLCharacters(t *testing.T) {
+	out, err := moodle.Redact(json.RawMessage(`{"name":"A < B & C > D","n":1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(out) != `{"n":1,"name":"A < B & C > D"}` {
+		t.Errorf("Redact = %s", out)
+	}
+}
