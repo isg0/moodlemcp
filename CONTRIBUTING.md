@@ -52,7 +52,11 @@ scripts/check.sh            # formatting and shell syntax, lint, tests with the 
 scripts/check.sh fmt lint test   # the offline steps only
 ```
 
-It has to pass; CI runs the same script. You need Go 1.27.4 or later. New
+It has to pass; CI runs the same script, step by step. You need Go 1.27.4
+or later (CI and `go.mod`'s `toolchain` line use 1.27.5), and
+[bun](https://bun.sh) for the release-age step (`age`, part of `deps`):
+without bun that step fails; leave it out with
+`scripts/check.sh fmt lint test vuln licenses`. New
 behavior needs a test. The coverage floor is in `scripts/go-coverage-min`:
 raise it when coverage rises, never lower it. A new dependency must have a
 license on the allowlist that `scripts/check.sh` checks.
@@ -62,3 +66,63 @@ license on the allowlist that `scripts/check.sh` checks.
   `docs: …`.
 - **Add a line to the unreleased section at the top of
   [CHANGELOG.md](CHANGELOG.md)** for anything a user would notice.
+
+## Releases
+
+A release is a tag `vX.Y.Z` on `main`. Before you tag:
+
+1. Set `"version": "X.Y.Z"` in `.claude-plugin/plugin.json`. The launcher
+   downloads the plugin's own version, so the tag and this field must agree.
+2. Give the release its date in `CHANGELOG.md`: `## [X.Y.Z] - YYYY-MM-DD`
+   (not `Unreleased`).
+
+The tag pipeline builds the binaries (`release:build`, `scripts/release.sh`)
+and then `release:publish`:
+
+- `scripts/release-check.sh vX.Y.Z` fails unless the tag is `vX.Y.Z`, the
+  plugin version is `X.Y.Z` and `CHANGELOG.md` has the dated heading.
+- `scripts/sign.sh X.Y.Z` signs `dist/SHA256SUMS` into
+  `dist/SHA256SUMS.minisig` with the trusted comment
+  `moodlemcp X.Y.Z SHA256SUMS`. On a tag it fails without the key. When
+  `scripts/minisign.pub` is in the repository, the new signature must
+  verify with it.
+- Only then is `dist/` uploaded to the Generic Package Registry.
+
+The launcher checks the signature when the plugin holds
+`scripts/minisign.pub`, and accepts it only when the trusted comment names
+the release it downloads, so an older signed `SHA256SUMS` cannot stand in
+for a newer one.
+
+### Project settings (once, by a maintainer)
+
+CI cannot set these; the release relies on them:
+
+- **Protected tags:** Settings, Repository, Protected tags: protect `v*`,
+  allowed to create: Maintainers. Only a protected tag gets protected
+  variables, so only a maintainer's tag can sign a release.
+- **The signing key:** Settings, CI/CD, Variables:
+  - `MINISIGN_SECRET_KEY`, type **File**, **Protected**, the content of the
+    minisign secret key file. GitLab cannot mask it (it has more than one
+    line and spaces), so give the key a password.
+  - `MINISIGN_PASSWORD`, type Variable, **Protected** and **Masked**, the
+    key's password.
+  - Turn off "Expand variable reference" for both.
+- **No replaced packages:** Settings, Packages and registries, Package
+  registry: do not allow duplicate generic packages, so a published
+  version can never be uploaded again with other files.
+
+### Making the signing key
+
+Make it once, on your own machine and outside the repository, with a
+password:
+
+```sh
+minisign -G -p scripts/minisign.pub -s /path/outside/the/repo/moodlemcp.key
+```
+
+Commit `scripts/minisign.pub`; from then on every launcher that has it
+requires a valid signature (and the `minisign` tool). Put the secret key
+file's content into `MINISIGN_SECRET_KEY` and its password into
+`MINISIGN_PASSWORD`, and keep an offline backup of both: a lost key means
+a new `scripts/minisign.pub` in a new plugin version, and the old plugin
+versions cannot check releases signed with the new key.
