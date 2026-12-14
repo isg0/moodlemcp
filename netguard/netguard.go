@@ -213,9 +213,6 @@ func (c *Client) check(u *url.URL) error {
 	return nil
 }
 
-// AllowsHTTP reports whether plain http URLs are accepted (tests only).
-func (c *Client) AllowsHTTP() bool { return c.allowHTTP }
-
 // allowLiteral rejects an IP literal early for a clear error; the dialer
 // checks it again with the configured rule.
 func (c *Client) allowLiteral(ip netip.Addr) bool {

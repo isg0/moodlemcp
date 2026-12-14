@@ -440,8 +440,8 @@ type Activity struct {
 	Grade        float64 `json:"grade"`
 }
 
-// ListOf names the list of each *_by_courses function's answer.
-var ListOf = map[string]string{
+// listOf names the list of each *_by_courses function's answer.
+var listOf = map[string]string{
 	FnPages: "pages", FnResources: "resources", FnURLs: "urls", FnFolders: "folders",
 	FnQuizzes: "quizzes", FnBBB: "bigbluebuttonbns",
 }
@@ -453,7 +453,7 @@ func Activities(r Res) ([]Activity, error) {
 		return nil, err
 	}
 	var acts []Activity
-	if raw, ok := out[ListOf[r.Function]]; ok {
+	if raw, ok := out[listOf[r.Function]]; ok {
 		if err := json.Unmarshal(raw, &acts); err != nil {
 			return nil, unreadable(r.Function, err)
 		}

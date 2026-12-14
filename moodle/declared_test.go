@@ -163,7 +163,7 @@ func TestDecodedFieldsAreDeclared(t *testing.T) {
 	// must be declared by at least one of them.
 	for _, field := range decodedFields(reflect.TypeFor[Activity](), "") {
 		found := false
-		for fn, list := range ListOf {
+		for fn, list := range listOf {
 			found = found || slices.Contains(declared[fn], list+"."+field)
 		}
 		if !found {
@@ -192,7 +192,7 @@ func TestCheckedFieldsAreDeclared(t *testing.T) {
 		FnBBBRecordings:    {"tabledata.data"},
 		FnQuizBestGrade:    {"hasgrade", "grade"},
 	}
-	for fn, list := range ListOf {
+	for fn, list := range listOf {
 		checked[fn] = append(checked[fn], list+".course")
 	}
 	for fn, fields := range checked {

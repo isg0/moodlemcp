@@ -53,8 +53,10 @@ type WS struct {
 // write function there, and a session limited by Only nothing else.
 var (
 	// ErrWriteFunction: the function is on the write allowlist or its
-	// name holds a write verb; only WS.Write sends writes.
-	ErrWriteFunction = &Error{Msg: "this Moodle function changes data; only a confirmed write tool may call it", Code: "writefunction"}
+	// name holds a write verb; only WS.Write sends writes. The read path
+	// returns each refusal as its own *Error with this text (code
+	// "writefunction") that wraps it; test for it with errors.Is.
+	ErrWriteFunction = errors.New("this Moodle function changes data; only a confirmed write tool may call it")
 	// ErrNotForTool: the function is not one the session was limited to.
 	ErrNotForTool = &Error{Msg: "this tool may not call this Moodle function", Code: "notfortool"}
 )
@@ -75,14 +77,19 @@ func (s *WS) gate(function string) error {
 		return ErrNotForTool
 	}
 	if CheckWrite(function) == nil {
-		return ErrWriteFunction
+		return writeRefusal()
 	}
 	for part := range strings.SplitSeq(function, "_") {
 		if writeVerbs[part] {
-			return ErrWriteFunction
+			return writeRefusal()
 		}
 	}
 	return nil
+}
+
+// writeRefusal is a fresh public error for ErrWriteFunction.
+func writeRefusal() error {
+	return &Error{Msg: ErrWriteFunction.Error(), Code: "writefunction", err: ErrWriteFunction}
 }
 
 // Only returns a view of the session limited to the named functions and
