@@ -55,7 +55,7 @@ func writeTool[In any](k *kit, name, title, desc string, schema map[string]any, 
 			if !r.Matches(pv) {
 				return &Result{Requests: c.ws.Requests}, errPreviewChanged
 			}
-			raw, err := c.ws.Write(c.ctx, req)
+			raw, err := c.ws.Write(ctx, req)
 			if err != nil {
 				return &Result{Requests: c.ws.Requests}, afterSend(err)
 			}
