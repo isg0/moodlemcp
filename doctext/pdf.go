@@ -1,0 +1,526 @@
+// Copyright 2026 Alexander Butenschön
+// SPDX-License-Identifier: Apache-2.0
+
+package doctext
+
+import (
+	"bytes"
+	"compress/flate"
+	"compress/lzw"
+	"compress/zlib"
+	"context"
+	"errors"
+	"io"
+	"unicode/utf16"
+)
+
+// pdfFile is a parsed PDF: its objects found by a scan of the file (not
+// the cross-reference table, which is often wrong), the trailer and the
+// unpacking budget.
+type pdfFile struct {
+	objs    map[int64]any
+	trailer pdict
+	lim     Limits
+	ctx     context.Context
+	// used counts the bytes unpacked so far.
+	used int64
+	// filterMissing, capped, broken: what went wrong while unpacking.
+	filterMissing, capped, broken bool
+	crypt                         *pdfCrypt
+}
+
+// errCapped: a limit stopped the reader.
+var errCapped = errors.New("capped")
+
+// scanObjects finds every "N G obj ... endobj" of the file in order (a
+// later definition replaces an earlier one, as incremental updates do)
+// and the last trailer dictionary (a trailer or a cross-reference
+// stream's).
+func (f *pdfFile) scanObjects(data []byte) error {
+	l := &lexer{b: data}
+	for pos := 0; ; {
+		t := bytes.Index(data[pos:], []byte("trailer"))
+		if t < 0 {
+			break
+		}
+		l.pos = pos + t + len("trailer")
+		if d, ok := l.object(0); ok {
+			if dd, isDict := d.(pdict); isDict {
+				f.mergeTrailer(dd)
+			}
+		}
+		pos += t + 1
+	}
+	pos := 0
+	for {
+		if len(f.objs)%1024 == 0 && f.ctx.Err() != nil {
+			return f.ctx.Err()
+		}
+		i := bytes.Index(data[pos:], []byte("obj"))
+		if i < 0 {
+			return nil
+		}
+		at := pos + i
+		pos = at + 3
+		num, gen, ok := objHeader(data, at)
+		if !ok || at+3 < len(data) && !isSpace(data[at+3]) && !isDelim(data[at+3]) {
+			continue
+		}
+		if f.lim.MaxObjects > 0 && len(f.objs) >= f.lim.MaxObjects {
+			f.capped = true
+			return nil
+		}
+		l.pos = at + 3
+		v, ok := l.object(0)
+		if !ok {
+			continue
+		}
+		if d, isDict := v.(pdict); isDict {
+			save := l.pos
+			l.skip()
+			if bytes.HasPrefix(data[l.pos:], []byte("stream")) {
+				raw, end := streamData(data, l.pos+len("stream"), d)
+				s := &pstream{dict: d, raw: raw, ref: pref{n: num, g: gen}}
+				v = s
+				l.pos = end
+				if t, _ := d["Type"].(pname); t == "XRef" {
+					f.mergeTrailer(d)
+				}
+			} else {
+				l.pos = save
+			}
+		}
+		f.objs[num] = v
+		pos = max(pos, l.pos)
+	}
+}
+
+// mergeTrailer keeps the keys of the newest trailer, filling in the
+// others from older ones.
+func (f *pdfFile) mergeTrailer(d pdict) {
+	if f.trailer == nil {
+		f.trailer = pdict{}
+	}
+	for k, v := range d {
+		f.trailer[k] = v
+	}
+}
+
+// objHeader reads "N G " before the "obj" at at.
+func objHeader(data []byte, at int) (num, gen int64, ok bool) {
+	p := at - 1
+	digits := func() (int64, bool) {
+		for p >= 0 && isSpace(data[p]) {
+			p--
+		}
+		end := p + 1
+		for p >= 0 && data[p] >= '0' && data[p] <= '9' {
+			p--
+		}
+		if end-(p+1) == 0 || end-(p+1) > 10 {
+			return 0, false
+		}
+		n, kind := number(data[p+1 : end])
+		return int64(n), kind == 1
+	}
+	if p < 0 || !isSpace(data[p]) {
+		return 0, 0, false
+	}
+	gen, ok = digits()
+	if !ok || p < 0 || !isSpace(data[p]) {
+		return 0, 0, false
+	}
+	num, ok = digits()
+	if !ok || p >= 0 && !isSpace(data[p]) && !isDelim(data[p]) {
+		return 0, 0, false
+	}
+	return num, gen, true
+}
+
+// streamData reads the bytes of a stream that starts after the keyword
+// "stream" at pos: /Length when it is direct and ends at "endstream",
+// else up to the next "endstream". end is past "endstream".
+func streamData(data []byte, pos int, d pdict) (raw []byte, end int) {
+	if pos < len(data) && data[pos] == '\r' {
+		pos++
+	}
+	if pos < len(data) && data[pos] == '\n' {
+		pos++
+	}
+	if n, ok := d["Length"].(int64); ok && n >= 0 && int64(pos)+n <= int64(len(data)) {
+		e := pos + int(n)
+		k := e
+		for k < len(data) && isSpace(data[k]) {
+			k++
+		}
+		if bytes.HasPrefix(data[k:], []byte("endstream")) {
+			return data[pos:e], k + len("endstream")
+		}
+	}
+	i := bytes.Index(data[pos:], []byte("endstream"))
+	if i < 0 {
+		return data[pos:], len(data)
+	}
+	raw = bytes.TrimRight(data[pos:pos+i], "\r\n")
+	return raw, pos + i + len("endstream")
+}
+
+// loadObjectStreams adds the objects packed in object streams (PDF 1.5),
+// unless the file defines them directly.
+func (f *pdfFile) loadObjectStreams() {
+	direct := make(map[int64]bool, len(f.objs))
+	var streams []*pstream
+	for n, v := range f.objs {
+		direct[n] = true
+		if s, ok := v.(*pstream); ok {
+			if t, _ := s.dict["Type"].(pname); t == "ObjStm" {
+				streams = append(streams, s)
+			}
+		}
+	}
+	for _, s := range streams {
+		if f.ctx.Err() != nil {
+			return
+		}
+		data, err := f.decode(s)
+		if err != nil {
+			continue
+		}
+		count, _ := asInt(s.dict["N"])
+		first, _ := asInt(s.dict["First"])
+		if first < 0 || first > int64(len(data)) || count < 0 || count > int64(len(data)) {
+			f.broken = true
+			continue
+		}
+		l := &lexer{b: data[:first]}
+		for range count {
+			nv, ok1 := l.object(0)
+			ov, ok2 := l.object(0)
+			num, isN := nv.(int64)
+			off, isO := ov.(int64)
+			if !ok1 || !ok2 || !isN || !isO {
+				break
+			}
+			if direct[num] || off < 0 || first+off >= int64(len(data)) {
+				continue
+			}
+			if f.lim.MaxObjects > 0 && len(f.objs) >= f.lim.MaxObjects {
+				f.capped = true
+				return
+			}
+			ol := &lexer{b: data, pos: int(first + off)}
+			if v, ok := ol.object(0); ok {
+				f.objs[num] = v
+			}
+		}
+	}
+}
+
+// resolve follows references (a few hops at most).
+func (f *pdfFile) resolve(v any) any {
+	for range 8 {
+		r, ok := v.(pref)
+		if !ok {
+			return v
+		}
+		v = f.objs[r.n]
+	}
+	return nil
+}
+
+func (f *pdfFile) dict(v any) pdict {
+	switch d := f.resolve(v).(type) {
+	case pdict:
+		return d
+	case *pstream:
+		return d.dict
+	}
+	return nil
+}
+
+func (f *pdfFile) array(v any) []any {
+	a, _ := f.resolve(v).([]any)
+	return a
+}
+
+func (f *pdfFile) name(v any) pname {
+	n, _ := f.resolve(v).(pname)
+	return n
+}
+
+// str is a string object, decrypted when the file is encrypted.
+func (f *pdfFile) str(v any, owner pref) []byte {
+	s, ok := f.resolve(v).(pstring)
+	if !ok {
+		return nil
+	}
+	if f.crypt != nil && owner.n > 0 {
+		return f.crypt.decryptAs(owner, s, false)
+	}
+	return s
+}
+
+// decode unpacks a stream through its filters, within the limits.
+func (f *pdfFile) decode(s *pstream) ([]byte, error) {
+	data := s.raw
+	if f.crypt != nil {
+		if t, _ := s.dict["Type"].(pname); t != "XRef" {
+			data = f.crypt.decrypt(s.ref, data)
+		}
+	}
+	filters := []any{f.resolve(s.dict["Filter"])}
+	if a, ok := filters[0].([]any); ok {
+		filters = a
+	}
+	parms := []any{f.resolve(s.dict["DecodeParms"])}
+	if a, ok := parms[0].([]any); ok {
+		parms = a
+	}
+	for i, fl := range filters {
+		var p pdict
+		if i < len(parms) {
+			p = f.dict(parms[i])
+		}
+		var err error
+		data, err = f.filter(f.name(fl), p, data)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return data, nil
+}
+
+// errFilter: a filter this reader does not support.
+var errFilter = errors.New("unsupported filter")
+
+func (f *pdfFile) filter(name pname, p pdict, data []byte) ([]byte, error) {
+	var r io.Reader
+	switch name {
+	case "":
+		return data, nil
+	case "FlateDecode", "Fl":
+		zr, err := zlib.NewReader(bytes.NewReader(data))
+		if err != nil {
+			r = flate.NewReader(bytes.NewReader(data))
+		} else {
+			r = zr
+		}
+	case "LZWDecode", "LZW":
+		if e, ok := asInt(p["EarlyChange"]); ok && e == 0 {
+			f.filterMissing = true
+			return nil, errFilter
+		}
+		r = lzw.NewReader(bytes.NewReader(data), lzw.MSB, 8)
+	case "ASCIIHexDecode", "AHx":
+		return asciiHex(data), nil
+	case "ASCII85Decode", "A85":
+		return ascii85(data), nil
+	case "RunLengthDecode", "RL":
+		return runLength(data), nil
+	default:
+		f.filterMissing = true
+		return nil, errFilter
+	}
+	out, err := f.unpack(r)
+	if err != nil {
+		return nil, err
+	}
+	if pred, _ := asInt(p["Predictor"]); pred >= 10 {
+		cols, _ := asInt(p["Columns"])
+		colors, _ := asInt(p["Colors"])
+		bpc, _ := asInt(p["BitsPerComponent"])
+		return pngUnpredict(out, int(max(cols, 1)), int(max(colors, 1)), int(max(bpc, 8))), nil
+	} else if pred == 2 {
+		f.filterMissing = true
+		return nil, errFilter
+	}
+	return out, nil
+}
+
+// unpack reads a decompressor within the stream and total limits; a cut
+// short stream (a common fault) keeps what came out.
+func (f *pdfFile) unpack(r io.Reader) ([]byte, error) {
+	limit := f.lim.MaxStream
+	if f.lim.MaxUncompressed > 0 {
+		limit = min(limit, f.lim.MaxUncompressed-f.used)
+	}
+	if limit <= 0 {
+		f.capped = true
+		return nil, errCapped
+	}
+	var buf bytes.Buffer
+	_, err := io.Copy(&buf, io.LimitReader(r, limit+1))
+	f.used += int64(buf.Len())
+	if int64(buf.Len()) > limit {
+		f.capped = true
+		return nil, errCapped
+	}
+	if err != nil && buf.Len() == 0 {
+		f.broken = true
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func asciiHex(data []byte) []byte {
+	var out []byte
+	hi, have := byte(0), false
+	for _, c := range data {
+		if c == '>' {
+			break
+		}
+		v, ok := hexVal(c)
+		if !ok {
+			continue
+		}
+		if have {
+			out = append(out, hi<<4|v)
+		} else {
+			hi = v
+		}
+		have = !have
+	}
+	if have {
+		out = append(out, hi<<4)
+	}
+	return out
+}
+
+func ascii85(data []byte) []byte {
+	var out []byte
+	var group [5]byte
+	n := 0
+	data = bytes.TrimPrefix(bytes.TrimSpace(data), []byte("<~"))
+	for _, c := range data {
+		switch {
+		case c == '~':
+			goto end
+		case c == 'z' && n == 0:
+			out = append(out, 0, 0, 0, 0)
+			continue
+		case c < '!' || c > 'u':
+			continue
+		}
+		group[n] = c - '!'
+		n++
+		if n == 5 {
+			out = append(out, a85group(group, 4)...)
+			n = 0
+		}
+	}
+end:
+	if n > 1 {
+		for i := n; i < 5; i++ {
+			group[i] = 84
+		}
+		out = append(out, a85group(group, n-1)...)
+	}
+	return out
+}
+
+func a85group(g [5]byte, keep int) []byte {
+	var v uint32
+	for _, c := range g {
+		v = v*85 + uint32(c)
+	}
+	b := []byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)}
+	return b[:keep]
+}
+
+func runLength(data []byte) []byte {
+	var out []byte
+	for i := 0; i < len(data); {
+		n := int(data[i])
+		i++
+		switch {
+		case n == 128:
+			return out
+		case n < 128:
+			end := min(i+n+1, len(data))
+			out = append(out, data[i:end]...)
+			i = end
+		default:
+			if i < len(data) {
+				out = append(out, bytes.Repeat(data[i:i+1], 257-n)...)
+				i++
+			}
+		}
+	}
+	return out
+}
+
+// pngUnpredict undoes PNG row predictors.
+func pngUnpredict(data []byte, cols, colors, bpc int) []byte {
+	bpp := max(colors*bpc/8, 1)
+	row := (cols*colors*bpc + 7) / 8
+	if row <= 0 || row > 1<<20 {
+		return data
+	}
+	var out []byte
+	prev := make([]byte, row)
+	for i := 0; i+row < len(data)+1 && i < len(data); i += row + 1 {
+		ft := data[i]
+		end := min(i+1+row, len(data))
+		cur := make([]byte, row)
+		copy(cur, data[i+1:end])
+		for x := range row {
+			var a, b, c byte
+			if x >= bpp {
+				a = cur[x-bpp]
+				c = prev[x-bpp]
+			}
+			b = prev[x]
+			switch ft {
+			case 1:
+				cur[x] += a
+			case 2:
+				cur[x] += b
+			case 3:
+				cur[x] += byte((int(a) + int(b)) / 2) //nolint:gosec // G115: PNG predictor arithmetic is modulo 256.
+			case 4:
+				cur[x] += paeth(a, b, c)
+			}
+		}
+		out = append(out, cur...)
+		prev = cur
+	}
+	return out
+}
+
+func paeth(a, b, c byte) byte {
+	p := int(a) + int(b) - int(c)
+	pa, pb, pc := abs(p-int(a)), abs(p-int(b)), abs(p-int(c))
+	switch {
+	case pa <= pb && pa <= pc:
+		return a
+	case pb <= pc:
+		return b
+	}
+	return c
+}
+
+func abs(x int) int {
+	if x < 0 {
+		return -x
+	}
+	return x
+}
+
+// textString decodes a PDF text string: UTF-16BE or UTF-8 with a byte
+// order mark, else PDFDocEncoding (read as Windows-1252, nearly the same
+// for text).
+func textString(b []byte) string {
+	switch {
+	case len(b) >= 2 && b[0] == 0xfe && b[1] == 0xff:
+		return utf16Text(b[2:], true)
+	case len(b) >= 3 && b[0] == 0xef && b[1] == 0xbb && b[2] == 0xbf:
+		return string(b[3:])
+	}
+	rs := make([]rune, len(b))
+	for i, c := range b {
+		rs[i] = latin1(c)
+	}
+	return string(rs)
+}
+
+func utf16Decode(u []uint16) []rune { return utf16.Decode(u) }
