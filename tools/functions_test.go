@@ -62,6 +62,7 @@ func TestToolsCallOnlyTheirFunctions(t *testing.T) {
 	t.Parallel()
 	e := writeEnv(t)
 	seedSecondCourse(e.f)
+	seedClosedSheets(e.f) // the admission reads the status of a closed sheet
 	e.f.SeedTeacher()
 	always := map[string]bool{moodle.SiteInfoFunction: true, moodle.BatchFunction: true, moodle.FnActionEvents: true}
 	for _, tl := range e.reg.Tools() {

@@ -378,6 +378,8 @@ type sheetLine struct {
 	Max      *float64 `json:"max"`
 	Result   string   `json:"result"`
 	Expected bool     `json:"expected,omitempty"`
+	// Closed: not handed in before the cut-off (result fail).
+	Closed bool `json:"closed,omitempty"`
 }
 
 type admissionCourse struct {
@@ -451,7 +453,7 @@ func (k *kit) admissionTool() *Tool {
 			"(reached, reachable, missed, unknown). The rule comes from the rule argument (what the user said) or from the host "+
 			"app's saved rule; moodlemcp never invents one, so without a rule it returns the points with state no_rule. "+
 			"Sheets that only track the admission (Zulassung, Übungsschein, Vorrechnen) and the exam (Klausur) are left out; bonus "+
-			"sheets add points only.",
+			"sheets add points only; a sheet not handed in before its cut-off is lost (closed).",
 		obj(termProps(termCurrent, map[string]any{
 			"courseId":       intProp("Moodle course id; required with rule", 1, 0),
 			"rule":           ruleSchema,
@@ -459,7 +461,7 @@ func (k *kit) admissionTool() *Tool {
 			"includeQuizzes": boolProp("count graded quizzes as sheets too (default only assignments)"),
 			"detail":         detailProp,
 		})),
-		[]string{moodle.FnUsersCourses, moodle.FnAssignments, moodle.FnGradeItems},
+		[]string{moodle.FnUsersCourses, moodle.FnAssignments, moodle.FnGradeItems, moodle.FnSubmissionStatus},
 		func(c *call, in admissionIn) (any, error) {
 			isFull, err := full(in.Detail)
 			if err != nil {
@@ -503,6 +505,10 @@ func (k *kit) admissionTool() *Tool {
 					}
 				}
 			}
+			closed, err := c.closedSheets(cs, items, errs, assigns, k.now().UTC(), &probs)
+			if err != nil {
+				return nil, err
+			}
 			host := hostRules(c.p, c.s)
 			out := admissionOut{Term: view, Courses: []admissionCourse{}}
 			for i, co := range cs {
@@ -518,6 +524,9 @@ func (k *kit) admissionTool() *Tool {
 					case r != nil:
 						if nr, err := r.Normalize(); err == nil {
 							rule, ac.RuleSource = &nr, "host"
+						} else {
+							ac.Note = "the app's saved rule is invalid"
+							probs.note(co.ShortName + ": the app's saved admission rule is invalid")
 						}
 					}
 				}
@@ -528,7 +537,7 @@ func (k *kit) admissionTool() *Tool {
 					out.Courses = append(out.Courses, ac)
 					continue
 				}
-				sheets, dues := sheetsOf(co.ID, items[i], assigns, in.Sheets, in.IncludeQuizzes)
+				sheets, dues := sheetsOf(co.ID, items[i], assigns, closed, in.Sheets, in.IncludeQuizzes)
 				st := admission.Compute(rule, sheets)
 				ac.Rule, ac.State, ac.Combined, ac.PerSheet = rule, st.State, st.Combined, st.PerSheet
 				ac.Estimated, ac.Incomplete = st.Estimated, st.Incomplete
@@ -552,7 +561,7 @@ func (k *kit) admissionTool() *Tool {
 						continue
 					}
 					ac.Sheets = append(ac.Sheets, sheetLine{Title: s.Title, Due: dues[s.ID], Achieved: s.Achieved, Max: s.Max,
-						Result: s.Result, Expected: s.Expected})
+						Result: s.Result, Expected: s.Expected, Closed: s.Closed})
 				}
 				out.Courses = append(out.Courses, ac)
 			}
@@ -566,7 +575,9 @@ func (k *kit) admissionTool() *Tool {
 // sheetsOf turns a course's grade items into sheets: assignment items (and
 // quiz items when asked), joined with the assignments for due dates and
 // for a maximum where the grade item has none, in due order.
-func sheetsOf(courseID int64, items []moodle.GradeItem, assigns map[int64]moodle.Assignment, words []string, quizzes bool) ([]admission.Sheet, map[int64]*stamp) {
+func sheetsOf(courseID int64, items []moodle.GradeItem, assigns map[int64]moodle.Assignment, closed map[int64]bool,
+	words []string, quizzes bool,
+) ([]admission.Sheet, map[int64]*stamp) {
 	type row struct {
 		s   admission.Sheet
 		due int64
@@ -600,6 +611,7 @@ func sheetsOf(courseID int64, items []moodle.GradeItem, assigns map[int64]moodle
 			if a, ok := assigns[g.ItemInstance]; ok && a.Course == courseID {
 				seen[a.ID] = true
 				due = a.DueDate
+				s.Closed = closed[a.ID]
 				if s.Max == nil && a.Grade > 0 {
 					s.Max = ptr(a.Grade)
 				}
@@ -616,7 +628,7 @@ func sheetsOf(courseID int64, items []moodle.GradeItem, assigns map[int64]moodle
 		if a.Course != courseID || seen[a.ID] || a.Grade <= 0 || !match(a.Name) {
 			continue
 		}
-		s := admission.Sheet{ID: -a.ID, Title: a.Name, Max: ptr(a.Grade)}
+		s := admission.Sheet{ID: -a.ID, Title: a.Name, Max: ptr(a.Grade), Closed: closed[a.ID]}
 		rows = append(rows, row{s, a.DueDate})
 		dues[s.ID] = minuteAt(a.DueDate)
 	}
@@ -637,10 +649,69 @@ func sheetsOf(courseID int64, items []moodle.GradeItem, assigns map[int64]moodle
 	return out, dues
 }
 
+// closedSheets finds the assignments that can no longer be handed in and
+// were not: no grade (none read, none hidden), the cut-off and any
+// extension passed, and the user's submission is not submitted. Their
+// status is read in one batch, at most maxStatusPerCall; a status that
+// cannot be read leaves the sheet open.
+func (c *call) closedSheets(cs []moodle.Course, items [][]moodle.GradeItem, errs []error,
+	assigns map[int64]moodle.Assignment, now time.Time, probs *problems,
+) (map[int64]bool, error) {
+	closed := map[int64]bool{}
+	if !c.ws.Has(moodle.FnSubmissionStatus) {
+		return closed, nil
+	}
+	inTerm, graded := map[int64]bool{}, map[int64]bool{}
+	for i, co := range cs {
+		if errs[i] != nil {
+			continue // no grades read: nothing is known of this course
+		}
+		inTerm[co.ID] = true
+		for _, g := range items[i] {
+			if g.ItemModule == "assign" && (g.GradeRaw != nil || g.GradeIsHidden) {
+				graded[g.ItemInstance] = true
+			}
+		}
+	}
+	var cands []moodle.Assignment
+	for _, a := range assigns {
+		if inTerm[a.Course] && !graded[a.ID] && a.CutoffDate > 0 && now.Unix() > a.CutoffDate {
+			cands = append(cands, a)
+		}
+	}
+	if len(cands) == 0 {
+		return closed, nil
+	}
+	slices.SortFunc(cands, func(a, b moodle.Assignment) int { return cmp.Compare(b.CutoffDate, a.CutoffDate) })
+	cands = cands[:min(len(cands), maxStatusPerCall)]
+	reqs := make([]moodle.Req, len(cands))
+	for i, a := range cands {
+		reqs[i] = moodle.SubmissionStatusReq(a.ID)
+	}
+	res, err := c.batch(reqs)
+	if err != nil {
+		return nil, err
+	}
+	for i, a := range cands {
+		var st moodle.StatusWithSummary
+		if err := moodle.Decode(res[i], &st); err != nil {
+			probs.add("status of "+a.Name, err)
+			continue
+		}
+		if la := st.LastAttempt; la != nil && la.ExtensionDueDate != nil && *la.ExtensionDueDate >= now.Unix() {
+			continue
+		}
+		if sub := st.Own(); sub == nil || sub.Status != "submitted" {
+			closed[a.ID] = true
+		}
+	}
+	return closed, nil
+}
+
 // admissionSummary is one sentence for the user.
 func admissionSummary(st admission.Status, withRule bool) string {
 	t := st.Combined
-	graded, open, hidden := 0, 0, 0
+	graded, open, hidden, closed := 0, 0, 0, 0
 	for _, s := range st.Sheets {
 		switch {
 		case s.Bonus:
@@ -648,11 +719,18 @@ func admissionSummary(st admission.Status, withRule bool) string {
 			hidden++
 		case s.Graded:
 			graded++
+		case s.Closed:
+			closed++
 		default:
 			open++
 		}
 	}
 	s := fmt.Sprintf("%s of %s points so far on %d graded sheets; %s points still open on %d sheets", num(t.Achieved), num(t.Total), graded, num(t.Open), open)
+	if closed == 1 {
+		s += "; 1 sheet closed without a submission (its points are lost)"
+	} else if closed > 1 {
+		s += fmt.Sprintf("; %d sheets closed without a submission (their points are lost)", closed)
+	}
 	if hidden > 0 {
 		s += fmt.Sprintf("; %d sheets with a hidden grade", hidden)
 	}
