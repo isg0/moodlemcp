@@ -176,7 +176,7 @@ func newApp(cfg *config, log *slog.Logger) (*app, error) {
 		nopts.AllowAddr = func(a netip.Addr) bool { return a.IsValid() }
 	}
 	mc := moodle.New(netguard.New(nopts))
-	reg, err := tools.New(mc, tools.Options{Log: log})
+	reg, err := tools.New(mc, tools.Options{Log: log, MaxOutputBytes: cfg.MaxOutput})
 	if err != nil {
 		return nil, err
 	}
@@ -334,6 +334,8 @@ type config struct {
 	AllowPrivateSite bool    `json:"allowPrivateSite"`
 	AllowRemote      bool    `json:"allowRemote"`
 	LogLevel         string  `json:"logLevel"`
+	// MaxOutput caps one tool answer in bytes (0: the registry's default).
+	MaxOutput int `json:"-"`
 
 	tokenValue string // from MOODLE_TOKEN; never from a file setting
 	HTTPToken  string `json:"-"`
@@ -358,6 +360,10 @@ func parseLevel(s string) (slog.Level, bool) {
 	}
 	return slog.LevelInfo, false
 }
+
+// minMaxOutput is the smallest --max-output: below it most answers would
+// be cut.
+const minMaxOutput = 10_000
 
 // minBearer is the shortest bearer token HTTP mode accepts.
 const minBearer = mcpserver.MinBearerLength
@@ -427,7 +433,7 @@ func checkCourses(ids []int64) error {
 type flagValues struct {
 	site, tokenFile, httpAddr, cfgPath, logLevel *string
 	allowWrite, private, remote                  *bool
-	rate                                         *int
+	rate, maxOutput                              *int
 	courses                                      courseList
 }
 
@@ -442,6 +448,8 @@ func defineFlags(fs *flag.FlagSet) *flagValues {
 		remote:     fs.Bool("allow-remote", false, "let --http listen on an address other computers can reach (config allowRemote)"),
 		cfgPath:    fs.String("config", "", "config file (default: "+configPathText()+")"),
 		logLevel:   fs.String("log-level", "", "debug, info, warn or error (stderr; default info)"),
+		maxOutput: fs.Int("max-output", 0, fmt.Sprintf("most bytes of one tool answer, at least %d (default %d); longer lists are cut and marked truncated",
+			minMaxOutput, tools.DefaultMaxOutputBytes)),
 	}
 	fs.Var(&v.courses, "courses", "only these Moodle course ids, comma-separated (turns the generic read-only call off)")
 	return v
@@ -520,6 +528,12 @@ func loadConfig(args []string, getenv env, _ io.Writer) (*config, error) {
 			return nil, &parseError{errors.New("--rate must be at least 1 (tool calls per minute)")}
 		}
 		c.RatePerMinute = *rate
+	}
+	if set["max-output"] {
+		if *v.maxOutput < minMaxOutput {
+			return nil, &parseError{fmt.Errorf("--max-output must be at least %d (bytes)", minMaxOutput)}
+		}
+		c.MaxOutput = *v.maxOutput
 	}
 	if set["allow-private-site"] {
 		c.AllowPrivateSite = *private

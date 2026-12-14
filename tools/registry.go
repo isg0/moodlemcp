@@ -32,6 +32,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -221,7 +222,9 @@ type Tool struct {
 type Options struct {
 	// Timeout bounds one tool call (default 25 s).
 	Timeout time.Duration
-	// MaxOutputBytes caps one answer (default 200 000).
+	// MaxOutputBytes caps one answer (default 80 000 bytes: below
+	// Claude Code's default limit for one tool answer, so the registry's
+	// own trimming, with truncated: true, runs first).
 	MaxOutputBytes int
 	// ConfirmTTL is how long a write confirmation stays valid (default
 	// 10 minutes).
@@ -253,7 +256,7 @@ type Registry struct {
 // Defaults of Options.
 const (
 	DefaultTimeout        = 25 * time.Second
-	DefaultMaxOutputBytes = 200_000
+	DefaultMaxOutputBytes = 80_000
 	DefaultConfirmTTL     = 10 * time.Minute
 )
 
@@ -497,8 +500,10 @@ func (r *Registry) Call(ctx context.Context, s Session, p Policy, name string, a
 	return finish(&Answer{Value: clean}, outcome, requests)
 }
 
-// answer redacts a handler's value and fits it into the output cap: lists
-// are trimmed (truncated: true) before the call fails as too large. It is
+// answer fits a handler's value into the output cap and redacts it: a
+// value far above the cap is trimmed to about 1.2 times the cap first, so
+// redaction never walks megabytes only to drop them; after redaction it
+// is trimmed to the cap (truncated: true) or fails as too large. It is
 // marshaled without HTML escaping.
 func (r *Registry) answer(value any, token string, partial bool) (json.RawMessage, error) {
 	raw, err := marshalPlain(value)
@@ -511,6 +516,11 @@ func (r *Registry) answer(value any, token string, partial bool) (json.RawMessag
 	if err := dec.Decode(&v); err != nil {
 		return nil, errInternal
 	}
+	limit := r.opts.MaxOutputBytes
+	if pre := limit + limit/5; len(raw) > pre {
+		// Trimmed above the cap: redaction may change the size a little.
+		trimLists(v, len(raw), pre)
+	}
 	v = moodle.RedactValue(v, token)
 	if partial {
 		top, ok := v.(map[string]any)
@@ -521,7 +531,7 @@ func (r *Registry) answer(value any, token string, partial bool) (json.RawMessag
 		top["errors"] = append(errs, lateText+"; the answer is incomplete")
 		top["incomplete"] = true
 	}
-	out, ok := fitAnswer(v, r.opts.MaxOutputBytes)
+	out, ok := fitAnswer(v, limit)
 	if !ok {
 		return nil, errTooLarge
 	}
@@ -785,62 +795,75 @@ func rulePhrase(prop map[string]any, err error) string {
 	return "is not valid"
 }
 
-// fitAnswer trims the lists of an answer (entries from the end, the list
-// with the most bytes first) until it fits limit bytes, and marks it
-// truncated. ok is false when it does not fit even then.
+// fitAnswer marshals v and, when it is above limit bytes, trims its
+// top-level lists (trimLists) until it fits. ok is false when it does not
+// fit even then.
 func fitAnswer(v any, limit int) ([]byte, bool) {
 	out, err := marshalPlain(v)
 	if err != nil {
 		return nil, false
 	}
-	top, isObj := v.(map[string]any)
-	for len(out) > limit && isObj {
-		l, size, set := largestList(v)
-		if set == nil {
+	for len(out) > limit {
+		if !trimLists(v, len(out), limit) {
 			return nil, false
 		}
-		n := len(l)
-		// Drop about as many entries as the excess takes, at least one.
-		drop := min(n, max(1, (len(out)-limit)*n/max(size, 1)+1))
-		set(l[:n-drop])
-		top["truncated"] = true
 		if out, err = marshalPlain(v); err != nil {
 			return nil, false
 		}
 	}
-	return out, len(out) <= limit
+	return out, true
 }
 
-// largestList finds the non-empty list with the most bytes in v and a
-// function that replaces it.
-func largestList(v any) (best []any, size int, set func([]any)) {
-	consider := func(l []any, put func([]any)) {
-		if len(l) == 0 {
-			return
+// trimLists shortens the top-level lists of an answer object (entries
+// from the end) until its JSON, size bytes now, fits limit bytes. Only
+// top-level lists are trimmed, never errors, the largest list first and,
+// on a tie, by key name, so the same answer is always trimmed alike. It
+// sets truncated: true and adds the dropped entries to a top-level
+// omitted count when the answer has one. It returns false when nothing
+// could be trimmed.
+func trimLists(v any, size, limit int) bool {
+	top, ok := v.(map[string]any)
+	if !ok {
+		return false
+	}
+	type entry struct {
+		key   string
+		list  []any
+		bytes int
+	}
+	var lists []entry
+	for _, k := range slices.Sorted(maps.Keys(top)) {
+		l, isList := top[k].([]any)
+		if !isList || k == "errors" || len(l) == 0 {
+			continue
 		}
-		if raw, err := json.Marshal(l); err == nil && len(raw) > size {
-			best, size, set = l, len(raw), put
+		raw, err := marshalPlain(l)
+		if err != nil {
+			return false
+		}
+		lists = append(lists, entry{k, l, len(raw)})
+	}
+	// Largest first; the sort is stable, so ties keep the key order.
+	slices.SortStableFunc(lists, func(a, b entry) int { return b.bytes - a.bytes })
+	dropped := 0
+	for i := 0; size > limit && i < len(lists); i++ {
+		e := &lists[i]
+		n := len(e.list)
+		per := max(e.bytes/n, 1)
+		// Drop about as many entries as the excess takes, at least one.
+		drop := min(n, (size-limit)/per+1)
+		size -= drop * per
+		dropped += drop
+		top[e.key] = e.list[:n-drop]
+	}
+	if dropped == 0 {
+		return false
+	}
+	top["truncated"] = true
+	if n, ok := top["omitted"].(json.Number); ok {
+		if c, err := n.Int64(); err == nil {
+			top["omitted"] = json.Number(strconv.FormatInt(c+int64(dropped), 10))
 		}
 	}
-	var walk func(x any)
-	walk = func(x any) {
-		switch t := x.(type) {
-		case map[string]any:
-			for k, e := range t {
-				if l, ok := e.([]any); ok {
-					consider(l, func(n []any) { t[k] = n })
-				}
-				walk(e)
-			}
-		case []any:
-			for i, e := range t {
-				if l, ok := e.([]any); ok {
-					consider(l, func(n []any) { t[i] = n })
-				}
-				walk(e)
-			}
-		}
-	}
-	walk(v)
-	return best, size, set
+	return true
 }
