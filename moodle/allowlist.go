@@ -40,6 +40,14 @@ const (
 	FnCompletionStatuses = "core_completion_get_activities_completion_status"
 )
 
+// Functions of the semester and teacher filters, section dates and
+// notifications; both part of moodle_mobile_app. The notifications are
+// a curated read only: the generic call never reaches messages.
+const (
+	FnCoursesByField = "core_course_get_courses_by_field"
+	FnNotifications  = "message_popup_get_popup_notifications"
+)
+
 // readOnlyFunctions is the explicit allowlist of the generic read-only
 // call: functions of the mobile service that only read the user's own view
 // of Moodle. A function must be listed here, match readOnlyPattern and hit

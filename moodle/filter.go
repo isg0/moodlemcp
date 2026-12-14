@@ -1,0 +1,163 @@
+// Copyright 2026 Alexander Butenschön
+// SPDX-License-Identifier: Apache-2.0
+
+package moodle
+
+import (
+	"net/url"
+	"strconv"
+	"strings"
+)
+
+// Course filters, forum tracking, section dates and notifications. Every
+// field here is declared by Moodle 4.5 and 5.3 alike (source at v4.5.17
+// and v5.3.2).
+
+// CourseInfo is one course of core_course_get_courses_by_field
+// (course/externallib.php get_course_public_information plus the course
+// fields for a user who may enter the course): the category's name, the
+// course contacts (the teachers by default: $CFG->coursecontact) and the
+// course format with its start and the section the teacher highlighted
+// (marker).
+type CourseInfo struct {
+	ID           int64  `json:"id"`
+	ShortName    string `json:"shortname"`
+	FullName     string `json:"fullname"`
+	CategoryName string `json:"categoryname"`
+	Contacts     []struct {
+		FullName string `json:"fullname"`
+	} `json:"contacts"`
+	Format    string `json:"format"`
+	StartDate int64  `json:"startdate"`
+	Marker    int    `json:"marker"`
+}
+
+// Teachers are the full names of the course contacts.
+func (c CourseInfo) Teachers() []string {
+	out := make([]string, 0, len(c.Contacts))
+	for _, ct := range c.Contacts {
+		if n := strings.TrimSpace(ct.FullName); n != "" {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// CoursesByIDsReq reads courses by id (field ids: a comma-separated list,
+// PARAM_SEQUENCE).
+func CoursesByIDsReq(ids []int64) Req {
+	parts := make([]string, 0, len(ids))
+	for _, id := range ids {
+		parts = append(parts, itoa(id))
+	}
+	return Req{Function: FnCoursesByField, Params: url.Values{"field": {"ids"}, "value": {strings.Join(parts, ",")}}}
+}
+
+// CourseInfos decodes the courses of a CoursesByIDsReq by id; only the
+// ids asked for are kept (an answer about another course is dropped).
+func CourseInfos(r Res, asked []int64) (map[int64]CourseInfo, error) {
+	var out struct {
+		Courses []CourseInfo `json:"courses"`
+	}
+	if err := Decode(r, &out); err != nil {
+		return nil, err
+	}
+	want := make(map[int64]bool, len(asked))
+	for _, id := range asked {
+		want[id] = true
+	}
+	m := make(map[int64]CourseInfo, len(out.Courses))
+	for _, c := range out.Courses {
+		if want[c.ID] {
+			m[c.ID] = c
+		}
+	}
+	return m, nil
+}
+
+// TrackedForum is a forum of mod_forum_get_forums_by_courses with the
+// user's read tracking: IsTracked, and UnreadPosts only for a tracked
+// forum (forum_tp_count_forum_unread_posts).
+type TrackedForum struct {
+	Forum
+	IsTracked   Bool   `json:"istracked"`
+	UnreadPosts *int64 `json:"unreadpostscount"`
+}
+
+// TrackedForums decodes the forums with their tracking.
+func TrackedForums(r Res) ([]TrackedForum, error) {
+	var out []TrackedForum
+	err := Decode(r, &out)
+	return out, err
+}
+
+// ForumNews is the type of a course's announcements forum.
+const ForumNews = "news"
+
+// TrackedDiscussion is a discussion of mod_forum_get_forum_discussions
+// with its unread posts (numunread: 0 when the forum is not tracked for
+// the user) and the user's star (Moodle lists pinned, then starred
+// discussions first).
+type TrackedDiscussion struct {
+	Discussion
+	NumUnread int64 `json:"numunread"`
+	Starred   Bool  `json:"starred"`
+}
+
+// TrackedDiscussions decodes a page of discussions with their unread
+// posts.
+func TrackedDiscussions(r Res) ([]TrackedDiscussion, error) {
+	var out struct {
+		Discussions []TrackedDiscussion `json:"discussions"`
+	}
+	err := Decode(r, &out)
+	return out.Discussions, err
+}
+
+// Notification is one of the user's popup notifications
+// (message_popup_get_popup_notifications): Text is Moodle's formatted
+// text (message_format_message_text), TimeRead nil while unread.
+type Notification struct {
+	ID             int64  `json:"id"`
+	UserIDTo       int64  `json:"useridto"`
+	Subject        string `json:"subject"`
+	Text           string `json:"text"`
+	ContextURL     string `json:"contexturl"`
+	ContextURLName string `json:"contexturlname"`
+	TimeCreated    int64  `json:"timecreated"`
+	TimeRead       *int64 `json:"timeread"`
+	Component      string `json:"component"`
+	EventType      string `json:"eventtype"`
+}
+
+// Notifications are a page of notifications and the user's unread count.
+type Notifications struct {
+	Notifications []Notification `json:"notifications"`
+	UnreadCount   int64          `json:"unreadcount"`
+}
+
+// NotificationsReq reads a page of the user's own popup notifications,
+// newest first. Moodle's get_popup_notifications only selects (it marks
+// nothing read).
+func NotificationsReq(userID int64, limit, offset int) Req {
+	return Req{Function: FnNotifications, Params: url.Values{
+		"useridto": {itoa(userID)}, "newestfirst": {"1"}, "limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(offset)},
+	}}
+}
+
+// DecodeNotifications decodes the notifications; those addressed to
+// another user than userID are dropped.
+func DecodeNotifications(r Res, userID int64) (Notifications, error) {
+	var out Notifications
+	if err := Decode(r, &out); err != nil {
+		return Notifications{}, err
+	}
+	own := out.Notifications[:0]
+	for _, n := range out.Notifications {
+		if n.UserIDTo == userID {
+			own = append(own, n)
+		}
+	}
+	out.Notifications = own
+	return out, nil
+}
