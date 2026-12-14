@@ -75,9 +75,6 @@ linters:
       # changed, then drop its line here.
       - linters: [gocognit]
         text: "func `\\(\\*Fake\\)\\.answerBase`"
-      # The fake's constructors call no Helper yet.
-      - linters: [thelper]
-        path: internal/testmoodle/
 formatters:
   enable:
     - gofmt
