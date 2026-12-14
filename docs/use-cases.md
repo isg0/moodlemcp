@@ -21,11 +21,14 @@ with the number of items (for example 9 instead of 4 for `moodle_due` with
 three assignments and a quiz). The tests check the request count of every
 tool.
 
-One batch carries at most 24 requests (25 with the check request at its
-end). The user's role is read with one request per course, so many courses
-need more batches: `moodle_overview` sends one more request above 20
-courses in the term, `moodle_grading_queue` above 23 and `moodle_my_courses`
-above 24, and one more for every further 24 courses. Roles are read for
+One batch has 25 places. Check requests take some of them: two open the
+batch, one closes it and one stands before every risky request (one Moodle
+may refuse, such as the role of a course hidden from students), so a batch
+carries at most 22 requests. The user's role is read with one request per
+course, so many courses need more batches: `moodle_overview` sends one more
+request above 18 courses in the term, `moodle_grading_queue` above 21 and
+`moodle_my_courses` above 22, and one more for about every further 22
+courses. Roles are read for
 at most 60 courses, the ones that started last: `moodle_my_courses` shows
 the others as `unknown` and counts them in `rolesOmitted`, with a `note`.
 
@@ -175,7 +178,7 @@ groups.
 
 | Question | Tool and arguments | Moodle calls | Requests |
 | --- | --- | --- | --- |
-| How many submissions of my group must I grade? | `moodle_grading_queue` with `courseId` and `groupId` (or `group`, its name) | site info, users_courses, batch [assignments with `capabilities[0]=mod/assign:grade`, own course profile ×courses], batch [submission status with `groupid` ×n] | 4 (3 in a course where the user is a student) |
+| How many submissions of my group must I grade? | `moodle_grading_queue` with `courseId` and `groupId` (or `group`, its name: one batch more, see below) | site info, users_courses, batch [assignments with `capabilities[0]=mod/assign:grade`, own course profile ×courses], batch [submission status with `groupid` ×n] | 4 (3 in a course where the user is a student and Moodle lists nothing to grade) |
 | Who in my group has not submitted sheet 5? | `moodle_assignment_submissions` with `courseId`, `assignment: "5"` (or `assignmentId`), `groupId`, `only: "not_submitted"` | site info, users_courses, batch [assignments, own course profile], batch [list_participants] | 4 (3 in a course where the user is a student) |
 | Who has an extension? | `moodle_assignment_submissions` (`extension` per person, `counts.extensions`) | same | 4 |
 | Which groups am I responsible for? | `moodle_my_groups` | as above | 3 |
@@ -185,8 +188,8 @@ groups.
 | Question | Tool and arguments | Moodle calls | Requests |
 | --- | --- | --- | --- |
 | How many submissions are ungraded in my course? | `moodle_grading_queue` with `courseId` | as for tutors | 4 |
-| How far is tutorial group B with sheet 5? (a lecturer in no group) | `moodle_grading_queue` or `moodle_assignment_submissions` with `courseId` and `group: "Tutorial B"` (the name of one of the activity's groups: an exact name first, else a whole word, else a part; several matches are refused with "give more of the name or groupId"; the queue then counts that group's participants) | site info, users_courses, batch [assignments, own course profile], batch [list_participants ×n] | 4 |
-| What is my grading queue across all my courses? | `moodle_grading_queue` (this semester, most urgent first; the courses where the user is a student are counted in `skipped`, and with `detail: "full"` named with a note in `skippedCourses`) | same | 4 (3 when the user grades nowhere) |
+| How far is tutorial group B with sheet 5? (a lecturer in no group) | `moodle_grading_queue` or `moodle_assignment_submissions` with `courseId` and `group: "Tutorial B"` (the name of one of the activity's groups: an exact name first, else a whole word, else a part; several matches are refused with "give more of the name or groupId"; the queue then counts that group's participants) | site info, users_courses, batch [assignments, own course profile], batch [activity groups ×n], batch [list_participants with `groupid` ×n] | 5 |
+| What is my grading queue across all my courses? | `moodle_grading_queue` (this semester, most urgent first; Moodle's capability filter decides, and a course where the user is surely a student and Moodle lists nothing is counted in `skipped`, and with `detail: "full"` named with a note in `skippedCourses`) | same | 4 (3 when the user grades nowhere) |
 | Who has not submitted sheet 5? | `moodle_assignment_submissions`, `only: "not_submitted"` | as for tutors | 4 |
 | How is participation across the assignments of my course? | `moodle_grading_queue` with `courseId`, `detail: "full"` (participants, submitted, drafts, not submitted per assignment) | same | 4 |
 | Which deadlines did I set this week? | `moodle_due` (assignments the user grades show `status: "teaching"` with submitted and needs-grading counts) | as for students | 4 |
@@ -225,14 +228,41 @@ groups.
   `teach`, so a host's `Policy` can hide them (`ToolAllowed`). The
   standalone binary allows them. `mod_assign_list_participants` stays off
   the generic read-only call (`moodle_call_readonly`), which also refuses
-  any user id other than the caller's own and strips e-mail addresses,
-  profile pictures and other people's user ids from its answers. The
+  any user id other than the caller's own (and 0, empty or null, which
+  Moodle reads as every user), fills in the caller's own id for the grade
+  report functions when none is given, and strips e-mail addresses,
+  profile pictures and other people's user ids from its answers (course
+  ids stay). Its answer counts the credential fields it dropped in
+  `redactedKeys`; an answer above the output cap is cut, with the bytes
+  left out in `omittedBytes` and a `note`. The
   `core_user_` functions, `core_user_get_course_user_profiles` included,
   stay off it: the tools ask that function only for the user's own role.
 - **Course limits apply.** `--courses` and a host's `CourseAllowed` limit
   every curated tool, the new ones included; the generic read-only call
   cannot be scoped to courses, so it runs only for a policy that opts in
   with `AllowsUnscopedReads` (the binary without `--courses`).
+
+## Writes
+
+Only with writes allowed. Every write answers a preview first and sends
+nothing; the second call with the confirmation sends it.
+
+| Question | Tool | Preview warns when |
+| --- | --- | --- |
+| Mark this activity as done | `moodle_mark_activity_done` | |
+| Save my answer to sheet 5 | `moodle_save_submission` | the assignment has no separate hand-in step: saving hands the text in |
+| Hand in sheet 5 | `moodle_submit_assignment` | always: handing in is final on most sites |
+| Reply in this discussion, or start one | `moodle_forum_post` | the user posted the same text there in the last 24 hours (a send with an unknown outcome may have gone through); every post is public under the user's name |
+
+Previews name the course by its short name and id. The announcements
+forum is refused ("moodlemcp does not post to the announcements forum;
+post it in Moodle"). A sent write answers Moodle's ids and status only,
+with `accepted: false` and Moodle's warning codes when Moodle refused it.
+For a host's audit log, every call ends in one outcome: `ok`, `error`,
+`confirmation_pending`, `declined` (with the preview's hash), `written`,
+`refused` (an unknown tool, one the policy refuses, or a confirmed write
+Moodle did not accept) or `unknown` (a confirmed write that may have been
+applied).
 
 ## Not covered yet
 

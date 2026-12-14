@@ -232,15 +232,51 @@ func hashToken(t string) string {
 	return base64.RawURLEncoding.EncodeToString(s[:])
 }
 
+// zoneName is the name of the zone a preview's times are shown in; the
+// preview hash leaves it out.
+type zoneName string
+
 // previewHash is the hash of a preview's summary, details and warning:
-// the confirmation of a call is bound to what the user was shown.
+// the confirmation of a call is bound to what the user was shown. Times
+// count as Unix seconds and the display zone not at all, so the same
+// preview shown in another zone still matches.
 func previewHash(p Preview) string {
+	p.Details, _ = zoneFree(p.Details).(map[string]any)
 	raw, err := json.Marshal(p)
 	if err != nil {
 		return ""
 	}
 	s := sha256.Sum256(raw)
 	return base64.RawURLEncoding.EncodeToString(s[:])
+}
+
+// zoneFree copies v with every stamp as its Unix time and every zone
+// name left out.
+func zoneFree(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, e := range x {
+			if _, ok := e.(zoneName); !ok {
+				out[k] = zoneFree(e)
+			}
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = zoneFree(e)
+		}
+		return out
+	case *stamp:
+		if x == nil {
+			return nil
+		}
+		return x.Unix()
+	case stamp:
+		return x.Unix()
+	}
+	return v
 }
 
 // issue returns a new one-time token for a binding and a preview hash.

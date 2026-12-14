@@ -255,10 +255,14 @@ func allFunctions() []string {
 
 // New starts a fake site of the default line (DefaultLine) with the
 // seeded data; it stops with the test.
-func New(t testing.TB) *Fake { return NewLine(t, DefaultLine()) }
+func New(t testing.TB) *Fake {
+	t.Helper()
+	return NewLine(t, DefaultLine())
+}
 
 // NewLine starts a fake site of a Moodle line with the seeded data.
 func NewLine(t testing.TB, line Line) *Fake {
+	t.Helper()
 	f := &Fake{Line: line, Functions: line.Functions(), Missing: map[string]bool{}, Calls: map[string]int{}, Extra: map[string]any{},
 		Params: map[string]url.Values{}}
 	f.seed()

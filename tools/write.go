@@ -501,21 +501,10 @@ func (c *call) planReply(in forumPostIn, msg string, now time.Time) (*Preview, m
 		subject = trimSubject("Re: " + strings.TrimPrefix(parent.Subject, "Re: "))
 	}
 	warn := postWarning
-	// The author's id is not in moodle.Post: the forum's post exporter
-	// sends it (author.id, null when hidden).
-	var authors struct {
-		Posts []struct {
-			Author struct {
-				ID *int64 `json:"id"`
-			} `json:"author"`
-		} `json:"posts"`
-	}
-	if json.Unmarshal(res.Raw, &authors) == nil && len(authors.Posts) == len(dp.Posts) {
-		for i, p := range dp.Posts {
-			if id := authors.Posts[i].Author.ID; id != nil && c.recentDuplicate(*id, p.TimeCreated, p.Message, msg, now) {
-				warn = duplicateWarning + postWarning
-				break
-			}
+	for _, p := range dp.Posts {
+		if p.Author.ID != nil && c.recentDuplicate(*p.Author.ID, p.TimeCreated, p.Message, msg, now) {
+			warn = duplicateWarning + postWarning
+			break
 		}
 	}
 	return &Preview{
@@ -572,19 +561,11 @@ func (c *call) discussionDuplicate(forumID int64, msg string, now time.Time) boo
 	if err != nil {
 		return false
 	}
-	// userid is not in moodle.Discussion (mod_forum_get_forum_discussions
-	// sends it: the user who started the discussion).
-	var page struct {
-		Discussions []struct {
-			UserID  int64  `json:"userid"`
-			Created int64  `json:"created"`
-			Message string `json:"message"`
-		} `json:"discussions"`
-	}
-	if json.Unmarshal(res.Raw, &page) != nil {
+	ds, err := moodle.Discussions(res)
+	if err != nil {
 		return false
 	}
-	for _, d := range page.Discussions {
+	for _, d := range ds {
 		if c.recentDuplicate(d.UserID, d.Created, d.Message, msg, now) {
 			return true
 		}

@@ -116,8 +116,22 @@ and applies Moodle's rule; see docs/use-cases.md for the fallbacks.
 - `gradereport_user_get_grade_items` declares `scaleid` as required but
   fills it with the grade item's outcome id
   (`grade/report/user/classes/report/user.php`, `$gradeitemdata['scaleid']
-  = $gradeobject->outcomeid`), and declares no grade type. moodlemcp cannot
-  tell a scale item from it and does not read it.
+  = $gradeobject->outcomeid`), and declares no grade type. moodlemcp does
+  not read it; it tells a scale item by its formatted range instead, which
+  Moodle fills with the scale's words (`grade_format_gradevalue_real` in
+  `lib/gradelib.php`, 4.5 and 5.3).
+- `mod_assign_get_submission_status` declares `lastattempt.submissionsenabled`
+  (`PARAM_BOOL`); the admission's closed-sheet check skips an assignment
+  that takes no submissions.
+- The forum's post exporter declares `author.id` (`PARAM_INT`, null when
+  the forum hides it) and `mod_forum_get_forum_discussions` declares
+  `userid` (the user who started the discussion); the forum write previews
+  read them to warn of a duplicate post.
+- `core_enrol_get_users_courses` declares `visible` (0: hidden from
+  students) beside `hidden` (the user's dashboard); moodlemcp reads both.
+- `core_group_get_activity_allowed_groups` (`cmid`, an optional `userid`
+  that moodlemcp never sends) answers the groups of an activity the user
+  may see; the teacher tools resolve a group's name to its id with it.
 - The default course end date is the start plus `moodlecourse/courseduration`
   (`admin/settings/courses.php`, default `YEARSECS` = 31 536 000 seconds,
   `lib/moodlelib.php`; used as `usergetmidnight(time()) + courseduration` in
