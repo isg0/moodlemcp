@@ -181,7 +181,9 @@ groups.
   `core_user_` functions, `core_user_get_course_user_profiles` included,
   stay off it: the tools ask that function only for the user's own role.
 - **Course limits apply.** `--courses` and a host's `CourseAllowed` limit
-  every tool, the new ones included.
+  every curated tool, the new ones included; the generic read-only call
+  cannot be scoped to courses, so it runs only for a policy that opts in
+  with `AllowsUnscopedReads` (the binary without `--courses`).
 
 ## Not covered yet
 

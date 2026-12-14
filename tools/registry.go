@@ -91,6 +91,29 @@ type Policy interface {
 	AfterCall(ctx context.Context, e Event)
 }
 
+// UnscopedPolicy is an optional extension of a Policy: a policy that
+// lets the caller read without a course scope. The generic read-only call
+// (moodle_call_readonly) takes free-form arguments that cannot be checked
+// against CourseAllowed, so the registry offers and runs it only for a
+// Policy that implements UnscopedPolicy and returns true; any other
+// policy never sees it (not listed, answered as unknown), whatever its
+// ToolAllowed says. StaticPolicy opts in only without a course limit.
+type UnscopedPolicy interface {
+	AllowsUnscopedReads() bool
+}
+
+// toolAllowed is the policy's ToolAllowed plus the registry's own rule:
+// the generic call needs the UnscopedPolicy opt-in.
+func toolAllowed(p Policy, t *Tool) bool {
+	if t.Name == ToolCallReadOnly {
+		u, ok := p.(UnscopedPolicy)
+		if !ok || !u.AllowsUnscopedReads() {
+			return false
+		}
+	}
+	return p.ToolAllowed(t)
+}
+
 // Event is one finished tool call, for the audit log.
 type Event struct {
 	Tool     string
@@ -297,7 +320,7 @@ func (r *Registry) Tools() []*Tool { return slices.Clone(r.tools) }
 func (r *Registry) Allowed(p Policy) []*Tool {
 	var out []*Tool
 	for _, t := range r.tools {
-		if p.ToolAllowed(t) {
+		if toolAllowed(p, t) {
 			out = append(out, t)
 		}
 	}
@@ -366,7 +389,7 @@ type Pending struct {
 // Answer.Err.
 func (r *Registry) Call(ctx context.Context, s Session, p Policy, name string, args json.RawMessage, c Confirm) (*Answer, error) {
 	t, ok := r.byName[name]
-	if !ok || !p.ToolAllowed(t) {
+	if !ok || !toolAllowed(p, t) {
 		return nil, ErrUnknownTool
 	}
 	start := r.opts.Now()

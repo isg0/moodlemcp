@@ -47,7 +47,7 @@ type StaticPolicy struct {
 	Write bool
 	// Courses limits the courses (Moodle ids); nil allows every course.
 	// With a course limit the generic read-only call is off, since its
-	// arguments cannot be scoped reliably.
+	// arguments cannot be scoped reliably (see UnscopedPolicy).
 	Courses []int64
 	// Limit counts calls (nil: no limit).
 	Limit *Limiter
@@ -65,6 +65,10 @@ func (p *StaticPolicy) ToolAllowed(t *Tool) bool {
 	}
 	return true
 }
+
+// AllowsUnscopedReads implements UnscopedPolicy: the generic read-only
+// call runs only without a course limit.
+func (p *StaticPolicy) AllowsUnscopedReads() bool { return p.Courses == nil }
 
 // BeforeCall implements Policy.
 func (p *StaticPolicy) BeforeCall(_ context.Context, _ *Tool) error {
