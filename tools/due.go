@@ -108,9 +108,9 @@ func window(from, to time.Time) dueWindow { return dueWindow{From: stamp(from), 
 // around now: from the start of the day back days ago to the end of the
 // day ahead days from today (DST-safe: days are calendar days).
 func dayWindow(now time.Time, loc *time.Location, back, ahead int) (from, to time.Time) {
-	today := startOfDay(now.In(loc))
-	from = today.AddDate(0, 0, -back)
-	to = time.Date(today.Year(), today.Month(), today.Day()+ahead+1, 0, 0, 0, 0, loc).Add(-time.Second)
+	t := now.In(loc)
+	from = dayStart(t.Year(), t.Month(), t.Day()-back, loc)
+	to = dayStart(t.Year(), t.Month(), t.Day()+ahead+1, loc).Add(-time.Second)
 	return from, to
 }
 
@@ -135,16 +135,24 @@ type dueResult struct {
 	// truncated is also set when the timeline may hold more events.
 	omitted   int
 	truncated bool
-	// completeUntil is set when the timeline held more events than one
-	// read takes: the time of the last event read.
+	// completeUntil is set when the timeline held more events than two
+	// pages: the timeline is complete before it (exclusive).
 	completeUntil *stamp
+	// completeBeforeNow: completeUntil lies before now, so even what is
+	// due next may be missing.
+	completeBeforeNow bool
 	// notes say what the site does not offer (nothing failed to read).
 	notes []string
 }
 
-// timelineNote tells the model how to read past completeUntil.
-const timelineNote = "The timeline holds more events than one call reads: other activities are complete only until " +
-	"completeUntil. Ask again with a shorter days window for the rest."
+// timelineNote tells the model how to read past completeUntil;
+// timelinePastNote is for a timeline cut before now.
+const (
+	timelineNote = "The timeline holds more events than one call reads: other activities are complete only before " +
+		"completeUntil. Ask again with a shorter days window for the rest."
+	timelinePastNote = "The timeline holds more events than one call reads, and those read end before now: other activities " +
+		"are complete only before completeUntil. Ask again with fewer overdueDays (0: none) or with a courseId."
+)
 
 // noAttemptsNote: the site offers neither quiz attempts function, so the
 // quizzes' states are unknown. A function the site does not offer is a
@@ -155,36 +163,110 @@ const noAttemptsNote = "This Moodle site does not offer the token a function to 
 // dueNote joins the notes of a due read.
 func dueNote(r dueResult) string {
 	notes := slices.Clone(r.notes)
-	if r.completeUntil != nil {
+	switch {
+	case r.completeUntil != nil && r.completeBeforeNow:
+		notes = append(notes, timelinePastNote)
+	case r.completeUntil != nil:
 		notes = append(notes, timelineNote)
 	}
 	return strings.Join(notes, " ")
 }
 
-// maxActionEvents caps the timeline events of one due read.
-const maxActionEvents = 50
+// timelinePages is how many pages of moodle.MaxActionEvents the due read
+// takes: the first rides in the first batch, the next in the second.
+const timelinePages = 2
+
+// dueRead is the state of one due read between its batches.
+type dueRead struct {
+	q       dueQuery
+	byID    map[int64]string
+	probs   problems
+	assigns []moodle.Assignment
+	// late are assignments due before the window whose cut-off has not
+	// passed: kept only when an extension brings them into it.
+	late       map[int64]bool
+	quizzes    []moodle.Activity
+	omitted    int
+	attemptsFn string
+	events     []moodle.ActionEvent
+	eventsErr  error
+	// more: the first timeline page was full; the next is read.
+	more bool
+}
 
 // due collects the items of courses due in a window in two batches: the
-// assignments, quizzes and timeline events (plus q.extra), then the
-// user's status of each assignment and attempts of each quiz. Assignments
-// and quizzes are capped at maxStatusPerCall each, those due closest to
-// now kept. The items come sorted by due time. An item whose status could
-// not be read stays in the list with status unknown and needs action, so
-// "only open" keeps it.
+// assignments, quizzes and the first page of timeline events (plus
+// q.extra), then the user's status of each assignment, attempts of each
+// quiz and the next timeline page. Assignments and quizzes are capped at
+// maxStatusPerCall each, those due closest to now kept; an assignment
+// due before the window whose cut-off has not passed is read too and
+// kept when an extension brings it into the window. The dates are the
+// user's own: Moodle applies the user's and group overrides to the
+// assignments and quizzes it lists. The items come sorted by due time.
+// An item whose status could not be read stays in the list with status
+// unknown and needs action, so "only open" keeps it.
 func (c *call) due(q dueQuery) (dueResult, error) {
+	d := &dueRead{q: q, byID: courseNames(q.courses)}
 	ids := courseIDs(q.courses)
-	names := courseNames(q.courses)
 	var first []moodle.Req
 	if len(ids) > 0 {
 		first = append(first, moodle.AssignmentsReq(ids), moodle.ByCoursesReq(moodle.FnQuizzes, ids),
-			moodle.ActionEventsReq(q.from, q.to, maxActionEvents))
+			moodle.ActionEventsReq(q.from, q.to, moodle.MaxActionEvents))
 	} else {
 		first = append(first, moodle.Req{}, moodle.Req{}, moodle.Req{})
 	}
-	first = append(first, q.extra...)
+	res, err := c.batchSome(append(first, q.extra...))
+	if err != nil {
+		return dueResult{}, err
+	}
+	if len(ids) > 0 {
+		d.pick(res[0], res[1])
+		d.events, d.eventsErr = moodle.ActionEvents(res[2])
+		if d.eventsErr != nil {
+			d.probs.add("timeline", d.eventsErr)
+		}
+		d.more = d.eventsErr == nil && len(d.events) >= moodle.MaxActionEvents
+	}
+	switch {
+	case c.ws.Has(moodle.FnQuizAttempts):
+		d.attemptsFn = moodle.FnQuizAttempts
+	case c.ws.Has(moodle.FnQuizAttemptsOld):
+		d.attemptsFn = moodle.FnQuizAttemptsOld
+	}
+	answers, err := c.batch(d.secondReqs())
+	if err != nil {
+		return dueResult{}, err
+	}
+	items := c.assignItems(d, answers)
+	items = append(items, c.quizItems(d, answers[len(d.assigns):])...)
+	r := dueResult{extra: res[3:], omitted: d.omitted}
+	if d.more {
+		page, err := moodle.ActionEvents(answers[len(answers)-1])
+		if err != nil {
+			d.probs.add("timeline", err)
+		}
+		d.events = append(d.events, page...)
+		if err != nil || len(page) >= moodle.MaxActionEvents {
+			last := d.events[len(d.events)-1]
+			until := cmp.Or(last.TimeSort, last.TimeStart)
+			r.completeUntil, r.completeBeforeNow = c.at(until), until < q.now.Unix()
+		}
+	}
+	r.truncated = r.omitted > 0 || r.completeUntil != nil
+	if d.eventsErr == nil {
+		items = append(items, c.eventItems(d)...)
+	}
+	r.notes = c.attemptsNotes(d)
+	r.items, r.probs = keepDue(items, q), d.probs
+	return r, nil
+}
+
+// batchSome sends the requests that name a function and answers each in
+// its place (an empty Res for the others).
+func (c *call) batchSome(reqs []moodle.Req) ([]moodle.Res, error) {
 	var send []moodle.Req
 	var at []int
-	for i, r := range first {
+	for i, r := range reqs {
 		if r.Function != "" {
 			send = append(send, r)
 			at = append(at, i)
@@ -192,98 +274,136 @@ func (c *call) due(q dueQuery) (dueResult, error) {
 	}
 	got, err := c.batch(send)
 	if err != nil {
-		return dueResult{}, err
+		return nil, err
 	}
-	res := make([]moodle.Res, len(first))
+	res := make([]moodle.Res, len(reqs))
 	for j, i := range at {
 		res[i] = got[j]
 	}
-	in := func(sec int64) bool { return sec > 0 && sec >= q.from.Unix() && sec <= q.to.Unix() }
+	return res, nil
+}
 
-	var probs problems
-	var assigns []moodle.Assignment
-	var quizzes []moodle.Activity
-	if len(ids) > 0 {
-		if byCourse, err := moodle.AssignmentsByCourse(res[0]); err != nil {
-			probs.add("assignments", err)
-		} else {
-			for _, id := range ids {
-				for _, a := range byCourse[id] {
-					if in(a.DueDate) {
-						assigns = append(assigns, a)
-					}
-				}
-			}
-		}
-		if qs, err := moodle.Activities(res[1]); err != nil {
-			probs.add("quizzes", err)
-		} else {
-			for _, qz := range qs {
-				if _, ok := names[qz.Course]; ok && (quizInWindow(qz, in) || openNow(qz, q.now)) {
-					quizzes = append(quizzes, qz)
+// pick chooses the assignments and quizzes of the window from the first
+// batch's answers, capped.
+func (d *dueRead) pick(assignRes, quizRes moodle.Res) {
+	q := d.q
+	in := func(sec int64) bool { return sec > 0 && sec >= q.from.Unix() && sec <= q.to.Unix() }
+	now := q.now.Unix()
+	var late []moodle.Assignment
+	if byCourse, err := moodle.AssignmentsByCourse(assignRes); err != nil {
+		d.probs.add("assignments", err)
+	} else {
+		for _, co := range q.courses {
+			for _, a := range byCourse[co.ID] {
+				switch {
+				case in(a.DueDate):
+					d.assigns = append(d.assigns, a)
+				case a.DueDate > 0 && a.DueDate < q.from.Unix() && (a.CutoffDate == 0 || a.CutoffDate > now):
+					late = append(late, a)
 				}
 			}
 		}
 	}
-	// The caps keep what is due closest to now.
-	now := q.now.Unix()
-	slices.SortStableFunc(assigns, func(a, b moodle.Assignment) int {
+	if qs, err := moodle.Activities(quizRes); err != nil {
+		d.probs.add("quizzes", err)
+	} else {
+		for _, qz := range qs {
+			if _, ok := d.byID[qz.Course]; ok && (quizInWindow(qz, in) || openNow(qz, q.now)) {
+				d.quizzes = append(d.quizzes, qz)
+			}
+		}
+	}
+	// The caps keep what is due closest to now; late assignments fill
+	// what the window leaves free.
+	slices.SortStableFunc(d.assigns, func(a, b moodle.Assignment) int {
 		return cmp.Compare(distance(a.DueDate, now), distance(b.DueDate, now))
 	})
-	slices.SortStableFunc(quizzes, func(a, b moodle.Activity) int {
+	slices.SortStableFunc(late, func(a, b moodle.Assignment) int { return cmp.Compare(b.DueDate, a.DueDate) })
+	slices.SortStableFunc(d.quizzes, func(a, b moodle.Activity) int {
 		return cmp.Compare(distance(quizDue(a), now), distance(quizDue(b), now))
 	})
-	omitted := max(0, len(assigns)-maxStatusPerCall) + max(0, len(quizzes)-maxStatusPerCall)
-	assigns = assigns[:min(len(assigns), maxStatusPerCall)]
-	quizzes = quizzes[:min(len(quizzes), maxStatusPerCall)]
+	d.omitted = max(0, len(d.assigns)-maxStatusPerCall) + max(0, len(d.quizzes)-maxStatusPerCall)
+	d.assigns = d.assigns[:min(len(d.assigns), maxStatusPerCall)]
+	d.quizzes = d.quizzes[:min(len(d.quizzes), maxStatusPerCall)]
+	d.late = map[int64]bool{}
+	for _, a := range late[:min(len(late), maxStatusPerCall-len(d.assigns))] {
+		d.assigns = append(d.assigns, a)
+		d.late[a.ID] = true
+	}
+}
 
-	var second []moodle.Req
-	for _, a := range assigns {
-		second = append(second, moodle.SubmissionStatusReq(a.ID))
+// secondReqs are the status of each assignment, the attempts of each
+// quiz and, when the first timeline page was full, the next page.
+func (d *dueRead) secondReqs() []moodle.Req {
+	var reqs []moodle.Req
+	for _, a := range d.assigns {
+		reqs = append(reqs, moodle.SubmissionStatusReq(a.ID))
 	}
-	attemptsFn := ""
-	switch {
-	case c.ws.Has(moodle.FnQuizAttempts):
-		attemptsFn = moodle.FnQuizAttempts
-	case c.ws.Has(moodle.FnQuizAttemptsOld):
-		attemptsFn = moodle.FnQuizAttemptsOld
-	}
-	if attemptsFn != "" {
-		for _, qz := range quizzes {
-			second = append(second, moodle.QuizAttemptsReq(attemptsFn, qz.ID))
+	for _, qz := range d.quizzes {
+		if d.attemptsFn != "" {
+			reqs = append(reqs, moodle.QuizAttemptsReq(d.attemptsFn, qz.ID))
+		} else {
+			reqs = append(reqs, moodle.Req{})
 		}
 	}
-	answers, err := c.batch(second)
-	if err != nil {
-		return dueResult{}, err
+	if d.more {
+		last := d.events[len(d.events)-1]
+		reqs = append(reqs, moodle.ActionEventsAfterReq(d.q.from, d.q.to, moodle.MaxActionEvents*(timelinePages-1), last.ID))
 	}
+	return slices.DeleteFunc(reqs, func(r moodle.Req) bool { return r.Function == "" })
+}
 
+// assignItems are the assignments with the user's status. A late one
+// (due before the window) stays only when an extension brings it into
+// the window.
+func (c *call) assignItems(d *dueRead, answers []moodle.Res) []dueItem {
 	site := c.ws.Base.String()
 	var items []dueItem
-	for i, a := range assigns {
-		it := dueItem{Kind: "assignment", ID: a.ID, CMID: a.CMID, CourseID: a.Course, Course: names[a.Course], Name: a.Name,
+	for i, a := range d.assigns {
+		it := dueItem{Kind: "assignment", ID: a.ID, CMID: a.CMID, CourseID: a.Course, Course: d.byID[a.Course], Name: a.Name,
 			Due: c.at(a.DueDate), Status: statusUnknown, NeedsAction: true}
 		if a.Grade > 0 {
 			it.MaxPoints = ptr(a.Grade)
 		}
 		var st moodle.StatusWithSummary
 		if err := moodle.Decode(answers[i], &st); err != nil {
-			probs.add("status of "+a.Name, err)
+			if d.late[a.ID] {
+				continue // only an extension would have kept it
+			}
+			d.probs.add("status of "+a.Name, err)
 		} else {
-			assignState(&it, &st, a, q.now, c.location())
+			if d.late[a.ID] && !extendedInto(st, d.q) {
+				continue
+			}
+			assignState(&it, &st, a, d.q.now, c.location())
 		}
-		if q.full {
+		if d.q.full {
 			it.Opens, it.Cutoff, it.HandInStep = c.at(a.AllowFrom), c.at(a.CutoffDate), bool(a.SubmissionDrafts)
 			it.URL = site + "/mod/assign/view.php?id=" + strconv.FormatInt(a.CMID, 10)
 		}
 		items = append(items, it)
 	}
-	for i, qz := range quizzes {
+	return items
+}
+
+// extendedInto tells whether the user's extension lies in the window.
+func extendedInto(st moodle.StatusWithSummary, q dueQuery) bool {
+	la := st.LastAttempt
+	return la != nil && la.ExtensionDueDate != nil && *la.ExtensionDueDate >= q.from.Unix() && *la.ExtensionDueDate <= q.to.Unix()
+}
+
+// quizItems are the quizzes with the user's attempts.
+func (c *call) quizItems(d *dueRead, answers []moodle.Res) []dueItem {
+	q := d.q
+	in := func(sec int64) bool { return sec > 0 && sec >= q.from.Unix() && sec <= q.to.Unix() }
+	site := c.ws.Base.String()
+	var items []dueItem
+	for i, qz := range d.quizzes {
 		due := quizDue(qz)
 		if qz.TimeClose == 0 && qz.DueDate == 0 && qz.TimeOpen <= q.now.Unix() {
 			due = 0 // open, with no deadline
 		}
-		it := dueItem{Kind: "quiz", ID: qz.ID, CMID: qz.CourseModule, CourseID: qz.Course, Course: names[qz.Course], Name: qz.Name,
+		it := dueItem{Kind: "quiz", ID: qz.ID, CMID: qz.CourseModule, CourseID: qz.Course, Course: d.byID[qz.Course], Name: qz.Name,
 			Due: c.at(due), Status: statusUnknown, NeedsAction: true}
 		if due == 0 {
 			it.Opens = c.at(qz.TimeOpen)
@@ -291,15 +411,14 @@ func (c *call) due(q dueQuery) (dueResult, error) {
 		if qz.Grade > 0 {
 			it.MaxPoints = ptr(qz.Grade)
 		}
-		if attemptsFn != "" {
-			if atts, err := moodle.QuizAttempts(answers[len(assigns)+i]); err != nil {
-				probs.add("attempts of "+qz.Name, err)
+		if d.attemptsFn != "" {
+			if atts, err := moodle.QuizAttempts(answers[i]); err != nil {
+				d.probs.add("attempts of "+qz.Name, err)
 			} else {
 				quizState(&it, atts, qz, q.now)
 			}
 		}
-		inWindow := quizInWindow(qz, in)
-		if !it.NeedsAction && !inWindow {
+		if !it.NeedsAction && !quizInWindow(qz, in) {
 			continue // open now, outside the window, nothing left to do
 		}
 		if q.full {
@@ -308,50 +427,52 @@ func (c *call) due(q dueQuery) (dueResult, error) {
 		}
 		items = append(items, it)
 	}
-	var notes []string
+	return items
+}
+
+// attemptsNotes say when quiz attempts could not be read: a site whose
+// line has an attempts function lost a read; an older one says so.
+func (c *call) attemptsNotes(d *dueRead) []string {
 	switch {
-	case len(quizzes) == 0 || attemptsFn != "":
+	case len(d.quizzes) == 0 || d.attemptsFn != "":
 	case moodle.IsSupported(c.ws.Info.Release):
 		// Every supported line has one in its mobile service (4.5:
 		// mod_quiz_get_user_attempts; 5.x both): a site that lists
 		// neither lost a read it should have.
-		probs.note("quiz attempts: the site offers no function to read them")
+		d.probs.note("quiz attempts: the site offers no function to read them")
 	default:
-		notes = append(notes, noAttemptsNote)
+		return []string{noAttemptsNote}
 	}
-	evs, err := moodle.ActionEvents(res[2])
-	if err != nil && len(ids) > 0 {
-		probs.add("timeline", err)
-	}
-	truncated := omitted > 0 || len(evs) >= maxActionEvents
-	var completeUntil *stamp
-	if len(evs) >= maxActionEvents {
-		var last int64
-		for _, e := range evs {
-			last = max(last, e.TimeStart)
+	return nil
+}
+
+// eventItems are the timeline's other activities (assignments and
+// quizzes come with their status from their own reads).
+func (c *call) eventItems(d *dueRead) []dueItem {
+	var items []dueItem
+	for _, e := range d.events {
+		if e.ModuleName == "assign" || e.ModuleName == "quiz" || e.Course == nil {
+			continue
 		}
-		completeUntil = c.at(last)
-	}
-	if err == nil {
-		for _, e := range evs {
-			if e.ModuleName == "assign" || e.ModuleName == "quiz" || e.Course == nil {
-				continue
-			}
-			if _, ok := names[e.Course.ID]; !ok {
-				continue
-			}
-			it := dueItem{Kind: "other", ID: e.ID, CourseID: e.Course.ID, Course: names[e.Course.ID], Name: e.Name,
-				Due: c.at(e.TimeStart), Status: "open", NeedsAction: e.Action == nil || bool(e.Action.Actionable),
-				Overdue: bool(e.Overdue)}
-			if q.full {
-				it.URL = moodle.RedactURL(e.URL)
-				if e.Action != nil {
-					it.Action = e.Action.Name
-				}
-			}
-			items = append(items, it)
+		if _, ok := d.byID[e.Course.ID]; !ok {
+			continue
 		}
+		it := dueItem{Kind: "other", ID: e.ID, CourseID: e.Course.ID, Course: d.byID[e.Course.ID], Name: e.Name,
+			Due: c.at(e.TimeStart), Status: "open", NeedsAction: e.Action == nil || bool(e.Action.Actionable),
+			Overdue: bool(e.Overdue)}
+		if d.q.full {
+			it.URL = moodle.RedactURL(e.URL)
+			if e.Action != nil {
+				it.Action = e.Action.Name
+			}
+		}
+		items = append(items, it)
 	}
+	return items
+}
+
+// keepDue drops what the query does not want and sorts by due time.
+func keepDue(items []dueItem, q dueQuery) []dueItem {
 	keep := items[:0]
 	for _, it := range items {
 		past := it.Due != nil && it.Due.Unix() < q.now.Unix()
@@ -363,8 +484,7 @@ func (c *call) due(q dueQuery) (dueResult, error) {
 	slices.SortStableFunc(keep, func(a, b dueItem) int {
 		return cmp.Or(cmp.Compare(dueSec(a), dueSec(b)), cmp.Compare(a.Course, b.Course), cmp.Compare(a.Name, b.Name))
 	})
-	return dueResult{items: keep, extra: res[3:], probs: probs, omitted: omitted, truncated: truncated,
-		completeUntil: completeUntil, notes: notes}, nil
+	return keep
 }
 
 // openNow tells whether a quiz with a date is open at now: opened (or
@@ -456,15 +576,20 @@ func assignState(it *dueItem, st *moodle.StatusWithSummary, a moodle.Assignment,
 // quizState sets a quiz item's status from the user's attempts. Since
 // Moodle 5.0 an attempt can also be submitted (handed in, waiting for
 // grading: made) or notstarted (created in advance: not an attempt yet).
+// An abandoned attempt (never submitted in time) is made too. An attempt
+// in state overdue is in its grace period: it still needs handing in,
+// even after the quiz closed, until Moodle abandons it.
 func quizState(it *dueItem, atts []moodle.QuizAttempt, qz moodle.Activity, now time.Time) {
 	it.NeedsAction = false
-	finished, open, made := 0, 0, 0
+	done, open, grace, made := 0, 0, 0, 0
 	for _, a := range atts {
 		switch a.State {
-		case "finished", "submitted":
-			finished++
-		case "inprogress", "overdue":
+		case "finished", "submitted", "abandoned":
+			done++
+		case "inprogress":
 			open++
+		case "overdue":
+			grace++
 		}
 		if a.State != "notstarted" {
 			made++
@@ -472,14 +597,16 @@ func quizState(it *dueItem, atts []moodle.QuizAttempt, qz moodle.Activity, now t
 	}
 	it.Attempts = ptr(made)
 	switch {
-	case open > 0:
+	case open > 0 || grace > 0:
 		it.Status, it.NeedsAction = "in_progress", true
-	case finished > 0:
+	case done > 0 || qz.Attempts > 0 && int64(made) >= qz.Attempts:
 		it.Status = "attempted"
 	default:
 		it.Status, it.NeedsAction = "not_attempted", true
 	}
 	switch {
+	case grace > 0:
+		it.Overdue = true
 	case it.NeedsAction && qz.TimeClose > 0 && now.Unix() > qz.TimeClose:
 		it.NeedsAction, it.Overdue = false, true
 	case it.NeedsAction && qz.DueDate > 0 && now.Unix() > qz.DueDate:
@@ -494,6 +621,7 @@ func quizState(it *dueItem, atts []moodle.QuizAttempt, qz moodle.Activity, now t
 type dueIn struct {
 	termIn
 	CourseID    int64  `json:"courseId,omitempty"`
+	Course      string `json:"course,omitempty"`
 	Days        int    `json:"days,omitempty"`
 	OverdueDays *int   `json:"overdueDays,omitempty"`
 	Only        string `json:"only,omitempty"`
@@ -527,6 +655,7 @@ func (k *kit) dueTool() *Tool {
 			"status teaching with the submitted and needs-grading counts (the deadlines the user set).",
 		obj(termProps(termCurrent, map[string]any{
 			"courseId":    optionalCourseProp,
+			"course":      courseNameProp,
 			"days":        intProp("days ahead (default 7)", 1, maxDueDays),
 			"overdueDays": intProp("days back for overdue work that still needs action (default 14; 0: none)", 0, maxDueDays),
 			"only":        map[string]any{"type": "string", "enum": []string{"open", "all"}, "description": "open: only what still needs the user's action; all (default)"},
@@ -535,6 +664,11 @@ func (k *kit) dueTool() *Tool {
 		[]string{moodle.FnUsersCourses, moodle.FnAssignments, moodle.FnQuizzes, moodle.FnActionEvents, moodle.FnSubmissionStatus,
 			moodle.FnQuizAttempts, moodle.FnQuizAttemptsOld},
 		func(c *call, in dueIn) (any, error) {
+			id, err := c.courseByName(in.CourseID, in.Course)
+			if err != nil {
+				return nil, err
+			}
+			in.CourseID = id
 			isFull := wantsFull(in.Detail)
 			if in.Days < 0 || in.Days > maxDueDays || in.OverdueDays != nil && (*in.OverdueDays < 0 || *in.OverdueDays > maxDueDays) {
 				return nil, inputError("days and overdueDays: 0 to 60")

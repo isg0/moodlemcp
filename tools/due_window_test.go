@@ -32,8 +32,10 @@ func seedTimeline(f *testmoodle.Fake, n int) int64 {
 func TestFullTimelineSaysUntilWhenItIsComplete(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	last := seedTimeline(e.f, 60)
-	want := time.Unix(last, 0).UTC().Format("2006-01-02T15:04Z")
+	last := seedTimeline(e.f, 120)
+	// Two pages of 50 events: the seed's two and 98 of the 120, so the
+	// timeline is complete before the 98th, 22 hours before the last.
+	want := time.Unix(last-22*3600, 0).UTC().Format("2006-01-02T15:04Z")
 	for _, name := range []string{tools.ToolDue, tools.ToolOverview} {
 		v := e.ok(name, `{"days":30}`)
 		if v["truncated"] != true || v["completeUntil"] != want {
@@ -44,9 +46,10 @@ func TestFullTimelineSaysUntilWhenItIsComplete(t *testing.T) {
 		}
 		e.conforms(name, `{"days":30}`)
 	}
-	// A timeline under the cap says nothing of the kind.
+	// A timeline under the cap says nothing of the kind, also when one
+	// page is full and the second is not.
 	e = newEnv(t)
-	seedTimeline(e.f, 3)
+	seedTimeline(e.f, 60)
 	for _, name := range []string{tools.ToolDue, tools.ToolOverview} {
 		v := e.ok(name, `{"days":30}`)
 		if v["completeUntil"] != nil || v["note"] != nil {

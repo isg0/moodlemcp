@@ -10,21 +10,24 @@ import (
 // The user's role is read per course, never per session: a student may
 // tutor one course and study in the others. It comes from the user's own
 // course profile (moodle.CourseRoleReq), sent in a batch the tool makes
-// anyway, and is never asked for anybody else. The teacher tools leave
-// out the courses where the user is a student before asking Moodle for
-// what only tutors and teachers may read.
+// anyway, and is never asked for anybody else. The grading queue lets
+// Moodle's capability filter decide and only names the courses where the
+// user is surely a student; moodle_assignment_submissions answers with a
+// note there instead of asking Moodle for what only tutors and teachers
+// may read.
 
 // roleEnums name the role values in the output schemas.
 var roleEnums = map[string][]string{"role": {moodle.RoleStudent, moodle.RoleTutor, moodle.RoleTeacher, moodle.RoleUnknown}}
 
 // roleReqs are the requests for the user's role in each course, in course
-// order. The role of a hidden course is Risky: Moodle refuses it to a
-// user who may not enter the course, which would end a batch early.
+// order. The role of a course hidden from students (visible 0, not the
+// dashboard's hidden flag) is Risky: Moodle refuses it to a user who may
+// not see hidden courses, which would end a batch early.
 func (c *call) roleReqs(cs []moodle.Course) []moodle.Req {
 	reqs := make([]moodle.Req, 0, len(cs))
 	for _, co := range cs {
 		r := moodle.CourseRoleReq(c.ws.Info.UserID, co.ID)
-		r.Risky = bool(co.Hidden)
+		r.Risky = co.Invisible()
 		reqs = append(reqs, r)
 	}
 	return reqs

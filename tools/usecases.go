@@ -60,8 +60,7 @@ const (
 
 // detailProp is the detail argument's schema (a new map per tool).
 func detailProp() map[string]any {
-	return map[string]any{"type": "string", "enum": []string{detailConcise, detailFull},
-		"description": "concise (default) or full"}
+	return map[string]any{"type": "string", "enum": []string{detailConcise, detailFull}}
 }
 
 // Term filters.
@@ -79,22 +78,22 @@ type termIn struct {
 	TermTo   string `json:"termTo,omitempty"`
 }
 
-// termProps adds the term arguments. The texts are short hints: the
-// server instructions define the terms once.
-// datePattern is a date YYYY-MM-DD; sincePattern is that date or an
-// RFC 3339 time (seconds required, as time.RFC3339 reads it). The input
-// schema refuses anything else before a request reaches Moodle.
+// datePattern is a date YYYY-MM-DD; sincePattern is that date or a date
+// and time with a zone, seconds optional (the minute stamps of the
+// answers are valid since values). The input schema refuses anything
+// else before a request reaches Moodle.
 const (
 	datePattern  = `^\d{4}-\d{2}-\d{2}$`
-	sincePattern = `^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2}))?$`
+	sincePattern = `^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2}))?$`
 )
 
+// termProps adds the term arguments. The texts are short hints: the
+// server instructions define the terms once; the pattern checks a date.
 func termProps(def string, props map[string]any) map[string]any {
 	props["term"] = map[string]any{"type": "string", "enum": []string{termCurrent, termPast, termFuture, termAll},
 		"description": "which courses (default " + def + ")"}
-	props["termFrom"] = map[string]any{"type": "string", "format": "date", "pattern": datePattern,
-		"description": "courses starting from (with termTo)"}
-	props["termTo"] = map[string]any{"type": "string", "format": "date", "pattern": datePattern, "description": "courses starting until"}
+	props["termFrom"] = map[string]any{"type": "string", "pattern": datePattern, "description": "YYYY-MM-DD; courses starting from"}
+	props["termTo"] = map[string]any{"type": "string", "pattern": datePattern, "description": "YYYY-MM-DD; courses starting until"}
 	return props
 }
 
@@ -142,11 +141,11 @@ func (t termIn) filter(now time.Time, def string) (func(moodle.Course) bool, ter
 		name = def
 	}
 	n := now.Unix()
-	current := func(c moodle.Course) bool {
-		if bool(c.Hidden) || c.StartDate > n {
-			return false
-		}
-		if c.EndDate > 0 && c.EndDate < n {
+	// running is the time rule of the current term. A course the user
+	// hid from the dashboard is never current; it is past unless its dates
+	// show it running (then only term all or dates reach it).
+	running := func(c moodle.Course) bool {
+		if c.StartDate > n || c.EndDate > 0 && c.EndDate < n {
 			return false
 		}
 		if c.StartDate == 0 || n-c.StartDate <= termDays*86400 {
@@ -156,11 +155,16 @@ func (t termIn) filter(now time.Time, def string) (func(moodle.Course) bool, ter
 	}
 	switch name {
 	case termCurrent:
-		return current, termView{Name: name}, nil
+		return func(c moodle.Course) bool { return !bool(c.Hidden) && running(c) }, termView{Name: name}, nil
 	case termFuture:
 		return func(c moodle.Course) bool { return c.StartDate > n }, termView{Name: name}, nil
 	case termPast:
-		return func(c moodle.Course) bool { return !current(c) && c.StartDate <= n }, termView{Name: name}, nil
+		return func(c moodle.Course) bool {
+			if bool(c.Hidden) {
+				return c.StartDate == 0 || !running(c) && c.StartDate <= n
+			}
+			return !running(c) && c.StartDate <= n
+		}, termView{Name: name}, nil
 	case termAll:
 		return func(moodle.Course) bool { return true }, termView{Name: name}, nil
 	}
@@ -228,6 +232,12 @@ func (c *call) termCourses(courseID int64, t termIn, now time.Time, def string, 
 		view.Note = capNote(view.Omitted)
 	}
 	return out, view, nil
+}
+
+// groupsCapNote is capNote for moodle_my_groups, which takes no term.
+func groupsCapNote(omitted int) string {
+	return "Only the " + strconv.Itoa(maxCourseFanout) + " courses that started last were read; " + strconv.Itoa(omitted) +
+		" that started earlier were left out (give a courseId or course)."
 }
 
 // capNote says which courses a capped answer kept and how to reach the
@@ -365,3 +375,57 @@ func (p *problems) note(text string) {
 
 // any tells whether a read failed.
 func (p problems) any() bool { return len(p) > 0 }
+
+// courseNameProp takes a course by its short name, as users name it
+// ("ALGO"), so no call to moodle_overview is needed for the id.
+var courseNameProp = strProp("course short name (ALGO) instead of courseId", 1, 100)
+
+// errNoCourse is the refusal of a course argument that is missing where
+// a tool needs one course.
+var errNoCourse = inputError("give courseId or course (the course's short name)")
+
+// courseByName resolves the course argument: a short name, matched
+// without case against the short names of the user's own courses the
+// host allows, becomes the course id (one request more than an id).
+// Without a name the id stays as given.
+func (c *call) courseByName(id int64, name string) (int64, error) {
+	name = strings.TrimSpace(name)
+	switch {
+	case name == "":
+		return id, nil
+	case id != 0:
+		return 0, inputError("give courseId or course (its short name), not both")
+	}
+	res, err := c.one(moodle.UsersCoursesReq(c.ws.Info.UserID))
+	if err != nil {
+		return 0, err
+	}
+	var all []moodle.Course
+	if err := moodle.Decode(res, &all); err != nil {
+		return 0, err
+	}
+	var hits []int64
+	short := map[int64]string{}
+	for _, co := range all {
+		if strings.EqualFold(strings.TrimSpace(co.ShortName), name) {
+			hits = append(hits, co.ID)
+			short[co.ID] = co.ShortName
+		}
+	}
+	ok, err := c.allowedCourses(hits)
+	if err != nil {
+		return 0, err
+	}
+	switch len(ok) {
+	case 0:
+		return 0, inputError("no course of the user has this short name; moodle_overview lists them")
+	case 1:
+		return ok[0], nil
+	}
+	slices.Sort(ok)
+	var names []string
+	for _, id := range ok[:min(len(ok), 10)] {
+		names = append(names, moodle.Clip(short[id], 100)+" (id "+strconv.FormatInt(id, 10)+")")
+	}
+	return 0, inputError("several courses of the user have this short name: " + strings.Join(names, ", ") + "; give courseId")
+}

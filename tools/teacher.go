@@ -5,6 +5,7 @@ package tools
 
 import (
 	"cmp"
+	"errors"
 	"regexp"
 	"slices"
 	"strconv"
@@ -33,30 +34,99 @@ func teachTool[In any](k *kit, name, title, desc string, schema map[string]any, 
 type gradingQIn struct {
 	termIn
 	CourseID int64  `json:"courseId,omitempty"`
+	Course   string `json:"course,omitempty"`
 	GroupID  int64  `json:"groupId,omitempty"`
 	Group    string `json:"group,omitempty"`
 	Detail   string `json:"detail,omitempty"`
 }
 
-// groupProp filters by a part of a group's name, for a lecturer who is in
-// no group and so has no group id from moodle_my_groups.
-var groupProp = strProp("only the group whose name holds this text (\"Tutorial B\"), when the group id is not known", 1, 100)
+// groupProp names a group by its name, for a lecturer who is in no group
+// and so has no group id from moodle_my_groups.
+var groupProp = strProp("only the group with this name (\"Tutorial B\"; exact, a whole word or a part), when the group id is not known", 1, 100)
 
-// groupFilter checks the group arguments and returns a matcher of group
-// names; nil when no group name is given.
-func groupFilter(courseID, groupID int64, group string) (func(string) bool, error) {
-	want := strings.ToLower(strings.TrimSpace(group))
+// groupName checks the group arguments and returns the group name asked
+// for, trimmed; "" when none is given.
+func groupName(courseID, groupID int64, group string) (string, error) {
+	want := strings.TrimSpace(group)
 	switch {
 	case (groupID != 0 || group != "") && courseID == 0:
-		return nil, inputError("groupId and group need courseId")
+		return "", inputError("groupId and group need courseId")
 	case groupID != 0 && group != "":
-		return nil, inputError("give groupId or group (a part of its name), not both")
+		return "", inputError("give groupId or group (its name), not both")
 	case group != "" && want == "":
-		return nil, inputError("group: a part of the group's name")
-	case want == "":
-		return nil, nil
+		return "", inputError("group: the group's name")
 	}
-	return func(name string) bool { return strings.Contains(strings.ToLower(name), want) }, nil
+	return want, nil
+}
+
+// Fixed texts of a group name that does not resolve; they never list the
+// groups.
+var (
+	errNoGroup      = inputError("no group of this activity has this name; moodle_my_groups lists a tutor's groups, or give groupId")
+	errSeveralGroup = inputError("several groups of this activity match this name; give more of the name or groupId")
+)
+
+// pickGroup finds the group of an activity by name: an exact name first
+// (case ignored), then a whole-word match, then a part of the name.
+func pickGroup(groups []moodle.Group, name string) (int64, error) {
+	want := strings.ToLower(strings.TrimSpace(name))
+	word := regexp.MustCompile(`(^|[^\p{L}\p{N}])` + regexp.QuoteMeta(want) + `($|[^\p{L}\p{N}])`)
+	for _, pass := range []func(string) bool{
+		func(n string) bool { return n == want },
+		word.MatchString,
+		func(n string) bool { return strings.Contains(n, want) },
+	} {
+		var hits []int64
+		for _, g := range groups {
+			if pass(strings.ToLower(strings.TrimSpace(g.Name))) {
+				hits = append(hits, g.ID)
+			}
+		}
+		switch {
+		case len(hits) == 1:
+			return hits[0], nil
+		case len(hits) > 1:
+			return 0, errSeveralGroup
+		}
+	}
+	return 0, errNoGroup
+}
+
+// activityGroups resolves a group name in each assignment's activity
+// (groupings may differ between activities) to a group id, by
+// assignment id. An activity whose groups cannot be read, or where the
+// name matches no group or several, gets an error; when no activity
+// resolves the name at all, the error of the first is the answer's.
+func (c *call) activityGroups(list []moodle.Assignment, name string) (map[int64]int64, map[int64]error, error) {
+	reqs := make([]moodle.Req, len(list))
+	for i, a := range list {
+		reqs[i] = moodle.ActivityGroupsReq(a.CMID)
+	}
+	res, err := c.batch(reqs)
+	if err != nil {
+		return nil, nil, err
+	}
+	ids, errs := map[int64]int64{}, map[int64]error{}
+	var first error
+	for i, a := range list {
+		gs, err := moodle.ActivityGroups(res[i])
+		var id int64
+		if err == nil {
+			id, err = pickGroup(gs, name)
+		}
+		if err != nil {
+			errs[a.ID] = err
+			first = cmp.Or(first, err)
+			continue
+		}
+		ids[a.ID] = id
+	}
+	if len(ids) == 0 && first != nil {
+		if _, ok := errors.AsType[inputError](first); ok {
+			return nil, nil, first
+		}
+	}
+	return ids, errs, nil
 }
 
 type queueAssign struct {
@@ -108,23 +178,29 @@ func (k *kit) gradingQueueTool() *Tool {
 		"For teachers and tutors: the assignments of this semester's courses (or one course) that the user may grade, with "+
 			"participants, submitted, drafts, not submitted and needs-grading counts, most urgent first. Concise lists only what "+
 			"needs grading; detail full lists every assignment (a participation overview of the course). Counts only, no names. "+
-			"Courses where the user is a student are skipped (counted in skipped); elsewhere only where Moodle gives the user "+
-			"the grading capability, else teaching is false.",
+			"Moodle lists only the assignments the user may grade; courses where the user is a student and Moodle lists none "+
+			"are counted in skipped, and teaching is false when Moodle gives the user no grading data.",
 		obj(termProps(termCurrent, map[string]any{
 			"courseId": optionalCourseProp,
+			"course":   courseNameProp,
 			"groupId":  intProp("only this group's counts (with courseId; group ids from moodle_my_groups)", 1, 0),
 			"group":    groupProp,
 			"detail":   detailProp(),
 		})),
-		[]string{moodle.FnUsersCourses, moodle.FnAssignments, moodle.FnCourseProfiles, moodle.FnSubmissionStatus, moodle.FnListParticipants},
+		[]string{moodle.FnUsersCourses, moodle.FnAssignments, moodle.FnCourseProfiles, moodle.FnSubmissionStatus, moodle.FnListParticipants,
+			moodle.FnActivityGroups},
 		func(c *call, in gradingQIn) (any, error) {
-			isFull := wantsFull(in.Detail)
-			inGroup, err := groupFilter(in.CourseID, in.GroupID, in.Group)
+			id, err := c.courseByName(in.CourseID, in.Course)
+			if err != nil {
+				return nil, err
+			}
+			in.CourseID = id
+			group, err := groupName(in.CourseID, in.GroupID, in.Group)
 			if err != nil {
 				return nil, err
 			}
 			now := k.now().UTC()
-			cs, view, err := c.termCourses(in.CourseID, in.termIn, now, termCurrent, isFull)
+			cs, view, err := c.termCourses(in.CourseID, in.termIn, now, termCurrent, wantsFull(in.Detail))
 			if err != nil {
 				return nil, err
 			}
@@ -133,110 +209,20 @@ func (k *kit) gradingQueueTool() *Tool {
 				out.Note = "no courses in this term"
 				return out, nil
 			}
-			// The roles ride in the batch of the assignments.
-			res, err := c.batch(append([]moodle.Req{moodle.GradableAssignmentsReq(courseIDs(cs))}, c.roleReqs(cs)...))
-			if err != nil {
-				return nil, err
+			var probs problems
+			list, err := c.queueList(cs, wantsFull(in.Detail), &out, &probs)
+			if err != nil || len(list) == 0 {
+				out.failed(probs)
+				return out, err
 			}
-			byCourse, err := moodle.AssignmentsByCourse(res[0])
-			if err != nil {
-				return nil, err
-			}
-			roles := c.roles(cs, res[1:], nil)
-			var list []moodle.Assignment
-			for _, co := range cs {
-				if roles[co.ID] == moodle.RoleStudent {
-					// Not asked about: Moodle shows a student no grading data.
-					out.Skipped++
-					if isFull {
-						out.SkippedCourses = append(out.SkippedCourses, skippedCourse{CourseID: co.ID, Course: co.ShortName, Note: studentNote})
-					}
-					continue
-				}
-				list = append(list, byCourse[co.ID]...)
-			}
-			slices.SortStableFunc(list, func(a, b moodle.Assignment) int { return cmp.Compare(a.Course, b.Course) })
-			switch {
-			case len(list) == 0 && out.Skipped == len(cs):
-				out.Note = "the user is a student in every course asked about; the grading queue is for tutors and teachers"
-				return out, nil
-			case len(list) == 0:
-				out.Note = "Moodle lists no assignment the user may grade in these courses (no teacher or tutor role, or no assignments)"
-				return out, nil
-			}
-			// Most urgent first: past deadlines (latest first), then upcoming.
-			n := now.Unix()
-			slices.SortStableFunc(list, func(a, b moodle.Assignment) int {
-				ap, bp := a.DueDate > 0 && a.DueDate <= n, b.DueDate > 0 && b.DueDate <= n
-				switch {
-				case ap && !bp:
-					return -1
-				case bp && !ap:
-					return 1
-				case ap:
-					return cmp.Compare(b.DueDate, a.DueDate)
-				}
-				return cmp.Compare(dueOrLast(a.DueDate), dueOrLast(b.DueDate))
-			})
+			sortUrgent(list, now.Unix())
 			if len(list) > maxStatusPerCall {
 				out.Truncated, out.Omitted = true, len(list)-maxStatusPerCall
 				list = list[:maxStatusPerCall]
 			}
-			reqs := make([]moodle.Req, 0, len(list))
-			for _, a := range list {
-				if inGroup != nil {
-					// By group name: count the participants Moodle lists
-					// with their group (names are read, never handed out).
-					reqs = append(reqs, moodle.ListParticipantsReq(a.ID, 0))
-				} else {
-					reqs = append(reqs, moodle.SubmissionStatusForGroupReq(a.ID, in.GroupID))
-				}
-			}
-			answers, err := c.batch(reqs)
-			if err != nil {
+			if err := c.queueCounts(list, cs, in.GroupID, group, wantsFull(in.Detail), &out, &probs); err != nil {
 				return nil, err
 			}
-			names := courseNames(cs)
-			idx := map[int64]int{}
-			var probs problems
-			for i, a := range list {
-				qa := queueAssign{ID: a.ID, CMID: a.CMID, Name: a.Name, Due: c.at(a.DueDate), GradingDue: c.at(a.GradingDueDate)}
-				var st moodle.StatusWithSummary
-				if inGroup != nil {
-					ps, err := moodle.AssignParticipants(answers[i])
-					if err != nil {
-						qa.Error = PublicError(teacherRefusal(err))
-						probs.add("participants of "+a.Name, teacherRefusal(err))
-					} else {
-						out.Teaching = true
-						groupCounts(&qa, ps, inGroup)
-					}
-				} else if err := moodle.Decode(answers[i], &st); err != nil {
-					qa.Error = PublicError(err)
-					probs.add("grading summary of "+a.Name, err)
-				} else if g := st.GradingSummary; g != nil {
-					out.Teaching = true
-					qa.Participants, qa.Submitted, qa.Drafts, qa.NeedsGrading = g.ParticipantCount, g.SubmittedCount, g.DraftCount, g.NeedGradingCount
-					qa.NotSubmitted = max(0, g.ParticipantCount-g.SubmittedCount-g.DraftCount)
-				} else {
-					continue // Moodle shows this user no grading summary here
-				}
-				if !isFull && qa.NeedsGrading == 0 && qa.Error == "" {
-					out.Counts.Assignments++
-					continue
-				}
-				j, ok := idx[a.Course]
-				if !ok {
-					j = len(out.Courses)
-					idx[a.Course] = j
-					out.Courses = append(out.Courses, queueCourse{CourseID: a.Course, Course: names[a.Course], Assignments: []queueAssign{}})
-				}
-				out.Courses[j].Assignments = append(out.Courses[j].Assignments, qa)
-				out.Courses[j].NeedsGrading += qa.NeedsGrading
-				out.Counts.NeedsGrading += qa.NeedsGrading
-				out.Counts.Assignments++
-			}
-			out.Counts.Courses = len(out.Courses)
 			out.failed(probs)
 			if !out.Teaching && out.Note == "" {
 				out.Note = "Moodle gives this user no grading summary in these courses"
@@ -247,12 +233,169 @@ func (k *kit) gradingQueueTool() *Tool {
 	return t
 }
 
-// groupCounts counts the participants of an assignment in the group.
-func groupCounts(qa *queueAssign, ps []moodle.AssignParticipant, inGroup func(string) bool) {
-	for _, p := range ps {
-		if !inGroup(p.GroupName) {
+// queueList reads the assignments Moodle lets the user grade in the
+// courses (Moodle's own capability filter decides, also for a role above
+// the course or one of the site's own making) with the user's role. A
+// course where the user is surely a student and Moodle lists nothing is
+// counted as skipped. An empty list sets the answer's note.
+func (c *call) queueList(cs []moodle.Course, isFull bool, out *gradingQOut, probs *problems) ([]moodle.Assignment, error) {
+	// The roles ride in the batch of the assignments.
+	res, err := c.batch(append([]moodle.Req{moodle.GradableAssignmentsReq(courseIDs(cs))}, c.roleReqs(cs)...))
+	if err != nil {
+		return nil, err
+	}
+	byCourse, err := moodle.AssignmentsByCourse(res[0])
+	if err != nil {
+		return nil, err
+	}
+	roles := c.roles(cs, res[1:], probs)
+	var list []moodle.Assignment
+	for _, co := range cs {
+		if len(byCourse[co.ID]) == 0 && roles[co.ID] == moodle.RoleStudent {
+			out.Skipped++
+			if isFull {
+				out.SkippedCourses = append(out.SkippedCourses, skippedCourse{CourseID: co.ID, Course: co.ShortName, Note: studentNote})
+			}
 			continue
 		}
+		list = append(list, byCourse[co.ID]...)
+	}
+	switch {
+	case len(list) == 0 && out.Skipped == len(cs):
+		out.Note = "the user is a student in every course asked about; the grading queue is for tutors and teachers"
+	case len(list) == 0:
+		out.Note = "Moodle lists no assignment the user may grade in these courses (no teacher or tutor role, or no assignments)"
+	}
+	return list, nil
+}
+
+// sortUrgent puts the most urgent assignments first: past deadlines
+// (latest first), then upcoming ones; by course where equal.
+func sortUrgent(list []moodle.Assignment, now int64) {
+	slices.SortStableFunc(list, func(a, b moodle.Assignment) int { return cmp.Compare(a.Course, b.Course) })
+	slices.SortStableFunc(list, func(a, b moodle.Assignment) int {
+		ap, bp := a.DueDate > 0 && a.DueDate <= now, b.DueDate > 0 && b.DueDate <= now
+		switch {
+		case ap && !bp:
+			return -1
+		case bp && !ap:
+			return 1
+		case ap:
+			return cmp.Compare(b.DueDate, a.DueDate)
+		}
+		return cmp.Compare(dueOrLast(a.DueDate), dueOrLast(b.DueDate))
+	})
+}
+
+// queueCounts reads the counts of each assignment: Moodle's grading
+// summary (of a group by id), or, for a group by name, the participants
+// Moodle lists for the group's id in each activity.
+func (c *call) queueCounts(list []moodle.Assignment, cs []moodle.Course, groupID int64, group string, isFull bool,
+	out *gradingQOut, probs *problems,
+) error {
+	var gids map[int64]int64
+	var gerrs map[int64]error
+	if group != "" {
+		var err error
+		if gids, gerrs, err = c.activityGroups(list, group); err != nil {
+			return err
+		}
+	}
+	reqs := make([]moodle.Req, 0, len(list))
+	var asked []int
+	for i, a := range list {
+		switch {
+		case group == "":
+			reqs = append(reqs, moodle.SubmissionStatusForGroupReq(a.ID, groupID))
+		case gerrs[a.ID] == nil:
+			reqs = append(reqs, moodle.ListParticipantsReq(a.ID, gids[a.ID]))
+		default:
+			continue
+		}
+		asked = append(asked, i)
+	}
+	answers, err := c.batch(reqs)
+	if err != nil {
+		return err
+	}
+	at := make(map[int]moodle.Res, len(asked))
+	for j, i := range asked {
+		at[i] = answers[j]
+	}
+	names := courseNames(cs)
+	idx := map[int64]int{}
+	for i, a := range list {
+		qa := queueAssign{ID: a.ID, CMID: a.CMID, Name: a.Name, Due: c.at(a.DueDate), GradingDue: c.at(a.GradingDueDate)}
+		if !c.countAssign(&qa, at[i], group != "", gerrs[a.ID], out, probs) {
+			continue // Moodle shows this user no grading summary here
+		}
+		if !isFull && qa.NeedsGrading == 0 && qa.Error == "" {
+			out.Counts.Assignments++
+			continue
+		}
+		j, ok := idx[a.Course]
+		if !ok {
+			j = len(out.Courses)
+			idx[a.Course] = j
+			out.Courses = append(out.Courses, queueCourse{CourseID: a.Course, Course: names[a.Course], Assignments: []queueAssign{}})
+		}
+		out.Courses[j].Assignments = append(out.Courses[j].Assignments, qa)
+		out.Courses[j].NeedsGrading += qa.NeedsGrading
+		out.Counts.NeedsGrading += qa.NeedsGrading
+		out.Counts.Assignments++
+	}
+	out.Counts.Courses = len(out.Courses)
+	return nil
+}
+
+// countAssign fills one assignment's counts from its answer; false when
+// Moodle shows the user no grading summary there. A refusal or a group
+// name that does not resolve is the item's error only; a read that failed
+// also goes to probs.
+func (c *call) countAssign(qa *queueAssign, r moodle.Res, byName bool, groupErr error, out *gradingQOut, probs *problems) bool {
+	switch {
+	case groupErr != nil:
+		qa.Error = PublicError(groupErr)
+		if _, ok := errors.AsType[inputError](groupErr); !ok {
+			probs.add("groups of "+qa.Name, groupErr)
+		}
+	case byName:
+		ps, err := moodle.AssignParticipants(r)
+		if err != nil {
+			refused := teacherRefusal(err)
+			qa.Error = PublicError(refused)
+			if _, ok := errors.AsType[inputError](refused); !ok {
+				probs.add("participants of "+qa.Name, err)
+			}
+			return true
+		}
+		out.Teaching = true
+		groupCounts(qa, ps)
+		if len(ps) >= moodle.MaxListedParticipants {
+			out.Truncated = true
+		}
+	default:
+		var st moodle.StatusWithSummary
+		if err := moodle.Decode(r, &st); err != nil {
+			qa.Error = PublicError(err)
+			probs.add("grading summary of "+qa.Name, err)
+			return true
+		}
+		g := st.GradingSummary
+		if g == nil {
+			return false
+		}
+		out.Teaching = true
+		qa.Participants, qa.Submitted, qa.Drafts, qa.NeedsGrading = g.ParticipantCount, g.SubmittedCount, g.DraftCount, g.NeedGradingCount
+		qa.NotSubmitted = max(0, g.ParticipantCount-g.SubmittedCount-g.DraftCount)
+	}
+	return true
+}
+
+// groupCounts counts the participants of an assignment Moodle listed for
+// the group.
+func groupCounts(qa *queueAssign, ps []moodle.AssignParticipant) {
+	for _, p := range ps {
 		qa.Participants++
 		switch personStatus(p) {
 		case "submitted":
@@ -278,7 +421,8 @@ func dueOrLast(sec int64) int64 {
 // moodle_assignment_submissions
 
 type submissionsIn struct {
-	CourseID     int64  `json:"courseId"`
+	CourseID     int64  `json:"courseId,omitempty"`
+	Course       string `json:"course,omitempty"`
 	AssignmentID int64  `json:"assignmentId,omitempty"`
 	Assignment   string `json:"assignment,omitempty"`
 	GroupID      int64  `json:"groupId,omitempty"`
@@ -306,6 +450,7 @@ type submissionCounts struct {
 
 type submissionsOut struct {
 	zoned
+	readErrors
 	CourseID     int64              `json:"courseId"`
 	AssignmentID int64              `json:"assignmentId"`
 	Assignment   string             `json:"assignment"`
@@ -331,27 +476,39 @@ func (k *kit) submissionsTool() *Tool {
 			"capability (mod/assign:viewgrades).",
 		obj(map[string]any{
 			"courseId":     courseIDProp,
+			"course":       courseNameProp,
 			"assignmentId": intProp("Moodle assignment id", 1, 0),
 			"assignment":   strProp("a part of the assignment's name (\"Sheet 5\") when the id is not known", 1, 200),
 			"groupId":      intProp("only this group (a tutor's group, ids from moodle_my_groups)", 1, 0),
 			"group":        groupProp,
 			"only":         map[string]any{"type": "string", "enum": submissionFilters, "description": "which people to list (default all)"},
 			"detail":       detailProp(),
-		}, "courseId"),
-		[]string{moodle.FnUsersCourses, moodle.FnAssignments, moodle.FnCourseProfiles, moodle.FnListParticipants},
+		}),
+		[]string{moodle.FnUsersCourses, moodle.FnAssignments, moodle.FnCourseProfiles, moodle.FnListParticipants, moodle.FnActivityGroups},
 		func(c *call, in submissionsIn) (any, error) {
 			isFull := wantsFull(in.Detail)
 			only := cmp.Or(in.Only, "all")
 			if !slices.Contains(submissionFilters, only) {
 				return nil, inputError("only: not_submitted, draft, submitted, needs_grading or all")
 			}
-			if (in.AssignmentID == 0) == (strings.TrimSpace(in.Assignment) == "") {
-				return nil, inputError("give assignmentId or assignment (a part of its name), not both")
+			switch hasName := strings.TrimSpace(in.Assignment) != ""; {
+			case in.AssignmentID == 0 && !hasName:
+				return nil, inputError("give assignmentId or assignment (a part of its name)")
+			case in.AssignmentID != 0 && hasName:
+				return nil, inputError("give assignmentId or assignment, not both")
 			}
-			if in.CourseID < 1 || in.AssignmentID < 0 || in.GroupID < 0 {
+			id, err := c.courseByName(in.CourseID, in.Course)
+			if err != nil {
+				return nil, err
+			}
+			in.CourseID = id
+			if in.CourseID < 1 {
+				return nil, errNoCourse
+			}
+			if in.AssignmentID < 0 || in.GroupID < 0 {
 				return nil, inputError("ids must be positive numbers")
 			}
-			inGroup, err := groupFilter(in.CourseID, in.GroupID, in.Group)
+			group, err := groupName(in.CourseID, in.GroupID, in.Group)
 			if err != nil {
 				return nil, err
 			}
@@ -364,7 +521,8 @@ func (k *kit) submissionsTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
-			roles := c.roles(cs, res[1:], nil)
+			var probs problems
+			roles := c.roles(cs, res[1:], &probs)
 			byCourse, err := moodle.AssignmentsByCourse(res[0])
 			if err != nil {
 				return nil, err
@@ -373,11 +531,25 @@ func (k *kit) submissionsTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
+			out := submissionsOut{CourseID: in.CourseID, AssignmentID: a.ID, Assignment: a.Name, Due: c.at(a.DueDate), Only: only,
+				People: []submissionPerson{}}
+			out.failed(probs)
 			if roles[in.CourseID] == moodle.RoleStudent {
-				return submissionsOut{CourseID: in.CourseID, AssignmentID: a.ID, Assignment: a.Name, Due: c.at(a.DueDate), Only: only,
-					People: []submissionPerson{}, Note: studentNote}, nil
+				out.Note = studentNote
+				return out, nil
 			}
-			res, err = c.batch([]moodle.Req{moodle.ListParticipantsReq(a.ID, in.GroupID)})
+			groupID := in.GroupID
+			if group != "" {
+				ids, errs, err := c.activityGroups([]moodle.Assignment{a}, group)
+				switch {
+				case err != nil:
+					return nil, err
+				case errs[a.ID] != nil:
+					return nil, errs[a.ID]
+				}
+				groupID = ids[a.ID]
+			}
+			res, err = c.batch([]moodle.Req{moodle.ListParticipantsReq(a.ID, groupID)})
 			if err != nil {
 				return nil, err
 			}
@@ -385,8 +557,6 @@ func (k *kit) submissionsTool() *Tool {
 			if err != nil {
 				return nil, teacherRefusal(err)
 			}
-			out := submissionsOut{CourseID: in.CourseID, AssignmentID: a.ID, Assignment: a.Name, Due: c.at(a.DueDate), Only: only,
-				People: []submissionPerson{}}
 			// Moodle answers at most MaxListedParticipants: there may be more.
 			out.Truncated = len(ps) >= moodle.MaxListedParticipants
 			limit := maxNamesConcise
@@ -394,9 +564,6 @@ func (k *kit) submissionsTool() *Tool {
 				limit = moodle.MaxListedParticipants
 			}
 			for _, p := range ps {
-				if inGroup != nil && !inGroup(p.GroupName) {
-					continue
-				}
 				sp := submissionPerson{Name: moodle.Clip(p.FullName, 200), Status: personStatus(p), NeedsGrading: bool(p.RequireGrading),
 					Extension: bool(p.GrantedExtension)}
 				out.Counts.Participants++

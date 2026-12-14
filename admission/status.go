@@ -15,7 +15,9 @@ import (
 // when unknown; Achieved set means graded. Hidden: the sheet may be graded
 // but the grade is hidden from the user, so its points are unknown.
 // Closed: not graded, not handed in, and its cut-off has passed: it adds
-// nothing and its maximum is lost.
+// nothing and its maximum is lost. Scale: graded on a scale (Pass, Fail),
+// whose value is a position on the scale and no points; its result is
+// unknown.
 type Sheet struct {
 	ID       int64
 	Title    string
@@ -23,6 +25,7 @@ type Sheet struct {
 	Achieved *float64
 	Hidden   bool
 	Closed   bool
+	Scale    bool
 }
 
 // State is where a condition or the whole admission stands.
@@ -50,8 +53,9 @@ const (
 	ResultBonus = "bonus"
 	// ResultHidden: the grade is hidden from the user.
 	ResultHidden = "hidden"
-	// ResultUnknown: graded, but a percent minimum cannot be checked
-	// without the sheet's maximum.
+	// ResultUnknown: graded on a scale, or graded while a percent minimum
+	// cannot be checked without the sheet's known maximum (none, or only
+	// an estimate).
 	ResultUnknown = "unknown"
 )
 
@@ -66,7 +70,9 @@ type SheetStatus struct {
 	Expected bool   `json:"expected,omitempty"`
 	Hidden   bool   `json:"hidden,omitempty"`
 	// Closed: not handed in before the cut-off; lost, result fail.
-	Closed   bool     `json:"closed,omitempty"`
+	Closed bool `json:"closed,omitempty"`
+	// Scale: graded on a scale, no points; result unknown.
+	Scale    bool     `json:"scale,omitempty"`
 	Graded   bool     `json:"graded"`
 	Max      *float64 `json:"max"`
 	Achieved *float64 `json:"achieved"`
@@ -79,8 +85,8 @@ type SheetStatus struct {
 	// Required is the per-sheet minimum in points, when the rule has one.
 	Required *float64 `json:"required,omitempty"`
 	// Result is pass, fail, open (not graded), bonus, hidden (the grade
-	// is hidden) or unknown (graded, but without a maximum a percent
-	// minimum cannot be checked).
+	// is hidden) or unknown (a scale, or graded without a known maximum
+	// against a percent minimum).
 	Result string `json:"result"`
 }
 
@@ -104,6 +110,8 @@ type Totals struct {
 type GroupStatus struct {
 	Name string `json:"name"`
 	Totals
+	// Note says why the state is unknown when no sheet matches the group.
+	Note string `json:"note,omitempty"`
 }
 
 // PerSheetStatus counts the sheets against the per-sheet minimum.
@@ -140,8 +148,12 @@ var (
 	reTracker = regexp.MustCompile(`(?i)(zulassung|übungsschein|uebungsschein|praktikumsschein|schein erreicht|vorrechnen|anmeldung|admission|registration)`)
 	// A numbered sheet ("Übungsblatt 4 (zulassungsrelevant)", "Sheet 7:
 	// Image Registration") is a sheet with points, whatever its title says.
-	reNumberedSheet = regexp.MustCompile(`(?i)(?:blatt|zettel|serie|sheet|assignment|homework|hausaufgabe|übung|uebung|exercise|set)\s*(?:nr\.?\s*)?\d`)
-	reBonus         = regexp.MustCompile(`(?i)(^|[^\p{L}])bonus`)
+	// "set" stands alone ("Problem set 3"), never ends a word ("Dataset 3");
+	// the other words may end a compound ("Übungsblatt 4").
+	reNumberedSheet = regexp.MustCompile(`(?i)(?:blatt|zettel|serie|sheet|assignment|homework|hausaufgabe|übung|uebung|exercise|(?:^|[^\p{L}])set)\s*(?:nr\.?\s*)?\d`)
+	// A bonus word starts the title or a word ("Bonusblatt", "Blatt 13
+	// (Bonus)") or ends a compound ("Übungsbonus", "Klausurbonus").
+	reBonus = regexp.MustCompile(`(?i)(?:^|[^\p{L}])bonus|bonus(?:$|[^\p{L}])`)
 	// "Blatt 3 mit Bonusaufgabe": a sheet with a bonus task, not a bonus sheet.
 	reWithBonus = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:mit|with|inkl\.?|incl\.?|including|inklusive|plus|und|and)\s+(?:(?:eine[rm]?|a|der|the)\s+)?bonus`)
 )
@@ -157,11 +169,9 @@ func IsBonus(title string) bool { return reBonus.MatchString(title) && !reWithBo
 
 // The grade-item name rules of the host app (web/src/lib/moodle/module.ts).
 var (
-	// "Bonus" anywhere in the name: "Übungsbonus", "Klausurbonus".
-	reItemBonus = regexp.MustCompile(`(?i)bonus`)
-	// "Example sheet" is no exam.
+	// "Example sheet" is no exam, nor is "Homework 3: Exam questions".
 	reExam    = regexp.MustCompile(`(?i)klausur|prüfung|pruefung|\bexam(?:s|en)?\b`)
-	reNotExam = regexp.MustCompile(`(?i)probe|altklausur|mock|practice|sample|prep|zulassung|vorleistung|anmeld|einsicht|vorbereitung|übung|uebung|blatt|quiz|admission|registration`)
+	reNotExam = regexp.MustCompile(`(?i)probe|altklausur|mock|practice|sample|prep|zulassung|vorleistung|anmeld|einsicht|vorbereitung|übung|uebung|blatt|quiz|admission|registration|homework|assignment|sheet|exercise`)
 )
 
 // Grade item roles.
@@ -171,20 +181,21 @@ const (
 )
 
 // GradeItemRole tells what a grade item counts for from its name: bonus
-// points (RoleBonus), the module exam (RoleExam), or "" when the name does
-// not tell. A mock exam, an exam registration or an exercise sheet is no
-// exam.
+// points (RoleBonus, the same names IsBonus takes for a bonus sheet), the
+// module exam (RoleExam), or "" when the name does not tell. A mock exam,
+// an exam registration or an exercise sheet is no exam.
 func GradeItemRole(name string) string {
 	switch {
-	case reItemBonus.MatchString(name):
+	case IsBonus(name):
 		return RoleBonus
-	case reExam.MatchString(name) && !reNotExam.MatchString(name):
+	case reExam.MatchString(name) && !reNotExam.MatchString(name) && !reNumberedSheet.MatchString(name):
 		return RoleExam
 	}
 	return ""
 }
 
-// IsExam tells the module exam from an exercise sheet.
+// IsExam tells the module exam from an exercise sheet: a numbered sheet
+// ("Blatt 3: Klausuraufgaben") is a sheet, whatever its title says.
 func IsExam(title string) bool { return GradeItemRole(title) == RoleExam }
 
 func round2(v float64) float64 { return math.Round(v*100) / 100 }
@@ -197,38 +208,14 @@ const eps = 1e-9
 // the points only (state no_rule).
 func Compute(rule *Rule, sheets []Sheet) Status {
 	st := Status{Groups: []GroupStatus{}, Sheets: []SheetStatus{}, Excluded: []string{}}
-
-	// The average known maximum stands in for unknown ones.
-	var sum float64
-	var n int
-	for _, s := range sheets {
-		if IsTracker(s.Title) || IsExam(s.Title) || IsBonus(s.Title) || s.Max == nil || *s.Max <= 0 {
-			continue
-		}
-		sum += *s.Max
-		n++
-	}
-	var estimate *float64
-	if n > 0 {
-		estimate = ptr(round2(sum / float64(n)))
-	}
-
+	estimate := estimateMax(sheets)
 	counted := 0
 	for _, s := range sheets {
 		if IsTracker(s.Title) || IsExam(s.Title) {
 			st.Excluded = append(st.Excluded, s.Title)
 			continue
 		}
-		ss := SheetStatus{ID: s.ID, Title: s.Title, Bonus: IsBonus(s.Title), Hidden: s.Hidden, Graded: s.Achieved != nil && !s.Hidden,
-			Max: s.Max}
-		ss.Closed = s.Closed && !ss.Graded && !s.Hidden
-		if ss.Graded {
-			ss.Achieved = s.Achieved
-		}
-		if ss.Max == nil && !ss.Bonus && estimate != nil {
-			ss.Max, ss.Estimated = estimate, true
-		}
-		ss.Open, ss.Lost = openLost(ss)
+		ss := sheetStatus(s, estimate)
 		if !ss.Bonus {
 			counted++
 		}
@@ -243,15 +230,10 @@ func Compute(rule *Rule, sheets []Sheet) Status {
 			st.Sheets = append(st.Sheets, ss)
 		}
 	}
-
 	for i := range st.Sheets {
 		s := &st.Sheets[i]
-		if s.Estimated {
-			st.Estimated = true
-		}
-		if !s.Bonus && (s.Hidden || !s.Graded && !s.Closed && s.Max == nil) {
-			st.Incomplete = true
-		}
+		st.Estimated = st.Estimated || s.Estimated
+		st.Incomplete = st.Incomplete || unknownPoints(s)
 		if rule == nil {
 			s.Result = sheetResult(s, nil, false)
 			continue
@@ -266,69 +248,132 @@ func Compute(rule *Rule, sheets []Sheet) Status {
 		}
 		s.Result = sheetResult(s, rule.PerSheet, rule.AllowedFails != nil)
 	}
-
 	if rule == nil {
 		st.Combined = totals(st.Sheets, func(*SheetStatus) bool { return true }, nil)
 		st.State = NoRule
 		return st
 	}
-
-	// Without the number of sheets in the term more sheets can come, and
-	// a group can still get some while sheets are not published yet.
+	// Without the number of sheets in the term more sheets can come; with
+	// it, sheets not published yet count with an estimated maximum. Either
+	// way falling short is not yet missed.
 	more := rule.ExpectedSheets == nil
+	unsure := more || placeholders > 0
 	var states []State
 	st.Combined = totals(st.Sheets, func(*SheetStatus) bool { return true }, rule.Combined)
 	if rule.Combined != nil {
-		st.Combined.State = settle(guard(st.Combined.State, st.Incomplete), more, rule.Combined.Unit)
+		st.Combined.State = settle(guard(st.Combined.State, st.Incomplete), unsure, rule.Combined.Unit)
 		states = append(states, st.Combined.State)
 	}
 	if rule.PerSheet != nil || rule.AllowedFails != nil {
-		ps := &PerSheetStatus{}
-		if rule.AllowedFails != nil {
-			ps.AllowedFails = *rule.AllowedFails
-		}
-		for _, s := range st.Sheets {
-			switch s.Result {
-			case ResultPass:
-				ps.Passed++
-			case ResultFail:
-				ps.Failed++
-			case ResultOpen:
-				ps.Open++
-			case ResultHidden, ResultUnknown:
-				ps.Unknown++
-			}
-		}
-		switch {
-		case ps.Failed > ps.AllowedFails:
-			ps.State = Missed
-		case ps.Failed+ps.Open+ps.Unknown <= ps.AllowedFails && !more:
-			ps.State = Reached
-		case ps.Failed+ps.Unknown > ps.AllowedFails:
-			// The sheets that cannot be told may be fails.
-			ps.State = Unknown
-		default:
-			ps.State = Reachable
-		}
-		st.PerSheet = ps
-		states = append(states, ps.State)
+		st.PerSheet = perSheet(st.Sheets, rule.AllowedFails, more)
+		states = append(states, st.PerSheet.State)
 	}
 	for _, g := range rule.Groups {
-		name := g.Name
-		gmin := g.Min
-		t := totals(st.Sheets, func(s *SheetStatus) bool { return s.Group == name }, &gmin)
-		incomplete := false
-		for _, s := range st.Sheets {
-			if s.Group == name && !s.Bonus && (s.Hidden || !s.Graded && !s.Closed && s.Max == nil) {
-				incomplete = true
-			}
-		}
-		t.State = settle(guard(t.State, incomplete), more || placeholders > 0, gmin.Unit)
-		st.Groups = append(st.Groups, GroupStatus{Name: name, Totals: t})
-		states = append(states, t.State)
+		gs := groupStatus(st.Sheets, g, unsure)
+		st.Groups = append(st.Groups, gs)
+		states = append(states, gs.State)
 	}
 	st.State = overall(states)
 	return st
+}
+
+// estimateMax is the average known maximum of the sheets with points, to
+// stand in for unknown ones; nil when none is known.
+func estimateMax(sheets []Sheet) *float64 {
+	var sum float64
+	var n int
+	for _, s := range sheets {
+		if IsTracker(s.Title) || IsExam(s.Title) || IsBonus(s.Title) || s.Scale || s.Max == nil || *s.Max <= 0 {
+			continue
+		}
+		sum += *s.Max
+		n++
+	}
+	if n == 0 {
+		return nil
+	}
+	return ptr(round2(sum / float64(n)))
+}
+
+// sheetStatus is a sheet as the status counts it, before the rule.
+func sheetStatus(s Sheet, estimate *float64) SheetStatus {
+	ss := SheetStatus{ID: s.ID, Title: s.Title, Bonus: IsBonus(s.Title), Hidden: s.Hidden, Scale: s.Scale,
+		Graded: s.Achieved != nil && !s.Hidden, Max: s.Max}
+	ss.Closed = s.Closed && !ss.Graded && !s.Hidden
+	switch {
+	case ss.Scale:
+		// A scale's value is a position on the scale, not points.
+		ss.Max = nil
+	case ss.Graded:
+		ss.Achieved = s.Achieved
+	}
+	if ss.Max == nil && !ss.Bonus && !ss.Scale && estimate != nil {
+		ss.Max, ss.Estimated = estimate, true
+	}
+	ss.Open, ss.Lost = openLost(ss)
+	return ss
+}
+
+// unknownPoints tells a counted sheet whose points cannot be told: a
+// hidden grade, a scale, or an open sheet without a known or estimated
+// maximum.
+func unknownPoints(s *SheetStatus) bool {
+	return !s.Bonus && (s.Hidden || s.Scale || !s.Graded && !s.Closed && s.Max == nil)
+}
+
+// perSheet counts the sheets against the per-sheet minimum.
+func perSheet(sheets []SheetStatus, allowedFails *int, more bool) *PerSheetStatus {
+	ps := &PerSheetStatus{}
+	if allowedFails != nil {
+		ps.AllowedFails = *allowedFails
+	}
+	for _, s := range sheets {
+		switch s.Result {
+		case ResultPass:
+			ps.Passed++
+		case ResultFail:
+			ps.Failed++
+		case ResultOpen:
+			ps.Open++
+		case ResultHidden, ResultUnknown:
+			ps.Unknown++
+		}
+	}
+	switch {
+	case ps.Failed > ps.AllowedFails:
+		ps.State = Missed
+	case ps.Failed+ps.Open+ps.Unknown <= ps.AllowedFails && !more:
+		ps.State = Reached
+	case ps.Failed+ps.Unknown > ps.AllowedFails:
+		// The sheets that cannot be told may be fails.
+		ps.State = Unknown
+	default:
+		ps.State = Reachable
+	}
+	return ps
+}
+
+// noSheetNote says why a group's state is unknown.
+const noSheetNote = "no sheet title holds one of this group's keywords"
+
+// groupStatus is one group of the rule. A group no sheet matches is
+// unknown: its keywords may not fit the titles.
+func groupStatus(sheets []SheetStatus, g Group, unsure bool) GroupStatus {
+	name, gmin := g.Name, g.Min
+	t := totals(sheets, func(s *SheetStatus) bool { return s.Group == name }, &gmin)
+	incomplete, matched := false, false
+	for i := range sheets {
+		if s := &sheets[i]; s.Group == name {
+			matched = true
+			incomplete = incomplete || unknownPoints(s)
+		}
+	}
+	if !matched {
+		t.State = Unknown
+		return GroupStatus{Name: name, Totals: t, Note: noSheetNote}
+	}
+	t.State = settle(guard(t.State, incomplete), unsure, gmin.Unit)
+	return GroupStatus{Name: name, Totals: t}
 }
 
 // openLost is what a sheet can still add and what it lost: a graded sheet
@@ -337,7 +382,7 @@ func Compute(rule *Rule, sheets []Sheet) Status {
 // neither open nor lose anything.
 func openLost(s SheetStatus) (float64, float64) {
 	switch {
-	case s.Bonus, s.Hidden:
+	case s.Bonus, s.Hidden, s.Scale:
 		return 0, 0
 	case s.Closed:
 		if s.Max == nil {
@@ -430,15 +475,18 @@ func sheetResult(s *SheetStatus, per *Min, failsCounted bool) string {
 		return ResultHidden
 	case s.Closed:
 		return ResultFail
+	case s.Scale:
+		return ResultUnknown
 	case !s.Graded:
 		return ResultOpen
-	case per != nil && s.Required != nil:
+	case per != nil && s.Required != nil && (!s.Estimated || per.Unit != Percent):
 		if *s.Achieved+eps >= *s.Required {
 			return ResultPass
 		}
 		return ResultFail
 	case per != nil:
-		// A per-sheet minimum in points without a known maximum.
+		// A per-sheet minimum in points needs no maximum; a percent one
+		// cannot be checked against an unknown or estimated maximum.
 		if per.Unit == Points {
 			if *s.Achieved+eps >= per.Value {
 				return ResultPass

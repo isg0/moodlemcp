@@ -4,13 +4,12 @@
 package tools
 
 import (
+	"math"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
-
-	// The zone database in the binary: Windows and minimal systems have
-	// none of their own, and a user's zone must resolve everywhere.
 
 	"github.com/isg0/moodlemcp/moodle"
 )
@@ -43,7 +42,64 @@ const (
 	zoneNoteHidden  = "Moodle did not show the user's time zone; times are in the site's time zone."
 	zoneNoteInvalid = "The user's Moodle time zone is not a zone name moodlemcp knows; times are in the site's time zone."
 	zoneNoteUTC     = "Neither the user's nor the site's Moodle time zone could be read; times are in UTC."
+	// zoneNoteServer: the site keeps the server's zone (99), which Moodle
+	// does not show.
+	zoneNoteServer = "The site's Moodle time zone is the server's own, which Moodle does not show; times are in UTC."
 )
+
+// offsetNote names a legacy numeric offset of the user's profile that
+// Moodle maps to no zone.
+func offsetNote(off float64) string {
+	return "The user's Moodle time zone is the old offset UTC" + signed(off) +
+		", which Moodle maps to no zone; times are in the site's time zone."
+}
+
+// signed is an offset with its sign ("+5.25", "-13").
+func signed(off float64) string {
+	s := strconv.FormatFloat(off, 'f', -1, 64)
+	if off >= 0 {
+		s = "+" + s
+	}
+	return s
+}
+
+// legacyZone maps the numeric offsets of old Moodle profiles ("2",
+// "-5.0", "UTC+3", "GMT-1", "5.5") as core_date::normalise_timezone does
+// (lib/classes/date.php, 4.5 and 5.3): whole hours -12 to 14 to
+// Etc/GMT zones (whose sign is reversed), four half hours to a city, any
+// other number rounded toward zero. off is the offset when name is a
+// number; ok is false when Moodle maps it to nothing.
+func legacyZone(name string) (zone string, off float64, numeric, ok bool) {
+	half := map[string]string{"4.5": "Asia/Kabul", "5.5": "Asia/Kolkata", "6.5": "Asia/Yangon", "9.5": "Australia/Darwin"}
+	if z, ok := half[name]; ok {
+		return z, 0, true, true
+	}
+	n := name
+	for _, p := range []string{"UTC", "GMT"} {
+		// A bare "UTC" or "GMT" is a zone name of its own.
+		if rest, found := strings.CutPrefix(n, p); found && rest != "" && (rest[0] == '+' || rest[0] == '-') {
+			if _, err := strconv.Atoi(rest); err != nil {
+				return "", 0, false, false
+			}
+			n = rest
+		}
+	}
+	v, err := strconv.ParseFloat(n, 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+		return "", 0, false, false
+	}
+	h := int(v) // toward zero, as PHP's (int)
+	if h < -12 || h > 14 {
+		return "", v, true, false
+	}
+	switch {
+	case h < 0:
+		return "Etc/GMT+" + strconv.Itoa(-h), v, true, true
+	case h > 0:
+		return "Etc/GMT-" + strconv.Itoa(h), v, true, true
+	}
+	return "Etc/GMT", v, true, true
+}
 
 // zoneState is the zone of one call, once known.
 type zoneState struct {
@@ -61,6 +117,12 @@ func zoneOf(name string) (*time.Location, bool) {
 		strings.ContainsFunc(name, notZoneRune) {
 		return nil, false
 	}
+	if z, _, numeric, ok := legacyZone(name); numeric {
+		if !ok {
+			return nil, false
+		}
+		name = z
+	}
 	loc, err := time.LoadLocation(name)
 	if err != nil {
 		return nil, false
@@ -71,7 +133,7 @@ func zoneOf(name string) (*time.Location, bool) {
 // notZoneRune tells a rune that no IANA zone name holds.
 func notZoneRune(r rune) bool {
 	letter := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
-	return !letter && (r < '0' || r > '9') && !strings.ContainsRune("/_+-", r)
+	return !letter && (r < '0' || r > '9') && !strings.ContainsRune("/_+-.", r)
 }
 
 // resolveZone works the zone out as Moodle does from what was read: the
@@ -80,6 +142,9 @@ func notZoneRune(r rune) bool {
 func resolveZone(site moodle.SiteZones, siteOK bool, user string, userOK bool) zoneState {
 	pick := func(name, note string) zoneState {
 		loc, _ := zoneOf(name)
+		if _, _, numeric, _ := legacyZone(name); numeric {
+			name = loc.String() // the zone Moodle maps an old offset to
+		}
 		return zoneState{loc: loc, name: name, note: note, done: true}
 	}
 	if _, ok := zoneOf(site.Force); siteOK && ok {
@@ -95,9 +160,15 @@ func resolveZone(site moodle.SiteZones, siteOK bool, user string, userOK bool) z
 			return pick(user, "")
 		}
 		note = zoneNoteInvalid
+		if _, off, numeric, _ := legacyZone(user); numeric {
+			note = offsetNote(off)
+		}
 	}
 	if _, ok := zoneOf(site.Timezone); siteOK && ok {
 		return pick(site.Timezone, note)
+	}
+	if siteOK && site.Timezone == moodle.ZoneDefault {
+		return zoneState{loc: time.UTC, name: "UTC", note: zoneNoteServer, done: true}
 	}
 	return zoneState{loc: time.UTC, name: "UTC", note: zoneNoteUTC, done: true}
 }
@@ -193,10 +264,18 @@ func (c *call) at(sec int64) *stamp { return minuteAt(sec, c.location()) }
 // in is a time in the call's zone.
 func (c *call) in(t time.Time) stamp { return stamp(t.In(c.location())) }
 
-// startOfDay is the start of t's calendar day in t's zone (DST-safe: a
-// day may have 23 or 25 hours).
-func startOfDay(t time.Time) time.Time {
-	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, t.Location())
+// dayStart is the first instant of a calendar day in loc (d may overflow
+// the month, as in time.Date). Where a zone skips midnight (Santiago and
+// Havana start summer time at 00:00), time.Date gives 23:00 of the day
+// before; the day then starts at the end of the gap, which lies on a
+// quarter hour.
+func dayStart(y int, m time.Month, d int, loc *time.Location) time.Time {
+	noon := time.Date(y, m, d, 12, 0, 0, 0, loc) // the calendar day, clear of any gap
+	t := time.Date(y, m, d, 0, 0, 0, 0, loc)
+	for t.Before(noon) && (t.Day() != noon.Day() || t.Month() != noon.Month()) {
+		t = t.Add(15 * time.Minute)
+	}
+	return t
 }
 
 // withZone names the call's zone in an answer that has the zoned fields.

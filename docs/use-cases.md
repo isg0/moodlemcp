@@ -44,16 +44,25 @@ site's course duration (365 days by default) unless the teacher sets one;
 that default end says nothing about the term and would keep last summer's
 courses current all winter, so an end date within a day of start + 365 days
 does not count. A year-long course with a real end date stays current until
-it ends. Courses hidden from the dashboard are left out.
+it ends. A course hidden from the user's dashboard is never current: it
+counts as past once it has ended (or when it has no start date) and shows
+only with `all` while it runs. A course that Moodle hides from students
+(`visible` 0) is judged by its dates like any other.
 `term` can also be `past`, `future` or `all`. `termFrom`/`termTo` picks the
 courses that start between two dates, for an exact semester; a date counts
 in every time zone, because a course starts at midnight of the course's
 zone, which need not be the user's. Naming a
-`courseId` ignores the term. The answer's `term` counts the courses it left
+course ignores the term. Every tool that takes `courseId` also takes
+`course`, the course's short name (`"ALGO"`, any case), matched among the
+user's own courses for one request more; a short name that several
+courses share is refused with their short names and ids, and giving both
+is refused. The answer's `term` counts the courses it left
 out (`excluded`, with `detail: "full"` also their names). Its `note` says
 how to reach the others when the current term is empty, or when the course
-cap kept only the 60 courses that started last (`moodle_my_groups` says the
-same in its own `note`).
+cap kept only the 60 courses that started last (`moodle_my_groups`, which
+takes no term, says to give a `courseId` or `course`). Calendar events,
+quizzes, assignments, groups and recording rooms name their course by
+short name next to `courseId`.
 
 **Detail.** `detail: "concise"` is the default. It returns counts and the
 fields needed for a follow-up call, roughly a third of the tokens.
@@ -73,7 +82,10 @@ the answer uses the site's zone or UTC and says so in `timezoneNote`.
 "Today" (`moodle_calendar_events`), the windows of `moodle_due` and
 `moodle_overview` (from the start of the day `overdueDays` back to the end
 of the day `days` ahead) and a `since` date of `moodle_whats_new` are whole
-calendar days of that zone, also across a summer time switch.
+calendar days of that zone, also across a summer time switch and in zones
+whose day starts at 01:00 on the switch day. `since` also takes a time
+with its zone, to the minute or second, so a time from an earlier answer
+(`2026-12-14T09:30+01:00`) can be passed back as it is.
 
 **Failures and caps.** A read that was tried and failed (an error answer, a
 function the site lists that turned out missing) never looks like "nothing
@@ -85,11 +97,15 @@ the site does not offer at all is a note, not a failure: for example
 offers no quiz attempts function. The exception is a function the site's
 Moodle line has in its mobile service (both supported lines have a quiz
 attempts function): a site that lists none answers `incomplete`. A capped list (60 assignments or quizzes,
-60 courses, 50 timeline events) sets `truncated` with the number
-`omitted`. Assignments and quizzes keep what is due closest to now, courses
-the ones that started last. When the timeline cap is hit, `moodle_due` and
-`moodle_overview` add `completeUntil`: everything up to that time is
-complete, and a shorter `days` window reaches the rest.
+60 courses, 1000 participants) sets `truncated` with the number
+`omitted` where Moodle tells it. Assignments and quizzes keep what is due closest to now, courses
+the ones that started last. The timeline is read in pages of 50: when the
+first is full, `moodle_due` and `moodle_overview` read a second; when that
+is full too, they add `completeUntil`: everything up to that time is
+complete, and a shorter `days` window (or fewer `overdueDays`) reaches the
+rest. `moodle_course_participants` with `roles` reads up to 5000
+participants in pages and keeps the matching ones; without `roles` it
+reads the first 1000 in Moodle's order and its `note` says so.
 
 **Timeouts.** When Moodle does not answer within the tool's time,
 `moodle_due`, `moodle_overview`, `moodle_grade_summary`,
@@ -159,7 +175,7 @@ groups.
 
 | Question | Tool and arguments | Moodle calls | Requests |
 | --- | --- | --- | --- |
-| How many submissions of my group must I grade? | `moodle_grading_queue` with `courseId` and `groupId` | site info, users_courses, batch [assignments with `capabilities[0]=mod/assign:grade`, own course profile ×courses], batch [submission status with `groupid` ×n] | 4 (3 in a course where the user is a student) |
+| How many submissions of my group must I grade? | `moodle_grading_queue` with `courseId` and `groupId` (or `group`, its name) | site info, users_courses, batch [assignments with `capabilities[0]=mod/assign:grade`, own course profile ×courses], batch [submission status with `groupid` ×n] | 4 (3 in a course where the user is a student) |
 | Who in my group has not submitted sheet 5? | `moodle_assignment_submissions` with `courseId`, `assignment: "5"` (or `assignmentId`), `groupId`, `only: "not_submitted"` | site info, users_courses, batch [assignments, own course profile], batch [list_participants] | 4 (3 in a course where the user is a student) |
 | Who has an extension? | `moodle_assignment_submissions` (`extension` per person, `counts.extensions`) | same | 4 |
 | Which groups am I responsible for? | `moodle_my_groups` | as above | 3 |
@@ -169,7 +185,7 @@ groups.
 | Question | Tool and arguments | Moodle calls | Requests |
 | --- | --- | --- | --- |
 | How many submissions are ungraded in my course? | `moodle_grading_queue` with `courseId` | as for tutors | 4 |
-| How far is tutorial group B with sheet 5? (a lecturer in no group) | `moodle_grading_queue` or `moodle_assignment_submissions` with `courseId` and `group: "Tutorial B"` (a part of the group's name; the queue then counts from the participants list) | site info, users_courses, batch [assignments, own course profile], batch [list_participants ×n] | 4 |
+| How far is tutorial group B with sheet 5? (a lecturer in no group) | `moodle_grading_queue` or `moodle_assignment_submissions` with `courseId` and `group: "Tutorial B"` (the name of one of the activity's groups: an exact name first, else a whole word, else a part; several matches are refused with "give more of the name or groupId"; the queue then counts that group's participants) | site info, users_courses, batch [assignments, own course profile], batch [list_participants ×n] | 4 |
 | What is my grading queue across all my courses? | `moodle_grading_queue` (this semester, most urgent first; the courses where the user is a student are counted in `skipped`, and with `detail: "full"` named with a note in `skippedCourses`) | same | 4 (3 when the user grades nowhere) |
 | Who has not submitted sheet 5? | `moodle_assignment_submissions`, `only: "not_submitted"` | as for tutors | 4 |
 | How is participation across the assignments of my course? | `moodle_grading_queue` with `courseId`, `detail: "full"` (participants, submitted, drafts, not submitted per assignment) | same | 4 |
@@ -187,15 +203,18 @@ groups.
     grades;
   - `mod_assign_list_participants` requires `mod/assign:viewgrades`.
 
-  Before asking, the teacher tools read the user's own role per course and
-  skip the courses where it is `student`: the queue counts them in
+  The teacher tools also read the user's own role per course, but Moodle's
+  capability filter decides: the queue lists every assignment Moodle
+  returns for `mod/assign:grade` (a custom role can grade without a
+  teacher role), and skips a course only when the role is surely `student`
+  and Moodle lists nothing to grade there. It counts such courses in
   `skipped` (with a note per course in `skippedCourses` with
   `detail: "full"`) and answers `teaching: false` when every course was
   skipped; `moodle_assignment_submissions` answers with a `note` and lists
-  nobody. Where the role is `tutor`, `teacher` or `unknown`, Moodle decides:
-  without the capability the queue says `teaching: false` and
-  `moodle_assignment_submissions` gets the error "a teacher or tutor role
-  in this course is needed". Nothing is widened.
+  nobody. Without the capability `moodle_assignment_submissions` gets the
+  error "a teacher or tutor role in this course is needed". A role that
+  could not be read is in `errors`; an assignment Moodle refused to count
+  carries its error once, in its own line. Nothing is widened.
 - **Other people are live only.** Names of other users (participants, forum
   authors) are read for the answer and never stored.
   `moodle_assignment_submissions` hands out the full name, submission

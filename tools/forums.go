@@ -17,6 +17,7 @@ import (
 
 type discussionsIn struct {
 	CourseID int64  `json:"courseId,omitempty"`
+	Course   string `json:"course,omitempty"`
 	ForumID  int64  `json:"forumId,omitempty"`
 	Page     int    `json:"page,omitempty"`
 	PerPage  int    `json:"perPage,omitempty"`
@@ -63,6 +64,7 @@ func (k *kit) forumsTool() *Tool {
 		"With courseId, the course's forums (id, type, name, number of discussions); with forumId, a page of its discussions, newest first (discussion id, subject, first message as text, author, last change, replies, pinned). Detail full adds forum intros, first post ids and creation times. With a course limit, a forum must belong to an allowed course.",
 		obj(map[string]any{
 			"courseId": intProp("Moodle course id: list its forums", 1, 0),
+			"course":   courseNameProp,
 			"forumId":  intProp("Moodle forum id: read its discussions", 1, 0),
 			"page":     intProp("page of discussions, from 0", 0, 1000),
 			"perPage":  intProp("discussions per page (default 20)", 1, maxPerPage),
@@ -70,6 +72,11 @@ func (k *kit) forumsTool() *Tool {
 		}),
 		[]string{moodle.FnUsersCourses, moodle.FnForums, moodle.FnDiscussions},
 		func(c *call, in discussionsIn) (any, error) {
+			id, err := c.courseByName(in.CourseID, in.Course)
+			if err != nil {
+				return nil, err
+			}
+			in.CourseID = id
 			isFull := wantsFull(in.Detail)
 			if in.CourseID < 0 || in.ForumID < 0 || in.Page < 0 || in.PerPage < 0 {
 				return nil, inputError("ids, page and perPage must not be negative")
@@ -134,42 +141,48 @@ func (k *kit) forumsTool() *Tool {
 			if in.ForumID == 0 {
 				return out, nil
 			}
-			res, err = c.one(moodle.DiscussionsReq(in.ForumID, in.Page, perPage))
-			if err != nil {
-				return nil, err
-			}
-			ds, err := moodle.Discussions(res)
-			if err != nil {
-				return nil, err
-			}
-			out.ForumID = in.ForumID
-			budget := textBudget
-			out.Discussions = []discussionItem{}
-			for _, d := range ds {
-				if budget <= 0 {
-					out.Truncated = true
-					break
-				}
-				subject := strings.TrimSpace(d.Subject)
-				if subject == "" {
-					subject = strings.TrimSpace(d.Name)
-				}
-				msg := text(d.Message, maxTextPerItem)
-				budget -= len([]rune(msg))
-				di := discussionItem{DiscussionID: d.DiscussionID(), Subject: subject, Author: d.UserFullName, Message: msg,
-					Modified: c.at(d.TimeModified), Replies: d.NumReplies, Pinned: d.Pinned}
-				if isFull {
-					di.FirstPostID, di.Created = d.ID, c.at(d.Created)
-				}
-				out.Discussions = append(out.Discussions, di)
-				if len(out.Discussions) >= perPage {
-					break
-				}
-			}
-			return out, nil
+			return c.discussions(out, in.ForumID, in.Page, perPage, isFull)
 		})
 	t.OutputSchema = outSchema[discussionsOut]()
 	return t
+}
+
+// discussions reads a page of a forum's discussions into out, within the
+// text budget.
+func (c *call) discussions(out discussionsOut, forumID int64, page, perPage int, isFull bool) (any, error) {
+	res, err := c.one(moodle.DiscussionsReq(forumID, page, perPage))
+	if err != nil {
+		return nil, err
+	}
+	ds, err := moodle.Discussions(res)
+	if err != nil {
+		return nil, err
+	}
+	out.ForumID = forumID
+	budget := textBudget
+	out.Discussions = []discussionItem{}
+	for _, d := range ds {
+		if budget <= 0 {
+			out.Truncated = true
+			break
+		}
+		subject := strings.TrimSpace(d.Subject)
+		if subject == "" {
+			subject = strings.TrimSpace(d.Name)
+		}
+		msg := text(d.Message, maxTextPerItem)
+		budget -= len([]rune(msg))
+		di := discussionItem{DiscussionID: d.DiscussionID(), Subject: subject, Author: d.UserFullName, Message: msg,
+			Modified: c.at(d.TimeModified), Replies: d.NumReplies, Pinned: d.Pinned}
+		if isFull {
+			di.FirstPostID, di.Created = d.ID, c.at(d.Created)
+		}
+		out.Discussions = append(out.Discussions, di)
+		if len(out.Discussions) >= perPage {
+			break
+		}
+	}
+	return out, nil
 }
 
 // moodle_forum_posts
@@ -264,7 +277,8 @@ func (k *kit) postsTool() *Tool {
 // moodle_course_participants
 
 type participantsIn struct {
-	CourseID int64    `json:"courseId"`
+	CourseID int64    `json:"courseId,omitempty"`
+	Course   string   `json:"course,omitempty"`
 	Roles    []string `json:"roles,omitempty"`
 	Detail   string   `json:"detail,omitempty"`
 }
@@ -293,9 +307,67 @@ var participantRoles = map[string]string{
 	"editingteacher": moodle.RoleTeacher, "manager": moodle.RoleTeacher, "coursecreator": moodle.RoleTeacher,
 }
 
-// participantsNote says a course has more participants than one call reads.
-var participantsNote = "The course has more than " + strconv.Itoa(moodle.MaxParticipants) +
-	" participants; only the first were read. Filter with roles to find the tutors and teachers."
+// maxFilteredParticipants caps a participants read with a roles filter:
+// Moodle filters no roles itself, so the pages are read and filtered here.
+const maxFilteredParticipants = 5 * moodle.MaxParticipants
+
+// participantsNote says a course has more participants than one call
+// reads; participantsFilteredNote the same with a roles filter.
+var (
+	participantsNote = "The course has more than " + strconv.Itoa(moodle.MaxParticipants) +
+		" participants; only the first were read (in Moodle's order, not by role). Give roles (for example tutor, teacher) to read up to " +
+		strconv.Itoa(maxFilteredParticipants) + " and keep only those."
+	participantsFilteredNote = "The course has more than " + strconv.Itoa(maxFilteredParticipants) +
+		" participants; only the first were read and filtered."
+)
+
+// participantPages reads a course's members: one page, or with a roles
+// filter up to maxFilteredParticipants in pages (the first alone, the
+// rest in one batch when the first was full). truncated: there are more.
+func (c *call) participantPages(courseID int64, filtered bool) ([]moodle.Participant, bool, error) {
+	// One more than the cap: a course with more says truncated.
+	res, err := c.one(moodle.ParticipantsUpToReq(courseID, moodle.MaxParticipants+1))
+	if err != nil {
+		return nil, false, err
+	}
+	ps, err := moodle.Participants(res)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(ps) <= moodle.MaxParticipants {
+		return ps, false, nil
+	}
+	ps = ps[:moodle.MaxParticipants]
+	if !filtered {
+		return ps, true, nil
+	}
+	var reqs []moodle.Req
+	for from := moodle.MaxParticipants; from < maxFilteredParticipants; from += moodle.MaxParticipants {
+		limit := moodle.MaxParticipants
+		if from+limit >= maxFilteredParticipants {
+			limit++ // the last page tells a course with more
+		}
+		reqs = append(reqs, moodle.ParticipantsPageReq(courseID, from, limit))
+	}
+	pages, err := c.batch(reqs)
+	if err != nil {
+		return nil, false, err
+	}
+	for _, r := range pages {
+		page, err := moodle.Participants(r)
+		if err != nil {
+			return nil, false, err
+		}
+		ps = append(ps, page...)
+		if len(page) < moodle.MaxParticipants {
+			break
+		}
+	}
+	if len(ps) > maxFilteredParticipants {
+		return ps[:maxFilteredParticipants], true, nil
+	}
+	return ps, false, nil
+}
 
 func (k *kit) participantsTool() *Tool {
 	t := readTool(k, ToolParticipants, "Course participants",
@@ -304,12 +376,21 @@ func (k *kit) participantsTool() *Tool {
 			"full lists all; roles filters. Never e-mail addresses or profiles.",
 		obj(map[string]any{
 			"courseId": courseIDProp,
+			"course":   courseNameProp,
 			"roles": map[string]any{"type": "array", "maxItems": 10, "description": "only these roles, e.g. [\"tutor\",\"teacher\"]",
 				"items": map[string]any{"type": "string", "minLength": 1, "maxLength": 60}},
 			"detail": detailProp(),
-		}, "courseId"),
-		[]string{moodle.FnParticipants},
+		}),
+		[]string{moodle.FnUsersCourses, moodle.FnParticipants},
 		func(c *call, in participantsIn) (any, error) {
+			id, err := c.courseByName(in.CourseID, in.Course)
+			if err != nil {
+				return nil, err
+			}
+			in.CourseID = id
+			if in.CourseID < 1 {
+				return nil, errNoCourse
+			}
 			isFull := wantsFull(in.Detail)
 			if err := c.allowed(in.CourseID); err != nil {
 				return nil, err
@@ -318,19 +399,16 @@ func (k *kit) participantsTool() *Tool {
 			for _, r := range in.Roles {
 				want[strings.ToLower(strings.TrimSpace(r))] = true
 			}
-			// One more than the cap: a course with more says truncated.
-			res, err := c.one(moodle.ParticipantsUpToReq(in.CourseID, moodle.MaxParticipants+1))
+			ps, truncated, err := c.participantPages(in.CourseID, len(want) > 0)
 			if err != nil {
 				return nil, err
 			}
-			ps, err := moodle.Participants(res)
-			if err != nil {
-				return nil, err
-			}
-			out := participantsOut{CourseID: in.CourseID, Participants: []participantItem{}}
-			if len(ps) > moodle.MaxParticipants {
-				ps = ps[:moodle.MaxParticipants]
-				out.Truncated, out.Note = true, participantsNote
+			out := participantsOut{CourseID: in.CourseID, Participants: []participantItem{}, Truncated: truncated}
+			switch {
+			case truncated && len(want) > 0:
+				out.Note = participantsFilteredNote
+			case truncated:
+				out.Note = participantsNote
 			}
 			for _, p := range ps {
 				roles := []string{}
