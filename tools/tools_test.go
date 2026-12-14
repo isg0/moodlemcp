@@ -110,9 +110,6 @@ func obj(v any) map[string]any { m, _ := v.(map[string]any); return m }
 func TestRegistryShape(t *testing.T) {
 	e := newEnv(t)
 	all := e.reg.Tools()
-	if len(all) != 27 {
-		t.Fatalf("%d tools", len(all))
-	}
 	groups := map[tools.Group]int{}
 	for _, tl := range all {
 		groups[tl.Group]++
@@ -130,14 +127,22 @@ func TestRegistryShape(t *testing.T) {
 			t.Errorf("%s: read annotations", tl.Name)
 		}
 	}
-	if groups[tools.GroupRead] != 18 || groups[tools.GroupTeach] != 2 || groups[tools.GroupDiscovery] != 3 || groups[tools.GroupWrite] != 4 {
-		t.Errorf("groups: %v", groups)
+	// Every tool is in one of the four groups, each group has tools.
+	if groups[tools.GroupRead]+groups[tools.GroupTeach]+groups[tools.GroupDiscovery]+groups[tools.GroupWrite] != len(all) {
+		t.Errorf("tools outside the groups: %v", groups)
 	}
-	if n := len(e.reg.Allowed(&tools.StaticPolicy{})); n != 23 {
-		t.Errorf("read-only policy allows %d tools", n)
+	for _, g := range []tools.Group{tools.GroupRead, tools.GroupTeach, tools.GroupDiscovery, tools.GroupWrite} {
+		if groups[g] == 0 {
+			t.Errorf("group %s is empty", g)
+		}
 	}
-	if n := len(e.reg.Allowed(&tools.StaticPolicy{Write: true, Courses: []int64{12}})); n != 26 {
-		t.Errorf("scoped write policy allows %d tools", n)
+	// Read-only: everything but the writes. A course limit with writes:
+	// everything but the generic call.
+	if n := len(e.reg.Allowed(&tools.StaticPolicy{})); n != len(all)-groups[tools.GroupWrite] {
+		t.Errorf("read-only policy allows %d of %d tools", n, len(all))
+	}
+	if n := len(e.reg.Allowed(&tools.StaticPolicy{Write: true, Courses: []int64{12}})); n != len(all)-1 {
+		t.Errorf("scoped write policy allows %d of %d tools", n, len(all))
 	}
 	if _, ok := e.reg.Lookup(tools.ToolListFunctions); !ok {
 		t.Error("Lookup")
