@@ -190,6 +190,10 @@ type Fake struct {
 	// Stall names functions whose requests get no answer until the
 	// client gives up (a single call, or a batch that holds one).
 	Stall []string
+	// Files are served at webservice/pluginfile.php by file path, and
+	// FileReads counts their requests (fake_file.go).
+	Files     map[string]File
+	FileReads int
 }
 
 // Zone are the time zone values of the fake: "99" is Moodle's "the
@@ -311,6 +315,10 @@ func writeJSON(w http.ResponseWriter, v any) {
 }
 
 func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, FileScript+"/") {
+		f.serveFile(w, r)
+		return
+	}
 	if r.URL.Path != "/webservice/rest/server.php" {
 		http.NotFound(w, r)
 		return
