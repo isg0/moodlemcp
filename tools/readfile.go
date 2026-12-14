@@ -110,8 +110,7 @@ func (k *kit) readFileTool() *Tool {
 	t := readTool(k, ToolReadFile, "Read a course file",
 		"Read a course file as text: PDF, Office, slides with notes, sheets, text, code, LaTeX, notebooks, SVG, zip. "+
 			"Small files come whole, larger ones as an outline with ranges and token estimates; then read a section or pages, "+
-			"or find words; follow continue. as: original sends the file, image an image (1024 px), source SVG markup or sheet formulas; "+
-			"text first, it states the cost.",
+			"or find words; follow continue. as: original (the file), image (1024 px), source (SVG markup, formulas).",
 		obj(map[string]any{
 			"courseId": courseIDProp,
 			"fileUrl":  str("file link from a moodlemcp answer"),
