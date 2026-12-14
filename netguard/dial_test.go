@@ -107,7 +107,7 @@ func TestDialFallsBackAtOnceOnARefusal(t *testing.T) {
 	ts := okServer(t)
 	var dialed4 atomic.Int32
 	c := dualClient(func(context.Context) (net.Conn, error) {
-		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: syscallRefused{}}
+		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: refusedError{}}
 	}, &dialed4)
 	start := time.Now()
 	res, err := get(t, c, "http://dual.test:"+port(ts)+"/")
@@ -120,9 +120,9 @@ func TestDialFallsBackAtOnceOnARefusal(t *testing.T) {
 	}
 }
 
-type syscallRefused struct{}
+type refusedError struct{}
 
-func (syscallRefused) Error() string { return "connection refused" }
+func (refusedError) Error() string { return "connection refused" }
 
 // Every address is checked before any is dialed: one blocked address
 // among public ones refuses the host.

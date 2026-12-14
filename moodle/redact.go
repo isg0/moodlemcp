@@ -233,7 +233,7 @@ func RedactString(s string, secrets ...string) string {
 // credential.
 func redactPair(m string) string {
 	start := 0
-	if c := m[0]; !(c == '_' || '0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z') {
+	if c := m[0]; c != '_' && (c < '0' || c > '9') && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') {
 		_, start = utf8.DecodeRuneInString(m) // the character before the name ("=" or "é" too)
 	}
 	eq := start + strings.IndexByte(m[start:], '=')
