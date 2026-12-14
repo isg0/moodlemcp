@@ -22,15 +22,12 @@ func rolesBy(v map[string]any, key string) map[string]any {
 }
 
 // A mixed user studies in ALGO and DB and tutors in PROG: every tool sees
-// the role per course, and the teacher tools spend nothing on the
-// courses where the user studies.
+// the role per course, and the grading queue asks only about what
+// Moodle's capability filter lists (the tutor course).
 func TestMixedUserRolePerCourse(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	e.f.SeedTeacher()
-	// Moodle would list DB's assignment as gradable too: only the role
-	// keeps the queue from asking about it.
-	e.f.Lock(func() { e.f.Gradable[testmoodle.CourseDB] = true })
 
 	// The roles ride in batches the tools send anyway.
 	v := e.use(tools.ToolOverview, `{}`, 4)

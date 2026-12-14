@@ -34,7 +34,7 @@ var toolRuns = map[string][]string{
 	tools.ToolGroups:         {`{}`, `{"courseId":12}`},
 	tools.ToolRecordings:     {`{}`, `{"courseId":12}`},
 	tools.ToolGradingQ:       {`{}`, `{"courseId":14,"group":"Tutorial B"}`},
-	tools.ToolSubmissions:    {`{"courseId":14,"assignmentId":81}`, `{"courseId":12,"assignment":"Sheet 1"}`},
+	tools.ToolSubmissions:    {`{"courseId":14,"assignmentId":81}`, `{"courseId":12,"assignment":"Sheet 1"}`, `{"courseId":14,"assignmentId":81,"group":"Tutorial B"}`},
 	tools.ToolListFunctions:  {`{}`},
 	tools.ToolDescribe:       {`{"function":"mod_assign_get_assignments"}`},
 	tools.ToolCallReadOnly:   {`{"function":"mod_assign_get_assignments","arguments":{"courseids":[12]}}`},
