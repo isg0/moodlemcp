@@ -1,4 +1,4 @@
-# Copyright 2026 Alexander Butenschön
+﻿# Copyright 2026 Alexander Butenschön
 # SPDX-License-Identifier: Apache-2.0
 #
 # Windows counterpart of launch.sh for MCP clients that start PowerShell
@@ -118,7 +118,8 @@ if ($version -and $version -ne 'source') {
 						}
 						if ($code -ne 200) { throw "HTTP $code" }
 						$fs = [IO.File]::Create($out)
-						try { $resp.Content.CopyToAsync($fs).GetAwaiter().GetResult() } finally { $fs.Dispose() }
+						# The task's result would go to stdout, which is the MCP stream.
+						try { $null = $resp.Content.CopyToAsync($fs).GetAwaiter().GetResult() } finally { $fs.Dispose() }
 						return
 					} finally { $resp.Dispose() }
 				}
@@ -164,6 +165,9 @@ if ($version -and $version -ne 'source') {
 					# leaves a mismatch, which the next start downloads again.
 					Set-Content -NoNewline -Path "$tmp\$name.sha256" -Value (Get-Sum $part)
 					Move-Item -Force "$tmp\$name.sha256" "$bin.sha256"
+					# pwsh on Linux or macOS (where the tests run this script)
+					# runs only a file with the execute bit; Windows needs none.
+					if ($IsLinux -or $IsMacOS) { [IO.File]::SetUnixFileMode($part, [IO.UnixFileMode]'UserRead, UserWrite, UserExecute') }
 					Move-Item -Force $part $bin
 					$run = $true
 				} else {
