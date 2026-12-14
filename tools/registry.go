@@ -512,13 +512,19 @@ func jsonCopy(v any) any {
 	return out
 }
 
-// fixedSession hands out the token asked for once per call.
+// fixedSession is the session a handler gets: the host's Session with the
+// token asked for once per call.
 type fixedSession struct {
 	Session
 	token string
 }
 
 func (f *fixedSession) Token(context.Context) (string, error) { return f.token, nil }
+
+// Unwrap returns the host's own Session, so a handler (or hostRules) can
+// reach extensions the host's type implements, such as AdmissionRules.
+// Handlers find it through interface{ Unwrap() Session }.
+func (f *fixedSession) Unwrap() Session { return f.Session }
 
 // Limiter allows n calls per window per key (a sliding window), for a
 // Policy's BeforeCall.
