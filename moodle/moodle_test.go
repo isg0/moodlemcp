@@ -209,23 +209,6 @@ func TestCheckReadOnly(t *testing.T) {
 	}
 }
 
-func TestDenyWordsBeatTheAllowlist(t *testing.T) {
-	// A name on the allowlist that carries a write word is still refused.
-	moodle.ReadOnlyFunctions["mod_forum_get_set_things"] = true
-	moodle.ReadOnlyFunctions["core_auth_get_x"] = true
-	moodle.ReadOnlyFunctions["mod_x_save_get_y"] = true
-	t.Cleanup(func() {
-		delete(moodle.ReadOnlyFunctions, "mod_forum_get_set_things")
-		delete(moodle.ReadOnlyFunctions, "core_auth_get_x")
-		delete(moodle.ReadOnlyFunctions, "mod_x_save_get_y")
-	})
-	for _, fn := range []string{"mod_forum_get_set_things", "core_auth_get_x", "mod_x_save_get_y"} {
-		if moodle.CheckReadOnly(fn) == nil {
-			t.Errorf("%s allowed", fn)
-		}
-	}
-}
-
 func TestClassifyAndWriteAllowlist(t *testing.T) {
 	cases := map[string]moodle.Access{
 		"core_course_get_contents":           moodle.AccessRead,
@@ -239,7 +222,7 @@ func TestClassifyAndWriteAllowlist(t *testing.T) {
 			t.Errorf("Classify(%s) = %s, want %s", fn, got, want)
 		}
 	}
-	for fn := range moodle.WriteFunctions {
+	for _, fn := range moodle.WriteNames() {
 		if moodle.CheckReadOnly(fn) == nil {
 			t.Errorf("write function %s passes the read check", fn)
 		}

@@ -40,11 +40,12 @@ const (
 	FnCompletionStatuses = "core_completion_get_activities_completion_status"
 )
 
-// ReadOnlyFunctions is the explicit allowlist of the generic read-only
+// readOnlyFunctions is the explicit allowlist of the generic read-only
 // call: functions of the mobile service that only read the user's own view
-// of Moodle. A function must be listed here, match ReadOnlyPattern and hit
-// no entry of the denylist (ErrNotReadOnly otherwise).
-var ReadOnlyFunctions = map[string]bool{
+// of Moodle. A function must be listed here, match readOnlyPattern and hit
+// no entry of the denylist (ErrNotReadOnly otherwise). It is never changed
+// at run time; ReadOnlyNames and IsReadOnly read it.
+var readOnlyFunctions = map[string]bool{
 	"core_webservice_get_site_info": true,
 	// Courses, categories, contents and changes.
 	"core_course_get_contents":                                    true,
@@ -108,9 +109,9 @@ var ReadOnlyFunctions = map[string]bool{
 	"core_course_get_user_administration_options":                 true,
 }
 
-// DeniedFunctions are read-like functions the generic call refuses even
-// though their names look harmless, with the reason.
-var DeniedFunctions = map[string]string{
+// deniedFunctions are read-like functions the generic call refuses even
+// though their names look harmless, with the reason (DeniedReason).
+var deniedFunctions = map[string]string{
 	"core_enrol_get_enrolled_users":                 "lists every participant; moodle_course_participants asks for full names and roles only", //nolint:misspell // British on purpose: Moodle function name
 	"core_enrol_get_enrolled_users_with_capability": "lists other people",                                                                     //nolint:misspell // British on purpose: Moodle function name
 	"core_course_get_enrolled_users_by_cmid":        "lists other people",
@@ -128,8 +129,8 @@ var DeniedFunctions = map[string]string{
 	"mod_assign_list_participants":                  "lists other people; moodle_assignment_submissions shows names and states only",
 }
 
-// ReadOnlyPattern is the shape a read-only function name must have.
-var ReadOnlyPattern = regexp.MustCompile(`^(core_[a-z]+_get_[a-z_]+|mod_[a-z0-9]+_get_[a-z0-9_]+|gradereport_[a-z]+_get_[a-z_]+|core_calendar_get_[a-z_]+)$`)
+// readOnlyPattern is the shape a read-only function name must have.
+var readOnlyPattern = regexp.MustCompile(`^(core_[a-z]+_get_[a-z_]+|mod_[a-z0-9]+_get_[a-z0-9_]+|gradereport_[a-z]+_get_[a-z_]+|core_calendar_get_[a-z_]+)$`)
 
 // denyWords are parts of a function name that write, administrate or reach
 // other people's private data; any of them refuses the function, also when
@@ -147,8 +148,27 @@ var denyPrefixes = []string{"core_message_", "core_auth_", "core_role_", "core_u
 var ErrNotReadOnly = errors.New("this Moodle function is not on the read-only allowlist")
 
 // CheckReadOnly tells whether the generic read-only call may run function.
-func CheckReadOnly(function string) error {
-	if _, denied := DeniedFunctions[function]; denied || !ReadOnlyFunctions[function] || !ReadOnlyPattern.MatchString(function) {
+func CheckReadOnly(function string) error { return checkReadOnly(function, readOnlyFunctions) }
+
+// IsReadOnly tells whether the generic read-only call may run function.
+func IsReadOnly(function string) bool { return CheckReadOnly(function) == nil }
+
+// ReadOnlyNames returns the read-only allowlist, sorted; the list is a
+// copy.
+func ReadOnlyNames() []string {
+	var out []string
+	for fn := range readOnlyFunctions {
+		if IsReadOnly(fn) {
+			out = append(out, fn)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// checkReadOnly is CheckReadOnly against an allowlist of the caller's.
+func checkReadOnly(function string, allow map[string]bool) error {
+	if _, denied := deniedFunctions[function]; denied || !allow[function] || !readOnlyPattern.MatchString(function) {
 		return ErrNotReadOnly
 	}
 	for _, p := range denyPrefixes {
@@ -185,9 +205,9 @@ const (
 	FnAddDiscussion      = "mod_forum_add_discussion"
 )
 
-// WriteFunctions is the explicit write allowlist, separate from the read
-// allowlist, with what each function does.
-var WriteFunctions = map[string]string{
+// writeFunctions is the explicit write allowlist, separate from the read
+// allowlist, with what each function does (WriteNames, WriteDescription).
+var writeFunctions = map[string]string{
 	FnCompletionManually: "marks an activity done or not done for the user (manual completion)",
 	FnSaveSubmission:     "saves the online text of the user's assignment submission (a draft until handed in)",
 	FnSubmitForGrading:   "hands the user's assignment submission in for grading (final on most sites)",
@@ -200,7 +220,7 @@ var ErrNotWritable = errors.New("this Moodle function is not on the write allowl
 
 // CheckWrite tells whether a write tool may run function.
 func CheckWrite(function string) error {
-	if _, ok := WriteFunctions[function]; !ok {
+	if _, ok := writeFunctions[function]; !ok {
 		return ErrNotWritable
 	}
 	return nil
@@ -209,8 +229,18 @@ func CheckWrite(function string) error {
 // WriteDescription returns what a function on the write allowlist does,
 // and whether it is on that list.
 func WriteDescription(function string) (string, bool) {
-	d, ok := WriteFunctions[function]
+	d, ok := writeFunctions[function]
 	return d, ok
+}
+
+// WriteNames returns the write allowlist, sorted; the list is a copy.
+func WriteNames() []string {
+	out := make([]string, 0, len(writeFunctions))
+	for fn := range writeFunctions {
+		out = append(out, fn)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // Access is how the server treats a function.
@@ -242,7 +272,7 @@ func DeniedReason(function string) string {
 	if Classify(function) != AccessDenied {
 		return ""
 	}
-	if r, ok := DeniedFunctions[function]; ok {
+	if r, ok := deniedFunctions[function]; ok {
 		return r
 	}
 	for _, p := range denyPrefixes {
