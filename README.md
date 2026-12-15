@@ -150,9 +150,16 @@ drops unread).
   `xdg-mime default`, which needs xdg-utils and a desktop session;
   Windows: `HKCU\Software\Classes\moodlemcp`). When the browser asks
   whether to open the link, allow it: the link comes back to the waiting
-  login by itself, over a socket in a directory only you can open. If the
-  program moves, the next `login --browser` registers it again;
-  `moodlemcp login --unregister` removes the handler.
+  login by itself, over a socket in a directory only you can open (on
+  Windows the login checks its access list first; an open one means the
+  link is pasted instead). If the program moves, the next
+  `login --browser` registers it again;
+  `moodlemcp login --unregister` removes the handler. A
+  `moodlemcp-url.desktop` that moodlemcp did not write is left as it is,
+  and the login asks for the paste; when `xdg-mime` still names another
+  handler for these links, the login says so in one line and waits all
+  the same. When stdin has ended without a link (not a terminal), the
+  login waits up to 15 minutes for the click.
   The desktop hands the link, which holds the token, to the handler on
   its command line, which other users of the machine may see for a
   moment: on a shared machine run `moodlemcp login --unregister` once
@@ -582,6 +589,7 @@ Prompts and resources:
 | `this is not the app link from Moodle's page: …` | `login --browser` takes the address of the link on the page Moodle shows after you sign in: right-click the link that launches the app, choose **Copy link address**, paste it |
 | `the link is from another Moodle site or another login attempt: …` | Run `moodlemcp login --browser` again and copy the link from the page of that run; use the site address Moodle itself uses (the one the browser shows) |
 | `the link from Moodle's page is needed` | Paste the link at the prompt |
+| `no link came from the browser in 15 minutes: run "moodlemcp login --browser" again` | Nothing was pasted and no click came back; run the login again and click the link, or paste it at a terminal |
 | `--username does not go with --browser: …` | `login --browser` signs in on Moodle's page; leave out `--username` |
 | `Could not register moodlemcp:// links (…): paste the link instead.` | The login goes on with the paste prompt. On Linux install xdg-utils (`xdg-mime`) and run it in a desktop session; the reason in parentheses names what was missing |
 | `The link cannot come back by itself this time (another moodlemcp login is waiting for a click already); …` | Finish or cancel the other `login --browser` first, or paste the link |
