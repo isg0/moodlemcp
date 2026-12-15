@@ -58,19 +58,48 @@ func TestFormKeepsIndexesInNumberOrder(t *testing.T) {
 	}
 }
 
+// spaces is n bytes of JSON: spaces, then "1". It is made as it is read,
+// so the test holds no copy of it.
+type spaces struct{ left int }
+
+func (r *spaces) Read(p []byte) (int, error) {
+	if r.left == 0 {
+		return 0, io.EOF
+	}
+	n := min(len(p), r.left)
+	for i := range n {
+		p[i] = ' '
+	}
+	r.left -= n
+	if r.left == 0 {
+		p[n-1] = '1'
+	}
+	return n, nil
+}
+
+func sized(n int, length int64) doerFunc {
+	return func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(&spaces{left: n}), ContentLength: length,
+			Header: http.Header{}}, nil
+	}
+}
+
 // An answer of exactly the 32 MiB cap is read; one byte more is
 // ErrTooLarge.
 func TestAnswerSizeCap(t *testing.T) {
 	t.Parallel()
-	const capBytes = 32 << 20
-	exact := `"` + strings.Repeat("a", capBytes-2) + `"`
-	var s string
-	err := moodle.New(fixed(http.StatusOK, exact, capBytes)).Call(t.Context(), edgeSite, "tok-0123456789", "f", nil, &s)
-	if err != nil || len(s) != capBytes-2 {
-		t.Errorf("answer of exactly the cap: %d bytes, %v", len(s), err)
+	if moodle.RaceOn {
+		// The race detector's shadow memory makes the 32 MiB answer cost
+		// over 700 MB; the plain test run covers it.
+		t.Skip("too big for the race detector")
 	}
-	over := `"` + strings.Repeat("a", capBytes-1) + `"`
-	err = moodle.New(fixed(http.StatusOK, over, -1)).Call(t.Context(), edgeSite, "tok-0123456789", "f", nil, &s)
+	const capBytes = 32 << 20
+	var v int
+	err := moodle.New(sized(capBytes, capBytes)).Call(t.Context(), edgeSite, "tok-0123456789", "f", nil, &v)
+	if err != nil || v != 1 {
+		t.Errorf("answer of exactly the cap: %d, %v", v, err)
+	}
+	err = moodle.New(sized(capBytes+1, -1)).Call(t.Context(), edgeSite, "tok-0123456789", "f", nil, &v)
 	if !errors.Is(err, netguard.ErrTooLarge) {
 		t.Errorf("answer over the cap: %v", err)
 	}
