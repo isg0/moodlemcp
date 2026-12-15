@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"errors"
 	"image"
+	"image/color"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -21,7 +22,7 @@ import (
 func jpegHeader(sof byte, w, h int, hv ...byte) []byte {
 	b := []byte{0xff, 0xd8, 0xff, 0xe0, 0, 16, 'J', 'F', 'I', 'F', 0, 1, 1, 0, 0, 1, 0, 1, 0, 0}
 	n := 8 + 3*len(hv)
-	b = append(b, 0xff, sof, byte(n>>8), byte(n), 8, byte(h>>8), byte(h), byte(w>>8), byte(w), byte(len(hv)))
+	b = append(b, 0xff, sof, byte(n>>8), byte(n), 8, byte(h>>8), byte(h), byte(w>>8), byte(w), byte(len(hv))) //nolint:gosec // G115: JPEG header fields take the low bytes; test sizes fit 16 bits.
 	for i, f := range hv {
 		b = append(b, byte(i+1), f, 0)
 	}
@@ -67,7 +68,7 @@ func TestJPEGDecodedMemoryCountsCoefficientsAndCMYK(t *testing.T) {
 // alone (not parallel) so that no other test's allocations count.
 func TestJPEGDecodedMemoryCoversTheDecoder(t *testing.T) { //nolint:paralleltest // measures the allocations of one decode.
 	for _, name := range []string{"progressive444.jpg", "progressivegray.jpg", "progressivecmyk.jpg", "baselinecmyk.jpg"} {
-		data, err := os.ReadFile(filepath.Join("testdata", name))
+		data, err := os.ReadFile(filepath.Join("testdata", name)) //nolint:gosec // G304: a fixed test file.
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -100,4 +101,49 @@ func TestJPEGDecodedMemoryCoversTheDecoder(t *testing.T) { //nolint:paralleltest
 func jpegConfig(data []byte) (image.Config, error) {
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	return cfg, err
+}
+
+// The frame header is found past fill bytes, markers without a length
+// and other segments; a file without one, or a broken one, counts as the
+// largest case (24 bytes a pixel). An RGB JPEG (components named R, G,
+// B) is converted to RGBA after decoding: 4 bytes a pixel more.
+func TestJPEGFrameHeader(t *testing.T) {
+	t.Parallel()
+	soi, eoi := []byte{0xff, 0xd8}, []byte{0xff, 0xd9}
+	sof := []byte{0xff, 0xc2, 0, 11, 8, 0, 16, 0, 16, 1, 1, 0x11, 0}
+	cat := func(parts ...[]byte) []byte {
+		var b []byte
+		for _, p := range parts {
+			b = append(b, p...)
+		}
+		return b
+	}
+	for name, c := range map[string]struct {
+		data []byte
+		ok   bool
+	}{
+		"fill, restart and TEM markers, a comment": {cat(soi, []byte{0xff, 0xff, 0xd0, 0xff, 0x01, 0xff, 0xfe, 0, 4, 'h', 'i'}, sof, eoi), true},
+		"no SOI":                {cat([]byte{0xff, 0xd9}, sof), false},
+		"no marker byte":        {cat(soi, []byte{0x00, 0xc2, 0, 0}, sof), false},
+		"segment past the end":  {cat(soi, []byte{0xff, 0xfe, 0x7f, 0xff}, sof), false},
+		"segment length 1":      {cat(soi, []byte{0xff, 0xfe, 0, 1}, sof), false},
+		"short frame header":    {cat(soi, []byte{0xff, 0xc0, 0, 5, 8, 0, 16}, eoi), false},
+		"five components":       {cat(soi, []byte{0xff, 0xc0, 0, 8, 8, 0, 16, 0, 16, 5}, eoi), false},
+		"components cut off":    {cat(soi, []byte{0xff, 0xc0, 0, 11, 8, 0, 16, 0, 16, 3, 1, 0x11, 0}, eoi), false},
+		"scan before the frame": {cat(soi, []byte{0xff, 0xda, 0, 2}, sof), false},
+		"end before the frame":  {cat(soi, eoi, sof), false},
+		"nothing after SOI":     {soi, false},
+	} {
+		if f, ok := jpegFrameOf(c.data); ok != c.ok || ok && (!f.progressive || len(f.comps) != 1) {
+			t.Errorf("%s: %+v %v", name, f, ok)
+		}
+	}
+	cfg := image.Config{ColorModel: color.YCbCrModel, Width: 100, Height: 10}
+	if got := jpegDecodedBytes(cat(soi, eoi), cfg); got != 100*10*24 {
+		t.Errorf("no frame header: %d", got)
+	}
+	rgb := cat(soi, []byte{0xff, 0xc0, 0, 17, 8, 0, 16, 0, 16, 3, 'R', 0x11, 0, 'G', 0x11, 0, 'B', 0x11, 0}, eoi)
+	if got := jpegDecodedBytes(rgb, image.Config{ColorModel: color.RGBAModel, Width: 16, Height: 16}); got != 16*16*(3+4) {
+		t.Errorf("RGB: %d", got)
+	}
 }
