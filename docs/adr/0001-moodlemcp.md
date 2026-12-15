@@ -350,9 +350,8 @@ stored. Ids and e-mail addresses are not decoded.
 
 ## Addendum 2026-12-14: fewer tools, complete answers, enforcement in code
 
-A review of the whole repository found silent failures, leaks and gaps
-between what the docs promised and what the code enforced. The decisions
-taken while fixing them:
+Decisions taken to close silent failures, leaks and gaps between what the
+docs promised and what the code enforced:
 
 ### Fewer, fuller tools
 
@@ -597,8 +596,7 @@ agent can act on local times naturally".
 
 ## Addendum 2026-12-14: other users' data, roles, confirmations and hosts
 
-Where a bullet changes an
-earlier decision, it names it.
+Where a bullet changes an earlier decision, it names it.
 
 - **The generic call never reads other users' grades.** In Moodle's source
   (4.5.17, 5.3.2) `gradereport_user_get_grade_items` and
@@ -623,8 +621,8 @@ earlier decision, it names it.
   not seen. This replaces "Teacher tools skip student courses" of the
   first 2026-12-14 addendum: `moodle_grading_queue` follows Moodle's
   capability filter (`mod/assign:grade`, which also sees a role above the
-  course) and counts a course as skipped only where the role is surely
-  student and Moodle lists nothing. A group given by name is resolved to
+  course) and counts a course as skipped only where the user's only role
+  is student and Moodle lists nothing. A group given by name is resolved to
   its id with `core_group_get_activity_allowed_groups`; Moodle names
   groups in the participant list only for team submissions.
 - **Course visibility.** `visible` of `core_enrol_get_users_courses`
@@ -657,11 +655,11 @@ earlier decision, it names it.
 - **Time.** `time/tzdata` moved from the tools package to
   `cmd/moodlemcp`: the binary embeds it, a host that imports the packages
   decides (this replaces "`time/tzdata` is embedded" above). Days start at
-  their first real instant where summer time starts at midnight; old
+  their first valid local time where summer time starts at midnight; old
   numeric profile zones map to a zone as Moodle's `core_date` maps them.
 - **`course` by short name.** Every curated read tool that takes a
   `courseId` also takes `course`, matched without case against the user's
-  own courses, at one request more than an id.
+  own courses, for one extra request.
 - **Network and launcher.** `--allow-private-site` allows private addresses
   only for the site's own addresses and plain http only to them. A `dist/`
   binary runs only when its version is the wanted one. A release tag fails
@@ -751,21 +749,21 @@ token commands. What was decided:
 
 ## Addendum 2026-12-15: LaTeX safety, read budgets, token sites and search
 
-Decisions on the file reader, search, the course
-filters, the prompts and the token commands. What was decided:
+Decisions on the file reader, search, the course filters, the prompts and
+the token commands:
 
 - **LaTeX is guarded by a check, not by a TeX setting.** TeX reads any
-  file the user's account can read. One proposal was
-  `openin_any=p`; it does not stop absolute reads (since TeX Live 2026
+  file the user's account can read. `openin_any=p` was considered; it
+  does not stop absolute reads (since TeX Live 2026
   that setting is a no-op, its `texmf.cnf` says so, and before that
   absolute paths often passed it anyway), so no setting keeps the token
   file or a key out of a PDF. The prompts therefore make the client run
   checks before every LaTeX compile, which must find nothing, and compare
   the package lines with the template's own
-  (`templates.LaTeXPackageCheck`). The first check, a
-  list of known reads (`templates.LaTeXReadCheck`), can never be
-  complete; a second came later (see "LaTeX passes two checks" below). Moodle text
-  goes into a document escaped.
+  (`templates.LaTeXPackageCheck`). The first check, a list of known reads
+  (`templates.LaTeXReadCheck`), can never be complete; a second check
+  came later (see "LaTeX passes two checks" below). Moodle text goes into
+  a document escaped.
 - **Typst is the default document format.** Typst reads files only below
   its root, the document's folder by default, and the prompts never pass
   `--root`. LaTeX stays available on request, behind the check above.
@@ -817,15 +815,14 @@ filters, the prompts and the token commands. What was decided:
   ("Abschlussklausur" for `Klausur`) and drops matches inside other
   words (`exam` in "Example", `Termin` in "determine", `Test` in
   "contest"). Hits inside files follow the same rules.
-- **Semester windows are half open** (at first in the user's zone;
-  see below). October 1 and April 1 start a semester; a course that
+- **Semester windows are half open** (at first in the user's zone; see
+  "Semester windows start at the earliest instant anywhere" below). October 1 and April 1 start a semester; a course that
   starts on that day belongs to one semester only. A teacher name
   matches word by word from the start of a word, without titles.
 
 ## Addendum 2026-12-15: LaTeX name check, semester windows and token keys
 
-Further decisions on the same areas. What was
-decided:
+Further decisions on the same areas:
 
 - **LaTeX passes two checks, and the allowlist holds.** The read check
   (`templates.LaTeXReadCheck`) finds the common reads; a list of reads
@@ -876,9 +873,8 @@ decided:
 
 ## Addendum 2026-12-15: listings encoding, open quizzes, table cells, `--paste`
 
-Decisions on a listing option that reads a file, a
-count that mixed two windows, words run together in HTML text and a
-token on a command line. What was decided:
+Decisions on a listing option that reads a file, a count that mixed two
+windows, words run together in HTML text and a token on a command line:
 
 - **The templates load no inputenc, instead of an allowlist of listings
   keys.** listings hands its `inputencoding` key to inputenc, which reads

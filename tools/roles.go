@@ -12,7 +12,7 @@ import (
 // course profile (moodle.CourseRoleReq), sent in a batch the tool makes
 // anyway, and is never asked for anybody else. The grading queue lets
 // Moodle's capability filter decide and only names the courses where the
-// user is surely a student; moodle_assignment_submissions answers with a
+// user's only role is student; moodle_assignment_submissions answers with a
 // note there instead of asking Moodle for what only tutors and teachers
 // may read.
 

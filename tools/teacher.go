@@ -236,8 +236,8 @@ func (k *kit) gradingQueueTool() *Tool {
 // queueList reads the assignments Moodle lets the user grade in the
 // courses (Moodle's own capability filter decides, also for a role above
 // the course or one of the site's own making) with the user's role. A
-// course where the user is surely a student and Moodle lists nothing is
-// counted as skipped. An empty list sets the answer's note.
+// course where the user's only role is student and Moodle lists nothing
+// is counted as skipped. An empty list sets the answer's note.
 func (c *call) queueList(cs []moodle.Course, isFull bool, out *gradingQOut, probs *problems) ([]moodle.Assignment, error) {
 	// The roles ride in the batch of the assignments.
 	res, err := c.batch(append([]moodle.Req{moodle.GradableAssignmentsReq(courseIDs(cs))}, c.roleReqs(cs)...))

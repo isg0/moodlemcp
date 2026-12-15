@@ -51,12 +51,12 @@ func init() {
 	signatures[fnCoursesByField] = []string{"field:alpha", "value"}
 	signatures[fnNotifications] = []string{"useridto:int!", "newestfirst:bool", "limit:int", "offset:int"}
 	signatures[fnCategories] = []string{"criteria[][key]:alpha!", "criteria[][value]!", "addsubcategories:bool"}
-	laneAnswers[fnCoursesByField] = (*Fake).coursesByField
-	laneAnswers[fnCategories] = (*Fake).categories
+	featureAnswers[fnCoursesByField] = (*Fake).coursesByField
+	featureAnswers[fnCategories] = (*Fake).categories
 	signatures[fnCourseBlocks] = []string{"courseid:int!", "returncontents:bool"}
-	laneAnswers[fnCourseBlocks] = (*Fake).courseBlocks
-	laneAnswers[fnNotifications] = (*Fake).popupNotifications
-	laneSeeds = append(laneSeeds, (*Fake).seedFilter)
+	featureAnswers[fnCourseBlocks] = (*Fake).courseBlocks
+	featureAnswers[fnNotifications] = (*Fake).popupNotifications
+	featureSeeds = append(featureSeeds, (*Fake).seedFilter)
 }
 
 func (f *Fake) seedFilter() {

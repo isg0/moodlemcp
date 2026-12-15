@@ -61,7 +61,7 @@ where the next semester begins, so a course start lies in one semester
 only. Naming a
 course ignores the term. Every tool that takes `courseId` also takes
 `course`, the course's short name (`"ALGO"`, any case), matched among the
-user's own courses for one request more; a short name that several
+user's own courses, at the cost of one extra request; a short name that several
 courses share is refused with their short names and ids, and giving both
 is refused. The answer's `term` counts the courses it left
 out (`excluded`, with `detail: "full"` also their names). Its `note` says
@@ -220,7 +220,7 @@ groups.
 | --- | --- | --- | --- |
 | How many submissions are ungraded in my course? | `moodle_grading_queue` with `courseId` | as for tutors | 4 |
 | How far is tutorial group B with sheet 5? (a lecturer in no group) | `moodle_grading_queue` or `moodle_assignment_submissions` with `courseId` and `group: "Tutorial B"` (the name of one of the activity's groups: an exact name first, else a whole word, else a part; several matches are refused with "give more of the name or groupId"; the queue then counts that group's participants) | site info, users_courses, batch [assignments, own course profile], batch [activity groups ×n], batch [list_participants with `groupid` ×n] | 5 |
-| What is my grading queue across all my courses? | `moodle_grading_queue` (this semester, most urgent first; Moodle's capability filter decides, and a course where the user is surely a student and Moodle lists nothing is counted in `skipped`, and with `detail: "full"` named with a note in `skippedCourses`) | same | 4 (3 when the user grades nowhere) |
+| What is my grading queue across all my courses? | `moodle_grading_queue` (this semester, most urgent first; Moodle's capability filter decides, and a course where every role the user has is `student` and Moodle lists nothing is counted in `skipped`, and with `detail: "full"` named with a note in `skippedCourses`) | same | 4 (3 when the user grades nowhere) |
 | Who has not submitted sheet 5? | `moodle_assignment_submissions`, `only: "not_submitted"` | as for tutors | 4 |
 | How is participation across the assignments of my course? | `moodle_grading_queue` with `courseId`, `detail: "full"` (participants, submitted, drafts, not submitted per assignment) | same | 4 |
 | Which deadlines did I set this week? | `moodle_due` (assignments the user grades show `status: "teaching"` with submitted and needs-grading counts) | as for students | 4 |
@@ -240,8 +240,8 @@ groups.
   The teacher tools also read the user's own role per course, but Moodle's
   capability filter decides: the queue lists every assignment Moodle
   returns for `mod/assign:grade` (a custom role can grade without a
-  teacher role), and skips a course only when the role is surely `student`
-  and Moodle lists nothing to grade there. It counts such courses in
+  teacher role), and skips a course only when every role the user has
+  there is `student` and Moodle lists nothing to grade there. It counts such courses in
   `skipped` (with a note per course in `skippedCourses` with
   `detail: "full"`) and answers `teaching: false` when every course was
   skipped; `moodle_assignment_submissions` answers with a `note` and lists

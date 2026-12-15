@@ -158,7 +158,7 @@ Commands:
   login --browser
             for sites with single sign-on (Shibboleth, SAML, Microsoft): opens Moodle's
             sign-in page in your browser (--no-open: only prints its address); sign in as
-            the Moodle app does. On Linux and Windows moodlemcp registers itself for
+            the Moodle app does. On Linux, the BSDs and Windows moodlemcp registers itself for
             moodlemcp:// links (once; it says so), so the link Moodle's page then opens
             comes back to the login by itself; on macOS, or when the site sends the link
             to its own app, copy the address of that link and paste it (not shown). The
@@ -195,7 +195,7 @@ Environment (flags win over the environment, the environment over the config fil
   MOODLEMCP_HTTP_TOKEN   the bearer token clients must send in HTTP mode (at least %d characters)
   MOODLEMCP_TOOLS        offer only these tools or groups, comma-separated (plugin: the Tools setting)
   MOODLEMCP_DENY_TOOLS   never offer these tools or groups; adds to --deny-tools and denyTools (plugin: the Denied tools setting)
-  MOODLEMCP_DATA_DIR     the one folder moodlemcp may write to (moodle_download, the course graph; stdio only)
+  MOODLEMCP_DATA_DIR     the folder moodlemcp writes to without asking (moodle_download, the course graph; stdio only)
 
 Config file: %s
   JSON with the keys site, tokenFile, allowWrite, courses, http, allowRemote,
@@ -511,7 +511,7 @@ type config struct {
 	AllowPrivateSite bool    `json:"allowPrivateSite"`
 	AllowRemote      bool    `json:"allowRemote"`
 	LogLevel         string  `json:"logLevel"`
-	// DataDir is the one folder the user allows moodlemcp to write to
+	// DataDir is the folder moodlemcp writes to without asking
 	// (--data-dir, MOODLEMCP_DATA_DIR, dataDir): moodle_download saves
 	// into its downloads folder. Over stdio only.
 	DataDir string `json:"dataDir"`
@@ -730,7 +730,7 @@ func defineFlags(fs *flag.FlagSet) *flagValues {
 		remote:     fs.Bool("allow-remote", false, "let --http listen on an address other computers can reach (config allowRemote)"),
 		cfgPath:    fs.String("config", "", "config file (default: "+configPathText()+")"),
 		logLevel:   fs.String("log-level", "", "debug, info, warn or error (stderr; default info)"),
-		dataDir: fs.String("data-dir", "", "the one folder moodlemcp may write to: moodle_download saves course files into its downloads folder "+
+		dataDir: fs.String("data-dir", "", "the folder moodlemcp writes to without asking: moodle_download saves course files into its downloads folder "+
 			"(env MOODLEMCP_DATA_DIR, config dataDir; stdio only, off by default)"),
 		maxOutput: fs.Int("max-output", 0, fmt.Sprintf("most bytes of one tool answer, at least %d (default %d); longer lists are cut and marked truncated",
 			minMaxOutput, tools.DefaultMaxOutputBytes)),
