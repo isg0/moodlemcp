@@ -89,6 +89,12 @@ type discussionFilter struct {
 	since  *time.Time
 }
 
+// oldPostsNote says what Moodle's read tracking leaves out: a post older
+// than the site's forum_oldpostdays (14 days by default) counts as read
+// whether the user read it or not (mod/forum/lib.php, 4.5 and 5.3).
+const oldPostsNote = "Moodle counts posts older than the site's read-tracking limit (forum_oldpostdays, 14 days by default) as read, " +
+	"so unread leaves them out; since finds older posts."
+
 // untrackedNote says why unread cannot filter a forum.
 const untrackedNote = "Moodle does not track read posts for the user in this forum, so unread cannot tell: every discussion is listed " +
 	"(since and the last change help instead)."
@@ -213,6 +219,9 @@ func (c *call) forums(in discussionsIn, filter discussionFilter) (any, error) {
 			out.Note = strconv.Itoa(untracked) + map[bool]string{true: " forum does not", false: " forums do not"}[untracked == 1] +
 				" track read posts for the user: their unread posts are unknown (read their discussions with since)."
 		}
+		if in.Unread {
+			out.Note = joinNote(out.Note, oldPostsNote)
+		}
 		return out, nil
 	}
 	i := slices.IndexFunc(forums, func(f moodle.TrackedForum) bool { return f.ID == in.ForumID })
@@ -223,8 +232,11 @@ func (c *call) forums(in discussionsIn, filter discussionFilter) (any, error) {
 		out.Forums, _ = forumList(forums, in.CourseID, in.Unread, isFull)
 	}
 	out.Tracked = ptr(bool(forums[i].IsTracked))
-	if filter.unread && !*out.Tracked {
+	switch {
+	case filter.unread && !*out.Tracked:
 		out.Note, filter.unread = untrackedNote, false
+	case filter.unread:
+		out.Note = oldPostsNote
 	}
 	if filter.since != nil {
 		out.Since = ptr(c.in(*filter.since))
