@@ -12,6 +12,7 @@ import (
 	"errors"
 	"io"
 	"math"
+	"slices"
 	"unicode/utf16"
 )
 
@@ -36,10 +37,15 @@ var errCapped = errors.New("capped")
 // scanObjects finds every "N G obj ... endobj" of the file in order (a
 // later definition replaces an earlier one, as incremental updates do)
 // and the last trailer dictionary (a trailer or a cross-reference
-// stream's).
+// stream's). The scan is linear: an object is read only up to the next
+// "endobj", a failed one is skipped past it, a trailer that fails is
+// skipped as far as it was read, and the context is checked as it goes.
 func (f *pdfFile) scanObjects(data []byte) error {
 	l := &lexer{b: data}
-	for pos := 0; ; {
+	for pos, n := 0, 0; ; n++ {
+		if n%scanCheck == 0 && f.ctx.Err() != nil {
+			return f.ctx.Err()
+		}
 		t := bytes.Index(data[pos:], []byte("trailer"))
 		if t < 0 {
 			break
@@ -50,11 +56,12 @@ func (f *pdfFile) scanObjects(data []byte) error {
 				f.mergeTrailer(dd)
 			}
 		}
-		pos += t + 1
+		pos = max(pos+t+1, l.pos)
 	}
+	ends := endFinder{data: data}
 	pos := 0
-	for {
-		if len(f.objs)%1024 == 0 && f.ctx.Err() != nil {
+	for n := 0; ; n++ {
+		if n%scanCheck == 0 && f.ctx.Err() != nil {
 			return f.ctx.Err()
 		}
 		i := bytes.Index(data[pos:], []byte("obj"))
@@ -71,9 +78,19 @@ func (f *pdfFile) scanObjects(data []byte) error {
 			f.capped = true
 			return nil
 		}
-		l.pos = at + 3
+		end := ends.after(at + 3)
+		l := &lexer{b: data, pos: at + 3}
+		if end >= 0 {
+			l.b = data[:end]
+		}
 		v, ok := l.object(0)
 		if !ok {
+			f.broken = true
+			if end < 0 {
+				// No endobj follows: nothing after can be told apart.
+				return nil
+			}
+			pos = end + len("endobj")
 			continue
 		}
 		if d, isDict := v.(pdict); isDict {
@@ -94,6 +111,38 @@ func (f *pdfFile) scanObjects(data []byte) error {
 		f.objs[num] = v
 		pos = max(pos, l.pos)
 	}
+}
+
+// scanCheck is how many steps of a scan run between checks of the
+// context.
+const scanCheck = 1024
+
+// endFinder finds the next "endobj" of a file, searching each part of the
+// file once.
+type endFinder struct {
+	data []byte
+	// at is the last one found (-1: none yet), none that there is no
+	// more.
+	at   int
+	none bool
+	init bool
+}
+
+// after is the position of the first "endobj" at or after from, or -1.
+func (e *endFinder) after(from int) int {
+	if e.none {
+		return -1
+	}
+	if e.init && e.at >= from {
+		return e.at
+	}
+	i := bytes.Index(e.data[from:], []byte("endobj"))
+	if i < 0 {
+		e.none = true
+		return -1
+	}
+	e.at, e.init = from+i, true
+	return e.at
 }
 
 // mergeTrailer keeps the keys of the newest trailer, filling in the
@@ -193,6 +242,8 @@ func (f *pdfFile) loadObjectStreams() {
 			f.broken = true
 			continue
 		}
+		type entry struct{ num, off int64 }
+		var entries []entry
 		l := &lexer{b: data[:first]}
 		for range count {
 			nv, ok1 := l.object(0)
@@ -205,13 +256,40 @@ func (f *pdfFile) loadObjectStreams() {
 			if direct[num] || off < 0 || first+off >= int64(len(data)) {
 				continue
 			}
+			entries = append(entries, entry{num, first + off})
+		}
+		// Each object is read only up to where the next one starts, and
+		// an offset named twice is read once: hostile offsets cannot make
+		// the reading quadratic.
+		offs := make([]int64, 0, len(entries))
+		for _, e := range entries {
+			offs = append(offs, e.off)
+		}
+		slices.Sort(offs)
+		offs = slices.Compact(offs)
+		read := map[int64]any{}
+		for i, e := range entries {
+			if i%scanCheck == 0 && f.ctx.Err() != nil {
+				return
+			}
 			if f.lim.MaxObjects > 0 && len(f.objs) >= f.lim.MaxObjects {
 				f.capped = true
 				return
 			}
-			ol := &lexer{b: data, pos: int(first + off)}
-			if v, ok := ol.object(0); ok {
-				f.objs[num] = v
+			v, seen := read[e.off]
+			if !seen {
+				end := int64(len(data))
+				if k, _ := slices.BinarySearch(offs, e.off); k+1 < len(offs) {
+					end = offs[k+1]
+				}
+				ol := &lexer{b: data[:end], pos: int(e.off)}
+				if obj, ok := ol.object(0); ok {
+					v = obj
+				}
+				read[e.off] = v
+			}
+			if v != nil {
+				f.objs[e.num] = v
 			}
 		}
 	}
