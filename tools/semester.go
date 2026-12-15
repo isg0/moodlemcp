@@ -182,7 +182,7 @@ func teacherFold(s string, translit bool) string {
 // also given names, as Phil or Jun); a name is matched without them ("Prof. Müller" finds "Prof. Dr. Ada Müller" and "Ada
 // Müller" alike).
 var teacherTitles = map[string]bool{
-	"prof": true, "professor": true, "professorin": true, "dr": true, "phd": true, "habil": true, "dipl": true,
+	"prof": true, "professor": true, "professorin": true, "dr": true, "phd": true, "habil": true, "dipl": true, //nolint:misspell // German title: Professorin
 	"ing": true, "rer": true, "nat": true, "med": true, "pd": true, "apl": true,
 	"mr": true, "mrs": true, "ms": true, "msc": true, "bsc": true, "herr": true, "frau": true,
 }
