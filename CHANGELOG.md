@@ -531,6 +531,15 @@ development state on `main`.
   it (marked incomplete). Assignment hits carry the date the assignment
   last changed, discussion hits their `discussionId` and `forumId`, and
   the course-cap note names only arguments the search takes.
+- `moodle_search`: a word of six or more letters matches
+  fully only as itself or with a known ending (`Termin` finds "Termine",
+  no longer "Terminal" or "terminate"). Inside files, lines that only hold
+  a word's letters ("Example") no longer use up the places searched, so
+  the word further down is found, and a quoted phrase split by a line
+  break is found. When the host's access check for course files fails,
+  the search answers without the text inside files and says so instead
+  of failing. A search without hits answers `"hits": []`, and a file
+  download that runs into the deadline marks the answer incomplete.
 
 - Course filters: the semester date windows no longer overlap
   at October 1 and April 1 (half open, in the user's time zone); a name
