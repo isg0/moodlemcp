@@ -142,7 +142,8 @@ Commands:
 
 The token comes from the first of: --token-file, MOODLE_TOKEN, MOODLE_TOKEN_FILE,
 the config file's tokenFile, the keyring (Linux: secret-tool; macOS: Keychain;
-not on Windows), the default token file %s.
+not on Windows), the default token file %s
+(it names the site it was stored for and is used for that site only).
 
 Flags (serve, check, login and token):
 `, tokenPathText())
@@ -158,7 +159,7 @@ Environment (flags win over the environment, the environment over the config fil
   MOODLEMCP_ALLOW_WRITE  true or false: offer the write tools (plugin: the Allow writes setting)
   MOODLEMCP_HTTP_TOKEN   the bearer token clients must send in HTTP mode (at least %d characters)
   MOODLEMCP_TOOLS        offer only these tools or groups, comma-separated (plugin: the Tools setting)
-  MOODLEMCP_DENY_TOOLS   never offer these tools or groups (plugin: the Denied tools setting)
+  MOODLEMCP_DENY_TOOLS   never offer these tools or groups; adds to --deny-tools and denyTools (plugin: the Denied tools setting)
 
 Config file: %s
   JSON with the keys site, tokenFile, allowWrite, courses, http, allowRemote,

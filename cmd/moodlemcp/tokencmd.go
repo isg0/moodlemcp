@@ -99,10 +99,13 @@ func tokenCommand(ctx context.Context, args []string, getenv env, stdin io.Reade
 }
 
 // target is where a token command writes: the keyring or a token file.
+// bind is the site the default token file is for ("" for a token file
+// the user names).
 type target struct {
 	kr   *keyring
 	site string
 	file string
+	bind string
 }
 
 func (t target) String() string {
@@ -130,9 +133,12 @@ func targets(c *config, store string, forDelete bool) ([]target, error) {
 	if file == "" {
 		file = defaultTokenPath()
 	}
-	fileT := target{file: file}
 	kr, krErr := c.keyring()
 	site := c.siteKey()
+	fileT := target{file: file}
+	if c.TokenFile == "" {
+		fileT.bind = site
+	}
 	if site == "" && krErr == nil {
 		krErr = errors.New("the keyring needs the Moodle site: pass --site or set MOODLE_URL")
 	}
@@ -147,6 +153,9 @@ func targets(c *config, store string, forDelete bool) ([]target, error) {
 		if file == "" {
 			return nil, errors.New("no user config directory for the default token file: pass --token-file")
 		}
+		if c.TokenFile == "" && site == "" {
+			return nil, errors.New("the default token file needs the Moodle site it is for: pass --site or set MOODLE_URL")
+		}
 		return []target{fileT}, nil
 	case "", storeAll:
 		if store == storeAll && !forDelete {
@@ -156,7 +165,7 @@ func targets(c *config, store string, forDelete bool) ([]target, error) {
 		if krErr == nil {
 			out = append(out, krT)
 		}
-		if file != "" && (forDelete || len(out) == 0) {
+		if file != "" && (c.TokenFile != "" || site != "") && (forDelete || len(out) == 0) {
 			out = append(out, fileT)
 		}
 		if len(out) == 0 {
@@ -195,7 +204,7 @@ func save(ctx context.Context, cfg *config, t target, tok string, stdout io.Writ
 		if err := t.kr.set(ctx, t.site, tok); err != nil {
 			return err
 		}
-	} else if err := writeTokenFile(t.file, tok); err != nil {
+	} else if err := writeTokenFile(t.file, tok, t.bind); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(stdout, "Saved the token in %s.\n", t)
@@ -217,6 +226,9 @@ func tokenDelete(ctx context.Context, cfg *config, store string, stdout io.Write
 			if found, err = t.kr.del(ctx, t.site); err != nil {
 				return err
 			}
+		} else if t.bind != "" && otherSite(cfg, t.file) {
+			_, _ = fmt.Fprintf(stdout, "Left %s in place: it holds the token of another Moodle site.\n", t)
+			continue
 		} else {
 			switch err := os.Remove(t.file); {
 			case err == nil:
@@ -237,6 +249,13 @@ func tokenDelete(ctx context.Context, cfg *config, store string, stdout io.Write
 	return nil
 }
 
+// otherSite tells whether the default token file at p holds the token
+// of another site, which a delete for this site leaves alone.
+func otherSite(cfg *config, p string) bool {
+	_, site, err := readTokenFile(p)
+	return err == nil && site != "" && site != cfg.siteKey()
+}
+
 // tokenStatus lists every source and the one in use, never a token.
 func tokenStatus(ctx context.Context, cfg *config, stdout io.Writer) error {
 	_, used, err := cfg.tokenWithSource(ctx)
@@ -251,7 +270,7 @@ func tokenStatus(ctx context.Context, cfg *config, stdout io.Writer) error {
 			return "not set"
 		}
 		p := expandHome(cfg.TokenFile)
-		if _, err := readTokenFile(p); err != nil {
+		if _, err := cfg.tokenFromFile(); err != nil {
 			return err.Error()
 		}
 		return p + ": holds a token"
@@ -284,7 +303,7 @@ func tokenStatus(ctx context.Context, cfg *config, stdout io.Writer) error {
 	if p := defaultTokenPath(); p != "" {
 		state := p + ": none"
 		if _, err := os.Stat(p); !absent(err) {
-			if _, err := readTokenFile(p); err != nil {
+			if _, err := cfg.defaultFileToken(p); err != nil {
 				state = err.Error()
 			} else {
 				state = p + ": holds a token"

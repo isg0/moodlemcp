@@ -116,39 +116,75 @@ func (c *config) token() (string, error) {
 // checked before it is opened, so a FIFO or a device is refused without
 // waiting on it, and opened without blocking (tokenOpenFlags) in case it
 // was swapped in between; the opened file must be the one checked.
-func (c *config) tokenFromFile() (string, error) { return readTokenFile(expandHome(c.TokenFile)) }
+// A token file may name the site its token is for on a second line
+// ("site " and the site's base URL); a token file that names another
+// site is refused.
+func (c *config) tokenFromFile() (string, error) {
+	path := expandHome(c.TokenFile)
+	tok, site, err := readTokenFile(path)
+	if err != nil {
+		return "", err
+	}
+	if site != "" && site != c.siteKey() {
+		return "", fmt.Errorf("the token file %s names another Moodle site; its token is never sent to this one", path)
+	}
+	return tok, nil
+}
 
-// readTokenFile reads and checks a token file (see tokenFromFile).
-func readTokenFile(path string) (string, error) {
+// readTokenFile reads and checks a token file (see tokenFromFile): the
+// token and the site it names, or "" when it names none.
+func readTokenFile(path string) (string, string, error) {
 	pre, err := os.Stat(path) //nolint:gosec // the user's own token file path
 	switch {
 	case absent(err):
-		return "", fmt.Errorf("the token file %s does not exist", path)
+		return "", "", fmt.Errorf("the token file %s does not exist", path)
 	case err != nil:
-		return "", fmt.Errorf("cannot read the token file %s", path)
+		return "", "", fmt.Errorf("cannot read the token file %s", path)
 	case !pre.Mode().IsRegular():
-		return "", fmt.Errorf("the token file %s is not a regular file", path)
+		return "", "", fmt.Errorf("the token file %s is not a regular file", path)
 	}
 	f, err := os.OpenFile(path, tokenOpenFlags, 0) //nolint:gosec // the user's own token file
 	if err != nil {
-		return "", fmt.Errorf("cannot read the token file %s", path)
+		return "", "", fmt.Errorf("cannot read the token file %s", path)
 	}
 	defer func() { _ = f.Close() }()
 	st, err := f.Stat()
 	if err != nil || !st.Mode().IsRegular() || !os.SameFile(pre, st) {
-		return "", fmt.Errorf("the token file %s is not a regular file", path)
+		return "", "", fmt.Errorf("the token file %s is not a regular file", path)
 	}
 	if runtime.GOOS != "windows" && st.Mode().Perm()&0o077 != 0 {
-		return "", fmt.Errorf("the token file %s is readable by other users (mode %04o); run: chmod 600 %s", path, st.Mode().Perm(), path)
+		return "", "", fmt.Errorf("the token file %s is readable by other users (mode %04o); run: chmod 600 %s", path, st.Mode().Perm(), path)
 	}
 	if !ownedByMe(st) {
-		return "", fmt.Errorf("the token file %s belongs to another user; keep the token in a file of your own", path)
+		return "", "", fmt.Errorf("the token file %s belongs to another user; keep the token in a file of your own", path)
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, maxTokenFile+1))
 	if err != nil || len(raw) > maxTokenFile {
-		return "", fmt.Errorf("cannot read the token file %s", path)
+		return "", "", fmt.Errorf("cannot read the token file %s", path)
 	}
-	return checkToken(string(raw))
+	return parseTokenFile(string(raw))
+}
+
+// siteLine starts the line of a token file that names its site.
+const siteLine = "site "
+
+// parseTokenFile reads a token file's text: the token on the first line,
+// and optionally "site <base URL>" on the second.
+func parseTokenFile(raw string) (string, string, error) {
+	first, rest, _ := strings.Cut(strings.TrimSpace(raw), "\n")
+	tok, err := checkToken(first)
+	if err != nil {
+		return "", "", err
+	}
+	rest = strings.TrimSpace(rest)
+	if rest == "" {
+		return tok, "", nil
+	}
+	site, ok := strings.CutPrefix(rest, siteLine)
+	if site = strings.TrimSpace(site); !ok || site == "" || strings.ContainsAny(site, " \t\r\n") {
+		return "", "", errors.New("the token file holds more than a token and its site line")
+	}
+	return tok, site, nil
 }
 
 // checkToken trims a token and checks its shape without printing it.
