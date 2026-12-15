@@ -48,7 +48,7 @@ func TestDecodeAppLink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const pass = "7f3a9c01b2d4e6f8a0c2e4f6a8b0c2d4"
+	const pass = "7f3a9c01b2d4e6f8a0c2e4f6a8b0c2d4" //nolint:gosec // a test passport
 	good := appLink("moodlemcp", "https://moodle.example.org", pass, browserToken, browserPrivate)
 	for name, c := range map[string]struct {
 		sub  bool
@@ -197,7 +197,7 @@ func TestBrowserLoginStoresTheToken(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "the token file") {
 		t.Fatalf("login --browser --store file: %d %s %s", code, out, errs)
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, "moodlemcp", "token"))
+	raw, err := os.ReadFile(filepath.Join(dir, "moodlemcp", "token")) //nolint:gosec // the test's own temp dir
 	if err != nil || !strings.HasPrefix(string(raw), browserToken+"\n") || strings.Contains(string(raw), browserPrivate) {
 		t.Errorf("token file: %v (private token in it: %v)", err, strings.Contains(string(raw), browserPrivate))
 	}
