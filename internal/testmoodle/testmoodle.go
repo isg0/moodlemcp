@@ -176,6 +176,10 @@ type Fake struct {
 	Zone Zone
 	// Extra answers further functions by name (the generic call).
 	Extra map[string]any
+	// Override answers a function by name in place of its usual answer
+	// (a Moodle that sends more than was asked, for tests of the
+	// rechecks a tool makes of what comes back).
+	Override map[string]any
 	// Invalid records the calls refused for their parameters
 	// ("function: reason"); the test fails if any are left at its end,
 	// unless AllowInvalid is set (a test of sending bad parameters).
@@ -280,7 +284,7 @@ func New(t testing.TB) *Fake {
 // NewLine starts a fake site of a Moodle line with the seeded data.
 func NewLine(t testing.TB, line Line) *Fake {
 	t.Helper()
-	f := &Fake{Line: line, Functions: line.Functions(), Missing: map[string]bool{}, Calls: map[string]int{}, Extra: map[string]any{},
+	f := &Fake{Line: line, Functions: line.Functions(), Missing: map[string]bool{}, Calls: map[string]int{}, Extra: map[string]any{}, Override: map[string]any{},
 		Params: map[string]url.Values{}}
 	f.seed()
 	for _, seed := range laneSeeds {
@@ -596,6 +600,9 @@ func (f *Fake) answerBase(fn string, form url.Values) any {
 	}
 	if exc := f.invalid(fn, form); exc != nil {
 		return exc
+	}
+	if v, ok := f.Override[fn]; ok {
+		return v
 	}
 	id := func(name string) int64 { n, _ := strconv.ParseInt(form.Get(name), 10, 64); return n }
 	list := func(prefix string) []int64 {
