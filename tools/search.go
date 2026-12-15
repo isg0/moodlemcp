@@ -194,9 +194,41 @@ var errSearchQuery = inputError("query: one or more words of at least 2 letters"
 type searchTerm struct {
 	raw          string
 	plain, trans string
-	// short words (under 4 letters) match only at the start of a word.
-	short bool
+	// long words (minInnerRunes letters or more) also match inside a
+	// compound (Abschlussklausur), weighted lower; shorter ones only at
+	// the start of a word (see quality).
+	long bool
 }
+
+// How a term matched a text (quality): not, inside a compound or at the
+// start of a compound (weighted half), or as a word with at most an
+// ending (full weight).
+const (
+	matchNone = iota
+	matchPart
+	matchFull
+)
+
+// Rules of where a word matches (quality).
+const (
+	// minInnerRunes: a word this long also matches inside a word.
+	minInnerRunes = 6
+	// minHeadRunes: inside a word, a match needs this many letters of the
+	// word before it (Abschluss|klausur, not de|termine).
+	minHeadRunes = 3
+	// maxEndingRunes: letters that may follow a shorter word as its
+	// ending (exam|s, Test|at); more make a different word (Exam|ple)
+	// unless they are a known ending or a word of their own (minTailRunes).
+	maxEndingRunes = 2
+	// minTailRunes: the rest of a compound (Bonus|punkte) has at least
+	// this many letters, a final s, e or n not counted (Exam|ples is not
+	// a compound).
+	minTailRunes = 4
+)
+
+// wordEndings are endings of three letters that keep a shorter word
+// itself (Test|ing, Prüf|ung).
+var wordEndings = map[string]bool{"ing": true, "ern": true, "ens": true, "ung": true, "ers": true}
 
 // parseQuery splits a query into words and "quoted phrases" (commas and
 // spaces separate), each once, at most maxSearchTerms.
@@ -219,7 +251,7 @@ func parseQuery(q string) []searchTerm {
 		}
 		seen[plain] = true
 		trans := strings.Join(strings.Fields(foldSearch(p, true).s), " ")
-		out = append(out, searchTerm{raw: p, plain: plain, trans: trans, short: utf8.RuneCountInString(plain) < 4})
+		out = append(out, searchTerm{raw: p, plain: plain, trans: trans, long: utf8.RuneCountInString(plain) >= minInnerRunes})
 	}
 	return out
 }
@@ -232,7 +264,9 @@ type folded struct {
 }
 
 // searchFolds take umlauts and other letters with marks to their base
-// letters; with translit umlauts are written out (ü: ue).
+// letters; with translit umlauts are written out (ü: ue). A combining
+// mark (a decomposed letter, as macOS writes file names) is dropped; with
+// translit a diaeresis after a, o or u writes the e.
 var searchFolds = map[rune]string{
 	'ä': "a", 'ö': "o", 'ü': "u", 'ß': "ss", 'é': "e", 'è': "e", 'ê': "e", 'ë': "e", 'á': "a", 'à': "a", 'â': "a", 'å': "a",
 	'ó': "o", 'ò': "o", 'ô': "o", 'í': "i", 'ì': "i", 'î': "i", 'ï': "i", 'ú': "u", 'ù': "u", 'û': "u", 'ç': "c", 'ñ': "n",
@@ -245,14 +279,25 @@ func foldSearch(s string, translit bool) folded {
 	var b strings.Builder
 	at := make([]int, 0, len(s))
 	i := 0
+	last := byte(0)
 	for _, r := range s {
 		r = unicode.ToLower(r)
 		out, ok := searchTranslit[r]
 		if !translit || !ok {
 			out, ok = searchFolds[r]
 		}
-		if !ok {
+		switch {
+		case ok:
+		case unicode.Is(unicode.Mn, r):
+			out = ""
+			if translit && r == '̈' && (last == 'a' || last == 'o' || last == 'u') {
+				out = "e"
+			}
+		default:
 			out = string(r)
+		}
+		if out != "" {
+			last = out[len(out)-1]
 		}
 		b.WriteString(out)
 		for range len(out) {
@@ -263,9 +308,11 @@ func foldSearch(s string, translit bool) folded {
 	return folded{s: b.String(), at: at}
 }
 
-// find is the rune of the original text where a term starts, -1 when the
-// text does not hold it.
-func (t searchTerm) find(plain, trans folded) int {
+// find is the rune of the original text where a term starts (-1 when the
+// text does not hold it) and how it matched there: the first match as a
+// word, else the first inside or at the start of a compound.
+func (t searchTerm) find(plain, trans folded) (int, int) {
+	at, best := -1, matchNone
 	for _, p := range []struct {
 		text folded
 		term string
@@ -277,14 +324,47 @@ func (t searchTerm) find(plain, trans folded) int {
 				break
 			}
 			i += from
-			if !t.short || wordStart(p.text.s, i) {
-				return p.text.at[i]
+			switch q := t.quality(p.text.s, i, len(p.term)); {
+			case q == matchFull:
+				return p.text.at[i], matchFull
+			case q > best:
+				at, best = p.text.at[i], q
 			}
 			from = i + 1
 		}
 	}
-	return -1
+	return at, best
 }
+
+// quality is how the term found at byte i of s (n bytes) matches: a word
+// of minInnerRunes letters or more matches fully at the start of a word
+// and in part inside one (after minHeadRunes letters of it); a shorter
+// word only at the start of a word, fully with at most an ending, in
+// part as the start of a compound.
+func (t searchTerm) quality(s string, i, n int) int {
+	if !wordStart(s, i) {
+		if t.long && utf8.RuneCountInString(s[wordBegin(s, i):i]) >= minHeadRunes {
+			return matchPart
+		}
+		return matchNone
+	}
+	if t.long {
+		return matchFull
+	}
+	rest := s[i+n:]
+	rest = rest[:wordEnd(rest)]
+	k := utf8.RuneCountInString(rest)
+	switch {
+	case k <= maxEndingRunes || wordEndings[rest]:
+		return matchFull
+	case k > minTailRunes || k == minTailRunes && !strings.ContainsAny(rest[len(rest)-1:], "sen"):
+		return matchPart
+	}
+	return matchNone
+}
+
+// isWordRune tells whether r belongs to a word.
+func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 
 // wordStart tells whether byte i of s starts a word.
 func wordStart(s string, i int) bool {
@@ -292,7 +372,27 @@ func wordStart(s string, i int) bool {
 		return true
 	}
 	r, _ := utf8.DecodeLastRuneInString(s[:i])
-	return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	return !isWordRune(r)
+}
+
+// wordBegin is the byte where the word holding byte i of s begins.
+func wordBegin(s string, i int) int {
+	for i > 0 {
+		r, n := utf8.DecodeLastRuneInString(s[:i])
+		if !isWordRune(r) {
+			break
+		}
+		i -= n
+	}
+	return i
+}
+
+// wordEnd is the length of the word s starts with.
+func wordEnd(s string) int {
+	if j := strings.IndexFunc(s, func(r rune) bool { return !isWordRune(r) }); j >= 0 {
+		return j
+	}
+	return len(s)
 }
 
 // scored is what matching found in an item: the score, the words found
@@ -311,13 +411,17 @@ func match(terms []searchTerm, name, text string, snippetLen int) scored {
 	var s scored
 	first := -1
 	for _, t := range terms {
-		inName := t.find(n0, n1) >= 0
-		at := t.find(t0, t1)
+		_, inName := t.find(n0, n1)
+		at, inText := t.find(t0, t1)
 		switch {
-		case inName:
+		case inName == matchFull:
 			s.score += weightName
-		case at >= 0:
+		case inText == matchFull:
 			s.score += weightText
+		case inName == matchPart:
+			s.score += weightName / 2
+		case inText == matchPart:
+			s.score += weightText / 2
 		default:
 			continue
 		}
@@ -758,7 +862,7 @@ func filePreference(f searchFile, terms []searchTerm) int {
 	n0, n1 := foldSearch(names, false), foldSearch(names, true)
 	p := 0
 	for _, t := range terms {
-		if t.find(n0, n1) >= 0 {
+		if _, q := t.find(n0, n1); q != matchNone {
 			p += 4
 		}
 	}
