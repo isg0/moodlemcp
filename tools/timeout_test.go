@@ -5,6 +5,7 @@ package tools_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/netip"
 	"strings"
 	"testing"
@@ -43,18 +44,23 @@ func TestTaskToolsKeepWhatTheyReadOnTimeout(t *testing.T) {
 		{tools.ToolWhatsNew, `{"hours":336}`, moodle.FnContents, "502"},
 	} {
 		// With batching the stalled batch is the run's last; without it
-		// the single calls stop at the deadline.
+		// the single calls stop at the deadline. The budget only has to
+		// cover the reads before the stall, also on a loaded machine under
+		// the race detector; the cases run in parallel.
 		for _, batching := range []bool{true, false} {
-			e := shortEnv(t, 400*time.Millisecond)
-			e.f.Offer(moodle.BatchFunction, batching)
-			e.f.Lock(func() { e.f.Stall = []string{c.stall} })
-			a := e.call(c.tool, c.args, tools.Confirm{})
-			var v map[string]any
-			_ = json.Unmarshal(a.Value, &v)
-			errs, _ := json.Marshal(v["errors"])
-			if a.Err != "" || v["incomplete"] != true || !strings.Contains(string(errs), "in time") || !strings.Contains(string(a.Value), c.want) {
-				t.Errorf("%s with %s stalled (batching %v): %q %s", c.tool, c.stall, batching, a.Err, a.Value)
-			}
+			t.Run(fmt.Sprintf("%s/%s/batching=%v", c.tool, c.stall, batching), func(t *testing.T) {
+				t.Parallel()
+				e := shortEnv(t, 3*time.Second)
+				e.f.Offer(moodle.BatchFunction, batching)
+				e.f.Lock(func() { e.f.Stall = []string{c.stall} })
+				a := e.call(c.tool, c.args, tools.Confirm{})
+				var v map[string]any
+				_ = json.Unmarshal(a.Value, &v)
+				errs, _ := json.Marshal(v["errors"])
+				if a.Err != "" || v["incomplete"] != true || !strings.Contains(string(errs), "in time") || !strings.Contains(string(a.Value), c.want) {
+					t.Errorf("%s with %s stalled (batching %v): %q %s", c.tool, c.stall, batching, a.Err, a.Value)
+				}
+			})
 		}
 	}
 }

@@ -101,14 +101,19 @@ func TestWriteMayHaveBeenApplied(t *testing.T) {
 	if a := e.confirmed(tools.ToolMarkDone, `{"cmid":502}`); !strings.Contains(a.Err, want) || writes(e) != 1 {
 		t.Errorf("unreadable: %q", a.Err)
 	}
-	// No answer in time.
+	// No answer in time: the write is applied, its answer never comes
+	// before the budget ends (it waits for the test's end, not for a
+	// fixed time); the budget leaves the reads before it room on a loaded
+	// machine.
 	e = writeEnv(t)
-	reg, err := tools.New(clientFor(), tools.Options{Timeout: 300 * time.Millisecond})
+	reg, err := tools.New(clientFor(), tools.Options{Timeout: 3 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
 	e.reg = reg
-	interceptWrites(t, e, moodle.FnCompletionManually, func(http.ResponseWriter) { time.Sleep(time.Second) })
+	release := make(chan struct{})
+	interceptWrites(t, e, moodle.FnCompletionManually, func(http.ResponseWriter) { <-release })
+	t.Cleanup(func() { close(release) }) // runs before the server closes
 	if a := e.confirmed(tools.ToolMarkDone, `{"cmid":502}`); !strings.Contains(a.Err, want) {
 		t.Errorf("timeout: %q", a.Err)
 	}

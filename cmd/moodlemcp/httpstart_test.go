@@ -39,6 +39,19 @@ func (b *logBuffer) String() string {
 	return b.buf.String()
 }
 
+// waitFor waits until the log holds s (polled, up to a minute, so a
+// loaded machine is no failure) and tells whether it came.
+func (b *logBuffer) waitFor(s string) bool {
+	deadline := time.Now().Add(time.Minute)
+	for !strings.Contains(b.String(), s) {
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	return true
+}
+
 // httpServer is a moodlemcp --http server run in the test.
 type httpServer struct {
 	port   string
