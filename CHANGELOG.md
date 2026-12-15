@@ -483,6 +483,22 @@ development state on `main`.
   lines to stdout when it downloads a release, which broke the MCP stream
   before the server's first answer. It is saved as UTF-8 with a BOM, so
   Windows PowerShell 5.1 reads its header correctly.
+- A locked keyring, or one whose service is not running, is no longer
+  reported as "no token": the error says what is wrong. Without a desktop
+  session bus (a server, a container, an SSH login) the keyring is
+  skipped instead of asked. At the server's start the keyring gets 20 s
+  instead of 60 s, and a keyring that does not answer is a fixed error.
+- `moodlemcp token set` and `moodlemcp login` without `--store` use the
+  token file, with a note, when the keyring is there but cannot be read;
+  `login` finds that out before it asks for the password.
+- `moodlemcp token delete` goes on past a store that fails and reports
+  the failure at the end; a token file you named yourself is removed only
+  with `--store file`.
+- The hidden token and password prompt gives the terminal back after a
+  hang-up or Ctrl+\ too, and a prompt line longer than a token is
+  refused without being read to its end.
+- A login error moodlemcp does not know points to the token page and
+  `moodlemcp token set` instead of only to the password.
 
 ### Security
 
@@ -540,3 +556,18 @@ development state on `main`.
   CHANGELOG heading agree, and unless it is signed and the repository
   holds `scripts/minisign.pub`. Only `vX.Y.Z` tags are published; a
   pre-release version builds from source.
+- The default token file names the site it was stored for, and its token
+  goes to that site only: a file of another site, or one written before
+  this change, is skipped, and `token status` says why (run `moodlemcp
+  token set --store file` again for the site). A token file you name may
+  carry the same `site` line.
+- The deny lists of the config file, the environment and the flags add
+  up: a later setting can no longer bring back a tool an earlier one
+  denies.
+- macOS's `security` is taken from `/usr/bin` only and `secret-tool` from
+  `/usr/bin` first; `stty` comes from `/bin` or `/usr/bin` and runs
+  without the token variables.
+- The launchers run their helpers (the version check of a bundled
+  binary, curl, minisign, the Go build) without `MOODLE_TOKEN`,
+  `MOODLEMCP_HTTP_TOKEN` and `MOODLEMCP_GITLAB_TOKEN`; only the server
+  gets them.
