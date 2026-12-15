@@ -339,8 +339,8 @@ type Options struct {
 	// not wait: it skips the files and says why. Each read's parsing is
 	// bounded on its own by the reader's limits.
 	FileReadBytes int64
-	// DataDir is the one folder on the user's disk that the user allows
-	// moodlemcp to write to (moodlemcp --data-dir): downloads go into
+	// DataDir is the folder on the user's disk that moodlemcp writes to
+	// without asking (moodlemcp --data-dir): downloads go into
 	// DownloadFolder inside it, the course graph in GraphFolder (and
 	// later the files a hand-in uploads live there). Empty, the default,
 	// registers no tool of group local or graph. A host that serves other
