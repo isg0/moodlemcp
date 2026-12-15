@@ -466,16 +466,21 @@ nothing outside it. TeX reads any file your account can read, and no TeX
 setting stops it: `openin_any` does not stop absolute reads (since TeX
 Live 2026 it is a no-op). So before every LaTeX compile the model runs
 two checks, and each must print nothing. The read check
-(`grep -nE '<templates.LaTeXReadCheck>' solution.tex`, in PowerShell
+(`grep -anE '<templates.LaTeXReadCheck>' solution.tex`, in PowerShell
 `Select-String -CaseSensitive -Pattern ...`) finds the common reads. The
-name check (`templates.LaTeXNameCheck`) lists every command and
+name check (`templates.LaTeXNameCheck`, `grep -aoE ... | grep -avxE ...`)
+lists every command and
 environment the document uses and keeps those not on the allowlist
 (`templates.LaTeXAllowed`: the template's own and common math and text
 ones), so a read whose name is built some other way is refused too. A
 document that needs a refused name (a backslash in a code listing) is
 written in Typst instead. The model also checks that the package lines
-(`templates.LaTeXPackageCheck`) are exactly the template's own. The
-prompt gives every pattern in full.
+(`templates.LaTeXPackageCheck`) are exactly the template's own. Each
+check reads the file with `grep -a`, because a NUL byte made grep treat
+the file as binary and print nothing. The templates load no `inputenc`
+(pdfLaTeX reads UTF-8 by default since 2018), and the package check keeps
+it out, as its encoding switch would let a listing option read a file.
+The prompt gives every pattern in full.
 
 ### Create exercises: `exercise_create`
 

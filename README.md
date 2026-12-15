@@ -924,16 +924,21 @@ read, and no TeX setting stops that: `openin_any` does not stop absolute
 reads (since TeX Live 2026 it is a no-op, its `texmf.cnf` says so, and
 before that absolute paths often passed it). So before every LaTeX
 compile the prompts make the client run two checks on the document, and
-each must print nothing. The read check (`grep -nE` with the pattern
+each must print nothing. The read check (`grep -anE` with the pattern
 `templates.LaTeXReadCheck`, or `Select-String` in PowerShell) finds the
 common ways to read a file. The name check holds where that list ends:
 every command and environment must be on an allowlist, the template's
 own and common math and text ones (`templates.LaTeXAllowed`, run as
-`templates.LaTeXNameCheck`), which refuses every way to build the name
+`templates.LaTeXNameCheck`: `grep -aoE ... | grep -avxE ...`), which refuses every way to build the name
 of a read (`\UseName{input}`, `\begin{input}`, `\@@input`). A document
 that needs a name the check refuses (a backslash in a code listing) is
 written in Typst instead. The client also compares the package lines
-with the template's own (`templates.LaTeXPackageCheck`). Text from
+with the template's own (`templates.LaTeXPackageCheck`). Every check
+uses `grep -a`: a NUL byte, which TeX ignores, made grep take the file
+for binary and print nothing, so the document passed. The templates load
+no `inputenc` (pdfLaTeX reads UTF-8 by default since 2018): its encoding
+switch would let a code listing option read any file, and the package
+check keeps it out. Text from
 Moodle goes into either document escaped, never as markup, and folder
 names are made of letters, digits, `-` and `_` only.
 
