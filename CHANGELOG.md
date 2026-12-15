@@ -486,6 +486,12 @@ development state on `main`.
 
 ### Fixed
 
+- The `semester` filter also reads the course category's parents, so a
+  semester named only higher up ("Faculty / WiSe 2026/27 / Computer
+  Science") matches by name instead of by the start date. The parents are
+  read (two requests at most) only for courses whose own and category
+  names give no semester.
+
 - A grade item about the exam that is no exam (a question time, a review,
   "Klausurbesprechung", "Repetitorium", "Tutorium", an office hour,
   minutes, "Q&A", the exam rules) is no longer taken for the exam, and

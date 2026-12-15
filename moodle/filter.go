@@ -5,6 +5,7 @@ package moodle
 
 import (
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -24,6 +25,7 @@ type CourseInfo struct {
 	ShortName    string `json:"shortname"`
 	FullName     string `json:"fullname"`
 	CategoryName string `json:"categoryname"`
+	CategoryID   int64  `json:"categoryid"`
 	Contacts     []struct {
 		FullName string `json:"fullname"`
 	} `json:"contacts"`
@@ -69,6 +71,59 @@ func CourseInfos(r Res, asked []int64) (map[int64]CourseInfo, error) {
 	m := make(map[int64]CourseInfo, len(out.Courses))
 	for _, c := range out.Courses {
 		if want[c.ID] {
+			m[c.ID] = c
+		}
+	}
+	return m, nil
+}
+
+// FnCategories reads course categories (course/externallib.php,
+// get_categories, the same in 4.5 and 5.3): only those the user may see
+// (core_course_category::can_view_category), each with its name and its
+// path of ids from the top ("/1/5/12").
+const FnCategories = "core_course_get_categories"
+
+// CategoriesReq reads the categories of ids, without their
+// subcategories (criteria key ids: a comma-separated list).
+func CategoriesReq(ids []int64) Req {
+	parts := make([]string, 0, len(ids))
+	for _, id := range ids {
+		parts = append(parts, itoa(id))
+	}
+	return Req{Function: FnCategories, Params: url.Values{
+		"criteria[0][key]": {"ids"}, "criteria[0][value]": {strings.Join(parts, ",")}, "addsubcategories": {"0"},
+	}}
+}
+
+// Category is a course category; Path lists the ids from the top.
+type Category struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
+// Parents are the ids of the category's parents, from the top.
+func (c Category) Parents() []int64 {
+	var out []int64
+	for p := range strings.SplitSeq(strings.Trim(c.Path, "/"), "/") {
+		if id, err := strconv.ParseInt(p, 10, 64); err == nil && id > 0 && id != c.ID {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// Categories decodes the categories of a CategoriesReq by id; only the
+// ids asked for are kept, with plain names.
+func Categories(r Res, asked []int64) (map[int64]Category, error) {
+	var out []Category
+	if err := Decode(r, &out); err != nil {
+		return nil, err
+	}
+	m := make(map[int64]Category, len(out))
+	for _, c := range out {
+		if slices.Contains(asked, c.ID) {
+			plainNames(&c.Name)
 			m[c.ID] = c
 		}
 	}

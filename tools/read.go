@@ -65,6 +65,10 @@ func builtins(k *kit) []*Tool {
 			filterProps(t.InputSchema["properties"].(map[string]any))
 			t.Functions = append(slices.Clone(t.Functions), moodle.FnCoursesByField)
 		}
+		if slices.Contains(t.Functions, moodle.FnCoursesByField) {
+			// The semester filter reads the parent categories too.
+			t.Functions = append(slices.Clone(t.Functions), moodle.FnCategories)
+		}
 		if hasZone(t.OutputSchema) || t.Name == ToolSaveSubmission || t.Name == ToolSubmit {
 			t.zoned = true
 			t.Functions = append(slices.Clone(t.Functions), moodle.ZoneFunctions()...)

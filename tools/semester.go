@@ -377,6 +377,10 @@ func (c *call) narrow(cs []moodle.Course, f courseFilter, view *termView) (kept 
 			infos = map[int64]moodle.CourseInfo{}
 		}
 	}
+	var paths map[int64]string
+	if f.sem != nil {
+		paths = c.categoryPaths(cs, named, infos)
+	}
 	byName, byDates := false, false
 	for _, co := range cs {
 		info := infos[co.ID]
@@ -385,6 +389,9 @@ func (c *call) narrow(cs []moodle.Course, f courseFilter, view *termView) (kept 
 			sems := named[co.ID]
 			if len(sems) == 0 {
 				sems = semestersIn(info.CategoryName)
+			}
+			if len(sems) == 0 {
+				sems = semestersIn(paths[info.CategoryID])
 			}
 			switch {
 			case len(sems) > 0:
@@ -423,6 +430,64 @@ func (c *call) narrow(cs []moodle.Course, f courseFilter, view *termView) (kept 
 		}
 	}
 	return kept, infos, nil
+}
+
+// categoryPaths reads the parent categories of the courses that neither
+// their names nor their category's name place in a semester ("Faculty /
+// WiSe 2026/27 / Informatik" names it higher up): by category id, the
+// names of its parents. Two requests at most (the categories for their
+// paths, then the parents); a failure leaves the dates to decide.
+func (c *call) categoryPaths(cs []moodle.Course, named map[int64][]semester, infos map[int64]moodle.CourseInfo) map[int64]string {
+	var leaves []int64
+	for _, co := range cs {
+		info := infos[co.ID]
+		if len(named[co.ID]) == 0 && len(semestersIn(info.CategoryName)) == 0 && info.CategoryID > 0 &&
+			!slices.Contains(leaves, info.CategoryID) {
+			leaves = append(leaves, info.CategoryID)
+		}
+	}
+	if len(leaves) == 0 || !c.ws.Has(moodle.FnCategories) {
+		return nil
+	}
+	cats, err := c.categories(leaves)
+	if err != nil {
+		return nil
+	}
+	var parents []int64
+	for _, cat := range cats {
+		for _, p := range cat.Parents() {
+			if !slices.Contains(parents, p) {
+				parents = append(parents, p)
+			}
+		}
+	}
+	if len(parents) == 0 {
+		return nil
+	}
+	ups, err := c.categories(parents)
+	if err != nil {
+		return nil
+	}
+	out := map[int64]string{}
+	for id, cat := range cats {
+		var names []string
+		for _, p := range cat.Parents() {
+			if up, ok := ups[p]; ok {
+				names = append(names, up.Name)
+			}
+		}
+		out[id] = strings.Join(names, " / ")
+	}
+	return out
+}
+
+// categories reads course categories by id.
+func (c *call) categories(ids []int64) (map[int64]moodle.Category, error) {
+	res, err := c.run([]moodle.Req{moodle.CategoriesReq(ids)})
+	if err != nil {
+		return nil, err
+	}
+	return moodle.Categories(res[0], ids)
 }
 
 // startsIn tells whether a course starts within the semester's window.

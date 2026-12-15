@@ -1073,3 +1073,9 @@ and a rule of only a quiz condition failed. What was decided:
   for the site's own accounts). A site that does not answer is logged in
   to as before. Choosing an identity provider (`oauthsso`) was left out:
   Moodle's own page offers the choice.
+- **The semester from the category path.** When neither a course's names
+  nor its category's name give a semester, the semester filter reads the
+  category (`core_course_get_categories`, criterion `ids`, without
+  subcategories; 4.5 and 5.3 alike) for its path and then the parents'
+  names, two requests at most and only then. Moodle answers only the
+  categories the user may see; a failure leaves the dates to decide.

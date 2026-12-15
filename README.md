@@ -730,7 +730,9 @@ give `term` (`past`, `future`, `all`) or `termFrom`/`termTo`, or a
 underscore may join the season and the year, as in `WS-2025` or `SS_26`;
 one of `semester`, `term` or `termFrom`/`termTo`). A semester is matched
 against the course's full name, short name, id number and category name,
-and only for a course that names none against its start date (winter
+then the names of the category's parents ("Faculty / WiSe 2026/27 /
+Computer Science", read with `core_course_get_categories` only when
+needed), and only for a course that names none against its start date (winter
 semester from October 1, summer semester from April 1, an
 approximation). Each window starts at the earliest moment its first day
 begins anywhere (midnight at UTC+14) and ends where the next one starts,

@@ -50,11 +50,13 @@ var toolRuns = map[string][]string{
 // unusedOn are declared functions the runs above need not reach on a
 // line: the older quiz attempts function where the newer one exists
 // (5.x), else the newer one (4.5 has only the older).
+// (the parent categories are read only for a semester no course or
+// category name gives).
 func unusedOn(l testmoodle.Line) map[string]bool {
 	if l.Knows(moodle.FnQuizAttempts) {
-		return map[string]bool{moodle.FnQuizAttemptsOld: true}
+		return map[string]bool{moodle.FnQuizAttemptsOld: true, moodle.FnCategories: true}
 	}
-	return map[string]bool{moodle.FnQuizAttempts: true}
+	return map[string]bool{moodle.FnQuizAttempts: true, moodle.FnCategories: true}
 }
 
 // Every tool reaches Moodle only through the functions it declares (plus
