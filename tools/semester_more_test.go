@@ -14,14 +14,14 @@ import (
 	"github.com/isg0/moodlemcp/tools"
 )
 
-// A course that starts at midnight of October 1 in the user's zone
-// (Berlin: September 30, 22:00 UTC) belongs to the winter semester only,
+// A course that starts at the earliest midnight of October 1 anywhere
+// (UTC+14: September 30, 10:00 UTC) belongs to the winter semester only,
 // and one that starts a minute before to the summer semester only: the
 // semester windows share no instant.
 func TestSemesterWindowsShareNoInstant(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	berlin, _ := time.LoadLocation("Europe/Berlin")
+	berlin := time.FixedZone("UTC+14", 14*3600)
 	course := func(id int64, short string, start time.Time) map[string]any {
 		return map[string]any{"id": id, "shortname": short, "fullname": short, "category": 5, "startdate": start.Unix(),
 			"enddate": start.Unix() + 180*86400, "hidden": false}
