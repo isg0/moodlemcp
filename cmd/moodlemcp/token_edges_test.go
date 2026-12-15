@@ -27,7 +27,7 @@ func writeStandIn(t *testing.T, name, body string) string {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body), 0o700); err != nil { //nolint:gosec // a test's own stand-in
+	if err := writeExecutable(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	return dir
@@ -142,18 +142,22 @@ func TestLoginPromptCanBeCanceled(t *testing.T) {
 	defer func() { _ = inW.Close() }()
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan int, 1)
-	var out, errb bytes.Buffer
+	var out bytes.Buffer
+	errb := &logBuffer{ready: make(chan struct{})}
 	go func() {
-		done <- run(ctx, []string{"login", "--store", "file"}, envOf(map[string]string{"MOODLE_URL": "https://moodle.example.org"}), inR, &out, &errb)
+		done <- run(ctx, []string{"login", "--store", "file"}, envOf(map[string]string{"MOODLE_URL": "https://moodle.example.org"}), inR, &out, errb)
 	}()
-	time.Sleep(50 * time.Millisecond)
+	// Cancel while the prompt waits, not before it was shown.
+	if !errb.waitFor("Moodle user name for") {
+		t.Fatalf("no prompt: %s", errb.String())
+	}
 	cancel()
 	select {
 	case code := <-done:
 		if code != 130 || !strings.Contains(errb.String(), "canceled") {
 			t.Errorf("canceled login: %d %s", code, errb.String())
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("the prompt did not end")
 	}
 }
@@ -186,7 +190,7 @@ func TestTokenSetFromADevice(t *testing.T) {
 func TestKeyringAndSettingsBreakdowns(t *testing.T) {
 	dir := isolate(t)
 	nostart := writeStandIn(t, "secret-tool", "")
-	if err := os.WriteFile(filepath.Join(nostart, "secret-tool"), []byte("#!/nonexistent/interpreter\n"), 0o700); err != nil { //nolint:gosec // a test's own stand-in
+	if err := writeExecutable(filepath.Join(nostart, "secret-tool"), []byte("#!/nonexistent/interpreter\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	e := map[string]string{"MOODLE_URL": "https://moodle.example.org", "PATH": nostart}

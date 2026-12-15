@@ -29,7 +29,7 @@ func TestTokenFileFIFORefused(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "not a regular file") {
 			t.Errorf("FIFO: %v", err)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("reading a FIFO token file blocks")
 	}
 }

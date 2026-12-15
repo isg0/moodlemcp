@@ -240,40 +240,29 @@ func TestServeHTTP(t *testing.T) {
 	if code, _, _ := runCmd(t, []string{"--allow-private-site", "--http", "nonsense"}, e, ""); code != 2 {
 		t.Error("bad address accepted")
 	}
-	ctx, cancel := context.WithCancel(t.Context())
-	var errb bytes.Buffer
-	done := make(chan int)
-	go func() {
-		done <- run(ctx, []string{"--allow-private-site", "--http", addr}, envOf(e), strings.NewReader(""), io.Discard, &errb)
-	}()
-	var res *http.Response
+	srv := startHTTP(t, e, func(port string) []string {
+		return []string{"--allow-private-site", "--http", "127.0.0.1:" + port}
+	})
 	body := `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"t","version":"1"}}}}`
-	for range 50 {
-		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://"+addr+"/mcp", strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+e["MOODLEMCP_HTTP_TOKEN"])
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Accept", "application/json, text/event-stream")
-		req.Header.Set("MCP-Protocol-Version", "2026-07-28")
-		req.Header.Set("Mcp-Method", "tools/list")
-		var err error
-		if res, err = http.DefaultClient.Do(req); err == nil {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	if res == nil {
-		t.Fatal("server did not come up")
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1:"+srv.port+"/mcp", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+e["MOODLEMCP_HTTP_TOKEN"])
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("MCP-Protocol-Version", "2026-07-28")
+	req.Header.Set("Mcp-Method", "tools/list")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("tools/list over HTTP: %v", err)
 	}
 	b, _ := io.ReadAll(res.Body)
 	_ = res.Body.Close()
 	if res.StatusCode != http.StatusOK || !strings.Contains(string(b), "moodle_list_functions") {
 		t.Errorf("tools/list over HTTP: %d %s", res.StatusCode, b)
 	}
-	cancel()
-	if code := <-done; code != 0 {
+	if code := srv.stop(); code != 0 {
 		t.Errorf("exit %d", code)
 	}
-	if strings.Contains(errb.String(), testmoodle.Token) || strings.Contains(errb.String(), e["MOODLEMCP_HTTP_TOKEN"]) {
+	if strings.Contains(srv.log.String(), testmoodle.Token) || strings.Contains(srv.log.String(), e["MOODLEMCP_HTTP_TOKEN"]) {
 		t.Error("the logs hold a token")
 	}
 }

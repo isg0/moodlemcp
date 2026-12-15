@@ -76,7 +76,7 @@ func scriptRoot(t *testing.T, names ...string) string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(root, "scripts", n), b, 0o755); err != nil { //nolint:gosec // executable script
+		if err := writeExecutable(filepath.Join(root, "scripts", n), b, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}

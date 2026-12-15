@@ -14,27 +14,66 @@ import (
 	"github.com/isg0/moodlemcp/templates"
 )
 
-// latexOne lets one LaTeX run go at a time: parallel latexmk runs (the
-// parallel tests, or another checkout's tests) have been seen to lose a
-// log file through TeX's shared per-user state.
+// latexOne lets one LaTeX run go at a time and guards latexRoot: no
+// entry of latexRoot comes or goes while latexmk runs.
 var latexOne sync.Mutex
 
+// latexRoot holds the LaTeX runs' directories, outside the system's temp
+// dir: TeX's kpathsea (xgetcwd) finds the working directory by walking up
+// and stat'ing the entries of every parent, and stops with "No such file
+// or directory" (latexmk exit 12) when an entry vanishes in between. The
+// temp dir is full of such entries while tests run (the C compiler's
+// cc*.cdtor.c of -race builds, go-build dirs). The repository's ignored
+// .cache dir only changes when a step creates a subdir.
+func latexRoot(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.Abs(filepath.Join("..", ".cache", "latex-test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+// latexDir is a fresh directory under latexRoot; it is removed after the
+// test. Call it with latexOne held.
+func latexDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp(latexRoot(t), "run-") //nolint:usetesting // t.TempDir lies under the system temp dir, which LaTeX must stay out of
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		latexOne.Lock()
+		defer latexOne.Unlock()
+		if err := os.RemoveAll(dir); err != nil {
+			t.Error(err)
+		}
+	})
+	return dir
+}
+
 // run writes text to a fresh dir/name and runs the program there, with
-// its own TEXMFVAR and, for latexmk, one run at a time. It skips when the
-// program is not installed. On a failure it gives the tail of the log, or
-// the program's output when there is no log.
+// its own TEXMFVAR and, for latexmk, one run at a time in a directory
+// under latexRoot. It skips when the program is not installed. On a
+// failure it gives the tail of the log, or the program's output when
+// there is no log.
 func run(t *testing.T, name, text, program string, args ...string) (dir string, out []byte, err error) {
 	t.Helper()
 	if _, err := exec.LookPath(program); err != nil {
 		t.Skipf("%s is not installed; the template is not compiled", program)
 	}
-	dir = t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	if program == "latexmk" {
 		latexOne.Lock()
 		defer latexOne.Unlock()
+		dir = latexDir(t)
+	} else {
+		dir = t.TempDir()
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+		t.Fatal(err)
 	}
 	cmd := exec.CommandContext(t.Context(), program, args...) //nolint:gosec // fixed programs and arguments of the test
 	cmd.Dir = dir
@@ -49,6 +88,11 @@ func logTail(dir, name string, out []byte) string {
 	if log, err := os.ReadFile(filepath.Join(dir, strings.TrimSuffix(name, filepath.Ext(name))+".log")); err == nil { //nolint:gosec // the log of the test's own run in its temp dir
 		text = string(log)
 	}
+	return tail(text)
+}
+
+// tail is the last 40 lines of text.
+func tail(text string) string {
 	if lines := strings.Split(text, "\n"); len(lines) > 40 {
 		text = strings.Join(lines[len(lines)-40:], "\n")
 	}
@@ -60,7 +104,7 @@ func compile(t *testing.T, name, text, program string, args ...string) string {
 	t.Helper()
 	dir, out, err := run(t, name, text, program, args...)
 	if err != nil {
-		t.Fatalf("%s: %v\n%s", program, err, logTail(dir, name, out))
+		t.Fatalf("%s: %v\n%s\n-- output:\n%s", program, err, logTail(dir, name, out), tail(string(out)))
 	}
 	path := filepath.Join(dir, strings.TrimSuffix(name, filepath.Ext(name))+".pdf")
 	pdf, err := os.Stat(path)
