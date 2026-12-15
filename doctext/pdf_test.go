@@ -382,13 +382,13 @@ func TestPDFLimits(t *testing.T) {
 
 func TestPDFFilters(t *testing.T) {
 	t.Parallel()
-	if got := string(asciiHex([]byte("48 65 6c6C6f7>"))); got != "Hellop" {
+	if got := string(unbounded(asciiHex([]byte("48 65 6c6C6f7>"), -1))); got != "Hellop" {
 		t.Errorf("hex %q", got)
 	}
-	if got := string(ascii85([]byte("<~87cURD]i,\"Ebo80~>"))); got != "Hello World!" {
+	if got := string(unbounded(ascii85([]byte("<~87cURD]i,\"Ebo80~>"), -1))); got != "Hello World!" {
 		t.Errorf("a85 %q", got)
 	}
-	if got := string(runLength([]byte{2, 'a', 'b', 'c', 254, 'x', 128})); got != "abcxxx" {
+	if got := string(unbounded(runLength([]byte{2, 'a', 'b', 'c', 254, 'x', 128}, -1))); got != "abcxxx" {
 		t.Errorf("rl %q", got)
 	}
 	// PNG "up" predictor over two rows of 3.
@@ -402,15 +402,15 @@ func FuzzPDF(f *testing.F) {
 	f.Add(buildPDF(f, &pdfB{packed: map[int]bool{1: true, 3: true}}, helv, true, textOps("packed")))
 	f.Add([]byte("%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj 2 0 obj << /Kids [3 0 R] >> endobj 3 0 obj << /Type /Page /Contents 4 0 R >> endobj 4 0 obj << /Length 9 >> stream\nBT (a) Tj\nendstream endobj"))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-		defer cancel()
-		lim := DefaultLimits()
-		lim.MaxUncompressed = 4 << 20
-		d, err := Extract(ctx, data, "x.pdf", "", lim)
-		if err == nil {
-			_, _ = d.Outline(50)
-			_, _ = d.Read(Selection{}, 2000)
-			d.Find("a b", 3)
-		}
+		inTime(t, func(ctx context.Context) {
+			lim := DefaultLimits()
+			lim.MaxUncompressed = 4 << 20
+			d, err := Extract(ctx, data, "x.pdf", "", lim)
+			if err == nil {
+				_, _ = d.Outline(50)
+				_, _ = d.Read(Selection{}, 2000)
+				d.Find("a b", 3)
+			}
+		})
 	})
 }

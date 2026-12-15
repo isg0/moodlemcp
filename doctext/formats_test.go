@@ -8,6 +8,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"errors"
 	"fmt"
 	"image"
@@ -494,11 +495,13 @@ func FuzzZip(f *testing.F) {
 	f.Add(zipOf(f, "xl/workbook.xml", `<w><sheet r:id="1"/></w>`), "a.xlsx")
 	f.Add(zipOf(f, "a.txt", "hello"), "a.zip")
 	f.Fuzz(func(t *testing.T, data []byte, name string) {
-		d, err := Extract(t.Context(), data, name, "", DefaultLimits())
-		if err == nil {
-			_, _ = d.Outline(20)
-			_, _ = d.Read(Selection{}, 1000)
-			_, _ = d.Cells(1, "A1:B2", 100)
-		}
+		inTime(t, func(ctx context.Context) {
+			d, err := Extract(ctx, data, name, "", DefaultLimits())
+			if err == nil {
+				_, _ = d.Outline(20)
+				_, _ = d.Read(Selection{}, 1000)
+				_, _ = d.Cells(1, "A1:B2", 100)
+			}
+		})
 	})
 }

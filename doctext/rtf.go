@@ -48,9 +48,11 @@ type rtfReader struct {
 	i     int
 	st    rtfState
 	stack []rtfState
-	// over counts the groups past maxRTFDepth.
-	over int
-	cur  strings.Builder
+	// over counts the groups past maxRTFDepth; overBase is the state of
+	// the group they are in, restored when they all have ended.
+	over     int
+	overBase rtfState
+	cur      strings.Builder
 	// level is the outline level of the current paragraph (0: none);
 	// skipChars the characters still to skip after \u; hi a pending
 	// high surrogate.
@@ -85,6 +87,9 @@ func (r *rtfReader) step() {
 	switch c {
 	case '{':
 		if len(r.stack) >= maxRTFDepth {
+			if r.over == 0 {
+				r.overBase = r.st
+			}
 			r.over++
 			return
 		}
@@ -93,6 +98,9 @@ func (r *rtfReader) step() {
 		switch {
 		case r.over > 0:
 			r.over--
+			if r.over == 0 {
+				r.st = r.overBase
+			}
 		case len(r.stack) > 0:
 			r.st = r.stack[len(r.stack)-1]
 			r.stack = r.stack[:len(r.stack)-1]

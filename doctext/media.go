@@ -16,6 +16,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
+	"math"
 	"path"
 	"strings"
 )
@@ -34,6 +35,19 @@ type Entry struct {
 // ErrNoEntry is the error of an entry the archive does not have.
 var ErrNoEntry = errors.New("the archive has no entry of this name; ask for the outline to see its entries")
 
+// ErrImageFormat is the error of an image in a format this package
+// cannot decode (BMP, WebP). It is an ErrUnsupported too.
+var ErrImageFormat error = imageFormatError{}
+
+type imageFormatError struct{}
+
+func (imageFormatError) Error() string {
+	return "this image format cannot be downscaled; only PNG, JPEG and GIF images can"
+}
+
+// Is makes an ErrImageFormat an ErrUnsupported.
+func (imageFormatError) Is(target error) bool { return target == ErrUnsupported }
+
 // isTar tells whether a name is a tar archive, gzip-packed or not.
 func isTar(name string) (tarred, gzipped bool) {
 	n := strings.ToLower(name)
@@ -46,9 +60,39 @@ func isTar(name string) (tarred, gzipped bool) {
 	return false, false
 }
 
-// walkArchive calls fn for each regular file of a zip or tar archive with
-// a function that reads it within the limits; fn returns false to stop.
+// gzipped tells whether a name is a gzip-packed single file ("a.txt.gz")
+// and names that file.
+func gzipped(name string) (inner string, ok bool) {
+	base := path.Base(name)
+	if tarred, _ := isTar(name); tarred || !strings.HasSuffix(strings.ToLower(base), ".gz") {
+		return "", false
+	}
+	return base[:len(base)-len(".gz")], true
+}
+
+// walkArchive calls fn for each regular file of a zip or tar archive (a
+// gzip file is an archive of one file) with a function that reads it
+// within the limits; fn returns false to stop.
 func walkArchive(data []byte, name string, lim Limits, fn func(e Entry, read func() ([]byte, error)) bool) error {
+	if inner, ok := gzipped(name); ok {
+		zr, err := gzip.NewReader(bytes.NewReader(data))
+		if err != nil {
+			return ErrBroken
+		}
+		limit := lim.MaxStream
+		if limit <= 0 {
+			limit = math.MaxInt64 - 1
+		}
+		b, err := io.ReadAll(io.LimitReader(zr, limit+1))
+		switch {
+		case int64(len(b)) > limit:
+			return ErrTooLarge
+		case err != nil:
+			return ErrBroken
+		}
+		fn(Entry{Name: inner, Size: int64(len(b)), Kind: Detect(inner, "", nil)}, func() ([]byte, error) { return b, nil })
+		return nil
+	}
 	if tarred, gz := isTar(name); tarred {
 		var r io.Reader = bytes.NewReader(data)
 		if gz {
@@ -122,7 +166,7 @@ func readArchive(ctx context.Context, data []byte, name string, lim Limits) (*Do
 }
 
 // Entries lists the files of a zip or tar archive (.zip, .tar, .tar.gz,
-// .tgz by name).
+// .tgz by name); a gzip file (.gz) is an archive of one file.
 func Entries(data []byte, name string, lim Limits) ([]Entry, error) {
 	var out []Entry
 	err := walkArchive(data, name, lim, func(e Entry, _ func() ([]byte, error)) bool {
@@ -179,11 +223,14 @@ func ImageTokens(w, h int) int { return (w*h + 749) / 750 }
 // maxPixels bounds the images decoded (a decompression bomb guard).
 const maxPixels = 50_000_000
 
-// ImageInfo reads the format and size of a PNG, JPEG, GIF or WebP image
-// without decoding it.
+// ImageInfo reads the format and size of a PNG, JPEG, GIF, WebP or BMP
+// image without decoding it.
 func ImageInfo(data []byte) (Image, error) {
 	if w, h, ok := webpSize(data); ok {
 		return Image{Format: "webp", Width: w, Height: h}, nil
+	}
+	if w, h, ok := bmpSize(data); ok {
+		return Image{Format: "bmp", Width: w, Height: h}, nil
 	}
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
@@ -210,22 +257,58 @@ func webpSize(b []byte) (w, h int, ok bool) {
 	return 0, 0, false
 }
 
+// bmpSize reads the size from a BMP header (a negative height marks a
+// picture stored top-down; the old OS/2 header has 16-bit sizes).
+func bmpSize(b []byte) (w, h int, ok bool) {
+	if len(b) < 26 || string(b[:2]) != "BM" {
+		return 0, 0, false
+	}
+	if binary.LittleEndian.Uint32(b[14:18]) == 12 {
+		return int(binary.LittleEndian.Uint16(b[18:20])), int(binary.LittleEndian.Uint16(b[20:22])), true
+	}
+	w = int(int32(binary.LittleEndian.Uint32(b[18:22]))) //nolint:gosec // G115: BMP sizes are signed 32-bit fields.
+	h = int(int32(binary.LittleEndian.Uint32(b[22:26]))) //nolint:gosec // G115: BMP sizes are signed 32-bit fields.
+	return abs(w), abs(h), w != 0 && h != 0
+}
+
 // Downscale decodes a PNG, JPEG or GIF image and shrinks it with a box
 // filter so its long side is at most maxSide pixels (never enlarged). It
-// returns PNG for PNG and GIF, JPEG for JPEG.
+// returns PNG for PNG and GIF, JPEG for JPEG; ErrImageFormat for WebP and
+// BMP. It runs without a time limit; DownscaleContext stops when its
+// context ends.
 func Downscale(data []byte, maxSide int) (out []byte, mime string, w, h int, err error) {
+	return downscale(func() error { return nil }, data, maxSide)
+}
+
+// DownscaleContext is Downscale bounded by a context: it stops with the
+// context's error between decoding and each row of the shrinking.
+func DownscaleContext(ctx context.Context, data []byte, maxSide int) (out []byte, mime string, w, h int, err error) {
+	return downscale(ctx.Err, data, maxSide)
+}
+
+// downscale is Downscale that stops when stop answers an error.
+func downscale(stop func() error, data []byte, maxSide int) (out []byte, mime string, w, h int, err error) {
 	info, err := ImageInfo(data)
-	if err != nil || info.Format == "webp" {
+	switch {
+	case err != nil:
 		return nil, "", 0, 0, ErrUnsupported
+	case info.Format == "webp" || info.Format == "bmp":
+		return nil, "", 0, 0, ErrImageFormat
 	}
 	if info.Width*info.Height > maxPixels || info.Width <= 0 || info.Height <= 0 {
 		return nil, "", 0, 0, ErrTooLarge
+	}
+	if err := stop(); err != nil {
+		return nil, "", 0, 0, err
 	}
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, "", 0, 0, ErrBroken
 	}
-	img := boxScale(src, maxSide)
+	img, err := boxScale(stop, src, maxSide)
+	if err != nil {
+		return nil, "", 0, 0, err
+	}
 	var buf bytes.Buffer
 	if info.Format == "jpeg" {
 		err, mime = jpeg.Encode(&buf, img, &jpeg.Options{Quality: 85}), "image/jpeg"
@@ -240,17 +323,20 @@ func Downscale(data []byte, maxSide int) (out []byte, mime string, w, h int, err
 }
 
 // boxScale shrinks an image by averaging the source pixels under each
-// target pixel.
-func boxScale(src image.Image, maxSide int) image.Image {
+// target pixel; it asks stop before each row.
+func boxScale(stop func() error, src image.Image, maxSide int) (image.Image, error) {
 	sb := src.Bounds()
 	sw, sh := sb.Dx(), sb.Dy()
 	long := max(sw, sh)
 	if long <= maxSide || maxSide <= 0 {
-		return src
+		return src, nil
 	}
 	dw, dh := max(1, sw*maxSide/long), max(1, sh*maxSide/long)
 	dst := image.NewNRGBA(image.Rect(0, 0, dw, dh))
 	for y := range dh {
+		if err := stop(); err != nil {
+			return nil, err
+		}
 		y0, y1 := sb.Min.Y+y*sh/dh, sb.Min.Y+max((y+1)*sh/dh, y*sh/dh+1)
 		for x := range dw {
 			x0, x1 := sb.Min.X+x*sw/dw, sb.Min.X+max((x+1)*sw/dw, x*sw/dw+1)
@@ -268,7 +354,7 @@ func boxScale(src image.Image, maxSide int) image.Image {
 			dst.SetNRGBA(x, y, color.NRGBA{R: uint8(r / n), G: uint8(g / n), B: uint8(b / n), A: uint8(a / n)}) //nolint:gosec // G115: averages of 8-bit values stay below 256.
 		}
 	}
-	return dst
+	return dst, nil
 }
 
 // gif decoding is registered by importing it.

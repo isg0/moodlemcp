@@ -68,6 +68,11 @@ type Limits struct {
 	MaxUnits int
 	// MaxLines caps the lines of text kept.
 	MaxLines int
+	// MaxText caps the bytes of text kept: the lines, and the cells of
+	// sheets, which may have half of it. A repeated row or cell and a
+	// shared string count each time they appear, an empty cell kept as
+	// padding counts slotCost bytes.
+	MaxText int64
 }
 
 // DefaultLimits are the limits for files of up to about 10 MB.
@@ -80,6 +85,7 @@ func DefaultLimits() Limits {
 		MaxObjects:      300_000,
 		MaxUnits:        3000,
 		MaxLines:        200_000,
+		MaxText:         32 << 20,
 	}
 }
 
@@ -258,8 +264,11 @@ type builder struct {
 	d   *Doc
 	lim Limits
 	ctx context.Context
-	// full: MaxLines was reached.
-	full bool
+	// full: MaxLines or MaxText was reached; cellsFull: the cells used
+	// their half of MaxText.
+	full, cellsFull bool
+	// text counts the bytes of text kept (MaxText).
+	text int64
 	// src is the source line being added (line documents read from
 	// source text keep its line numbers), base the lines before it.
 	src, base int
@@ -291,11 +300,12 @@ func (b *builder) addOne(t string, unit, level int) {
 	if b.full {
 		return
 	}
-	if b.lim.MaxLines > 0 && len(b.d.lines) >= b.lim.MaxLines {
+	if b.lim.MaxLines > 0 && len(b.d.lines) >= b.lim.MaxLines || b.lim.MaxText > 0 && b.text+int64(len(t)) > b.lim.MaxText {
 		b.full = true
 		b.d.note(NoteCapped)
 		return
 	}
+	b.text += int64(len(t))
 	if b.d.Unit == UnitLine {
 		unit = len(b.d.lines) + 1
 		if b.d.source {
@@ -313,13 +323,33 @@ func (b *builder) unit(title string) int {
 	return len(b.d.units)
 }
 
-// stop tells whether the time budget ran out (and notes it).
+// slotCost is what a cell kept in a sheet costs of MaxText besides its
+// text.
+const slotCost = 16
+
+// cells charges n bytes of sheet cells to MaxText; false (and a note)
+// when the cells' half of it is used up.
+func (b *builder) cells(n int) bool {
+	if b.cellsFull {
+		return false
+	}
+	if b.lim.MaxText > 0 && b.text+int64(n) > b.lim.MaxText/2 {
+		b.cellsFull = true
+		b.d.note(NoteCapped)
+		return false
+	}
+	b.text += int64(n)
+	return true
+}
+
+// stop tells whether the time budget ran out (and notes it) or the text
+// budget is used up.
 func (b *builder) stop() bool {
 	if b.ctx.Err() != nil {
 		b.d.note(NoteTimeout)
 		return true
 	}
-	return b.full
+	return b.full || b.cellsFull
 }
 
 // finish computes the outline.
@@ -453,6 +483,7 @@ func cleanLine(s string) string {
 	s = ligatures.Replace(s)
 	s = composeAccents(s)
 	var b strings.Builder
+	b.Grow(len(s))
 	for _, r := range s {
 		switch {
 		case r == '\t':
@@ -511,31 +542,59 @@ func composeAccents(s string) string {
 	return string(out)
 }
 
-// wrap cuts a line longer than maxLineRunes at spaces.
+// wrap cuts a line longer than maxLineRunes at spaces. The parts share
+// the memory of s.
 func wrap(s string) []string {
-	if utf8.RuneCountInString(s) <= maxLineRunes {
+	if len(s) <= maxLineRunes {
 		return []string{s}
 	}
 	var out []string
-	rs := []rune(s)
-	for len(rs) > maxLineRunes {
+	// at holds the byte offsets of the first runes of s.
+	var at [maxLineRunes + 1]int
+	for {
+		n := 0
+		for i := range s {
+			if n > maxLineRunes {
+				break
+			}
+			at[n] = i
+			n++
+		}
+		if n <= maxLineRunes {
+			if s != "" {
+				out = append(out, s)
+			}
+			return out
+		}
 		cut := maxLineRunes
 		for i := maxLineRunes; i > maxLineRunes*3/4; i-- {
-			if rs[i] == ' ' {
+			if s[at[i]] == ' ' {
 				cut = i
 				break
 			}
 		}
-		out = append(out, string(rs[:cut]))
-		rs = rs[cut:]
-		for len(rs) > 0 && rs[0] == ' ' {
-			rs = rs[1:]
+		out = append(out, s[:at[cut]])
+		s = strings.TrimLeft(s[at[cut]:], " ")
+	}
+}
+
+// collapseSpace is strings.Join(strings.Fields(s), " "): runs of white
+// space as one space, none at the ends. Text that is so already is
+// returned as it is, without a copy (a shared string named by many cells
+// stays one string).
+func collapseSpace(s string) string {
+	prevSpace := true
+	for _, r := range s {
+		space := unicode.IsSpace(r)
+		if space && (r != ' ' || prevSpace) {
+			return strings.Join(strings.Fields(s), " ")
 		}
+		prevSpace = space
 	}
-	if len(rs) > 0 {
-		out = append(out, string(rs))
+	if s != "" && prevSpace {
+		return strings.TrimRight(s, " ")
 	}
-	return out
+	return s
 }
 
 // Kind detection

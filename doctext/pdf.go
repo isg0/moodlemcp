@@ -11,6 +11,8 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
+	"slices"
 	"unicode/utf16"
 )
 
@@ -35,10 +37,15 @@ var errCapped = errors.New("capped")
 // scanObjects finds every "N G obj ... endobj" of the file in order (a
 // later definition replaces an earlier one, as incremental updates do)
 // and the last trailer dictionary (a trailer or a cross-reference
-// stream's).
+// stream's). The scan is linear: an object is read only up to the next
+// "endobj", a failed one is skipped past it, a trailer that fails is
+// skipped as far as it was read, and the context is checked as it goes.
 func (f *pdfFile) scanObjects(data []byte) error {
 	l := &lexer{b: data}
-	for pos := 0; ; {
+	for pos, n := 0, 0; ; n++ {
+		if n%scanCheck == 0 && f.ctx.Err() != nil {
+			return f.ctx.Err()
+		}
 		t := bytes.Index(data[pos:], []byte("trailer"))
 		if t < 0 {
 			break
@@ -49,11 +56,12 @@ func (f *pdfFile) scanObjects(data []byte) error {
 				f.mergeTrailer(dd)
 			}
 		}
-		pos += t + 1
+		pos = max(pos+t+1, l.pos)
 	}
+	ends := endFinder{data: data}
 	pos := 0
-	for {
-		if len(f.objs)%1024 == 0 && f.ctx.Err() != nil {
+	for n := 0; ; n++ {
+		if n%scanCheck == 0 && f.ctx.Err() != nil {
 			return f.ctx.Err()
 		}
 		i := bytes.Index(data[pos:], []byte("obj"))
@@ -70,9 +78,19 @@ func (f *pdfFile) scanObjects(data []byte) error {
 			f.capped = true
 			return nil
 		}
-		l.pos = at + 3
+		end := ends.after(at + 3)
+		l := &lexer{b: data, pos: at + 3}
+		if end >= 0 {
+			l.b = data[:end]
+		}
 		v, ok := l.object(0)
 		if !ok {
+			f.broken = true
+			if end < 0 {
+				// No endobj follows: nothing after can be told apart.
+				return nil
+			}
+			pos = end + len("endobj")
 			continue
 		}
 		if d, isDict := v.(pdict); isDict {
@@ -93,6 +111,38 @@ func (f *pdfFile) scanObjects(data []byte) error {
 		f.objs[num] = v
 		pos = max(pos, l.pos)
 	}
+}
+
+// scanCheck is how many steps of a scan run between checks of the
+// context.
+const scanCheck = 1024
+
+// endFinder finds the next "endobj" of a file, searching each part of the
+// file once.
+type endFinder struct {
+	data []byte
+	// at is the last one found (-1: none yet), none that there is no
+	// more.
+	at   int
+	none bool
+	init bool
+}
+
+// after is the position of the first "endobj" at or after from, or -1.
+func (e *endFinder) after(from int) int {
+	if e.none {
+		return -1
+	}
+	if e.init && e.at >= from {
+		return e.at
+	}
+	i := bytes.Index(e.data[from:], []byte("endobj"))
+	if i < 0 {
+		e.none = true
+		return -1
+	}
+	e.at, e.init = from+i, true
+	return e.at
 }
 
 // mergeTrailer keeps the keys of the newest trailer, filling in the
@@ -192,6 +242,8 @@ func (f *pdfFile) loadObjectStreams() {
 			f.broken = true
 			continue
 		}
+		type entry struct{ num, off int64 }
+		var entries []entry
 		l := &lexer{b: data[:first]}
 		for range count {
 			nv, ok1 := l.object(0)
@@ -204,13 +256,40 @@ func (f *pdfFile) loadObjectStreams() {
 			if direct[num] || off < 0 || first+off >= int64(len(data)) {
 				continue
 			}
+			entries = append(entries, entry{num, first + off})
+		}
+		// Each object is read only up to where the next one starts, and
+		// an offset named twice is read once: hostile offsets cannot make
+		// the reading quadratic.
+		offs := make([]int64, 0, len(entries))
+		for _, e := range entries {
+			offs = append(offs, e.off)
+		}
+		slices.Sort(offs)
+		offs = slices.Compact(offs)
+		read := map[int64]any{}
+		for i, e := range entries {
+			if i%scanCheck == 0 && f.ctx.Err() != nil {
+				return
+			}
 			if f.lim.MaxObjects > 0 && len(f.objs) >= f.lim.MaxObjects {
 				f.capped = true
 				return
 			}
-			ol := &lexer{b: data, pos: int(first + off)}
-			if v, ok := ol.object(0); ok {
-				f.objs[num] = v
+			v, seen := read[e.off]
+			if !seen {
+				end := int64(len(data))
+				if k, _ := slices.BinarySearch(offs, e.off); k+1 < len(offs) {
+					end = offs[k+1]
+				}
+				ol := &lexer{b: data[:end], pos: int(e.off)}
+				if obj, ok := ol.object(0); ok {
+					v = obj
+				}
+				read[e.off] = v
+			}
+			if v != nil {
+				f.objs[e.num] = v
 			}
 		}
 	}
@@ -276,7 +355,14 @@ func (f *pdfFile) decode(s *pstream) ([]byte, error) {
 	if a, ok := parms[0].([]any); ok {
 		parms = a
 	}
+	if len(filters) > maxFilters {
+		f.capped = true
+		return nil, errCapped
+	}
 	for i, fl := range filters {
+		if f.ctx.Err() != nil {
+			return nil, f.ctx.Err()
+		}
 		var p pdict
 		if i < len(parms) {
 			p = f.dict(parms[i])
@@ -289,6 +375,10 @@ func (f *pdfFile) decode(s *pstream) ([]byte, error) {
 	}
 	return data, nil
 }
+
+// maxFilters caps the filters of one stream; real files chain two or
+// three.
+const maxFilters = 8
 
 // errFilter: a filter this reader does not support.
 var errFilter = errors.New("unsupported filter")
@@ -312,11 +402,11 @@ func (f *pdfFile) filter(name pname, p pdict, data []byte) ([]byte, error) {
 		}
 		r = lzw.NewReader(bytes.NewReader(data), lzw.MSB, 8)
 	case "ASCIIHexDecode", "AHx":
-		return asciiHex(data), nil
+		return f.count(asciiHex(data, f.room()))
 	case "ASCII85Decode", "A85":
-		return ascii85(data), nil
+		return f.count(ascii85(data, f.room()))
 	case "RunLengthDecode", "RL":
-		return runLength(data), nil
+		return f.count(runLength(data, f.room()))
 	default:
 		f.filterMissing = true
 		return nil, errFilter
@@ -329,7 +419,7 @@ func (f *pdfFile) filter(name pname, p pdict, data []byte) ([]byte, error) {
 		cols, _ := asInt(p["Columns"])
 		colors, _ := asInt(p["Colors"])
 		bpc, _ := asInt(p["BitsPerComponent"])
-		return pngUnpredict(out, int(max(cols, 1)), int(max(colors, 1)), int(max(bpc, 8))), nil
+		return f.count(pngUnpredict(out, int(max(cols, 1)), int(max(colors, 1)), int(max(bpc, 8))), true)
 	} else if pred == 2 {
 		f.filterMissing = true
 		return nil, errFilter
@@ -337,13 +427,34 @@ func (f *pdfFile) filter(name pname, p pdict, data []byte) ([]byte, error) {
 	return out, nil
 }
 
-// unpack reads a decompressor within the stream and total limits; a cut
-// short stream (a common fault) keeps what came out.
-func (f *pdfFile) unpack(r io.Reader) ([]byte, error) {
+// room is how many bytes the next filter may put out: what is left of
+// MaxUncompressed, at most MaxStream (a limit of 0 is none).
+func (f *pdfFile) room() int64 {
 	limit := f.lim.MaxStream
+	if limit <= 0 {
+		limit = math.MaxInt64
+	}
 	if f.lim.MaxUncompressed > 0 {
 		limit = min(limit, f.lim.MaxUncompressed-f.used)
 	}
+	return max(limit, 0)
+}
+
+// count charges the output of a filter written within room to the total;
+// output that did not fit caps the stream.
+func (f *pdfFile) count(out []byte, fit bool) ([]byte, error) {
+	f.used += int64(len(out))
+	if !fit {
+		f.capped = true
+		return nil, errCapped
+	}
+	return out, nil
+}
+
+// unpack reads a decompressor within the stream and total limits; a cut
+// short stream (a common fault) keeps what came out.
+func (f *pdfFile) unpack(r io.Reader) ([]byte, error) {
+	limit := f.room()
 	if limit <= 0 {
 		f.capped = true
 		return nil, errCapped
@@ -362,8 +473,37 @@ func (f *pdfFile) unpack(r io.Reader) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-func asciiHex(data []byte) []byte {
-	var out []byte
+// The filters below write at most limit bytes (a negative limit is
+// none); fit is false when the output would be longer.
+
+// bounded is the output of a filter within its limit.
+type bounded struct {
+	out   []byte
+	limit int64
+}
+
+// room tells whether n more bytes fit, and makes room for them: the
+// buffer doubles (never past the limit), so a long output is copied
+// about once.
+func (o *bounded) room(n int) bool {
+	need := int64(len(o.out)) + int64(n)
+	if o.limit >= 0 && need > o.limit {
+		return false
+	}
+	if need > int64(cap(o.out)) {
+		size := max(need, 2*int64(cap(o.out)), 512)
+		if o.limit >= 0 {
+			size = min(size, o.limit)
+		}
+		grown := make([]byte, len(o.out), size)
+		copy(grown, o.out)
+		o.out = grown
+	}
+	return true
+}
+
+func asciiHex(data []byte, limit int64) (out []byte, fit bool) {
+	o := bounded{limit: limit}
 	hi, have := byte(0), false
 	for _, c := range data {
 		if c == '>' {
@@ -374,20 +514,26 @@ func asciiHex(data []byte) []byte {
 			continue
 		}
 		if have {
-			out = append(out, hi<<4|v)
+			if !o.room(1) {
+				return o.out, false
+			}
+			o.out = append(o.out, hi<<4|v)
 		} else {
 			hi = v
 		}
 		have = !have
 	}
 	if have {
-		out = append(out, hi<<4)
+		if !o.room(1) {
+			return o.out, false
+		}
+		o.out = append(o.out, hi<<4)
 	}
-	return out
+	return o.out, true
 }
 
-func ascii85(data []byte) []byte {
-	var out []byte
+func ascii85(data []byte, limit int64) (out []byte, fit bool) {
+	o := bounded{limit: limit}
 	var group [5]byte
 	n := 0
 	data = bytes.TrimPrefix(bytes.TrimSpace(data), []byte("<~"))
@@ -396,7 +542,10 @@ func ascii85(data []byte) []byte {
 		case c == '~':
 			goto end
 		case c == 'z' && n == 0:
-			out = append(out, 0, 0, 0, 0)
+			if !o.room(4) {
+				return o.out, false
+			}
+			o.out = append(o.out, 0, 0, 0, 0)
 			continue
 		case c < '!' || c > 'u':
 			continue
@@ -404,7 +553,10 @@ func ascii85(data []byte) []byte {
 		group[n] = c - '!'
 		n++
 		if n == 5 {
-			out = append(out, a85group(group, 4)...)
+			if !o.room(4) {
+				return o.out, false
+			}
+			o.out = append(o.out, a85group(group, 4)...)
 			n = 0
 		}
 	}
@@ -413,9 +565,12 @@ end:
 		for i := n; i < 5; i++ {
 			group[i] = 84
 		}
-		out = append(out, a85group(group, n-1)...)
+		if !o.room(n - 1) {
+			return o.out, false
+		}
+		o.out = append(o.out, a85group(group, n-1)...)
 	}
-	return out
+	return o.out, true
 }
 
 func a85group(g [5]byte, keep int) []byte {
@@ -427,26 +582,34 @@ func a85group(g [5]byte, keep int) []byte {
 	return b[:keep]
 }
 
-func runLength(data []byte) []byte {
-	var out []byte
+func runLength(data []byte, limit int64) (out []byte, fit bool) {
+	o := bounded{limit: limit}
 	for i := 0; i < len(data); {
 		n := int(data[i])
 		i++
 		switch {
 		case n == 128:
-			return out
+			return o.out, true
 		case n < 128:
 			end := min(i+n+1, len(data))
-			out = append(out, data[i:end]...)
+			if !o.room(end - i) {
+				return o.out, false
+			}
+			o.out = append(o.out, data[i:end]...)
 			i = end
 		default:
 			if i < len(data) {
-				out = append(out, bytes.Repeat(data[i:i+1], 257-n)...)
+				if !o.room(257 - n) {
+					return o.out, false
+				}
+				for range 257 - n {
+					o.out = append(o.out, data[i])
+				}
 				i++
 			}
 		}
 	}
-	return out
+	return o.out, true
 }
 
 // pngUnpredict undoes PNG row predictors.

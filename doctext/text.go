@@ -207,7 +207,7 @@ func htmlLines(s string, emit func(text string, level int), stop func() bool) {
 		closing := strings.HasPrefix(tag, "/")
 		name := tagName(tag)
 		if skipTags[name] && !closing && !strings.HasSuffix(tag, "/") {
-			if j := strings.Index(strings.ToLower(s), "</"+name); j >= 0 {
+			if j := indexCloseTag(s, name); j >= 0 {
 				s = s[j:]
 			} else {
 				s = ""
@@ -232,6 +232,23 @@ func htmlLines(s string, emit func(text string, level int), stop func() bool) {
 		}
 	}
 	flush()
+}
+
+// indexCloseTag is the index of "</name" in s, the name in any case, or
+// -1. It does not copy s (a lower-cased copy per element made many
+// elements quadratic).
+func indexCloseTag(s, name string) int {
+	for i := 0; ; {
+		j := strings.Index(s[i:], "</")
+		if j < 0 {
+			return -1
+		}
+		at := i + j
+		if end := at + 2 + len(name); end <= len(s) && strings.EqualFold(s[at+2:end], name) {
+			return at
+		}
+		i = at + 2
+	}
 }
 
 // tagName is the lower-case name of a tag ("p" of "/p", "br/" or
