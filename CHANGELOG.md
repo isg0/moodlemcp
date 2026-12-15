@@ -483,6 +483,8 @@ development state on `main`.
   lines to stdout when it downloads a release, which broke the MCP stream
   before the server's first answer. It is saved as UTF-8 with a BOM, so
   Windows PowerShell 5.1 reads its header correctly.
+- `moodle_read_file`: the continue value of a cell range names its sheet
+  (`cells 2!A7:A50`), so reading on from sheet 2 no longer reads sheet 1.
 
 ### Security
 
