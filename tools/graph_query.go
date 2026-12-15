@@ -1,0 +1,319 @@
+// Copyright 2026 Alexander Butenschön
+// SPDX-License-Identifier: Apache-2.0
+
+package tools
+
+import (
+	"cmp"
+	"errors"
+	"slices"
+	"strings"
+
+	"github.com/isg0/moodlemcp/graph"
+)
+
+// moodle_graph_query
+
+// Questions of moodle_graph_query.
+const (
+	askTopics   = "topics"
+	askMaterial = "material"
+	askOverlap  = "overlap"
+	askPractice = "practice"
+	askNode     = "node"
+	askSearch   = "search"
+	askStats    = "stats"
+)
+
+const (
+	defaultGraphLimit = 30
+	maxGraphLimit     = 100
+)
+
+type graphQueryIn struct {
+	Ask       string  `json:"ask"`
+	CourseID  int64   `json:"courseId,omitempty"`
+	CourseIDs []int64 `json:"courseIds,omitempty"`
+	Topic     string  `json:"topic,omitempty"`
+	ID        string  `json:"id,omitempty"`
+	Text      string  `json:"text,omitempty"`
+	Limit     int     `json:"limit,omitempty"`
+}
+
+type graphQueryOut struct {
+	answerMeta
+	Ask    string       `json:"ask"`
+	Topics []graph.Item `json:"topics,omitempty"`
+	// Material answers material; Matches are the other topics the name
+	// matched.
+	Material *graph.Material `json:"material,omitempty"`
+	Matches  []graph.Item    `json:"matches,omitempty"`
+	Overlap  []graph.Overlap `json:"overlap,omitempty"`
+	Practice *graph.Practice `json:"practice,omitempty"`
+	Node     *graph.Item     `json:"node,omitempty"`
+	Links    []graph.Link    `json:"links,omitempty"`
+	Hits     []graph.Item    `json:"hits,omitempty"`
+	Stats    *graph.Stats    `json:"stats,omitempty"`
+	Note     string          `json:"note,omitempty"`
+}
+
+func (k *kit) graphQueryTool() *Tool {
+	schema := obj(map[string]any{
+		"ask": map[string]any{"type": "string", "enum": []string{askTopics, askMaterial, askOverlap, askPractice, askNode, askSearch, askStats},
+			"description": "topics, practice: of courseId; material: of topic; overlap: topics courses share; node: id and links; search: text"},
+		"courseId":  courseIDProp,
+		"courseIds": map[string]any{"type": "array", "description": "overlap: only these courses", "items": intProp("", 1, 0)},
+		"topic":     strProp("a topic id or name (German or English)", 2, 200),
+		"id":        strProp("a node id", 3, 400),
+		"text":      strProp("words", 2, 200),
+		"limit":     intProp("most items (default 30)", 1, maxGraphLimit),
+	}, "ask")
+	return graphTool(k, ToolGraphQuery, "Query the course graph",
+		"Ask the local course graph (after moodle_graph_sync): a course's topics, material on a topic across courses, shared "+
+			"topics, what to practice for an exam, a node's links, a search.",
+		schema, Annotations{ReadOnly: true, Idempotent: true}, outSchema[graphQueryOut](), func(c *call, st *graph.Store, in graphQueryIn) (any, error) {
+			return c.graphQuery(st, in, k.now().Unix())
+		})
+}
+
+// errGraphNeeds names the argument a question needs.
+func errGraphNeeds(ask, arg string) error { return inputError("ask " + ask + " needs " + arg) }
+
+var errNoTopic = inputError("no topic of that name in the graph; ask topics or search, add it with moodle_graph_write, or sync first")
+
+func (c *call) graphQuery(st *graph.Store, in graphQueryIn, now int64) (any, error) {
+	limit := cmp.Or(in.Limit, defaultGraphLimit)
+	out := graphQueryOut{Ask: in.Ask}
+	var err error
+	switch in.Ask {
+	case askTopics, askPractice:
+		if in.CourseID <= 0 {
+			return nil, errGraphNeeds(in.Ask, "courseId")
+		}
+		if err := c.allowed(in.CourseID); err != nil {
+			return nil, err
+		}
+		if in.Ask == askTopics {
+			out.Topics, err = st.Topics(c.ctx, in.CourseID, limit)
+			out.Topics = nonNil(out.Topics)
+			break
+		}
+		var p graph.Practice
+		p, err = st.Practice(c.ctx, in.CourseID, now, limit)
+		out.Practice = &p
+	case askMaterial:
+		err = c.graphMaterial(st, in.Topic, limit, &out)
+	case askOverlap:
+		out.Overlap, err = c.graphOverlap(st, in.CourseIDs, limit)
+		out.Overlap = nonNil(out.Overlap)
+	case askNode:
+		if in.ID == "" {
+			return nil, errGraphNeeds(in.Ask, "id")
+		}
+		var n graph.Item
+		n, out.Links, err = st.Neighbors(c.ctx, in.ID, limit)
+		if err == nil && !c.graphAllowed(n) {
+			err = graph.ErrNoNode
+		}
+		out.Node = &n
+		out.Links = slices.DeleteFunc(out.Links, func(l graph.Link) bool { return !c.graphAllowed(l.Node) })
+	case askSearch:
+		if in.Text == "" {
+			return nil, errGraphNeeds(in.Ask, "text")
+		}
+		out.Hits, err = st.Search(c.ctx, in.Text, limit)
+		out.Hits = c.graphKeep(out.Hits)
+	default:
+		var s graph.Stats
+		s, err = st.Stats(c.ctx)
+		out.Stats = &s
+	}
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// nonNil is an empty list for nil.
+func nonNil[T any](l []T) []T {
+	if l == nil {
+		return []T{}
+	}
+	return l
+}
+
+// graphAllowed tells whether the policy allows a node's course (topics
+// belong to no course).
+func (c *call) graphAllowed(it graph.Item) bool {
+	return it.CourseID == 0 || c.p.CourseAllowed(c.ctx, it.CourseID)
+}
+
+// graphKeep drops the items of courses the policy does not allow.
+func (c *call) graphKeep(items []graph.Item) []graph.Item {
+	return nonNil(slices.DeleteFunc(items, func(it graph.Item) bool { return !c.graphAllowed(it) }))
+}
+
+func (c *call) graphMaterial(st *graph.Store, topic string, limit int, out *graphQueryOut) error {
+	if topic == "" {
+		return errGraphNeeds(askMaterial, "topic")
+	}
+	id := topic
+	if !strings.HasPrefix(topic, graph.KindTopic+":") {
+		found, err := st.Resolve(c.ctx, topic)
+		if err != nil {
+			return err
+		}
+		if len(found) == 0 {
+			return errNoTopic
+		}
+		id, out.Matches = found[0].ID, found[1:]
+	}
+	m, err := st.Material(c.ctx, id, limit)
+	if errors.Is(err, graph.ErrNoNode) {
+		return errNoTopic
+	}
+	if err != nil {
+		return err
+	}
+	m.Material = c.graphKeep(m.Material)
+	out.Material = &m
+	return nil
+}
+
+// graphOverlap is the overlap among the courses the policy allows.
+func (c *call) graphOverlap(st *graph.Store, courses []int64, limit int) ([]graph.Overlap, error) {
+	all, err := st.Overlap(c.ctx, courses, maxGraphLimit*4)
+	if err != nil {
+		return nil, err
+	}
+	var ids []int64
+	for _, o := range all {
+		ids = append(ids, o.Courses...)
+	}
+	ok, err := c.allowedSet(ids)
+	if err != nil {
+		return nil, err
+	}
+	var out []graph.Overlap
+	for _, o := range all {
+		o.Courses = slices.DeleteFunc(o.Courses, func(id int64) bool { return !ok[id] })
+		if len(o.Courses) >= 2 && len(out) < limit {
+			out = append(out, o)
+		}
+	}
+	return out, nil
+}
+
+// moodle_graph_write
+
+// Operations of moodle_graph_write.
+const (
+	opTopic  = "topic"
+	opLink   = "link"
+	opUnlink = "unlink"
+	opAlias  = "alias"
+)
+
+// maxGraphChanges caps the changes of one call.
+const maxGraphChanges = 50
+
+type graphChange struct {
+	Op         string   `json:"op"`
+	Label      string   `json:"label,omitempty"`
+	From       string   `json:"from,omitempty"`
+	To         string   `json:"to,omitempty"`
+	Kind       string   `json:"kind,omitempty"`
+	Confidence *float64 `json:"confidence,omitempty"`
+	Reason     string   `json:"reason,omitempty"`
+	Term       string   `json:"term,omitempty"`
+	Topic      string   `json:"topic,omitempty"`
+	Lang       string   `json:"lang,omitempty"`
+}
+
+type graphWriteIn struct {
+	Changes []graphChange `json:"changes"`
+}
+
+type graphResult struct {
+	Op      string `json:"op"`
+	OK      bool   `json:"ok"`
+	ID      string `json:"id,omitempty"`
+	Created bool   `json:"created,omitempty"`
+	Error   string `json:"error,omitempty"`
+}
+
+type graphWriteOut struct {
+	answerMeta
+	File    string        `json:"file"`
+	Applied int           `json:"applied"`
+	Results []graphResult `json:"results"`
+}
+
+func (k *kit) graphWriteTool() *Tool {
+	change := obj(map[string]any{
+		"op":    map[string]any{"type": "string", "enum": []string{opTopic, opLink, opUnlink, opAlias}},
+		"label": strProp("topic name", 2, 200),
+		"from":  strProp("node id", 3, 400),
+		"to":    strProp("node id", 3, 400),
+		"kind": map[string]any{"type": "string", "enum": []string{graph.EdgeCovers, graph.EdgePrereq, graph.EdgeSame},
+			"description": "covers: material to topic; others: topic to topic"},
+		"confidence": map[string]any{"type": "number", "minimum": 0, "maximum": 1, "description": "default 1"},
+		"reason":     strProp("why, such as where the material says so", 1, graph.MaxReasonRunes),
+		"term":       strProp("alias: another name", 2, 200),
+		"topic":      strProp("alias: topic id", 3, 400),
+		"lang":       map[string]any{"type": "string", "enum": []string{"de", "en"}},
+	}, "op")
+	schema := obj(map[string]any{"changes": map[string]any{"type": "array", "minItems": 1, "maxItems": maxGraphChanges, "items": change}}, "changes")
+	return graphTool(k, ToolGraphWrite, "Add topics and links to the course graph",
+		"Add to the local course graph (not Moodle): topics, links with a confidence and reason, German or English names "+
+			"of a topic; unlink removes only links added this way.",
+		schema, Annotations{Idempotent: true}, outSchema[graphWriteOut](), func(c *call, st *graph.Store, in graphWriteIn) (any, error) {
+			return c.graphWrite(st, in, k.now().Unix())
+		})
+}
+
+func (c *call) graphWrite(st *graph.Store, in graphWriteIn, now int64) (any, error) {
+	out := graphWriteOut{File: graphPath, Results: []graphResult{}}
+	for _, ch := range in.Changes {
+		r := graphResult{Op: ch.Op}
+		var err error
+		switch ch.Op {
+		case opTopic:
+			r.ID, r.Created, err = st.AddTopic(c.ctx, ch.Label, now)
+		case opLink, opUnlink:
+			err = c.graphNodesAllowed(st, ch.From, ch.To)
+			switch {
+			case err != nil:
+			case ch.Op == opLink:
+				r.Created, err = st.Link(c.ctx, ch.From, ch.To, ch.Kind, *cmp.Or(ch.Confidence, new(1.0)), ch.Reason, now)
+			default:
+				r.Created, err = st.Unlink(c.ctx, ch.From, ch.To, ch.Kind)
+			}
+		default:
+			err = st.AddAlias(c.ctx, ch.Term, ch.Topic, ch.Lang)
+		}
+		if err != nil {
+			r.Error = PublicError(graphError(err))
+		} else {
+			r.OK = true
+			out.Applied++
+		}
+		out.Results = append(out.Results, r)
+	}
+	return out, nil
+}
+
+// graphNodesAllowed refuses a link to a node of a course the policy does
+// not allow (as a missing node).
+func (c *call) graphNodesAllowed(st *graph.Store, ids ...string) error {
+	for _, id := range ids {
+		it, err := st.Get(c.ctx, id)
+		if err != nil {
+			return err
+		}
+		if !c.graphAllowed(it) {
+			return graph.ErrNoNode
+		}
+	}
+	return nil
+}

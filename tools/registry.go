@@ -80,6 +80,11 @@ const (
 	// folder only (Options.DataDir). Registered only when a host sets
 	// one; they change nothing in Moodle.
 	GroupLocal Group = "local"
+	// GroupGraph: the course knowledge graph, one SQLite file in the data
+	// folder (Options.DataDir): a sync from Moodle, queries, the agent's
+	// own topics and links, exports. Registered only when a host sets a
+	// data folder; they change nothing in Moodle.
+	GroupGraph Group = "graph"
 )
 
 // Policy is the host's access management for one caller.
@@ -323,17 +328,17 @@ type Options struct {
 	FileReadBytes int64
 	// DataDir is the one folder on the user's disk that the user allows
 	// moodlemcp to write to (moodlemcp --data-dir): downloads go into
-	// DownloadFolder inside it (and later the graph file and the files a
-	// hand-in uploads live there). Empty, the default, registers no tool
-	// of group local. A host that serves other people (HTTP) leaves it
-	// empty: the folder is the local user's.
+	// DownloadFolder inside it, the course graph in GraphFolder (and
+	// later the files a hand-in uploads live there). Empty, the default,
+	// registers no tool of group local or graph. A host that serves other
+	// people (HTTP) leaves it empty: the folder is the local user's.
 	DataDir string
 	// DownloadFolder is the folder inside DataDir that moodle_download
 	// writes to (default DefaultDownloadFolder; "." is DataDir itself).
 	DownloadFolder string
 	// DownloadLimits bound one moodle_download call.
 	DownloadLimits DownloadLimits
-	// DownloadTimeout bounds one call of a tool of group local instead of
+	// DownloadTimeout bounds one call of a tool of group local or graph instead of
 	// Timeout (default DefaultDownloadTimeout): files take longer than
 	// answers.
 	DownloadTimeout time.Duration
@@ -407,6 +412,7 @@ func New(client *moodle.Client, opts Options) (*Registry, error) {
 	ts := builtins(k)
 	if opts.DataDir != "" {
 		ts = append(ts, k.downloadTool())
+		ts = append(ts, k.graphTools()...)
 	}
 	for _, t := range ts {
 		if err := r.Add(t); err != nil {
@@ -685,7 +691,7 @@ func (cr *callRun) do(ctx context.Context, args json.RawMessage, c Confirm) (a *
 		}
 	}
 	timeout := cr.r.opts.Timeout
-	if cr.t.Group == GroupLocal {
+	if cr.t.Group == GroupLocal || cr.t.Group == GroupGraph {
 		timeout = cr.r.opts.DownloadTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
