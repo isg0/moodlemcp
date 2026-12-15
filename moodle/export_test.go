@@ -9,3 +9,7 @@ func Declared(function string) ([]string, bool) {
 	d, ok := declared[function]
 	return d, ok
 }
+
+// RaceOn tells the tests of package moodle_test whether the race
+// detector is on.
+const RaceOn = raceOn

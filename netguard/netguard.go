@@ -176,7 +176,9 @@ func New(o Options) *Client {
 			if v, _ := req.Context().Value(noRedirectKey{}).(bool); v {
 				return http.ErrUseLastResponse
 			}
-			if len(via) >= maxRedirects {
+			// via holds the requests made so far: the first redirect
+			// comes with one, so maxRedirects redirects are followed.
+			if len(via) > maxRedirects {
 				return errors.New("too many redirects")
 			}
 			return c.check(req.URL)
