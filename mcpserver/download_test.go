@@ -6,6 +6,7 @@ package mcpserver_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/netip"
 	"net/url"
 	"os"
@@ -62,6 +63,9 @@ func dlConnect(t *testing.T, version, answer string, roots ...string) *dlClient 
 		opts.ElicitationHandler = func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 			c.asked.Add(1)
 			c.last.Store(req.Params.Message)
+			if answer == "fail" {
+				return nil, errors.New("the client cannot show it")
+			}
 			if answer == "accept" {
 				return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"confirm": true}}, nil
 			}
@@ -69,11 +73,12 @@ func dlConnect(t *testing.T, version, answer string, roots ...string) *dlClient 
 		}
 	}
 	if len(roots) > 0 {
-		opts.Capabilities = &mcp.ClientCapabilities{RootsV2: &mcp.RootCapabilities{}}
+		opts.Capabilities = &mcp.ClientCapabilities{RootsV2: &mcp.RootCapabilities{}} //nolint:staticcheck // roots before 2026-07-28 (SEP-2577)
 	}
 	cl := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, opts)
 	for _, r := range roots {
-		cl.AddRoots(&mcp.Root{URI: (&url.URL{Scheme: "file", Path: filepath.ToSlash(r)}).String()})
+		cl.AddRoots(&mcp.Root{ //nolint:staticcheck // roots before 2026-07-28 (SEP-2577)
+			URI: (&url.URL{Scheme: "file", Path: filepath.ToSlash(r)}).String()})
 	}
 	c.cs, err = cl.Connect(t.Context(), ct, &mcp.ClientSessionOptions{ProtocolVersion: version})
 	if err != nil {
@@ -216,5 +221,17 @@ func TestDownloadNotOfferedOverHTTP(t *testing.T) {
 	r := fx.post(v2("tools/list", ""), "tools/list", 1, map[string]any{"_meta": meta(true)})
 	if !strings.Contains(r.Raw, tools.ToolOverview) || strings.Contains(r.Raw, tools.ToolDownload) {
 		t.Errorf("tools/list over HTTP: %.300s", r.Raw)
+	}
+}
+
+// A client that declared elicitation but fails to ask gets the preview
+// with a confirm token.
+func TestDownloadApprovalFallsBackToTheToken(t *testing.T) {
+	t.Parallel()
+	c := dlConnect(t, mcpserver.Version20251125, "fail")
+	dir := realDir(t)
+	res := c.download(t, map[string]any{"to": dir})
+	if txt := resultText(res); !strings.Contains(txt, "confirmation_required") || saved(t, dir) || c.asked.Load() != 1 {
+		t.Errorf("fallback: %s", txt)
 	}
 }

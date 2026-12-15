@@ -66,8 +66,8 @@ func TestFolderRules(t *testing.T) {
 		cases["below usr"] = "/usr/share"
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		if real, err := filepath.EvalSymlinks(home); err == nil {
-			cases["home"] = real
+		if resolved, err := filepath.EvalSymlinks(home); err == nil {
+			cases["home"] = resolved
 		}
 	}
 	for name, p := range cases {

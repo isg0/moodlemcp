@@ -254,7 +254,6 @@ var (
 	errDataSymlink = inputError("the download folder is a symbolic link or not a folder; moodlemcp never follows one in the data folder")
 	errNoFolder    = inputError("no download folder: name one in to (an absolute folder, which the user approves) or start moodlemcp " +
 		"with --data-dir DIR (MOODLEMCP_DATA_DIR) to save into DIR/downloads without asking")
-	errToOff = inputError("to is offered only over stdio, where the user approves the folder; this server saves into its data folder")
 	errPlanChanged = inputError("the files changed on Moodle since the user approved the folder; call again without confirm " +
 		"and ask the user again")
 )
@@ -280,9 +279,7 @@ type dlTarget struct {
 func (c *call) downloadTarget(k *kit, in downloadIn) (dlTarget, error) {
 	opts := k.reg.opts
 	if in.To != "" {
-		if !opts.FolderApproval {
-			return dlTarget{}, errToOff
-		}
+		// to is in the schema only with FolderApproval.
 		p, err := datadir.Folder(in.To)
 		if err != nil {
 			return dlTarget{}, inputError(err.Error())
@@ -305,6 +302,50 @@ func (c *call) downloadTarget(k *kit, in downloadIn) (dlTarget, error) {
 		}
 	}
 	return dlTarget{}, errNoFolder
+}
+
+// approved checks the user's approval of the target folder: pv is the
+// question when it is not approved yet; a confirmed call records it.
+func (c *call) approved(k *kit, target dlTarget, pv *Preview) (*Preview, error) {
+	key, err := c.approvalKey(k, target.abs)
+	if err != nil {
+		return nil, errNoToken
+	}
+	switch {
+	case k.reg.isApproved(key):
+		return nil, nil
+	case !c.req.Confirmed:
+		return pv, nil
+	case !c.req.Matches(pv):
+		return nil, errPlanChanged
+	}
+	k.reg.approve(key)
+	return nil, nil
+}
+
+// openTarget opens the folder a download writes to and names it
+// (folder: the data folder's download folder, or "." for an approved
+// folder); closeAll closes what it opened.
+func openTarget(k *kit, target dlTarget) (dl *datadir.Dir, folder string, closeAll func(), err error) {
+	if target.approve {
+		if dl, err = datadir.OpenFolder(target.abs); err != nil {
+			return nil, "", nil, inputError(err.Error())
+		}
+		return dl, ".", func() { _ = dl.Close() }, nil
+	}
+	root, err := datadir.Open(k.reg.opts.DataDir)
+	if err != nil {
+		return nil, "", nil, errNoDataDir
+	}
+	folder = k.reg.opts.DownloadFolder
+	if folder == "." {
+		return root, folder, func() { _ = root.Close() }, nil
+	}
+	if dl, err = root.Sub(folder); err != nil {
+		_ = root.Close()
+		return nil, "", nil, errDataSymlink
+	}
+	return dl, folder, func() { _ = dl.Close(); _ = root.Close() }, nil
 }
 
 // approvalKey is the keyed hash of a folder approval: the folder, the
@@ -453,42 +494,16 @@ func (c *call) download(k *kit, in downloadIn) (any, error) {
 	}
 	var probs problems
 	items, links := c.downloadPlan(cs, in, into, terms, since, now, &probs, &out)
-	folder := k.reg.opts.DownloadFolder
-	var dl *datadir.Dir
 	if target.approve {
-		key, err := c.approvalKey(k, target.abs)
-		if err != nil {
-			return nil, errNoToken
-		}
-		if !k.reg.isApproved(key) {
-			pv := approvalPreview(target.abs, items, out.Courses, into)
-			if !c.req.Confirmed {
-				return pv, nil
-			}
-			if !c.req.Matches(pv) {
-				return nil, errPlanChanged
-			}
-			k.reg.approve(key)
-		}
-		if dl, err = datadir.OpenFolder(target.abs); err != nil {
-			return nil, inputError(err.Error())
-		}
-		defer func() { _ = dl.Close() }()
-		folder = "."
-	} else {
-		root, err := datadir.Open(k.reg.opts.DataDir)
-		if err != nil {
-			return nil, errNoDataDir
-		}
-		defer func() { _ = root.Close() }()
-		dl = root
-		if folder != "." {
-			if dl, err = root.Sub(folder); err != nil {
-				return nil, errDataSymlink
-			}
-			defer func() { _ = dl.Close() }()
+		if pv, err := c.approved(k, target, approvalPreview(target.abs, items, out.Courses, into)); pv != nil || err != nil {
+			return pv, err
 		}
 	}
+	dl, folder, closeAll, err := openTarget(k, target)
+	if err != nil {
+		return nil, err
+	}
+	defer closeAll()
 	shown := func(rel string) string {
 		if folder == "." {
 			return rel

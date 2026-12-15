@@ -468,11 +468,11 @@ func roots(req *mcp.CallToolRequest) func(context.Context) ([]string, error) {
 		return nil
 	}
 	caps := req.ClientCapabilities()
-	if caps == nil || caps.RootsV2 == nil {
+	if caps == nil || caps.RootsV2 == nil { //nolint:staticcheck // roots only before 2026-07-28 (SEP-2577)
 		return nil
 	}
 	return func(ctx context.Context) ([]string, error) {
-		res, err := ss.ListRoots(ctx, nil)
+		res, err := ss.ListRoots(ctx, nil) //nolint:staticcheck // roots only before 2026-07-28 (SEP-2577)
 		if err != nil {
 			return nil, err
 		}

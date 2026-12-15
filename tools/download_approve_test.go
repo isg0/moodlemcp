@@ -225,3 +225,13 @@ func TestDownloadToRules(t *testing.T) {
 		t.Errorf("the data folder's downloads: %+v", a)
 	}
 }
+
+// A host without folder approval (the command line, a data folder only)
+// has no to.
+func TestDownloadToNeedsFolderApproval(t *testing.T) {
+	t.Parallel()
+	e, _ := dlEnv(t, tools.Options{})
+	if a := e.call(tools.ToolDownload, toArgs(newFolder(t), ``), tools.Confirm{}); !strings.Contains(a.Err, "unknown argument to") {
+		t.Errorf("%+v", a)
+	}
+}

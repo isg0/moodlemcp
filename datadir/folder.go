@@ -12,8 +12,8 @@ import (
 	"strings"
 )
 
-// ErrFolder: a folder named for a download (moodle_download's to) is not
-// one moodlemcp writes to. Every refusal of Folder matches it with
+// ErrFolder means a folder named for a download (moodle_download's to)
+// is not one moodlemcp writes to. Every refusal of Folder matches it with
 // errors.Is; its own text says why.
 var ErrFolder = errors.New("this folder cannot be used for downloads")
 
@@ -50,13 +50,13 @@ func Folder(path string) (string, error) {
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		for _, h := range homes(home) {
-			if same(p, h) || inside(h, p) {
+			if same(p, h, foldCase) || inside(h, p, filepath.Separator, foldCase) {
 				return "", errTooHigh
 			}
 		}
 	}
-	for _, s := range systemFolders() {
-		if same(p, s) || inside(p, s) {
+	for _, s := range systemFolders(runtime.GOOS) {
+		if same(p, s, foldCase) || inside(p, s, filepath.Separator, foldCase) {
 			return "", errSystem
 		}
 	}
@@ -111,41 +111,44 @@ func noLinks(p string) error {
 // homes is the home folder as named and by its real path.
 func homes(home string) []string {
 	out := []string{filepath.Clean(home)}
-	if real, err := filepath.EvalSymlinks(home); err == nil && real != out[0] {
-		out = append(out, real)
+	if resolved, err := filepath.EvalSymlinks(home); err == nil && resolved != out[0] {
+		out = append(out, resolved)
 	}
 	return out
 }
 
-// systemFolders are the folders no download goes into, nor below.
-func systemFolders() []string {
-	if runtime.GOOS == "windows" {
-		var out []string
-		for _, env := range []string{"SystemRoot", "windir", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData"} {
-			if v := os.Getenv(env); v != "" && filepath.IsAbs(v) {
-				out = append(out, filepath.Clean(v))
-			}
+// systemFolders are the folders no download goes into, nor below, on
+// the system goos.
+func systemFolders(goos string) []string {
+	if goos != "windows" {
+		return []string{"/bin", "/boot", "/dev", "/etc", "/lib", "/lib32", "/lib64", "/libx32", "/proc", "/run", "/sbin", "/snap",
+			"/sys", "/usr", "/var/lib", "/var/log", "/var/cache", "/var/spool", "/System", "/Library", "/private/etc", "/cores"}
+	}
+	out := []string{`C:\Windows`, `C:\Program Files`, `C:\Program Files (x86)`, `C:\ProgramData`}
+	for _, env := range []string{"SystemRoot", "windir", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData"} {
+		if v := os.Getenv(env); v != "" {
+			out = append(out, v)
 		}
-		return append(out, `C:\Windows`, `C:\Program Files`, `C:\Program Files (x86)`, `C:\ProgramData`)
 	}
-	return []string{"/bin", "/boot", "/dev", "/etc", "/lib", "/lib32", "/lib64", "/libx32", "/proc", "/run", "/sbin", "/snap",
-		"/sys", "/usr", "/var/lib", "/var/log", "/var/cache", "/var/spool", "/System", "/Library", "/private/etc", "/cores"}
+	return out
 }
 
-// same compares two clean paths (without case on Windows and macOS,
-// whose file systems usually ignore it).
-func same(a, b string) bool {
-	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
-		return strings.EqualFold(a, b)
+// foldCase: the file systems of Windows and macOS usually ignore case.
+var foldCase = runtime.GOOS == "windows" || runtime.GOOS == "darwin"
+
+// norm is a clean path as compared (lower case where case is ignored).
+func norm(p string, fold bool) string {
+	if fold {
+		return strings.ToLower(p)
 	}
-	return a == b
+	return p
 }
 
-// inside tells whether p lies below dir (both clean).
-func inside(p, dir string) bool {
-	prefix := strings.TrimSuffix(dir, string(filepath.Separator)) + string(filepath.Separator)
-	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
-		return len(p) > len(prefix) && strings.EqualFold(p[:len(prefix)], prefix)
-	}
-	return strings.HasPrefix(p, prefix)
+// same compares two clean paths.
+func same(a, b string, fold bool) bool { return norm(a, fold) == norm(b, fold) }
+
+// inside tells whether p lies below dir (both clean), with separator sep.
+func inside(p, dir string, sep byte, fold bool) bool {
+	prefix := strings.TrimSuffix(dir, string(sep)) + string(sep)
+	return strings.HasPrefix(norm(p, fold), norm(prefix, fold))
 }
