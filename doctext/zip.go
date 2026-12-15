@@ -480,7 +480,7 @@ func readXlsx(ctx context.Context, a *archive, lim Limits) (*Doc, error) {
 			b.d.note(NoteBroken)
 			continue
 		}
-		g, err := xlsxGrid(data, shared, b.stop)
+		g, err := xlsxGrid(data, shared, b.stop, b.cells)
 		if err != nil {
 			b.d.note(NoteBroken)
 		}
@@ -511,7 +511,8 @@ func (g *grid) formula(i, col int, f string) {
 	g.formulas[[2]int{i, col}] = f
 }
 
-// sheet adds a sheet as a unit: a heading with its size, then its rows.
+// sheet adds a sheet as a unit: a heading with its size, then its rows
+// while the budgets last.
 func (b *builder) sheet(name string, g grid) {
 	u := b.unit(name)
 	title := name
@@ -521,14 +522,18 @@ func (b *builder) sheet(name string, g grid) {
 	}
 	b.addOne(cleanLine(title), u, 1)
 	for i, r := range g.rows {
+		if b.full || i%1024 == 0 && b.ctx.Err() != nil {
+			break
+		}
 		b.add("R"+itoa(r)+": "+strings.Join(g.cells[i], " | "), u, 0)
 	}
 	b.d.sheets = append(b.d.sheets, g)
 }
 
-// xlsxGrid reads the cells of a sheet part.
-func xlsxGrid(data []byte, shared []string, stop func() bool) (grid, error) {
-	r := &xlsxReader{shared: shared, masters: map[string]string{}}
+// xlsxGrid reads the cells of a sheet part; charge counts each cell
+// against the text budget (builder.cells).
+func xlsxGrid(data []byte, shared []string, stop func() bool, charge func(int) bool) (grid, error) {
+	r := &xlsxReader{shared: shared, masters: map[string]string{}, charge: charge}
 	err := xmlWalk(data, stop, func(t xml.Token) {
 		switch e := t.(type) {
 		case xml.StartElement:
@@ -561,6 +566,7 @@ type xlsxReader struct {
 	shareOf     string
 	masters     map[string]string
 	rowFormulas map[int]string
+	charge      func(int) bool
 }
 
 func (r *xlsxReader) start(e xml.StartElement) {
@@ -617,13 +623,18 @@ func (r *xlsxReader) cell() {
 		}
 	}
 	col := len(r.row) + 1
-	if c, _, ok := parseCell(r.ref); ok && c >= col && c-col < 1000 {
+	if c, _, ok := parseCell(r.ref); ok && c >= col {
 		col = c
+	}
+	// A shared string counts each time a cell names it; a cell far to
+	// the right counts its padding.
+	if col > maxSheetCols || !r.charge(len(v)+slotCost*(col-len(r.row))) {
+		return
 	}
 	for len(r.row) < col-1 {
 		r.row = append(r.row, "")
 	}
-	r.row = append(r.row, strings.Join(strings.Fields(v), " "))
+	r.row = append(r.row, collapseSpace(v))
 	ft := strings.TrimSpace(r.f.String())
 	switch {
 	case ft != "" && r.shareOf != "":
@@ -823,11 +834,12 @@ func readOds(ctx context.Context, a *archive, lim Limits) (*Doc, error) {
 	return b.finish(), nil
 }
 
-// Caps of an OpenDocument sheet: the copies of a repeated row or column
-// that holds something, and the columns of a row.
+// Caps of a sheet: the copies of a repeated row or column (OpenDocument)
+// that holds something, and the columns of a row (16384, column XFD, as
+// in Excel).
 const (
 	maxOdsRepeat = 1000
-	maxOdsCols   = 16384
+	maxSheetCols = 16384
 )
 
 // odsReader is the state of reading an OpenDocument spreadsheet.
@@ -928,7 +940,7 @@ func (r *odsReader) end(name string) {
 // cell places a finished cell (repeated) in the row; an empty one only
 // moves the column.
 func (r *odsReader) cell() {
-	text := strings.Join(strings.Fields(r.cur.String()), " ")
+	text := collapseSpace(r.cur.String())
 	if text == "" {
 		text = strings.TrimSpace(r.value)
 	}
@@ -937,7 +949,7 @@ func (r *odsReader) cell() {
 		return
 	}
 	for range min(r.colRep, maxOdsRepeat) {
-		if r.col > maxOdsCols {
+		if r.col > maxSheetCols || !r.b.cells(len(text)+slotCost*(r.col-len(r.row))) {
 			return
 		}
 		for len(r.row) < r.col-1 {
@@ -967,7 +979,15 @@ func (r *odsReader) endRow() {
 		r.rowN += r.rowRep
 		return
 	}
-	for range min(r.rowRep, maxOdsRepeat) {
+	// Each copy of the row is spread out in the text, so each counts.
+	cost := 0
+	for _, c := range r.row {
+		cost += len(c) + slotCost
+	}
+	for k := range min(r.rowRep, maxOdsRepeat) {
+		if k > 0 && !r.b.cells(cost) {
+			return
+		}
 		for col, f := range r.rowFormulas {
 			r.g.formula(len(r.g.rows), col, f)
 		}
