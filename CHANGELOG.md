@@ -31,6 +31,28 @@ development state on `main`.
 
 ### Added
 
+- `moodle_admission_progress` counts tasks that are assignments of their
+  own ("Blatt 3, Aufgabe 1", "Aufgabe 3.2") as one sheet with the tasks'
+  points instead of one sheet per task; a partly graded sheet (`partial`)
+  passes once its points reach the per-sheet minimum, fails only when
+  its open tasks can no longer reach it, and lists its tasks with
+  `detail: "full"`.
+
+- `moodle_search` also searches each course's summary, its text blocks
+  (`core_block_get_course_blocks`; only blocks of type `html`, never the
+  lists Moodle makes of events or people) and its custom fields, as hits
+  of the new kind `course`.
+
+- Admission rules read a host's newer group fields: a group takes the
+  sheets of given Moodle courses (`courses`, `part`) or of the sections
+  that name an exercise type (`exerciseType`: theory, practical, lab;
+  also in the `rule` argument), and `each` holds its minimum on each
+  sheet; `sheetQuizzes.allowedMisses` adds the quiz condition, shown as
+  `unknown` (the quizzes are not read). `admission.Parse` refuses a field
+  it does not know with `admission.ErrUnknownField`, and a host that
+  returns it gets `unknown` with a note instead of a state counted under
+  part of its rule.
+
 - `moodle_download` saves course files into a data folder the user
   allows (`--data-dir`, `MOODLEMCP_DATA_DIR`, config `dataDir`; off by
   default, stdio only, never in HTTP mode, separate from `--allow-write`):
@@ -491,6 +513,36 @@ development state on `main`.
   entries past the 120th could not be reached before.
 
 ### Fixed
+
+- The `semester` filter also reads the course category's parents, so a
+  semester named only higher up ("Faculty / WiSe 2026/27 / Computer
+  Science") matches by name instead of by the start date. The parents are
+  read (two requests at most) only for courses whose own and category
+  names give no semester.
+
+- A grade item about the exam that is no exam (a question time, a review,
+  "Klausurbesprechung", "Repetitorium", "Tutorium", an office hour,
+  minutes, "Q&A", the exam rules) is no longer taken for the exam, and
+  "Final", "Resit", "Retake" and "Examination" are.
+
+- `moodle_download` tells a file's kind by ordered rules, the most
+  specific first: code, notebooks and archives by their extension are
+  `other` ("aufgabe3.py" is no sheet), "Übungsklausur" and "Probeklausur"
+  are exam practice, not sheets, "Übung Orga" is slides, "Klausurinfo"
+  reading, and "slide" counts only as a word ("Landslide" is no slide).
+
+- `moodlemcp login` and `login --browser` ask the site for its public
+  configuration first (`tool_mobile_get_public_config`, no token): the
+  browser link is also accepted when Moodle signs it with its own
+  `wwwroot` (another path, a `www.` alias), a site that does not let the
+  app in is named at once, and a site that wants the browser sign-in
+  says so before the password is asked.
+
+- Names and texts written in several languages (Moodle's multi-language
+  markup: `<span lang="de" class="multilang">`, `{mlang de}…{mlang}`,
+  `<lang lang="de">`) arrive in the user's language (the site info's
+  `lang`, else the markup's `other`, else its first language) instead of
+  with the markup or glued together; search matches them too.
 
 - moodle_overview and moodle_due mark a quiz that is open now and still
   needs an attempt, but closes after the window or never, with

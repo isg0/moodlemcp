@@ -429,7 +429,7 @@ func TestCallReadOnly(t *testing.T) {
 	}
 	e.fails(tools.ToolCallReadOnly, `{"function":"core_course_get_contents","arguments":{"wstoken":"x"}}`, "token")
 	e.fails(tools.ToolCallReadOnly, `{"function":"core_course_get_contents","arguments":{"bad name":1}}`, "invalid name")
-	e.fails(tools.ToolCallReadOnly, `{"function":"core_course_get_categories"}`, "does not offer")
+	e.fails(tools.ToolCallReadOnly, `{"function":"core_completion_get_course_completion_status"}`, "does not offer")
 	// A huge answer is cut.
 	e.f.Offer("core_course_get_recent_courses", true)
 	e.f.Lock(func() { e.f.Extra["core_course_get_recent_courses"] = []string{strings.Repeat("x", 160_000)} })

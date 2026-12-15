@@ -27,6 +27,11 @@ const (
 func loginSite(t *testing.T, calls *atomic.Int32) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/lib/ajax/service-nologin.php" {
+			// The site gives no public configuration: login goes on as before.
+			http.NotFound(w, r)
+			return
+		}
 		calls.Add(1)
 		if r.URL.Path != "/login/token.php" || r.Method != http.MethodPost || r.URL.RawQuery != "" {
 			http.NotFound(w, r)

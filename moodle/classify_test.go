@@ -28,7 +28,7 @@ func TestExceptionsThatAreNoRefusal(t *testing.T) {
 	t.Parallel()
 	f := testmoodle.New(t)
 	f.AllowInvalid = true
-	const fn = "core_course_get_categories"
+	const fn = "core_completion_get_course_completion_status"
 	f.Offer(fn, true)
 	ws := open(t, f)
 	for _, c := range []struct {

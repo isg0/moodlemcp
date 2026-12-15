@@ -13,6 +13,7 @@ import (
 	"io"
 	"io/fs"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -82,45 +83,59 @@ const (
 
 var downloadKinds = []string{kindSheet, kindSolution, kindScript, kindSlides, kindOther}
 
-// kindWords mark a kind in a file, activity or section name (folded:
-// lower case, umlauts as their base letter), in the order they are
-// tried: a "Lösung zu Blatt 3" is a solution.
-var kindWords = []struct {
-	kind  string
-	words []string
+// kindRules mark a kind in a file, activity or section name, tried from
+// the most specific to the weakest; the first match decides. A rule of
+// kind other ends the search: code, exam practice, papers, books and
+// videos are none of the kinds, whatever their activity or section says.
+// fileOnly rules look at the file's own name (its extension).
+var kindRules = []struct {
+	kind     string
+	re       *regexp.Regexp
+	fileOnly bool
 }{
-	{kindSolution, []string{"losung", "loesung", "solution", "lsg"}},
-	{kindSheet, []string{"blatt", "sheet", "ubung", "uebung", "exercise", "aufgabe", "homework", "problem set", "assignment"}},
-	{kindSlides, []string{"folie", "slide", "prasentation", "praesentation", "presentation"}},
-	{kindScript, []string{"skript", "script", "lecture notes", "vorlesungsnotizen"}},
+	// Code, notebooks, archives and data files ("aufgabe3.py").
+	{kindOther, regexp.MustCompile(`(?i)\.(` + codeExts + `)$`), true},
+	// "Lösung zur Probeklausur" is a solution, "Übungsklausur" practice
+	// for the exam, not an exercise sheet.
+	{kindSolution, regexp.MustCompile(`(?i)(lösung|loesung|losung|solution|musterlös|(^|[^a-z])lsg([^a-z]|$))`), false},
+	{kindOther, regexp.MustCompile(`(?i)(probeklausur|altklausur|übungsklausur|uebungsklausur|klausurvorbereitung|selbsttest|testfragen|mock.?exam|practice.?exam|old.?exam)`), false},
+	// Information about the exam is reading; about the organization,
+	// slides, even from the exercise part ("Übung Orga").
+	{kindScript, regexp.MustCompile(`(?i)(klausurinfo|klausur-info|prüfungsinfo|pruefungsinfo|exam.?info)`), false},
+	{kindSlides, regexp.MustCompile(`(?i)(organisatorisch|(^|[^a-z])orga([^a-z]|$))`), false},
+	{kindSheet, regexp.MustCompile(`(?i)(übung|uebung|ubung|blatt|aufgabe|exercise|sheet|assignment|homework|problem.set)`), false},
+	{kindSlides, regexp.MustCompile(`(?i)(folien|(^|[^a-z])slides?([^a-z]|$)|präsentation|praesentation|prasentation|presentation)`), false},
+	{kindOther, regexp.MustCompile(`(?i)(paper|artikel|article|journal|proceedings|preprint|veröffentlichung|publication|\[(19|20)\d\d\])`), false},
+	{kindOther, regexp.MustCompile(`(?i)(manual|user.?guide|handbuch|lehrbuch|textbook)`), false},
+	// A tutorial (the English document) is reading; a Tutorium (the
+	// German exercise session) a weak exercise hint below.
+	{kindScript, regexp.MustCompile(`(?i)(skript|script|lecture notes|mitschrift|vorlesungsnotizen|tutorial|(^|[^a-z])(chapter|kapitel)([^a-z]|$))`), false},
+	// Weak hints: a tutorial session, homework (HA), an exercise session
+	// (UE); below slides, so "UE3 Folien" stays slides.
+	{kindSheet, regexp.MustCompile(`(?i)(tutorium|(^|[^a-z])(ha|ue)([^a-z]|$))`), false},
+	{kindOther, regexp.MustCompile(`(?i)\.(mov|mp4|m4v|webm|mkv)$`), true},
+	{kindSlides, regexp.MustCompile(`(?i)\.(pptx?|odp|key)$`), true},
+	// The weakest: the lecture itself, a dated version or a numbered
+	// lecture file ("GdP-4-1").
+	{kindSlides, regexp.MustCompile(`(?i)(vorlesung|lecture|\(stand \d|(^|\s)[a-z]{2,5}[-_]\d{1,2}[-_])`), false},
 }
 
-// slideExts mark slides by the file's type when no name says the kind.
-var slideExts = []string{".ppt", ".pptx", ".odp", ".key"}
+// codeExts are the extensions of code, notebook, archive and data files.
+const codeExts = `java|py|ipynb|r|rmd|jl|m|c|cc|cpp|cxx|h|hh|hpp|hs|lhs|ml|mli|scala|kt|go|rs|swift|cs|js|mjs|ts|tsx|jsx|php|rb|pl|sh|bash|ps1|sql|asm|s|v|sv|vhd|vhdl|pro|lisp|scm|clj|erl|ex|exs|elm|fs|dart|lua|tex|jar|class|zip|tar|tgz|gz|bz2|xz|7z|rar|csv|tsv|json|xml|yaml|yml|dat|db|sqlite|parquet|arff`
 
 // fileKind is the kind of a file by its name, then its activity's, then
-// its section's; other when none says.
+// its section's (kindRules); other when none says.
 func fileKind(file, activity, section string) string {
-	for _, s := range []string{file, activity, section} {
-		f := foldKind(s)
-		for _, kw := range kindWords {
-			for _, w := range kw.words {
-				if strings.Contains(f, w) {
-					return kw.kind
-				}
+	for i, s := range []string{file, activity, section} {
+		s = strings.TrimSpace(s)
+		for _, r := range kindRules {
+			if (!r.fileOnly || i == 0) && r.re.MatchString(s) {
+				return r.kind
 			}
 		}
 	}
-	low := strings.ToLower(file)
-	if slices.ContainsFunc(slideExts, func(e string) bool { return strings.HasSuffix(low, e) }) {
-		return kindSlides
-	}
 	return kindOther
 }
-
-var kindFold = strings.NewReplacer("ä", "a", "ö", "o", "ü", "u", "ß", "ss", "_", " ", "-", " ")
-
-func foldKind(s string) string { return kindFold.Replace(strings.ToLower(s)) }
 
 // Statuses of a file of a download.
 const (

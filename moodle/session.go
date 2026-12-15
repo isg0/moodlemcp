@@ -223,7 +223,14 @@ func (s *WS) Call(ctx context.Context, function string, params url.Values, out a
 	if err := s.gate(function); err != nil {
 		return err
 	}
-	return s.call(ctx, function, params, out)
+	var raw json.RawMessage
+	if err := s.call(ctx, function, params, &raw); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(langRaw(raw, s.Info.Lang), out); err != nil {
+		return unreadable(function, err)
+	}
+	return nil
 }
 
 // call sends one function without the gate.
@@ -276,6 +283,10 @@ func (s *WS) Run(ctx context.Context, reqs []Req) ([]Res, error) {
 	res, err := s.run(ctx, pass)
 	for j, i := range idx {
 		out[i] = res[j]
+		if out[i].Err == nil && out[i].Raw != nil {
+			// Names and texts in the user's language (multilang.go).
+			out[i].Raw = langRaw(out[i].Raw, s.Info.Lang)
+		}
 	}
 	return out, err
 }

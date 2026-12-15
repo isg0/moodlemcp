@@ -20,12 +20,16 @@ import (
 // message/output/popup/externallib.php.
 func init() {
 	declared[FnCoursesByField] = []string{"courses", "courses.id", "courses.shortname", "courses.fullname",
-		"courses.categoryname", "courses.contacts", "courses.contacts.fullname", "courses.format", "courses.startdate",
+		"courses.categoryname", "courses.categoryid", "courses.summary", "courses.customfields", "courses.customfields.name",
+		"courses.customfields.type", "courses.customfields.value", "courses.contacts", "courses.contacts.fullname", "courses.format", "courses.startdate",
 		"courses.marker"}
 	declared[FnNotifications] = []string{"notifications", "notifications.id", "notifications.useridto",
 		"notifications.subject", "notifications.text", "notifications.contexturl", "notifications.contexturlname",
 		"notifications.timecreated", "notifications.timeread", "notifications.component", "notifications.eventtype",
 		"unreadcount"}
+	declared[FnCategories] = []string{"id", "name", "path"}
+	declared[FnCourseBlocks] = []string{"blocks", "blocks.name", "blocks.contents", "blocks.contents.title",
+		"blocks.contents.content", "blocks.contents.footer"}
 	declared[FnForums] = append(declared[FnForums], "istracked", "unreadpostscount")
 	declared[FnDiscussions] = append(declared[FnDiscussions], "discussions.numunread", "discussions.starred")
 }
@@ -40,6 +44,8 @@ func TestFilterFieldsAreDeclared(t *testing.T) {
 		v      any
 	}{
 		{FnCoursesByField, "courses.", CourseInfo{}},
+		{FnCategories, "", Category{}},
+		{FnCourseBlocks, "blocks.", Block{}},
 		{FnForums, "", TrackedForum{}},
 		{FnDiscussions, "discussions.", TrackedDiscussion{}},
 		{FnNotifications, "", Notifications{}},

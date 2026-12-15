@@ -93,8 +93,10 @@ func browserLoginURL(site *url.URL, passport string) string {
 }
 
 // decodeAppLink checks the pasted link against site and passport and
-// returns the token alone.
-func decodeAppLink(site *url.URL, passport, link string) (string, error) {
+// returns the token alone. The link may also be signed with root, the
+// wwwroot the site names in its public configuration (another path, a
+// www. alias, http where https was typed).
+func decodeAppLink(site *url.URL, passport, link string, root ...*url.URL) (string, error) {
 	link = strings.TrimSpace(link)
 	if strings.Contains(link, "%") {
 		var err error
@@ -125,11 +127,16 @@ func decodeAppLink(site *url.URL, passport, link string) (string, error) {
 	}
 	// Moodle's $CFG->wwwroot has no trailing slash (ParseSite cuts it), a
 	// lower-case host and no default port, as canonicalSite.
-	sum := md5.Sum([]byte(canonicalSite(site) + passport)) //nolint:gosec // see the import.
-	if subtle.ConstantTimeCompare([]byte(strings.ToLower(parts[0])), []byte(hex.EncodeToString(sum[:]))) != 1 {
-		return "", errBrowserOther
+	for _, u := range append([]*url.URL{site}, root...) {
+		if u == nil {
+			continue
+		}
+		sum := md5.Sum([]byte(canonicalSite(u) + passport)) //nolint:gosec // see the import.
+		if subtle.ConstantTimeCompare([]byte(strings.ToLower(parts[0])), []byte(hex.EncodeToString(sum[:]))) == 1 {
+			return parts[1], nil
+		}
 	}
-	return parts[1], nil
+	return "", errBrowserOther
 }
 
 // Lines about opening the browser.
@@ -159,6 +166,10 @@ func loginBrowser(ctx context.Context, cfg *config, store string, opts browserOp
 	if err != nil {
 		return err
 	}
+	pc, err := fetchPublicConfig(ctx, cfg, site)
+	if errors.Is(err, errNoApp) {
+		return err
+	}
 	colors := ansiFor(stderr)
 	// The handoff writes to stderr while the prompt waits.
 	stderr = &lockedWriter{w: stderr}
@@ -186,7 +197,7 @@ func loginBrowser(ctx context.Context, cfg *config, store string, opts browserOp
 		if strings.TrimSpace(link) == "" {
 			return "", errBrowserEmpty
 		}
-		return decodeAppLink(site, passport, link)
+		return decodeAppLink(site, passport, link, pc.root())
 	}
 	tok, err := awaitLink(ctx, ln, check, stdin, stderr, colors.bold("Link (hidden): "), browserClickWait)
 	if err != nil {

@@ -20,7 +20,7 @@ var toolRuns = map[string][]string{
 	tools.ToolOverview:       {`{"days":30}`, `{"term":"all"}`, `{"semester":"WS26","teacher":"Müller"}`},
 	tools.ToolDue:            {`{"days":30}`, `{"courseId":14}`, `{"teacher":"Hopper"}`},
 	tools.ToolGradeSum:       {`{}`, `{"courseId":12}`},
-	tools.ToolAdmission:      {`{}`, `{"courseId":12,"rule":{"combined":{"value":50,"unit":"percent"}}}`},
+	tools.ToolAdmission:      {`{}`, `{"courseId":12,"rule":{"combined":{"value":50,"unit":"percent"}}}`, `{"courseId":12,"rule":{"groups":[{"name":"T","exerciseType":"theory","min":{"value":1,"unit":"points"}}]}}`},
 	tools.ToolWhatsNew:       {`{}`, `{"courseId":12,"hours":336}`, `{"semester":"WiSe 2026/27"}`},
 	tools.ToolMyCourses:      {`{}`, `{"includeHidden":true}`},
 	tools.ToolCourseContents: {`{"courseId":12}`, `{"courseId":12,"moduleId":502}`, `{"course":"ALGO"}`},
@@ -50,11 +50,13 @@ var toolRuns = map[string][]string{
 // unusedOn are declared functions the runs above need not reach on a
 // line: the older quiz attempts function where the newer one exists
 // (5.x), else the newer one (4.5 has only the older).
+// (the parent categories are read only for a semester no course or
+// category name gives).
 func unusedOn(l testmoodle.Line) map[string]bool {
 	if l.Knows(moodle.FnQuizAttempts) {
-		return map[string]bool{moodle.FnQuizAttemptsOld: true}
+		return map[string]bool{moodle.FnQuizAttemptsOld: true, moodle.FnCategories: true}
 	}
-	return map[string]bool{moodle.FnQuizAttempts: true}
+	return map[string]bool{moodle.FnQuizAttempts: true, moodle.FnCategories: true}
 }
 
 // Every tool reaches Moodle only through the functions it declares (plus

@@ -1108,3 +1108,74 @@ user's own tools. What was decided:
   the SHA-256 of what it wrote: a file the user changed stays, and a file
   of a node no longer exported is removed only when unchanged.
   moodlemcp draws nothing itself.
+
+## Addendum 2026-12-15: rule fields and names of real sites
+
+Hosts that store the user's rule had moved on: their stored groups and
+rules carried fields `admission.Parse` dropped silently, so a group
+without keywords took no sheets, a minimum on each sheet became a sum,
+and a rule of only a quiz condition failed. What was decided:
+
+- **A field the rule does not know is refused.** `admission.Parse`
+  decodes with unknown fields disallowed and answers
+  `admission.ErrUnknownField`. A host returns that error (wrapped or not)
+  from `AdmissionRule`; the course then reads `unknown` with a fixed note
+  and `ruleSource: "host"`. Counting under the rest of a rule could claim
+  a state the whole rule does not give.
+- **The host's fields, ported.** A group may take the sheets of Moodle
+  courses (`courses`; `part` names the part of the module, and the host
+  lists that part's courses in `courses`, since moodlemcp knows no
+  parts), or of the sections that name an exercise type
+  (`exerciseType`: `theory`, `practical`, `lab`, read from the section
+  name with fixed word rules; the sections are read only for such a
+  rule). A sheet goes to the group of its course, then of its type, then
+  by keyword; a group by course or type never takes a sheet by its
+  title. `each` holds the group's minimum on each sheet (missed once one
+  fails, unknown while one cannot be told). `sheetQuizzes.allowedMisses`
+  is shown with state `unknown`: the quiz results are not read, so a rule
+  with it never reads `reached` on the points alone. The `rule` argument
+  gains `exerciseType` (the user can say "half of the theory points");
+  the host-only fields stay out of the tool list.
+- **Multi-language names in the user's language.** Web service answers
+  are not filtered (core_external's settings default to `filter` off), so
+  Moodle's multi-language markup (`<span lang class="multilang">`, the
+  multilang2 filter's `{mlang xx}`, the old `<lang>`) can arrive as it is.
+  `moodle.WS` reads every answer string that holds it for the site
+  info's `lang` (then the markup's `other`, then its first language)
+  before any decoder sees it, so names, descriptions and search agree.
+  Asking Moodle to filter (`moodlewssettingfilter`) was not taken: it
+  runs every enabled filter, which adds links and markup to the texts.
+  A name the site already stripped of its tags comes glued and stays so.
+- **The public configuration before a login.** `moodlemcp login` and
+  `login --browser` post `tool_mobile_get_public_config` to
+  `lib/ajax/service-nologin.php`, without a token or a cookie, as the
+  Moodle app does (4.5.17 and 5.3.2 declare it `ajax` and not
+  `loginrequired`). The browser link is accepted when signed with the
+  typed address or with the `wwwroot` the site names; a site with web
+  services or the mobile service off is refused at once; `typeoflogin` 2
+  or 3 prints a hint before the password prompt (a password still works
+  for the site's own accounts). A site that does not answer is logged in
+  to as before. Choosing an identity provider (`oauthsso`) was left out:
+  Moodle's own page offers the choice.
+- **The semester from the category path.** When neither a course's names
+  nor its category's name give a semester, the semester filter reads the
+  category (`core_course_get_categories`, criterion `ids`, without
+  subcategories; 4.5 and 5.3 alike) for its path and then the parents'
+  names, two requests at most and only then. Moodle answers only the
+  categories the user may see; a failure leaves the dates to decide.
+- **Course texts in the search.** `moodle_search` gains the kind
+  `course`: the course summary, the custom fields Moodle exports to the
+  user (`customfields` of `core_course_get_courses_by_field`) and the
+  course's text blocks (`core_block_get_course_blocks` with
+  `returncontents`). Only blocks of type `html` are read: other blocks
+  are lists Moodle makes (events, people online, links), and a person's
+  name must not become a search hit of its own.
+- **Sheets split into one assignment per task.** This changes "without
+  per-task points" above: where each task of a sheet is an assignment of
+  its own ("Blatt 3, Aufgabe 2", "Aufgabe 3.2"), two or more of one sheet
+  become one sheet with the tasks' points (`admission.Sheet.Tasks`), read
+  from the titles alone (fixed name rules, no rule invented). A sheet
+  some of whose tasks are graded is `partial`: its ungraded tasks'
+  maximum stays open, it passes once its points reach the per-sheet
+  minimum and fails only when the open tasks can no longer reach it.
+  `moodle_due` keeps listing each task: each is a hand-in of its own.

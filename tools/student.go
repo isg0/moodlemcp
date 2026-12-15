@@ -5,6 +5,7 @@ package tools
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -460,6 +461,10 @@ type sheetLine struct {
 	Closed bool `json:"closed,omitempty"`
 	// Scale: graded on a scale, no points (result unknown).
 	Scale bool `json:"scale,omitempty"`
+	// Partial: some of the sheet's tasks are graded; Tasks (detail full)
+	// are its tasks when each is an assignment of its own.
+	Partial bool             `json:"partial,omitempty"`
+	Tasks   []admission.Task `json:"tasks,omitempty"`
 }
 
 type admissionCourse struct {
@@ -481,6 +486,11 @@ type admissionCourse struct {
 	Incomplete    bool   `json:"incomplete,omitempty"`
 	Note          string `json:"note,omitempty"`
 	Error         string `json:"error,omitempty"`
+	// SheetQuizzes is the rule's quiz condition (its state is unknown:
+	// the quiz results are not read).
+	SheetQuizzes *admission.QuizStatus `json:"sheetQuizzes,omitempty"`
+	// unreadable: the host's rule has a field this version does not read.
+	unreadable bool
 }
 
 type admissionOut struct {
@@ -492,6 +502,14 @@ type admissionOut struct {
 	Incomplete bool              `json:"incomplete,omitempty"`
 	Stored     bool              `json:"stored"`
 }
+
+// unreadableRuleNote: the host's rule cannot be read whole, so the state
+// is unknown (counting under the rest of the rule could claim a state the
+// whole rule does not give).
+const unreadableRuleNote = "the app's saved rule has a field this version does not read; the state is unknown until moodlemcp is updated"
+
+// quizNote: the quiz condition of a rule is not read from Moodle.
+const quizNote = "the sheets' quizzes are not read; check them in Moodle"
 
 const noRuleNote = "No admission rule is known for this course. Ask the user for it (for example 50 percent of all sheet points, " +
 	"or 50 percent on every sheet with one allowed fail) and call again with rule; never assume one."
@@ -512,12 +530,13 @@ var ruleSchema = map[string]any{"type": "object", "additionalProperties": false,
 		"perSheet":       withDesc(minSchema, "minimum on each sheet"),
 		"allowedFails":   intProp("sheets that may miss the per-sheet minimum (without one: score 0)", 0, admission.MaxSheets),
 		"expectedSheets": intProp("sheets the term will have; unpublished ones count as open", 1, admission.MaxSheets),
-		"groups": map[string]any{"type": "array", "maxItems": 6, "description": "minimums per exercise type, matched by title keyword",
-			"items": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"name", "match", "min"},
+		"groups": map[string]any{"type": "array", "maxItems": 6, "description": "minimums per exercise type, by title keyword or section type",
+			"items": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"name", "min"},
 				"properties": map[string]any{
-					"name":  map[string]any{"type": "string", "minLength": 1, "maxLength": 60},
-					"match": map[string]any{"type": "array", "minItems": 1, "maxItems": 8, "items": map[string]any{"type": "string", "minLength": 1, "maxLength": 40}},
-					"min":   minSchema,
+					"name":         map[string]any{"type": "string", "minLength": 1, "maxLength": 60},
+					"match":        map[string]any{"type": "array", "maxItems": 8, "items": map[string]any{"type": "string", "minLength": 1, "maxLength": 40}},
+					"exerciseType": map[string]any{"type": "string", "enum": []string{admission.TypeTheory, admission.TypePractical, admission.TypeLab}},
+					"min":          minSchema,
 				}}},
 	}}
 
@@ -546,7 +565,7 @@ func (k *kit) admissionTool() *Tool {
 			"includeQuizzes": boolProp("count graded quizzes as sheets too (default only assignments)"),
 			"detail":         detailProp(),
 		})),
-		[]string{moodle.FnUsersCourses, moodle.FnAssignments, moodle.FnGradeItems, moodle.FnSubmissionStatus},
+		[]string{moodle.FnUsersCourses, moodle.FnAssignments, moodle.FnGradeItems, moodle.FnSubmissionStatus, moodle.FnContents},
 		func(c *call, in admissionIn) (any, error) {
 			id, err := c.courseByName(in.CourseID, in.Course)
 			if err != nil {
@@ -578,15 +597,42 @@ func (c *call) admission(in admissionIn, inRule *admission.Rule, now time.Time) 
 	if err != nil {
 		return nil, err
 	}
+	var probs problems
+	// The rules first: a group by exercise type needs the course's sections.
+	host := hostRules(c.p, c.s)
+	acs := make([]admissionCourse, len(cs))
+	rules := make([]*admission.Rule, len(cs))
+	var typed []int
+	for i, co := range cs {
+		acs[i] = admissionCourse{CourseID: co.ID, Course: co.ShortName, RuleSource: "none"}
+		rules[i] = inRule
+		if inRule != nil {
+			acs[i].RuleSource = "input"
+		} else if host != nil {
+			rules[i] = c.hostRule(host, co, &acs[i], &probs)
+		}
+		if rules[i] != nil && slices.ContainsFunc(rules[i].Groups, admission.Group.ByType) {
+			typed = append(typed, i)
+		}
+	}
 	var more []moodle.Req
 	if len(cs) > 0 {
 		more = append(more, moodle.AssignmentsReq(courseIDs(cs)))
+	}
+	for _, i := range typed {
+		more = append(more, moodle.ContentsLightReq(cs[i].ID))
 	}
 	head, items, errs, err := c.gradeBatch(cs, more...)
 	if err != nil {
 		return nil, err
 	}
-	var probs problems
+	types := make([]map[modKey]string, len(cs))
+	for j, i := range typed {
+		types[i] = sectionTypes(head[1+j])
+		if types[i] == nil {
+			probs.note(cs[i].ShortName + ": the sections could not be read, so the groups by exercise type take no sheets")
+		}
+	}
 	assigns := map[int64]moodle.Assignment{}
 	if len(head) > 0 {
 		if byCourse, err := moodle.AssignmentsByCourse(head[0]); err != nil {
@@ -602,16 +648,9 @@ func (c *call) admission(in admissionIn, inRule *admission.Rule, now time.Time) 
 		}
 	}
 	closed := c.closedSheets(cs, items, errs, assigns, now, &probs)
-	host := hostRules(c.p, c.s)
 	out := admissionOut{Term: view, Courses: []admissionCourse{}}
 	for i, co := range cs {
-		ac := admissionCourse{CourseID: co.ID, Course: co.ShortName, RuleSource: "none"}
-		rule := inRule
-		if rule != nil {
-			ac.RuleSource = "input"
-		} else if host != nil {
-			rule = c.hostRule(host, co, &ac, &probs)
-		}
+		ac, rule := acs[i], rules[i]
 		if errs[i] != nil {
 			ac.Error = PublicError(errs[i])
 			probs.add(co.ShortName+" grades", errs[i])
@@ -619,8 +658,13 @@ func (c *call) admission(in admissionIn, inRule *admission.Rule, now time.Time) 
 			out.Courses = append(out.Courses, ac)
 			continue
 		}
-		sheets, dues := sheetsOf(co.ID, items[i], assigns, closed, in.Sheets, in.IncludeQuizzes, c.location())
-		fillAdmission(&ac, rule, admission.Compute(rule, sheets), dues, isFull)
+		sheets, dues := sheetsOf(co.ID, items[i], assigns, closed, types[i], in.Sheets, in.IncludeQuizzes, c.location())
+		st := admission.Compute(rule, sheets)
+		if ac.unreadable {
+			// The host's rule has a field this version does not read.
+			st.State, st.Combined.State = admission.Unknown, admission.Unknown
+		}
+		fillAdmission(&ac, rule, st, dues, isFull)
 		out.Courses = append(out.Courses, ac)
 	}
 	out.Errors, out.Incomplete = probs, probs.any()
@@ -632,6 +676,10 @@ func (c *call) admission(in admissionIn, inRule *admission.Rule, now time.Time) 
 func (c *call) hostRule(host AdmissionRules, co moodle.Course, ac *admissionCourse, probs *problems) *admission.Rule {
 	r, err := host.AdmissionRule(c.ctx, co.ID)
 	switch {
+	case errors.Is(err, admission.ErrUnknownField):
+		ac.RuleSource, ac.unreadable = "host", true
+		ac.Note = unreadableRuleNote
+		probs.note(co.ShortName + ": " + unreadableRuleNote)
 	case err != nil:
 		ac.Note = "the app could not read its saved admission rule"
 		probs.note(co.ShortName + ": the app could not read its saved admission rule")
@@ -657,6 +705,10 @@ func fillAdmission(ac *admissionCourse, rule *admission.Rule, st admission.Statu
 		ac.Excluded, ac.ExcludedCount = st.Excluded, len(st.Excluded)
 	}
 	ac.Summary = admissionSummary(st, rule != nil)
+	if st.SheetQuizzes != nil {
+		ac.SheetQuizzes = st.SheetQuizzes
+		ac.Note = strings.TrimSpace(ac.Note + " " + quizNote)
+	}
 	if rule == nil && ac.Note == "" {
 		ac.Note = noRuleNote
 	}
@@ -672,8 +724,12 @@ func fillAdmission(ac *admissionCourse, rule *admission.Rule, st admission.Statu
 		if !isFull && (s.Expected || s.Result == admission.ResultPass || s.Result == admission.ResultBonus) {
 			continue
 		}
-		ac.Sheets = append(ac.Sheets, sheetLine{Title: s.Title, Due: dues[s.ID], Achieved: s.Achieved, Max: s.Max,
-			Result: s.Result, Expected: s.Expected, Closed: s.Closed, Scale: s.Scale})
+		line := sheetLine{Title: s.Title, Due: dues[s.ID], Achieved: s.Achieved, Max: s.Max,
+			Result: s.Result, Expected: s.Expected, Closed: s.Closed, Scale: s.Scale, Partial: s.Partial}
+		if isFull {
+			line.Tasks = s.Tasks
+		}
+		ac.Sheets = append(ac.Sheets, line)
 	}
 }
 
@@ -681,13 +737,9 @@ func fillAdmission(ac *admissionCourse, rule *admission.Rule, st admission.Statu
 // quiz items when asked), joined with the assignments for due dates and
 // for a maximum where the grade item has none, in due order.
 func sheetsOf(courseID int64, items []moodle.GradeItem, assigns map[int64]moodle.Assignment, closed map[int64]bool,
-	words []string, quizzes bool, loc *time.Location,
+	types map[modKey]string, words []string, quizzes bool, loc *time.Location,
 ) ([]admission.Sheet, map[int64]*stamp) {
-	type row struct {
-		s   admission.Sheet
-		due int64
-	}
-	var rows []row
+	var rows []sheetRow
 	dues := map[int64]*stamp{}
 	seen := map[int64]bool{}
 	match := func(title string) bool {
@@ -707,7 +759,8 @@ func sheetsOf(courseID int64, items []moodle.GradeItem, assigns map[int64]moodle
 		if g.ItemType != "mod" || !counted || !match(g.ItemName) {
 			continue
 		}
-		s := admission.Sheet{ID: g.ID, Title: g.ItemName, Hidden: bool(g.GradeIsHidden), Scale: isScale(g)}
+		s := admission.Sheet{ID: g.ID, Title: g.ItemName, Hidden: bool(g.GradeIsHidden), Scale: isScale(g),
+			CourseID: courseID, Type: types[modKey{g.ItemModule, g.ItemInstance}]}
 		// Points count from the item's minimum: a sheet graded at its
 		// minimum (or below) earned nothing.
 		lo := ptrVal(g.GradeMin)
@@ -731,7 +784,7 @@ func sheetsOf(courseID int64, items []moodle.GradeItem, assigns map[int64]moodle
 		if s.Max != nil && *s.Max <= 0 {
 			s.Max = nil
 		}
-		rows = append(rows, row{s, due})
+		rows = append(rows, sheetRow{s, due})
 		dues[s.ID] = minuteAt(due, loc)
 	}
 	// Assignments with points that have no grade item the user may see.
@@ -739,11 +792,13 @@ func sheetsOf(courseID int64, items []moodle.GradeItem, assigns map[int64]moodle
 		if a.Course != courseID || seen[a.ID] || a.Grade <= 0 || !match(a.Name) {
 			continue
 		}
-		s := admission.Sheet{ID: -a.ID, Title: a.Name, Max: ptr(a.Grade), Closed: closed[a.ID]}
-		rows = append(rows, row{s, a.DueDate})
+		s := admission.Sheet{ID: -a.ID, Title: a.Name, Max: ptr(a.Grade), Closed: closed[a.ID],
+			CourseID: courseID, Type: types[modKey{"assign", a.ID}]}
+		rows = append(rows, sheetRow{s, a.DueDate})
 		dues[s.ID] = minuteAt(a.DueDate, loc)
 	}
-	slices.SortStableFunc(rows, func(a, b row) int {
+	rows = groupTasks(rows, dues)
+	slices.SortStableFunc(rows, func(a, b sheetRow) int {
 		ad, bd := a.due, b.due
 		if ad == 0 {
 			ad = 1 << 62
@@ -758,6 +813,125 @@ func sheetsOf(courseID int64, items []moodle.GradeItem, assigns map[int64]moodle
 		out = append(out, r.s)
 	}
 	return out, dues
+}
+
+// modKey names an activity by its module and instance, as a grade item
+// does.
+type modKey struct {
+	mod      string
+	instance int64
+}
+
+// sectionTypes maps each activity of a course's sections to the exercise
+// type its section names; nil when the sections could not be read.
+func sectionTypes(r moodle.Res) map[modKey]string {
+	secs, err := moodle.DecodeSections(r)
+	if err != nil {
+		return nil
+	}
+	out := map[modKey]string{}
+	for _, sec := range secs {
+		t := admission.ExerciseTypeOf(sec.Name)
+		if t == "" {
+			continue
+		}
+		for _, m := range sec.Modules {
+			out[modKey{m.ModName, m.Instance}] = t
+		}
+	}
+	return out
+}
+
+// sheetRow is a sheet with its due date, for the order.
+type sheetRow struct {
+	s   admission.Sheet
+	due int64
+}
+
+// groupTasks makes the assignments that are tasks of one sheet ("Blatt
+// 3, Aufgabe 1", "Aufgabe 3.2"; two or more of the same sheet) one sheet
+// with the tasks' points: graded when every task is, partly graded while
+// some are (the others' maximum stays open), its maximum the sum when
+// every task's is known, hidden or on a scale when a task is. A task not
+// handed in before its cut-off counts with no points. The sheet keeps the
+// first task's id and the earliest due date.
+func groupTasks(rows []sheetRow, dues map[int64]*stamp) []sheetRow {
+	byNum := map[int][]int{}
+	var order []int
+	for i, r := range rows {
+		if n, _, ok := admission.SheetTask(r.s.Title); ok {
+			if byNum[n] == nil {
+				order = append(order, n)
+			}
+			byNum[n] = append(byNum[n], i)
+		}
+	}
+	drop := map[int]bool{}
+	var made []sheetRow
+	for _, n := range order {
+		idx := byNum[n]
+		if len(idx) < 2 {
+			continue
+		}
+		first := rows[idx[0]]
+		sh := admission.Sheet{ID: first.s.ID, Title: "Sheet " + strconv.Itoa(n), CourseID: first.s.CourseID, Type: first.s.Type}
+		due, dueID := first.due, first.s.ID
+		var top, got, pending float64
+		maxKnown, graded, open, closed := true, 0, 0, 0
+		for _, i := range idx {
+			drop[i] = true
+			t := rows[i].s
+			_, label, _ := admission.SheetTask(t.Title)
+			task := admission.Task{Label: label, Title: t.Title, Max: t.Max, Achieved: t.Achieved}
+			if t.Closed && t.Achieved == nil && !t.Hidden {
+				task.Achieved = ptr(0.0)
+				closed++
+			}
+			sh.Tasks = append(sh.Tasks, task)
+			sh.Hidden = sh.Hidden || t.Hidden
+			sh.Scale = sh.Scale || t.Scale
+			if t.Max == nil {
+				maxKnown = false
+			} else {
+				top += *t.Max
+			}
+			if task.Achieved != nil && !t.Hidden {
+				got += *task.Achieved
+				graded++
+			} else if !t.Hidden {
+				open++
+				if t.Max != nil {
+					pending += *t.Max
+				}
+			}
+			if d := rows[i].due; d > 0 && (due == 0 || d < due) {
+				due, dueID = d, t.ID
+			}
+		}
+		if maxKnown {
+			sh.Max = ptr(top)
+		}
+		switch {
+		case closed == len(idx):
+			sh.Closed = true
+		case graded > 0 && open == 0:
+			sh.Achieved = ptr(got)
+		case graded > 0:
+			sh.Achieved, sh.Partial, sh.Pending = ptr(got), true, pending
+		}
+		dues[sh.ID] = dues[dueID]
+		made = append(made, sheetRow{sh, due})
+	}
+	if len(made) == 0 {
+		return rows
+	}
+	out := make([]sheetRow, 0, len(rows)-len(drop)+len(made))
+	for i, r := range rows {
+		if !drop[i] {
+			out = append(out, r)
+		}
+	}
+	return append(out, made...)
 }
 
 // closedSheets finds the assignments that can no longer be handed in and

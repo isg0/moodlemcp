@@ -142,6 +142,14 @@ func login(ctx context.Context, cfg *config, store, username string, stdin io.Re
 	if note != "" {
 		_, _ = fmt.Fprintln(stderr, note)
 	}
+	// The site's public configuration says up front whether the app may
+	// sign in at all and how the site wants it to.
+	switch pc, err := fetchPublicConfig(ctx, cfg, site); {
+	case errors.Is(err, errNoApp):
+		return err
+	case err == nil && pc.browserOnly():
+		_, _ = fmt.Fprintln(stderr, browserHint)
+	}
 	r := bufio.NewReader(stdin)
 	if username = strings.TrimSpace(username); username == "" {
 		_, _ = fmt.Fprintf(stderr, "Moodle user name for %s: ", site.Host)

@@ -21,6 +21,8 @@ import (
 const (
 	fnCoursesByField = "core_course_get_courses_by_field"
 	fnNotifications  = "message_popup_get_popup_notifications"
+	fnCategories     = "core_course_get_categories"
+	fnCourseBlocks   = "core_block_get_course_blocks"
 )
 
 // FilterData is the data of these functions.
@@ -28,8 +30,14 @@ type FilterData struct {
 	// Contacts are the full names of each course's contacts (Moodle's
 	// course contacts: the teachers by default), by course id.
 	Contacts map[int64][]string
-	// CategoryNames name the course categories by id.
-	CategoryNames map[int64]string
+	// CategoryNames name the course categories by id; CategoryParents
+	// gives a category's parent (none: a top category).
+	CategoryNames   map[int64]string
+	CategoryParents map[int64]int64
+	// CustomFields are each course's custom fields as
+	// export_instance_data gives them (name, shortname, type, valueraw,
+	// value), by course id.
+	CustomFields map[int64][]map[string]any
 	// Notifications are the user's popup notifications (id, subject,
 	// smallmessage, fullmessage, fullmessagehtml, contexturl,
 	// contexturlname, timecreated, timeread, component, eventtype,
@@ -42,7 +50,11 @@ type FilterData struct {
 func init() {
 	signatures[fnCoursesByField] = []string{"field:alpha", "value"}
 	signatures[fnNotifications] = []string{"useridto:int!", "newestfirst:bool", "limit:int", "offset:int"}
+	signatures[fnCategories] = []string{"criteria[][key]:alpha!", "criteria[][value]!", "addsubcategories:bool"}
 	laneAnswers[fnCoursesByField] = (*Fake).coursesByField
+	laneAnswers[fnCategories] = (*Fake).categories
+	signatures[fnCourseBlocks] = []string{"courseid:int!", "returncontents:bool"}
+	laneAnswers[fnCourseBlocks] = (*Fake).courseBlocks
 	laneAnswers[fnNotifications] = (*Fake).popupNotifications
 	laneSeeds = append(laneSeeds, (*Fake).seedFilter)
 }
@@ -107,6 +119,9 @@ func (f *Fake) coursesByField(form url.Values) any {
 			"lang": "", "theme": "", "marker": cmp.Or(c["marker"], any(0)), "filters": []any{},
 			"courseformatoptions": []any{map[string]any{"name": "hiddensections", "value": 1}},
 		}
+		if cf := f.Filter.CustomFields[id]; cf != nil {
+			course["customfields"] = cf
+		}
 		for _, k := range []string{"startdate", "enddate"} {
 			if course[k] == nil {
 				course[k] = 0
@@ -115,6 +130,77 @@ func (f *Fake) coursesByField(form url.Values) any {
 		courses = append(courses, course)
 	}
 	return map[string]any{"courses": courses, "warnings": warnings}
+}
+
+// categories answers core_course_get_categories for the criterion ids
+// (course/externallib.php, 4.5 and 5.3 alike): the categories asked for
+// that exist, sorted by path, each with its name and path of ids; with
+// addsubcategories (the default) their subcategories too.
+func (f *Fake) categories(form url.Values) any {
+	var ids []int64
+	for i := 0; form.Has("criteria[" + strconv.Itoa(i) + "][key]"); i++ {
+		k := "criteria[" + strconv.Itoa(i) + "]"
+		if form.Get(k+"[key]") != "ids" {
+			return map[string]any{"exception": "invalid_parameter_exception", "errorcode": "invalidparameter",
+				"message": "Invalid parameter value detected (the fake knows the key ids only)"}
+		}
+		for _, raw := range strings.Split(form.Get(k+"[value]"), ",") {
+			if id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); err == nil {
+				ids = append(ids, id)
+			}
+		}
+	}
+	path := func(id int64) string {
+		p := ""
+		for at, n := id, 0; at != 0 && n < 10; at, n = f.Filter.CategoryParents[at], n+1 {
+			p = "/" + strconv.FormatInt(at, 10) + p
+		}
+		return p
+	}
+	want := map[int64]bool{}
+	for _, id := range ids {
+		if _, ok := f.Filter.CategoryNames[id]; ok {
+			want[id] = true
+		}
+	}
+	if form.Get("addsubcategories") != "0" {
+		for id := range f.Filter.CategoryNames {
+			for _, top := range ids {
+				if id != top && strings.Contains(path(id)+"/", "/"+strconv.FormatInt(top, 10)+"/") {
+					want[id] = true
+				}
+			}
+		}
+	}
+	out := []map[string]any{}
+	for _, id := range slices.Sorted(maps.Keys(want)) {
+		out = append(out, map[string]any{"id": id, "name": f.Filter.CategoryNames[id], "idnumber": "", "description": "",
+			"descriptionformat": 1, "parent": f.Filter.CategoryParents[id], "sortorder": 10000 + id, "coursecount": 1,
+			"depth": strings.Count(path(id), "/"), "path": path(id)})
+	}
+	slices.SortStableFunc(out, func(a, b map[string]any) int { return cmp.Compare(a["path"].(string), b["path"].(string)) })
+	return out
+}
+
+// courseBlocks answers core_block_get_course_blocks
+// (blocks/classes/external.php, 4.5 and 5.3 alike): the course's blocks
+// (Blocks), their contents only with returncontents; a course the user
+// is not in is refused as validate_context refuses it.
+func (f *Fake) courseBlocks(form url.Values) any {
+	id, _ := strconv.ParseInt(form.Get("courseid"), 10, 64)
+	if !slices.ContainsFunc(f.Courses, func(c map[string]any) bool { return toInt(c["id"]) == id }) {
+		return map[string]any{"exception": "require_login_exception", "errorcode": "requireloginerror",
+			"message": "Course or activity not accessible. (Not enrolled)"}
+	}
+	blocks := []map[string]any{}
+	for _, b := range f.Blocks[id] {
+		b = maps.Clone(b)
+		if form.Get("returncontents") != "1" {
+			delete(b, "contents")
+		}
+		blocks = append(blocks, b)
+	}
+	return map[string]any{"blocks": blocks, "warnings": []any{}}
 }
 
 // popupNotifications answers message_popup_get_popup_notifications as

@@ -5,6 +5,7 @@ package moodle
 
 import (
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -24,7 +25,16 @@ type CourseInfo struct {
 	ShortName    string `json:"shortname"`
 	FullName     string `json:"fullname"`
 	CategoryName string `json:"categoryname"`
-	Contacts     []struct {
+	CategoryID   int64  `json:"categoryid"`
+	// Summary is the course summary (HTML); CustomFields the course's
+	// custom fields the user may see (export_instance_data).
+	Summary      string `json:"summary"`
+	CustomFields []struct {
+		Name  string `json:"name"`
+		Type  string `json:"type"`
+		Value string `json:"value"`
+	} `json:"customfields"`
+	Contacts []struct {
 		FullName string `json:"fullname"`
 	} `json:"contacts"`
 	Format    string `json:"format"`
@@ -73,6 +83,89 @@ func CourseInfos(r Res, asked []int64) (map[int64]CourseInfo, error) {
 		}
 	}
 	return m, nil
+}
+
+// FnCategories reads course categories (course/externallib.php,
+// get_categories, the same in 4.5 and 5.3): only those the user may see
+// (core_course_category::can_view_category), each with its name and its
+// path of ids from the top ("/1/5/12").
+const FnCategories = "core_course_get_categories"
+
+// CategoriesReq reads the categories of ids, without their
+// subcategories (criteria key ids: a comma-separated list).
+func CategoriesReq(ids []int64) Req {
+	parts := make([]string, 0, len(ids))
+	for _, id := range ids {
+		parts = append(parts, itoa(id))
+	}
+	return Req{Function: FnCategories, Params: url.Values{
+		"criteria[0][key]": {"ids"}, "criteria[0][value]": {strings.Join(parts, ",")}, "addsubcategories": {"0"},
+	}}
+}
+
+// Category is a course category; Path lists the ids from the top.
+type Category struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
+// Parents are the ids of the category's parents, from the top.
+func (c Category) Parents() []int64 {
+	var out []int64
+	for p := range strings.SplitSeq(strings.Trim(c.Path, "/"), "/") {
+		if id, err := strconv.ParseInt(p, 10, 64); err == nil && id > 0 && id != c.ID {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// Categories decodes the categories of a CategoriesReq by id; only the
+// ids asked for are kept, with plain names.
+func Categories(r Res, asked []int64) (map[int64]Category, error) {
+	var out []Category
+	if err := Decode(r, &out); err != nil {
+		return nil, err
+	}
+	m := make(map[int64]Category, len(out))
+	for _, c := range out {
+		if slices.Contains(asked, c.ID) {
+			plainNames(&c.Name)
+			m[c.ID] = c
+		}
+	}
+	return m, nil
+}
+
+// FnCourseBlocks reads a course's blocks (blocks/classes/external.php,
+// get_course_blocks, the same in 4.5 and 5.3): the blocks of the course
+// page the user sees, with their contents when asked.
+const FnCourseBlocks = "core_block_get_course_blocks"
+
+// CourseBlocksReq reads the blocks of a course with their contents.
+func CourseBlocksReq(courseID int64) Req {
+	return Req{Function: FnCourseBlocks, Params: url.Values{"courseid": {itoa(courseID)}, "returncontents": {"1"}}}
+}
+
+// Block is one block of a course page: its type (Name, "html" for a
+// text block) and its contents as the page shows them.
+type Block struct {
+	Name     string `json:"name"`
+	Contents struct {
+		Title   string `json:"title"`
+		Content string `json:"content"`
+		Footer  string `json:"footer"`
+	} `json:"contents"`
+}
+
+// Blocks decodes the blocks of a CourseBlocksReq.
+func Blocks(r Res) ([]Block, error) {
+	var out struct {
+		Blocks []Block `json:"blocks"`
+	}
+	err := Decode(r, &out)
+	return out.Blocks, err
 }
 
 // TrackedForum is a forum of mod_forum_get_forums_by_courses with the
