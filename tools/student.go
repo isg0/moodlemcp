@@ -47,6 +47,9 @@ type overviewCounts struct {
 	NeedsAction int `json:"needsAction"`
 	Overdue     int `json:"overdue"`
 	Teaching    int `json:"teaching"`
+	// OpenLater counts the quizzes open now that close after the window
+	// or never (afterWindow): listed, but not due in the window.
+	OpenLater int `json:"openLater"`
 }
 
 type overviewOut struct {
@@ -72,7 +75,7 @@ func (k *kit) overviewTool() *Tool {
 		"Start here. The user's courses of this semester (or another term) with the user's role in each (student, tutor, teacher), how many deadlines each has in the next days, "+
 			"how many still need the user's action, the course grade, and the next deadlines across all courses. Answers \"how many "+
 			"courses am I in this semester\" and \"what is coming up\" in one call; moodle_due lists every item. The window also reaches "+
-			"14 days back for overdue items, and quizzes open now that still need an attempt count even when they close later (afterWindow).",
+			"14 days back for overdue items; quizzes open now that still need an attempt are listed even when they close later (afterWindow, counted in openLater, not in due).",
 		obj(termProps(termCurrent, map[string]any{
 			"days":   intProp("deadline window in days ahead (default 7)", 1, maxDueDays),
 			"detail": detailProp(),
@@ -140,6 +143,9 @@ func (k *kit) overviewTool() *Tool {
 							// user grades here; tutor is the smaller claim.
 							oc.Role = moodle.RoleTutor
 						}
+						if it.AfterWindow {
+							continue // listed, not due in the window
+						}
 						oc.Due++
 						if it.NeedsAction {
 							oc.NeedsAction++
@@ -148,8 +154,10 @@ func (k *kit) overviewTool() *Tool {
 				}
 				out.Courses = append(out.Courses, oc)
 			}
-			n := countDue(items)
-			out.Counts = overviewCounts{Courses: len(cs), Due: n.Total, NeedsAction: n.NeedsAction, Overdue: n.Overdue, Teaching: n.Teaching}
+			n := countDue(slices.DeleteFunc(slices.Clone(items), func(it dueItem) bool { return it.AfterWindow }))
+			out.Counts = overviewCounts{Courses: len(cs), Due: n.Total, NeedsAction: n.NeedsAction, Overdue: n.Overdue, Teaching: n.Teaching,
+				OpenLater: len(items) - n.Total}
+			out.Note = joinNote(out.Note, c.openLaterNote(items, now))
 			for _, it := range items {
 				if !isFull && len(out.Next) >= maxNextItems {
 					break
@@ -163,6 +171,37 @@ func (k *kit) overviewTool() *Tool {
 		})
 	t.OutputSchema = outSchema[overviewOut](dueEnums, roleEnums)
 	return t
+}
+
+// openLaterNote says that the quizzes open now that close after the
+// window (afterWindow) are not counted as due, and which days window of
+// moodle_due reaches the last of them that has a deadline.
+func (c *call) openLaterNote(items []dueItem, now time.Time) string {
+	n, last := 0, time.Time{}
+	for _, it := range items {
+		if !it.AfterWindow {
+			continue
+		}
+		n++
+		if it.Due != nil && time.Time(*it.Due).After(last) {
+			last = time.Time(*it.Due)
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	note := strconv.Itoa(n) + map[bool]string{true: " quiz is", false: " quizzes are"}[n == 1] +
+		" open now but due after the window or never (afterWindow): counted in openLater, not in due."
+	if last.IsZero() {
+		return note
+	}
+	loc := c.location()
+	t, l := now.In(loc), last.In(loc)
+	days := int(dayStart(l.Year(), l.Month(), l.Day(), loc).Sub(dayStart(t.Year(), t.Month(), t.Day(), loc)).Hours()/24 + 0.5)
+	if days < 1 || days > maxDueDays {
+		return note
+	}
+	return note + " moodle_due with days " + strconv.Itoa(days) + " lists everything due until then."
 }
 
 // overviewTeachers names the teachers of the courses: from the course
