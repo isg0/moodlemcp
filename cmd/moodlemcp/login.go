@@ -77,9 +77,12 @@ func login(ctx context.Context, cfg *config, store, username string, stdin io.Re
 	if err != nil {
 		return &commandError{code: 2, err: err}
 	}
-	ts, err := targets(cfg, store, false)
+	ts, note, err := targets(ctx, cfg, store, false)
 	if err != nil {
 		return err
+	}
+	if note != "" {
+		_, _ = fmt.Fprintln(stderr, note)
 	}
 	r := bufio.NewReader(stdin)
 	if username = strings.TrimSpace(username); username == "" {

@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,9 +39,26 @@ import (
 // keyringService is the service attribute of every entry.
 const keyringService = "moodlemcp"
 
-// keyringTimeout bounds one call of the keyring tool (an unlock dialog
-// may wait for the user).
+// keyringTimeout bounds one call of the keyring tool in a command the
+// user runs (check, login, token): an unlock dialog may wait for the
+// user.
 const keyringTimeout = 60 * time.Second
+
+// keyringStartTimeout bounds the keyring at the start of the server: an
+// MCP client gives a server about half a minute to start, so a dialog
+// nobody sees must not hold the start longer; the error then says what
+// to do (newApp).
+const keyringStartTimeout = 20 * time.Second
+
+// keyringWaitDelay bounds the wait for the tool's output after it was
+// stopped (a child it started may still hold the pipe).
+const keyringWaitDelay = time.Second
+
+// systemToolDir is where the system's own keyring tools live. macOS's
+// security is only taken from there; secret-tool from there first, then
+// from the PATH (the BSDs and Nix keep it elsewhere). The tests point it
+// at nothing, so they never reach a real keyring.
+var systemToolDir = "/usr/bin"
 
 // maxKeyringOut caps what the keyring tool may print.
 const maxKeyringOut = 4096
@@ -66,24 +82,36 @@ var (
 	errKeyringWindows = errors.New("the keyring is not supported on Windows: use a token file (moodlemcp token set --store file) or MOODLE_TOKEN")
 	errKeyringMissing = errors.New("no keyring tool found: install secret-tool (libsecret; Debian and Ubuntu: libsecret-tools) or use a token file (--store file)")
 	errKeyringFailed  = errors.New("the keyring tool failed: is the keyring unlocked and its service running? Or use a token file (--store file)")
-	errKeyringCheck   = errors.New("the keyring did not give the stored token back: it was not saved; use a token file (--store file)")
-	errKeyringShape   = errors.New("the token holds characters the macOS keyring command cannot take: use a token file (--store file)")
+	// errKeyringLocked is a keyring tool that ran but could not read the
+	// keyring: not the same as "no token".
+	errKeyringLocked = errors.New("the keyring could not be read: it may be locked, or its service is not running; unlock it (log in to the desktop session) and try again, or use a token file (moodlemcp token set --store file)")
+	// errKeyringTimeout is a keyring tool that did not answer in time.
+	errKeyringTimeout = errors.New("the keyring did not answer in time: an unlock dialog may be waiting; unlock the keyring and try again, or use a token file (moodlemcp token set --store file)")
+	// errKeyringNoSession is a Linux or BSD run without a session bus,
+	// where secret-tool cannot reach a keyring: the keyring is skipped.
+	errKeyringNoSession = errors.New("no desktop session (no D-Bus session bus), so the keyring is skipped: use a token file (moodlemcp token set --store file) or MOODLE_TOKEN")
+	errKeyringCheck     = errors.New("the keyring did not give the stored token back: it was not saved; use a token file (--store file)")
+	errKeyringShape     = errors.New("the token holds characters the macOS keyring command cannot take: use a token file (--store file)")
 )
 
-// findKeyring finds the keyring tool of goos on the search path (the PATH
-// of the run's environment, so a test sees its stand-in only).
-func findKeyring(goos, path string) (*keyring, error) {
+// findKeyring finds the keyring tool of goos: macOS's security in the
+// system directory sys only, secret-tool in sys first, then on the search
+// path (the PATH of the run's environment, so a test sees its stand-in
+// only).
+func findKeyring(goos, sys, path string) (*keyring, error) {
 	switch goos {
 	case "windows":
 		return nil, errKeyringWindows
 	case "darwin":
-		if p := lookPath("security", path); p != "" {
+		if p := lookPath("security", sys); p != "" {
 			return &keyring{kind: macSecurity, tool: p}, nil
 		}
 		return nil, errKeyringMissing
 	}
-	if p := lookPath("secret-tool", path); p != "" {
-		return &keyring{kind: secretTool, tool: p}, nil
+	for _, dirs := range []string{sys, path} {
+		if p := lookPath("secret-tool", dirs); p != "" {
+			return &keyring{kind: secretTool, tool: p}, nil
+		}
 	}
 	return nil, errKeyringMissing
 }
@@ -126,25 +154,40 @@ func childEnv() []string {
 	return out
 }
 
-// run runs the keyring tool with stdin and returns its stdout (capped),
-// its exit code and whether it ran at all. Its stderr is dropped: it is
-// never shown.
-func (k *keyring) run(ctx context.Context, stdin string, args ...string) ([]byte, int, error) {
+// ran is what one run of the keyring tool gave: its stdout (capped), its
+// exit code, and whether it wrote to stderr. The stderr text itself is
+// never kept or shown.
+type ran struct {
+	out    []byte
+	code   int
+	stderr bool
+}
+
+// run runs the keyring tool with stdin. The error is a fixed one when the
+// tool did not run or did not end in time.
+func (k *keyring) run(ctx context.Context, stdin string, args ...string) (ran, error) {
 	ctx, cancel := context.WithTimeout(ctx, keyringTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, k.tool, args...) //nolint:gosec // a fixed tool found on the user's PATH, fixed arguments
+	cmd := exec.CommandContext(ctx, k.tool, args...) //nolint:gosec // a fixed system tool, fixed arguments
 	cmd.Env = childEnv()
 	cmd.Stdin = strings.NewReader(stdin)
-	var out capped
-	cmd.Stdout, cmd.Stderr = &out, io.Discard
+	cmd.WaitDelay = keyringWaitDelay
+	var out, errOut capped
+	cmd.Stdout, cmd.Stderr = &out, &errOut
 	err := cmd.Run()
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return ran{code: -1}, errKeyringTimeout
+	case ctx.Err() != nil:
+		return ran{code: -1}, errCanceled
+	}
 	if ee, ok := errors.AsType[*exec.ExitError](err); ok {
-		return out.Bytes(), ee.ExitCode(), nil
+		return ran{out: out.Bytes(), code: ee.ExitCode(), stderr: errOut.buf.Len() > 0}, nil
 	}
 	if err != nil {
-		return nil, -1, errKeyringFailed
+		return ran{code: -1}, errKeyringFailed
 	}
-	return out.Bytes(), 0, nil
+	return ran{out: out.Bytes(), stderr: errOut.buf.Len() > 0}, nil
 }
 
 // capped keeps the first maxKeyringOut+1 bytes written to it. The buffer
@@ -167,30 +210,32 @@ const macNotFound = 44
 
 // get reads the site's token: found false when there is none.
 func (k *keyring) get(ctx context.Context, site string) (string, bool, error) {
-	var out []byte
-	var code int
+	var r ran
 	var err error
 	if k.kind == macSecurity {
-		out, code, err = k.run(ctx, "", "find-generic-password", "-s", keyringService, "-a", site, "-w")
-		if code == macNotFound {
+		r, err = k.run(ctx, "", "find-generic-password", "-s", keyringService, "-a", site, "-w")
+		if err == nil && r.code == macNotFound {
 			return "", false, nil
 		}
 	} else {
-		out, code, err = k.run(ctx, "", "lookup", "service", keyringService, "site", site)
+		r, err = k.run(ctx, "", "lookup", "service", keyringService, "site", site)
 		// secret-tool lookup exits 1 and prints nothing when no entry
-		// matches; a broken keyring exits 1 too, with a message on
-		// stderr, and is taken as no entry.
-		if code == 1 && len(bytes.TrimSpace(out)) == 0 {
+		// matches. A keyring it cannot read (locked, no service) exits 1
+		// too, but with a message on stderr: that is not "no entry".
+		if err == nil && r.code == 1 && len(bytes.TrimSpace(r.out)) == 0 {
+			if r.stderr {
+				return "", false, errKeyringLocked
+			}
 			return "", false, nil
 		}
 	}
 	if err != nil {
 		return "", false, err
 	}
-	if code != 0 || len(out) > maxKeyringOut {
+	if r.code != 0 || len(r.out) > maxKeyringOut {
 		return "", false, errKeyringFailed
 	}
-	tok := strings.TrimSpace(string(out))
+	tok := strings.TrimSpace(string(r.out))
 	if tok == "" {
 		return "", false, nil
 	}
@@ -202,7 +247,7 @@ var reMacToken = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
 // set stores the site's token (replacing one) and reads it back.
 func (k *keyring) set(ctx context.Context, site, tok string) error {
-	var code int
+	var r ran
 	var err error
 	if k.kind == macSecurity {
 		if !reMacToken.MatchString(tok) || strings.ContainsAny(site, " \t\r\n\"'\\") {
@@ -211,14 +256,14 @@ func (k *keyring) set(ctx context.Context, site, tok string) error {
 		// security -i reads commands from stdin, one per line, words split
 		// at spaces: the token never reaches the argument list.
 		cmd := "add-generic-password -U -s " + keyringService + " -a " + site + " -w " + tok + "\n"
-		_, code, err = k.run(ctx, cmd, "-i")
+		r, err = k.run(ctx, cmd, "-i")
 	} else {
-		_, code, err = k.run(ctx, tok, "store", "--label=moodlemcp: Moodle token for "+site, "service", keyringService, "site", site)
+		r, err = k.run(ctx, tok, "store", "--label=moodlemcp: Moodle token for "+site, "service", keyringService, "site", site)
 	}
 	if err != nil {
 		return err
 	}
-	if code != 0 {
+	if r.code != 0 {
 		return errKeyringFailed
 	}
 	back, found, err := k.get(ctx, site)
@@ -233,17 +278,17 @@ func (k *keyring) del(ctx context.Context, site string) (bool, error) {
 	if _, found, err := k.get(ctx, site); err != nil || !found {
 		return false, err
 	}
-	var code int
+	var r ran
 	var err error
 	if k.kind == macSecurity {
-		_, code, err = k.run(ctx, "", "delete-generic-password", "-s", keyringService, "-a", site)
+		r, err = k.run(ctx, "", "delete-generic-password", "-s", keyringService, "-a", site)
 	} else {
-		_, code, err = k.run(ctx, "", "clear", "service", keyringService, "site", site)
+		r, err = k.run(ctx, "", "clear", "service", keyringService, "site", site)
 	}
 	if err != nil {
 		return true, err
 	}
-	if code != 0 {
+	if r.code != 0 {
 		return true, errKeyringFailed
 	}
 	if _, still, err := k.get(ctx, site); err != nil || still {

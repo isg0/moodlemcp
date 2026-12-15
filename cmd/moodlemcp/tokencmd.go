@@ -126,65 +126,107 @@ func (t target) source(c *config) string {
 	return srcDefaultFile
 }
 
-// targets resolves --store: keyring, file, all (delete only) or ""
-// (set: the keyring when there is one, else the file; delete: all).
-func targets(c *config, store string, forDelete bool) ([]target, error) {
-	file := expandHome(c.TokenFile)
-	if file == "" {
-		file = defaultTokenPath()
-	}
+// targets resolves --store: keyring, file, all (delete only) or "".
+// set without --store: the keyring when it is there and can be read,
+// else the token file (the note says why). delete without --store, or
+// with all: the keyring and the default token file; a token file the
+// user names is removed only with --store file (the note says so). The
+// keyring is tried before anything is asked, so login never asks for a
+// password it cannot store.
+func targets(ctx context.Context, c *config, store string, forDelete bool) ([]target, string, error) {
+	named := expandHome(c.TokenFile)
 	kr, krErr := c.keyring()
 	site := c.siteKey()
-	fileT := target{file: file}
-	if c.TokenFile == "" {
-		fileT.bind = site
-	}
 	if site == "" && krErr == nil {
 		krErr = errors.New("the keyring needs the Moodle site: pass --site or set MOODLE_URL")
 	}
 	krT := target{kr: kr, site: site}
+	// The default token file, bound to the site; "" when there is none.
+	def := target{file: defaultTokenPath(), bind: site}
+	if site == "" {
+		def.file = ""
+	}
+	usable := func() error {
+		if krErr != nil {
+			return krErr
+		}
+		_, _, err := kr.get(ctx, site)
+		return err
+	}
 	switch store {
 	case storeKeyring:
-		if krErr != nil {
-			return nil, krErr
+		if err := usable(); err != nil {
+			return nil, "", err
 		}
-		return []target{krT}, nil
+		return []target{krT}, "", nil
 	case storeFile:
-		if file == "" {
-			return nil, errors.New("no user config directory for the default token file: pass --token-file")
+		if named != "" {
+			return []target{{file: named}}, "", nil
 		}
-		if c.TokenFile == "" && site == "" {
-			return nil, errors.New("the default token file needs the Moodle site it is for: pass --site or set MOODLE_URL")
+		if defaultTokenPath() == "" {
+			return nil, "", errors.New("no user config directory for the default token file: pass --token-file")
 		}
-		return []target{fileT}, nil
-	case "", storeAll:
-		if store == storeAll && !forDelete {
+		if def.file == "" {
+			return nil, "", errors.New("the default token file needs the Moodle site it is for: pass --site or set MOODLE_URL")
+		}
+		return []target{def}, "", nil
+	case "":
+		if forDelete {
 			break
 		}
-		var out []target
-		if krErr == nil {
-			out = append(out, krT)
+		fileT := def
+		if named != "" {
+			fileT = target{file: named}
 		}
-		if file != "" && (c.TokenFile != "" || site != "") && (forDelete || len(out) == 0) {
-			out = append(out, fileT)
+		err := usable()
+		switch {
+		case err == nil:
+			return []target{krT}, "", nil
+		case errors.Is(err, errCanceled):
+			return nil, "", err
+		case fileT.file == "":
+			return nil, "", err
+		case krErr == nil:
+			return []target{fileT}, "Note: " + err.Error() + "\nThe token goes to " + fileT.String() + " instead.", nil
 		}
-		if len(out) == 0 {
-			return nil, krErr
+		return []target{fileT}, "", nil
+	case storeAll:
+		if !forDelete {
+			return nil, "", usageErr("--store takes keyring or file")
 		}
-		return out, nil
+	default:
+		if forDelete {
+			return nil, "", usageErr("--store takes keyring, file or all")
+		}
+		return nil, "", usageErr("--store takes keyring or file")
 	}
-	if forDelete {
-		return nil, usageErr("--store takes keyring, file or all")
+	// delete without --store, or --store all.
+	var out []target
+	if krErr == nil {
+		out = append(out, krT)
 	}
-	return nil, usageErr("--store takes keyring or file")
+	if def.file != "" {
+		out = append(out, def)
+	}
+	note := ""
+	if named != "" {
+		note = "Note: the token file " + named + " that you named is left in place; remove it with --store file."
+	}
+	if len(out) == 0 {
+		return nil, "", krErr
+	}
+	return out, note, nil
 }
 
 // tokenSet reads a token from stdin (without echo on a terminal) and
 // stores it.
 func tokenSet(ctx context.Context, cfg *config, store string, stdin io.Reader, stdout, stderr io.Writer) error {
-	ts, err := targets(cfg, store, false)
+	ts, note, err := targets(ctx, cfg, store, false)
 	if err != nil {
 		return err
+	}
+	if note != "" {
+		_, _ = fmt.Fprintln(stderr, note)
 	}
 	tok, err := readSecret(ctx, bufio.NewReader(stdin), stdin, "Moodle token (Moodle: profile, Preferences, Security keys; not shown): ", stderr)
 	if err != nil {
@@ -214,27 +256,33 @@ func save(ctx context.Context, cfg *config, t target, tok string, stdout io.Writ
 	return nil
 }
 
-// tokenDelete removes the token from the keyring and the token file.
+// tokenDelete removes the token from the keyring and the default token
+// file (see targets). A store that fails does not stop the others; its
+// error comes at the end.
 func tokenDelete(ctx context.Context, cfg *config, store string, stdout io.Writer) error {
-	ts, err := targets(cfg, store, true)
+	ts, note, err := targets(ctx, cfg, store, true)
 	if err != nil {
 		return err
 	}
+	var failed []error
 	for _, t := range ts {
 		found := false
-		if t.kr != nil {
+		switch {
+		case t.kr != nil:
 			if found, err = t.kr.del(ctx, t.site); err != nil {
-				return err
+				failed = append(failed, err)
+				continue
 			}
-		} else if t.bind != "" && otherSite(cfg, t.file) {
+		case t.bind != "" && otherSite(cfg, t.file):
 			_, _ = fmt.Fprintf(stdout, "Left %s in place: it holds the token of another Moodle site.\n", t)
 			continue
-		} else {
+		default:
 			switch err := os.Remove(t.file); {
 			case err == nil:
 				found = true
 			case !absent(err):
-				return fmt.Errorf("cannot remove the token file %s", t.file)
+				failed = append(failed, fmt.Errorf("cannot remove the token file %s", t.file))
+				continue
 			}
 		}
 		if found {
@@ -243,10 +291,13 @@ func tokenDelete(ctx context.Context, cfg *config, store string, stdout io.Write
 			_, _ = fmt.Fprintf(stdout, "There is no token in %s.\n", t)
 		}
 	}
+	if note != "" {
+		_, _ = fmt.Fprintln(stdout, note)
+	}
 	if cfg.tokenValue != "" {
 		_, _ = fmt.Fprintln(stdout, "Note: MOODLE_TOKEN is still set in the environment; unset it yourself.")
 	}
-	return nil
+	return errors.Join(failed...)
 }
 
 // otherSite tells whether the default token file at p holds the token

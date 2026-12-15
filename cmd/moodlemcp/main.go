@@ -201,7 +201,7 @@ func newApp(ctx context.Context, cfg *config, log *slog.Logger) (*app, error) {
 	if err != nil {
 		return nil, withHint(err, cfg.hint(cfg.siteFromEnv, pluginSite))
 	}
-	tctx, cancel := context.WithTimeout(ctx, keyringTimeout)
+	tctx, cancel := context.WithTimeout(ctx, keyringStartTimeout)
 	token, source, err := cfg.tokenWithSource(tctx)
 	cancel()
 	if err != nil {
@@ -468,8 +468,9 @@ type config struct {
 	// *FromEnv: the value came from the environment the plugin sets.
 	plugin, siteFromEnv, tokenFileFromEnv bool
 	// tokenFileFrom names the setting TokenFile came from; searchPath is
-	// the run's PATH, where the keyring tool is looked for.
-	tokenFileFrom, searchPath string
+	// the run's PATH, where the keyring tool is looked for; busAddr and
+	// runtimeDir tell whether there is a session bus for the keyring.
+	tokenFileFrom, searchPath, busAddr, runtimeDir string
 }
 
 func (c *config) logLevel() slog.Level {
@@ -711,6 +712,7 @@ func loadConfigWith(args []string, getenv env, extra func(*flag.FlagSet)) (*conf
 	// The environment overrides the file; flags override both.
 	c.plugin = getenv("CLAUDE_PLUGIN_ROOT") != ""
 	c.searchPath = getenv("PATH")
+	c.busAddr, c.runtimeDir = getenv("DBUS_SESSION_BUS_ADDRESS"), getenv("XDG_RUNTIME_DIR")
 	if c.TokenFile != "" {
 		c.tokenFileFrom = srcConfigFile
 	}

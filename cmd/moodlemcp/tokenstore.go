@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/isg0/moodlemcp/moodle"
 )
@@ -58,9 +59,29 @@ func (c *config) siteKey() string {
 	return u.String()
 }
 
-// keyring is the system's keyring tool, found on the run's PATH.
+// keyring is the system's keyring tool (findKeyring). On Linux and the
+// BSDs it is skipped without a session bus (no DBUS_SESSION_BUS_ADDRESS
+// and no $XDG_RUNTIME_DIR/bus): secret-tool could only fail there, or
+// wait, and the run goes on with the token file.
 func (c *config) keyring() (*keyring, error) {
-	return findKeyring(runtime.GOOS, c.searchPath)
+	kr, err := findKeyring(runtime.GOOS, systemToolDir, c.searchPath)
+	if err == nil && kr.kind == secretTool && !c.sessionBus() {
+		return nil, errKeyringNoSession
+	}
+	return kr, err
+}
+
+// sessionBus tells whether the run has a D-Bus session bus to reach the
+// Secret Service through.
+func (c *config) sessionBus() bool {
+	if strings.TrimSpace(c.busAddr) != "" {
+		return true
+	}
+	if c.runtimeDir == "" || !filepath.IsAbs(c.runtimeDir) {
+		return false
+	}
+	st, err := os.Stat(filepath.Join(c.runtimeDir, "bus"))
+	return err == nil && st.Mode()&os.ModeSocket != 0
 }
 
 // tokenWithSource resolves the token and names its source (see above).
