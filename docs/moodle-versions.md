@@ -202,13 +202,38 @@ under `public/`); the fake Moodle declares each with these parameters.
   (`send_file_not_found`); a file comes with `Content-Disposition`
   (`send_file`, `lib/filelib.php`) and an error without, which is how
   moodlemcp tells a course's JSON file from an error answer.
-- `moodlemcp login`: `login/token.php` takes a POST of `username`,
-  `password` and `service` (`moodle_mobile_app`) and answers `token` and
-  `privatetoken`, or `error` and `errorcode`. moodlemcp maps the codes
-  `invalidlogin`, `enablewsdescription`, `servicenotavailable`,
-  `sitemaintenance`, `usernotconfirmed`, `noguest`, `passwordisexpired`
-  and `restoredaccountresetpassword` to its own texts, never shows
-  Moodle's message, and does not even decode `privatetoken`.
+- `moodlemcp login`: `login/token.php` (`public/login/token.php` in
+  5.3) takes a POST of `username`, `password` and `service`
+  (`moodle_mobile_app`) and answers `token` and `privatetoken`, or
+  `error` and `errorcode`. Checked in 4.5.17 and 5.3.2: `login/token.php`
+  throws `enablewsdescription`, `servicenotavailable`,
+  `restoredaccountresetpassword`, `sitemaintenance`, `noguest`,
+  `usernotconfirmed`, `passwordisexpired` and `invalidlogin`; the
+  `core_external\util::generate_token_for_current_user` it calls
+  (`lib/external/classes/util.php`, `public/lib/...` in 5.3; lines
+  343 to 446 in both) throws `missingrequiredcapability`,
+  `usernotallowed`, `invalidtimedtoken`, `invalidiptoken` and
+  `cannotcreatetoken`. moodlemcp maps every one of them to its own text,
+  answers any other code (a plugin's, a later line's) with a general text
+  that points to the token page, never shows Moodle's message, and does
+  not even decode `privatetoken`.
+- `moodlemcp login --browser`: `admin/tool/mobile/launch.php`
+  (`public/admin/tool/mobile/launch.php` in 5.3) takes `service`,
+  `passport`, `urlscheme` (`^[a-zA-Z][a-zA-Z0-9-\+\.]*$`; a site may force
+  its own scheme) and `confirmed`. After the sign-in it calls
+  `generate_token_for_current_user` (so the same errors, on Moodle's page)
+  and builds `<scheme>://token=` with the base64 of
+  `md5($CFG->wwwroot . passport) ":::" token`, plus `":::" privatetoken`
+  for a fresh login over https of a user who is not a site admin (line
+  110 in 4.5.17, 102 in 5.3.2). With `confirmed=1` it shows a page with
+  that link instead of only redirecting. A token is
+  `md5(uniqid(rand(), true))`, 32 hex characters (`util.php` line 416 in
+  both). moodlemcp compares the md5 with the site address it was given
+  (lower-case host, no default port, no trailing slash) and its own
+  random passport, takes the token only in that shape and drops the
+  private token. Without a fresh login and with the site's login type not
+  "browser" or "embedded browser", `launch.php` refuses with
+  `pluginnotenabledorconfigured`; signing out first makes the login fresh.
 
 ## Fields Moodle does not send
 
@@ -228,10 +253,7 @@ have one), the opening and closing times of
   only for a section id of the named course); whether the files of a page
   module's `contents` (its `index.html` and the files it embeds) are only
   the page itself (`moodle_search` reads the page's content field and
-  takes none of a page module's files as a course file); the
-  error codes of `login/token.php` (`lib/externallib.php`): moodlemcp
-  maps the codes listed above and answers any other with a general text
-  that points to the token page.
+  takes none of a page module's files as a course file).
 
 - The PHP that fills an answer: the declarations bound what Moodle
   sends, but not which declared optional fields a site fills.

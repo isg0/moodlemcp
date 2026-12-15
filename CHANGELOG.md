@@ -213,6 +213,13 @@ development state on `main`.
   - `moodle_course_contents` with detail full dates each section (weekly
     format, or dates in the section name) and marks the current and the
     highlighted section.
+- `moodlemcp login --browser` signs in on sites with single sign-on
+  (Shibboleth, SAML, Microsoft), also where students have no Security keys
+  page: it prints the Moodle app's sign-in address on your site
+  (`admin/tool/mobile/launch.php`), you sign in in the browser and paste
+  the address of the link that launches the app at a prompt that does not
+  show it. moodlemcp checks that the link is for this site and this run,
+  stores the token like `login` and drops the private token unread.
 - `moodlemcp login` asks Moodle's `login/token.php` for a token
   of the `moodle_mobile_app` service with your user name and password (the
   password not shown, never stored; the private token never kept) and
@@ -609,6 +616,15 @@ development state on `main`.
   refused without being read to its end.
 - A login error moodlemcp does not know points to the token page and
   `moodlemcp token set` instead of only to the password.
+- A refused password login names `moodlemcp login --browser` for sites
+  with single sign-on, and asking the site's Moodle administrators for a
+  token where there is no Security keys page.
+- `moodlemcp login` has its own texts for the codes Moodle throws when it
+  accepts the login but hands out no token (`cannotcreatetoken`,
+  `missingrequiredcapability`, `usernotallowed`, `invalidtimedtoken`,
+  `invalidiptoken`) instead of the general "for a reason moodlemcp does
+  not know"; every code is checked against `login/token.php` and
+  `lib/external/classes/util.php` of 4.5.17 and 5.3.2.
 - `moodle_read_file` with `as: "image"` on a BMP or WebP image says "this
   image format cannot be downscaled; only PNG, JPEG and GIF images can"
   instead of "this file type cannot be read as text", and stops

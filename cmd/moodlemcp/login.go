@@ -38,12 +38,17 @@ const loginTimeout = 30 * time.Second
 // maxLoginAnswer caps login/token.php's answer.
 const maxLoginAnswer = 64 << 10
 
-// loginErrors are fixed texts for Moodle's error codes of login/token.php;
-// Moodle's own message is never shown.
+// loginErrors are fixed texts for the error codes of login/token.php
+// (4.5.17 and 5.3.2; 5.3 has it under public/) and of
+// core_external\util::generate_token_for_current_user, which it calls
+// (lib/external/classes/util.php); Moodle's own message is never shown.
+// "moodlemcp login --browser" meets the same codes of
+// generate_token_for_current_user, but on Moodle's page in the browser.
 var loginErrors = map[string]string{
 	"invalidlogin": "Moodle refused the user name or password. If your Moodle signs you in through another page " +
-		"(single sign-on such as Shibboleth, SAML or Microsoft), a password login cannot work here: create the token in " +
-		"Moodle (profile, Preferences, Security keys, the Moodle mobile web service) and run \"moodlemcp token set\"",
+		"(single sign-on such as Shibboleth, SAML or Microsoft), a password login cannot work here: run \"moodlemcp login --browser\" " +
+		"to sign in in your browser, or take the key of the Moodle mobile web service from profile, Preferences, Security keys and run " +
+		"\"moodlemcp token set\"; if your Moodle has no Security keys page, ask the site's Moodle administrators for a token",
 	"enablewsdescription":          "this Moodle has web services turned off; only its administrators can turn them on",
 	"servicenotavailable":          "this Moodle does not offer the Moodle app service (moodle_mobile_app); look for a token under profile, Preferences, Security keys, or ask its administrators",
 	"sitemaintenance":              "the Moodle site is in maintenance mode; try again later",
@@ -51,15 +56,25 @@ var loginErrors = map[string]string{
 	"noguest":                      "the guest account cannot have a token; log in with your own account",
 	"passwordisexpired":            "the password has expired; change it on the Moodle site, then try again",
 	"restoredaccountresetpassword": "the account was restored and needs a new password; reset it on the Moodle site first",
+	"cannotcreatetoken": "Moodle accepted the login, but this account may not create a token for the Moodle app service " +
+		"(it has none yet and lacks the permission to create one); ask the site's Moodle administrators",
+	"missingrequiredcapability": "Moodle accepted the login, but this account lacks a permission the Moodle app service requires; " +
+		"only the site's Moodle administrators can grant it",
+	"usernotallowed": "Moodle accepted the login, but the Moodle app service on this site is limited to certain users and this account is not one of them; " +
+		"ask the site's Moodle administrators",
+	"invalidtimedtoken": "Moodle accepted the login, but this account's access to the Moodle app service has expired; " +
+		"ask the site's Moodle administrators",
+	"invalidiptoken": "Moodle accepted the login, but this account may use the Moodle app service only from certain network addresses; " +
+		"try again from the campus network or its VPN, or ask the site's Moodle administrators",
 }
 
 // Fixed login errors.
 var (
-	// errLoginRefused is an error code without a text of its own. It may
-	// be more than a wrong password (an account that may not create a
-	// token for the app service, for one: its code is unverified, as
-	// login/token.php is not in the source extracts the project checks
-	// against), so the text names the token page as the way out.
+	// errLoginRefused is an error code without a text of its own: every
+	// code login/token.php and generate_token_for_current_user throw in
+	// 4.5.17 and 5.3.2 has one, so this is a later line's or a plugin's
+	// code. It may be more than a wrong password, so the text names the
+	// token page as the way out.
 	errLoginRefused = errors.New("Moodle refused the login for a reason moodlemcp does not know: check the user name and password on the Moodle site; " + //nolint:staticcheck // Moodle is a name
 		"if they are right, create the token in Moodle (profile, Preferences, Security keys, the Moodle mobile web service) and run \"moodlemcp token set\"")
 	errLoginNoMoodle = errors.New("the address did not answer like a Moodle site; check the site address")
@@ -71,17 +86,42 @@ var (
 // loginCommand is "moodlemcp login".
 func loginCommand(ctx context.Context, args []string, getenv env, stdin io.Reader, stdout, stderr io.Writer) int {
 	var store, username string
-	cfg, err := storeConfig(args, getenv, &store, &username)
+	var browser bool
+	cfg, err := storeConfig(args, getenv, &store, &loginFlags{username: &username, browser: &browser})
 	if err != nil {
 		return exitCode(err, stderr)
+	}
+	if browser {
+		if username != "" {
+			return exitCode(errBrowserUsername, stderr)
+		}
+		return exitCode(loginBrowser(ctx, cfg, store, stdin, stdout, stderr), stderr)
 	}
 	return exitCode(login(ctx, cfg, store, username, stdin, stdout, stderr), stderr)
 }
 
-func login(ctx context.Context, cfg *config, store, username string, stdin io.Reader, stdout, stderr io.Writer) error {
+// parseLoginSite is the configured site; a bad one is a usage error.
+func parseLoginSite(cfg *config) (*url.URL, error) {
 	site, err := moodle.ParseSite(cfg.Site, cfg.AllowPrivateSite)
 	if err != nil {
-		return &commandError{code: 2, err: err}
+		return nil, &commandError{code: 2, err: err}
+	}
+	return site, nil
+}
+
+// saveLogin stores a login's token in t and names the next step.
+func saveLogin(ctx context.Context, cfg *config, t target, tok string, stdout io.Writer) error {
+	if err := save(ctx, cfg, t, tok, stdout); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintln(stdout, "Run \"moodlemcp check\" to see the site and the functions the token may call.")
+	return nil
+}
+
+func login(ctx context.Context, cfg *config, store, username string, stdin io.Reader, stdout, stderr io.Writer) error {
+	site, err := parseLoginSite(cfg)
+	if err != nil {
+		return err
 	}
 	ts, note, err := targets(ctx, cfg, store, false)
 	if err != nil {
@@ -110,11 +150,7 @@ func login(ctx context.Context, cfg *config, store, username string, stdin io.Re
 		return err
 	}
 	_, _ = fmt.Fprintf(stdout, "Logged in to %s as %s.\n", site.Host, username)
-	if err := save(ctx, cfg, ts[0], tok, stdout); err != nil {
-		return err
-	}
-	_, _ = fmt.Fprintln(stdout, "Run \"moodlemcp check\" to see the site and the functions the token may call.")
-	return nil
+	return saveLogin(ctx, cfg, ts[0], tok, stdout)
 }
 
 // requestToken posts the login to login/token.php and returns the token.

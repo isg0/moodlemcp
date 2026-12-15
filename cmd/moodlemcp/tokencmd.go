@@ -59,15 +59,22 @@ func exitCode(err error, stderr io.Writer) int {
 	return 1
 }
 
+// loginFlags are the flags only login has.
+type loginFlags struct {
+	username *string
+	browser  *bool
+}
+
 // storeConfig reads the settings of a token command (the serve flags
-// plus --store and --force, and login's --username).
-func storeConfig(args []string, getenv env, store, username *string) (*config, error) {
+// plus --store and --force, and login's --username and --browser).
+func storeConfig(args []string, getenv env, store *string, lf *loginFlags) (*config, error) {
 	var force bool
 	cfg, err := loadConfigWith(args, getenv, func(fs *flag.FlagSet) {
 		fs.StringVar(store, "store", "", "where the token goes: keyring or file (default: the keyring when this system has one, else the default token file)")
 		fs.BoolVar(&force, "force", false, "token set and login: replace a token file that holds the token of another Moodle site")
-		if username != nil {
-			fs.StringVar(username, "username", "", "your Moodle user name (default: asked)")
+		if lf != nil {
+			fs.StringVar(lf.username, "username", "", "login: your Moodle user name (default: asked)")
+			fs.BoolVar(lf.browser, "browser", false, "login: sign in on Moodle's page in your browser, as the Moodle app does (for single sign-on), and paste the link it shows")
 		}
 	})
 	if err != nil {
