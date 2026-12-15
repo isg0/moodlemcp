@@ -76,10 +76,16 @@ var pluginToolHints = map[string]string{
 	"MOODLEMCP_DENY_TOOLS": "(plugin: the Denied tools setting)",
 }
 
+// toolSource is one setting's tool list and the setting's name.
+type toolSource struct {
+	names []string
+	from  string
+}
+
 // check refuses a name that is neither a registered tool nor a group;
-// allowFrom and denyFrom name the settings in the error, plugin adds the
-// plugin setting's name.
-func (f toolFilter) check(reg *tools.Registry, allowFrom, denyFrom string, plugin bool) error {
+// each source names its setting in the error, plugin adds the plugin
+// setting's name.
+func (f toolFilter) check(reg *tools.Registry, sources []toolSource, plugin bool) error {
 	known := map[string]bool{}
 	for _, g := range toolGroups {
 		known[string(g)] = true
@@ -87,10 +93,7 @@ func (f toolFilter) check(reg *tools.Registry, allowFrom, denyFrom string, plugi
 	for _, t := range reg.Tools() {
 		known[t.Name] = true
 	}
-	for _, l := range []struct {
-		names []string
-		from  string
-	}{{f.Allow, allowFrom}, {f.Deny, denyFrom}} {
+	for _, l := range sources {
 		for _, n := range l.names {
 			if !known[n] {
 				hint := ""
@@ -129,35 +132,55 @@ func listTools(w io.Writer) int {
 	return 0
 }
 
-// toolSettings resolves --tools and --deny-tools: the flags win over the
-// environment (MOODLEMCP_TOOLS, MOODLEMCP_DENY_TOOLS), the environment
-// over the config file (tools, denyTools). Each list replaces the one
-// below it.
+// toolSettings resolves --tools and --deny-tools. The allow list: the
+// flag wins over the environment (MOODLEMCP_TOOLS), the environment over
+// the config file (tools); each replaces the one below it. The deny lists
+// (--deny-tools, MOODLEMCP_DENY_TOOLS, denyTools) add up: a tool any of
+// them names stays denied, so no later setting brings back a tool an
+// earlier one took away.
 func (c *config) toolSettings(set map[string]bool, v *flagValues, getenv env) error {
-	pick := func(file []string, fileKey, envKey, flagName string, flagVal toolList) ([]string, string, error) {
-		list, from := []string(nil), ""
+	sources := func(file []string, fileKey, envKey, flagName string, flagVal toolList) ([]toolSource, error) {
+		var out []toolSource
 		if file != nil {
-			list, from = splitTools(strings.Join(file, ",")), "the config file's \""+fileKey+"\""
-			if len(list) == 0 {
-				return nil, "", fmt.Errorf("%s %w", from, errToolListEmpty)
+			s := toolSource{splitTools(strings.Join(file, ",")), "the config file's \"" + fileKey + "\""}
+			if len(s.names) == 0 {
+				return nil, fmt.Errorf("%s %w", s.from, errToolListEmpty)
 			}
+			out = append(out, s)
 		}
 		if e := getenv(envKey); strings.TrimSpace(e) != "" {
-			list, from = splitTools(e), envKey
-			if len(list) == 0 {
-				return nil, "", fmt.Errorf("%s %w", from, errToolListEmpty)
+			s := toolSource{splitTools(e), envKey}
+			if len(s.names) == 0 {
+				return nil, fmt.Errorf("%s %w", s.from, errToolListEmpty)
 			}
+			out = append(out, s)
 		}
 		if set[flagName] {
-			list, from = slices.Clone([]string(flagVal)), "--"+flagName
+			out = append(out, toolSource{slices.Clone([]string(flagVal)), "--" + flagName})
 		}
-		return list, from, nil
+		return out, nil
 	}
-	var err error
-	c.Tools.Allow, c.toolsFrom, err = pick(c.ToolNames, "tools", "MOODLEMCP_TOOLS", "tools", v.tools)
+	allow, err := sources(c.ToolNames, "tools", "MOODLEMCP_TOOLS", "tools", v.tools)
 	if err != nil {
 		return err
 	}
-	c.Tools.Deny, c.denyToolsFrom, err = pick(c.DenyToolNames, "denyTools", "MOODLEMCP_DENY_TOOLS", "deny-tools", v.denyTools)
-	return err
+	deny, err := sources(c.DenyToolNames, "denyTools", "MOODLEMCP_DENY_TOOLS", "deny-tools", v.denyTools)
+	if err != nil {
+		return err
+	}
+	c.Tools, c.toolSources = toolFilter{}, nil
+	if len(allow) > 0 {
+		last := allow[len(allow)-1]
+		c.Tools.Allow = last.names
+		c.toolSources = append(c.toolSources, last)
+	}
+	for _, s := range deny {
+		for _, n := range s.names {
+			if !slices.Contains(c.Tools.Deny, n) {
+				c.Tools.Deny = append(c.Tools.Deny, n)
+			}
+		}
+		c.toolSources = append(c.toolSources, s)
+	}
+	return nil
 }

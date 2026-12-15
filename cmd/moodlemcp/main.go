@@ -216,7 +216,7 @@ func newApp(ctx context.Context, cfg *config, log *slog.Logger) (*app, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := cfg.Tools.check(reg, cfg.toolsFrom, cfg.denyToolsFrom, cfg.plugin); err != nil {
+	if err := cfg.Tools.check(reg, cfg.toolSources, cfg.plugin); err != nil {
 		return nil, err
 	}
 	static := &tools.StaticPolicy{Write: cfg.AllowWrite, Courses: cfg.Courses, Log: log}
@@ -452,12 +452,13 @@ type config struct {
 	// AllowedHosts are the --allowed-host names.
 	AllowedHosts []string `json:"-"`
 
-	// Tools narrows the offered tools (--tools, --deny-tools); toolsFrom
-	// and denyToolsFrom name the setting each list came from, for errors.
-	Tools                    toolFilter `json:"-"`
-	ToolNames                []string   `json:"tools"`
-	DenyToolNames            []string   `json:"denyTools"`
-	toolsFrom, denyToolsFrom string
+	// Tools narrows the offered tools (--tools, --deny-tools);
+	// toolSources are the lists it was made of, each with the setting it
+	// came from, for errors.
+	Tools         toolFilter `json:"-"`
+	ToolNames     []string   `json:"tools"`
+	DenyToolNames []string   `json:"denyTools"`
+	toolSources   []toolSource
 
 	tokenValue string // from MOODLE_TOKEN; never from a file setting
 	HTTPToken  string `json:"-"`
@@ -654,7 +655,7 @@ func defineFlags(fs *flag.FlagSet) *flagValues {
 	}
 	fs.Var(&v.hosts, "allowed-host", "a further host name the HTTP server answers to, such as the name of a reverse proxy (repeatable)")
 	fs.Var(&v.tools, "tools", "offer only these tools: tool names or the groups read, discovery, teach, write, comma-separated or repeated (env MOODLEMCP_TOOLS, config tools; \"moodlemcp tools\" lists them)")
-	fs.Var(&v.denyTools, "deny-tools", "never offer these tools or groups; wins over --tools (env MOODLEMCP_DENY_TOOLS, config denyTools)")
+	fs.Var(&v.denyTools, "deny-tools", "never offer these tools or groups; wins over --tools and adds to MOODLEMCP_DENY_TOOLS and the config denyTools")
 	fs.Var(&v.courses, "courses", "only these Moodle course ids, comma-separated (turns the generic read-only call off)")
 	return v
 }
