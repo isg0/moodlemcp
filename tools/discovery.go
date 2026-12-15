@@ -76,6 +76,42 @@ func (r *Registry) usedBy(function string) []string {
 // may run it.
 const accessCuratedOnly = "read (curated tools only)"
 
+// accessCurated is the access of a function the generic call may not run
+// but a curated tool (or the server itself) calls.
+const accessCurated = "curated"
+
+// zoneReason is why the server reads the zone functions itself.
+const zoneReason = "the server reads it itself for the time zone (the site's zone setting, the user's own profile only); the generic call may not run it"
+
+// curatedReason is why a denied function is still called, and by whom,
+// or "" for a function no curated tool calls (and one that is not
+// denied).
+func (k *kit) curatedReason(fn string) string {
+	if moodle.Classify(fn) != moodle.AccessDenied {
+		return ""
+	}
+	switch {
+	case fn == moodle.BatchFunction:
+		return batchReason
+	case slices.Contains(moodle.ZoneFunctions(), fn):
+		return zoneReason
+	}
+	used := k.reg.usedBy(fn)
+	if len(used) == 0 {
+		return ""
+	}
+	return "only through " + strings.Join(used, ", ") + "; the generic call may not run it (" + moodle.DeniedReason(fn) + ")"
+}
+
+// access is a function's access and reason as the discovery tools show
+// them: curated for a denied function a curated tool calls.
+func (k *kit) access(fn string, p Policy) (access, reason string) {
+	if why := k.curatedReason(fn); why != "" {
+		return accessCurated, why
+	}
+	return k.accessText(moodle.Classify(fn), p), deniedReason(fn)
+}
+
 // accessText is how a function's access reads for the caller: a read
 // function is accessCuratedOnly when the policy does not allow the
 // generic call (toolAllowed).
@@ -153,12 +189,12 @@ func (k *kit) listFunctionsTool() *Tool {
 		Description: "The Moodle site (name, address, release, language, whether moodlemcp supports that release), the " +
 			"signed-in user (name, user id), how many " +
 			"web service functions the token may call and whether batching is on; then those functions, each marked " +
-			"read (the generic moodle_call_readonly may run it), write (a confirmed write tool may run it) or denied, " +
-			"with the reason. filter matches part of the name and access picks one kind; the site part always comes, " +
+			"read (the generic moodle_call_readonly may run it), write (a confirmed write tool may run it), curated (only the " +
+			"curated tools named, or the server itself, call it) or denied, with the reason. filter matches part of the name and access picks one kind; the site part always comes, " +
 			"with the setup: time zone, writes on or off, tools offered, where the token comes from (credentialSource; never the token).",
 		InputSchema: obj(map[string]any{
 			"filter": strProp("part of the function name, such as forum or grade", 0, 100),
-			"access": map[string]any{"type": "string", "enum": []string{"all", "read", "write", "denied"}, "description": "only this access (default all)"},
+			"access": map[string]any{"type": "string", "enum": []string{"all", "read", "write", "curated", "denied"}, "description": "only this access (default all)"},
 		}),
 		Annotations: readAnn, Functions: append([]string{moodle.SiteInfoFunction}, moodle.ZoneFunctions()...),
 		Handler: func(ctx context.Context, s Session, p Policy, r Request) (*Result, error) {
@@ -177,6 +213,10 @@ func (k *kit) listFunctionsTool() *Tool {
 			list := []map[string]any{}
 			for _, f := range c.ws.Info.Functions {
 				a := moodle.Classify(f.Name)
+				access, why := k.access(f.Name, p)
+				if access == accessCurated {
+					a = accessCurated
+				}
 				counts[string(a)]++
 				if filter != "" && !strings.Contains(f.Name, filter) {
 					continue
@@ -184,8 +224,8 @@ func (k *kit) listFunctionsTool() *Tool {
 				if in.Access != "" && in.Access != "all" && in.Access != string(a) {
 					continue
 				}
-				item := map[string]any{"name": f.Name, "access": k.accessText(a, p)}
-				if why := deniedReason(f.Name); why != "" {
+				item := map[string]any{"name": f.Name, "access": access}
+				if why != "" {
 					item["reason"] = why
 				}
 				list = append(list, item)
@@ -214,7 +254,7 @@ func (k *kit) describeTool() *Tool {
 	t := &Tool{
 		Name: ToolDescribe, Title: "Describe a Moodle function", Group: GroupDiscovery,
 		Description: "What is known about one web service function: whether the site offers it to the token, its " +
-			"version, how this server treats it (read, write or denied, and why), what it returns, its main arguments " +
+			"version, how this server treats it (read, write, curated or denied, and why), what it returns, its main arguments " +
 			"and which tools use it.",
 		InputSchema: obj(map[string]any{"function": map[string]any{"type": "string", "pattern": "^[a-z0-9_]{3,100}$",
 			"description": "web service function name"}}, "function"),
@@ -230,13 +270,14 @@ func (k *kit) describeTool() *Tool {
 		if err != nil {
 			return nil, err
 		}
-		out := map[string]any{"function": fn, "offered": false, "access": k.accessText(moodle.Classify(fn), p), "stored": false}
+		access, why := k.access(fn, p)
+		out := map[string]any{"function": fn, "offered": false, "access": access, "stored": false}
 		for _, f := range c.ws.Info.Functions {
 			if f.Name == fn {
 				out["offered"], out["version"] = true, f.Version
 			}
 		}
-		if why := deniedReason(fn); why != "" {
+		if why != "" {
 			out["reason"] = why
 		}
 		if d, ok := moodle.WriteDescription(fn); ok {

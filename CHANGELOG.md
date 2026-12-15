@@ -47,6 +47,9 @@ The first public release.
 - `moodle_whats_new` counts a new grade once, not once per Moodle area;
   an empty submission record Moodle created on an old sheet is no longer
   "your submission", and attachment areas read as files.
+- `moodle_list_functions` and `moodle_describe_function` mark a function
+  that a curated tool or the server itself calls as `curated`, naming the
+  tools, instead of `denied` with a reason that does not apply.
 
 ### Upgrading from a development build
 

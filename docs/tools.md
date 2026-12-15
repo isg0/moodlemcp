@@ -389,9 +389,13 @@ have is `student` with a note instead of asking Moodle.
   tools are offered, and where the token came from as `credentialSource`
   (never the token).
 
-Then it lists those functions, each marked `read`, `write` or `denied`
-(`read (curated tools only)` when this connection has the generic call
-off, as with `--courses`).
+Then it lists those functions, each marked `read`, `write`, `curated` or
+`denied` (`read (curated tools only)` when this connection has the
+generic call off, as with `--courses`). `curated` is a function the
+generic call may not run but a curated tool calls, such as
+`message_popup_get_popup_notifications` for `moodle_notifications`, or
+the server itself for batching and the time zone; its reason names the
+tools.
 
 `moodle_describe_function` explains one function. `moodle_call_readonly`
 runs any allowlisted read-only function. Its answer counts dropped
@@ -451,7 +455,7 @@ required unless marked; `detail` is `concise` or `full`.
 | `moodle_assignment_submissions` | `courseId` or `course`, `assignmentId` or `assignment`, `groupId` or `group`, `only`, `detail` |
 | `moodle_read_file` | `courseId` and `fileUrl` (required), `mode` (`outline`, `find`, `read`), `query`, `section`, `pages`, `cells`, `entry`, `continue`, `as` (`original`, `image`, `source`), `detail` |
 | `moodle_search` | `query` (required), `courseId`, `term`, `semester`, `teacher`, `kinds` (`course`, `section`, `activity`, `label`, `page`, `discussion`, `file`), `sort` (`relevance`, `newest`), `includeFiles`, `limit`, `detail` |
-| `moodle_list_functions` | `filter`, `access` (`all`, `read`, `write`, `denied`) |
+| `moodle_list_functions` | `filter`, `access` (`all`, `read`, `write`, `curated`, `denied`) |
 | `moodle_describe_function` | `function` |
 | `moodle_call_readonly` | `function`, `arguments` |
 | `moodle_mark_activity_done` | `cmid`, `done`, `confirm` |
