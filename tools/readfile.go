@@ -126,11 +126,11 @@ func (k *kit) readFileTool() *Tool {
 		}, "courseId", "fileUrl"),
 		[]string{moodle.FnContents},
 		func(c *call, in readFileIn) (any, error) {
-			var gate *fileGate
+			var gate, decodes *fileGate
 			if k.reg != nil {
-				gate = k.reg.files
+				gate, decodes = k.reg.files, k.reg.decodes
 			}
-			return c.readFile(gate, in)
+			return c.readFile(gate, decodes, in)
 		})
 	t.OutputSchema = outSchema[readFileOut]()
 	// The answer's attachments ride in the value (fileAnswer) through
@@ -171,7 +171,7 @@ var (
 // formulasNote tells that a sheet has formulas and how to see them.
 const formulasNote = "cells show the computed values; cells with as \"source\" show the formulas"
 
-func (c *call) readFile(gate *fileGate, in readFileIn) (any, error) {
+func (c *call) readFile(gate, decodes *fileGate, in readFileIn) (any, error) {
 	if err := c.allowed(in.CourseID); err != nil {
 		return nil, err
 	}
@@ -199,7 +199,7 @@ func (c *call) readFile(gate *fileGate, in readFileIn) (any, error) {
 	kind := doctext.Detect(f.Name, f.MIME, f.Data)
 	switch {
 	case kind == "image":
-		return imageAnswer(c.ctx, out, f, in.As)
+		return imageAnswer(c.ctx, decodes, out, f, in.As)
 	case in.As == "original":
 		return c.originalAnswer(out, f, kind)
 	case in.As == "image" && kind == doctext.KindSVG:
@@ -359,8 +359,9 @@ func docError(err error) error {
 
 // imageAnswer describes an image: format, size and the token estimate of
 // sending it (downscaled to 1024 pixels on the long side); with as image
-// it sends it so, with as original as it is.
-func imageAnswer(ctx context.Context, out readFileOut, f moodle.FileData, as string) (any, error) {
+// it sends it so, with as original as it is. decodes lets one picture be
+// shrunk at a time.
+func imageAnswer(ctx context.Context, decodes *fileGate, out readFileOut, f moodle.FileData, as string) (any, error) {
 	if as == "source" {
 		return nil, errAsSource
 	}
@@ -383,7 +384,11 @@ func imageAnswer(ctx context.Context, out readFileOut, f moodle.FileData, as str
 		out.Mode = "original"
 		return fileAnswer{out: out, attachments: []Attachment{{MIME: cmp.Or(f.MIME, "image/"+info.Format), Data: f.Data, Name: f.Name}}}, nil
 	case "image":
+		if decodes.acquire(ctx, 1) != nil {
+			return nil, errFilesBusy
+		}
 		data, mime, _, _, err := doctext.DownscaleContext(ctx, f.Data, 1024)
+		decodes.release(1)
 		if err != nil {
 			return nil, docError(err)
 		}

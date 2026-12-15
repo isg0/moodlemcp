@@ -335,6 +335,9 @@ type Registry struct {
 	kit     *kit
 	// files is the budget of file reads running at once.
 	files *fileGate
+	// decodes lets one picture be shrunk at a time: a decode may take
+	// doctext.MaxDecodedBytes, more than the whole files budget.
+	decodes *fileGate
 }
 
 // Defaults of Options.
@@ -370,7 +373,8 @@ func New(client *moodle.Client, opts Options) (*Registry, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &Registry{client: client, opts: opts, byName: map[string]*Tool{}, confirm: c, files: newFileGate(opts.FileReadBytes)}
+	r := &Registry{client: client, opts: opts, byName: map[string]*Tool{}, confirm: c, files: newFileGate(opts.FileReadBytes),
+		decodes: newFileGate(1)}
 	k := &kit{client: client, now: opts.Now, reg: r}
 	r.kit = k
 	for _, t := range builtins(k) {
