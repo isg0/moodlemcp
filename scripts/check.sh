@@ -8,9 +8,10 @@
 # the scripts (shellcheck, a PowerShell parse check, PSScriptAnalyzer),
 # vulnerabilities, secrets and misconfigurations (gitleaks over every
 # commit, trivy), licenses and the release-age policy.
-# Usage: scripts/check.sh [fmt|lint|test|scripts|vuln|secrets|licenses|age|deps|doctor]...
-# (default: all but doctor; deps is licenses and age; doctor lists the
-# programs the steps need and never fails)
+# Usage: scripts/check.sh [fmt|lint|test|scripts|vuln|secrets|licenses|age|deps|mutation|doctor]...
+# (default: all but mutation and doctor; deps is licenses and age;
+# mutation is slow and only measures; doctor lists the programs the steps
+# need and never fails)
 # GOLANGCI_LINT names a golangci-lint binary to use instead of the pinned
 # devtools module (CI: the golangci-lint image of the same version).
 # GO_RACE=off runs the tests without the race detector; by default they
@@ -114,7 +115,8 @@ run_scripts() {
 run_vuln() {
 	step "security: govulncheck, osv-scanner"
 	$tools govulncheck ./...
-	$tools osv-scanner scan source --lockfile go.mod --lockfile devtools/go.mod --lockfile devtools/golangci/go.mod
+	$tools osv-scanner scan source --lockfile go.mod --lockfile devtools/go.mod --lockfile devtools/golangci/go.mod \
+		--lockfile devtools/mutation/go.mod
 }
 
 # secrets: gitleaks over every commit (known fakes are listed by
@@ -166,7 +168,7 @@ run_age() {
 	cutoff=$(date -u -d "@$then" +$fmt 2>/dev/null || date -u -r "$then" +$fmt)
 	today=$(date -u +%Y-%m-%d)
 	status=0
-	for d in . devtools devtools/golangci; do
+	for d in . devtools devtools/golangci devtools/mutation; do
 		(cd "$d" && go list -m -f '{{if and (not .Main) .Time}}{{.Path}}@{{.Version}} {{.Time.UTC.Format "2006-01-02T15:04:05Z"}}{{end}}' all) |
 			awk -v cutoff="$cutoff" -v today="$today" -v dir="$d" '
 				FNR == NR { if ($0 !~ /^#/ && NF >= 2 && today <= $2) ok[$1] = 1; next }
@@ -177,6 +179,55 @@ run_age() {
 	done
 	[ "$status" -eq 0 ] || { echo "Go modules must be at least 14 days old (or listed in scripts/release-age-exceptions.txt)" >&2; return 1; }
 	echo "release age: every Go module is at least 14 days old"
+}
+
+# mutation: gremlins (pinned in devtools/mutation/go.mod) changes the code
+# of each shipped package one mutant at a time and runs that package's
+# tests against it; a mutant the tests miss is LIVED. It only measures:
+# the step fails when gremlins fails, never on the score. It is slow (two
+# to three hours for all packages), so it is not a default step.
+# MUTATION_PACKAGES names the packages (default: all shipped ones),
+# MUTATION_WORKERS the mutants tested at once (default 3: each builds and
+# runs a test binary, up to about 1 GB of memory). A mutant can make a loop
+# allocate without end: a guard kills any test binary (*.test) above
+# MUTATION_MAX_RSS_KB of memory (default 1000000), which counts as killed.
+# Each mutant also leaves about 10 MB in Go's build cache, several GB for
+# all packages: `go clean -cache` frees it. The results, one JSON file and
+# one log per package, go to .cache/mutation/.
+run_mutation() {
+	pkgs=${MUTATION_PACKAGES:-"admission cmd/moodlemcp doctext mcpserver moodle netguard templates tools"}
+	workers=${MUTATION_WORKERS:-3}
+	maxrss=${MUTATION_MAX_RSS_KB:-1000000}
+	mut="$root/.cache/mutation"
+	step "mutation: gremlins over $pkgs ($workers at once)"
+	mkdir -p "$mut"
+	(
+		while :; do
+			ps -u "$(id -u)" -o pid=,rss=,comm= |
+				awk -v max="$maxrss" '$3 ~ /\.test$/ && $2 > max { print $1 }' |
+				while read -r pid; do kill -9 "$pid" 2>/dev/null || true; done
+			sleep 1
+		done
+	) &
+	guard=$!
+	status=0
+	for p in $pkgs; do
+		out="$mut/$(printf '%s' "$p" | tr / -)"
+		echo "mutation: $p (log: $out.log)"
+		# -p=2: each worker's go test compiles two packages at a time, so
+		# the workers do not run out of memory together.
+		if ! GOFLAGS="${GOFLAGS:+$GOFLAGS }-p=2" go tool -modfile="$root/devtools/mutation/go.mod" gremlins unleash \
+			--workers "$workers" --test-cpu 2 --timeout-min 30s -o "$out.json" "./$p" >"$out.log" 2>&1; then
+			tail -n 20 "$out.log"
+			echo "gremlins failed on $p" >&2
+			status=1
+			break
+		fi
+		grep -E '^(Killed|Timed out|Mutator coverage|Test efficacy)' "$out.log" | sed 's/^/  /'
+	done
+	kill "$guard" 2>/dev/null || true
+	[ "$status" -eq 0 ] || return 1
+	echo "mutation: every LIVED mutant is in the logs under $mut/"
 }
 
 run_deps() {
@@ -237,7 +288,7 @@ run_doctor() {
 steps=${*:-fmt lint test scripts vuln secrets deps}
 for s in $steps; do
 	case $s in
-	fmt | lint | test | scripts | vuln | secrets | licenses | age | deps | doctor) "run_$s" ;;
+	fmt | lint | test | scripts | vuln | secrets | licenses | age | deps | mutation | doctor) "run_$s" ;;
 	*) echo "unknown step $s" >&2; exit 2 ;;
 	esac
 done
