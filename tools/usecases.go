@@ -462,7 +462,7 @@ var errNoCourse = inputError("give courseId or course (the course's short name)"
 
 // courseByName resolves the course argument: a short name, matched
 // without case against the short names of the user's own courses the
-// host allows, becomes the course id (one request more than an id).
+// host allows, becomes the course id (one extra request).
 // Without a name the id stays as given.
 func (c *call) courseByName(id int64, name string) (int64, error) {
 	name = strings.TrimSpace(name)

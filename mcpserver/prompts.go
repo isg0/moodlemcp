@@ -179,7 +179,7 @@ func prompts() []promptDef {
 				desc: "Which lecture (a number, date or title); default the next one."}},
 			build: lecturePrep},
 		{name: "lecture_review", title: "Review a lecture",
-			desc: "Reviews the latest (or a named) lecture of a course against its material and the user's notes: summary, gaps, self-test questions.",
+			desc: "Reviews the latest (or a named) lecture of a course against its material and your notes: summary, gaps, self-test questions.",
 			args: []promptArg{argCourse,
 				{name: "lecture", title: "Lecture", desc: "Which lecture (a number, date or title); default the latest one."},
 				{name: "notes", title: "Your notes", desc: "Your own notes of the lecture (optional).", long: true}},
@@ -243,7 +243,7 @@ func prompts() []promptDef {
 				{name: "since", title: "Since", desc: "Start date (YYYY-MM-DD); default the last 7 days.", date: true}},
 			build: forumDigest},
 		{name: "week_plan", title: "Week plan",
-			desc: "Plans the coming week across the user's courses: lectures and events, deadlines with their status, new material linked to the deadline it feeds, and suggested work blocks.",
+			desc: "Plans the coming week across your courses: lectures and events, deadlines with their status, new material linked to the deadline it feeds, and suggested work blocks.",
 			args: []promptArg{{name: "semester", title: "Semester",
 				desc: `The semester ("WiSe 2026/27", "SoSe 2027"); default the current term.`}},
 			build: weekPlan},
@@ -316,7 +316,7 @@ func missingTools(text string, have map[string]bool) []string {
 	return out
 }
 
-// skeleton is a with the user's own text replaced by a neutral word (the
+// skeleton is a's arguments with the user's own text replaced by a neutral word (the
 // fixed values stay, they choose the steps): the tools a prompt names are
 // found in its own text, never in the user's notes or task.
 func skeleton(d promptDef, a map[string]string) map[string]string {

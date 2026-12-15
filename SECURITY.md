@@ -34,9 +34,9 @@ security fixes.
   directory only you can open (mode 0700; on Windows an access list of
   you, SYSTEM and the administrators, checked before each use). The
   desktop starts the handler (`moodlemcp handle-url`) with the app link,
-  which holds the token, on its command line, so for the moment it runs
-  other users of the machine who can see its process list
-  (`/proc/<pid>/cmdline`) could read it. On a shared machine run
+  which holds the token, on its command line, so while it runs, other
+  users who can see the process list (`/proc/<pid>/cmdline`) could read
+  it. On a shared machine run
   `moodlemcp login --unregister` once and then
   `moodlemcp login --browser --paste`, which registers no handler, and
   paste the link at the prompt (`--no-open` does not change this);

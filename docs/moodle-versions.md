@@ -253,8 +253,8 @@ have one), the opening and closing times of
 
 ## What was not checked
 
-- These checks used extracts of the two lines' source that
-  do not hold every file. Not checked there: whether `pluginfile.php`
+- These checks used extracts of each line's source that do not hold
+  every file. Not checked there: whether `pluginfile.php`
   refuses a section file whose context is another course's
   (`lib/filelib.php`; `moodle_read_file` itself accepts a section file
   only for a section id of the named course); whether the files of a page

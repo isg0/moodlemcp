@@ -137,8 +137,8 @@ too.
 
 The PDF, archive, RTF, OpenDocument spreadsheet and SVG readers are tested
 with fuzz tests (`FuzzPDF`, `FuzzZip`, `FuzzRTFODSSVG`), each input with a
-time bound; each known attack file is a regression test that
-must finish within 2 seconds and 200 MB. XML is read with Go's
+time bound; each known attack file is a regression test that must finish
+within 2 seconds and 200 MB. XML is read with Go's
 `encoding/xml`, which never loads external entities.
 
 ## More than text: `as`
