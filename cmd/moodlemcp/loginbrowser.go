@@ -53,23 +53,26 @@ var (
 	errBrowserUsername = usageErr("--username does not go with --browser: you sign in on Moodle's page in the browser")
 )
 
-// browserSteps is what the user does; %[1]s is the site, %[2]s the
-// address, %[3]s pasteSteps or clickSteps.
-const browserSteps = `Sign in to %[1]s in your browser (single sign-on works):
-  %[2]s
-%[3]sIf Moodle says the app plugin is not enabled, sign out of Moodle and run this again.
-Other Moodle errors only the site's administrators can fix.
-`
-
-// pasteSteps: the link is copied and pasted.
-const pasteSteps = `Then copy the "open the app" link on Moodle's page ("Copy link address") and paste
-it here. It holds your token: do not share it.
-`
-
-// clickSteps: the link comes back through the link handler, or is pasted.
-const clickSteps = `Then allow the browser to open the moodlemcp link: it comes back here by itself.
-If not, copy that link on Moodle's page ("Copy link address") and paste it here.
-`
+// browserSteps is what the user does: the click comes back by itself
+// (click), or the link is copied and pasted.
+func browserSteps(a ansi, host, addr string, click bool) string {
+	var b strings.Builder
+	b.WriteString("\n" + a.bold("Browser login to "+host) + "\n\n")
+	b.WriteString("  " + a.bold("1.") + " Sign in (single sign-on works):\n")
+	b.WriteString("     " + a.cyan(addr) + "\n")
+	if click {
+		b.WriteString("  " + a.bold("2.") + " Allow the browser to open the moodlemcp link:\n")
+		b.WriteString("     it comes back here by itself.\n")
+		b.WriteString("  " + a.bold("3.") + " If not, copy that link on Moodle's page (\"Copy link address\")\n")
+		b.WriteString("     and paste it below.\n")
+	} else {
+		b.WriteString("  " + a.bold("2.") + " Copy the \"open the app\" link on Moodle's page (\"Copy link address\")\n")
+		b.WriteString("     and paste it below. It holds your token: do not share it.\n")
+	}
+	b.WriteString("\n" + a.dim("  Moodle says the app plugin is not enabled? Sign out of Moodle and run this again.") + "\n")
+	b.WriteString(a.dim("  Other Moodle errors only the site's administrators can fix.") + "\n\n")
+	return b.String()
+}
 
 // newPassport is a random passport for launch.php.
 func newPassport() (string, error) {
@@ -149,6 +152,7 @@ func loginBrowser(ctx context.Context, cfg *config, store string, opts browserOp
 	if err != nil {
 		return err
 	}
+	colors := ansiFor(stderr)
 	// The handoff writes to stderr while the prompt waits.
 	stderr = &lockedWriter{w: stderr}
 	if note != "" {
@@ -158,18 +162,14 @@ func loginBrowser(ctx context.Context, cfg *config, store string, opts browserOp
 	if err != nil {
 		return err
 	}
-	ln := listenForClick(ctx, opts.desk, stderr)
-	steps := pasteSteps
-	if ln != nil {
-		steps = clickSteps
-	}
+	ln := listenForClick(ctx, opts.desk, stderr, colors)
 	addr := browserLoginURL(site, passport)
-	_, _ = fmt.Fprintf(stderr, browserSteps, site.Host, addr, steps)
+	_, _ = fmt.Fprint(stderr, browserSteps(colors, site.Host, addr, ln != nil))
 	if !opts.noOpen {
 		if opts.desk.openURL(ctx, addr) == nil {
-			_, _ = fmt.Fprintln(stderr, browserOpened)
+			_, _ = fmt.Fprintln(stderr, colors.green("✓ "+browserOpened))
 		} else {
-			_, _ = fmt.Fprintln(stderr, browserNotOpened)
+			_, _ = fmt.Fprintln(stderr, colors.yellow("! "+browserNotOpened))
 		}
 	}
 	check := func(link string) (string, error) {
@@ -178,18 +178,18 @@ func loginBrowser(ctx context.Context, cfg *config, store string, opts browserOp
 		}
 		return decodeAppLink(site, passport, link)
 	}
-	tok, err := awaitLink(ctx, ln, check, stdin, stderr)
+	tok, err := awaitLink(ctx, ln, check, stdin, stderr, colors.bold("Link (hidden): "))
 	if err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(stdout, "Logged in to %s through the browser.\n", site.Host)
+	_, _ = fmt.Fprintln(stdout, ansiFor(stdout).green("✓ Logged in to "+site.Host+" through the browser."))
 	return saveLogin(ctx, cfg, ts[0], tok, stdout)
 }
 
 // listenForClick registers the link handler when it is not yet and
 // listens for the link a click hands over; nil when the link can only be
 // pasted. It says in one line what it registered or why it could not.
-func listenForClick(ctx context.Context, desk desktop, stderr io.Writer) net.Listener {
+func listenForClick(ctx context.Context, desk desktop, stderr io.Writer, colors ansi) net.Listener {
 	changed, err := desk.ensureLinkHandler(ctx)
 	switch {
 	case errors.Is(err, errLinkUnsupported):
@@ -198,7 +198,7 @@ func listenForClick(ctx context.Context, desk desktop, stderr io.Writer) net.Lis
 		_, _ = fmt.Fprintf(stderr, "Could not register moodlemcp:// links (%v): paste the link instead.\n", err)
 		return nil
 	case changed:
-		_, _ = fmt.Fprintln(stderr, "Registered moodlemcp:// links (undo: moodlemcp login --unregister).")
+		_, _ = fmt.Fprintln(stderr, colors.dim("Registered moodlemcp:// links (undo: moodlemcp login --unregister)."))
 	}
 	ln, err := listenHandoff(ctx, desk.runDir)
 	if err != nil {
@@ -219,12 +219,12 @@ type linkResult struct {
 // refuses ends the login as before. A click's refused link is only
 // noted. When the click wins, the prompt ends with the terminal's echo
 // set back.
-func awaitLink(ctx context.Context, ln net.Listener, check func(string) (string, error), stdin io.Reader, stderr io.Writer) (string, error) {
+func awaitLink(ctx context.Context, ln net.Listener, check func(string) (string, error), stdin io.Reader, stderr io.Writer, prompt string) (string, error) {
 	pctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	pasted := make(chan linkResult, 1)
 	go func() {
-		link, err := readSecret(pctx, bufio.NewReader(stdin), stdin, "Link (hidden): ", stderr)
+		link, err := readSecret(pctx, bufio.NewReader(stdin), stdin, prompt, stderr)
 		if err != nil {
 			pasted <- linkResult{err: err}
 			return
