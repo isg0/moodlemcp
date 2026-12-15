@@ -204,6 +204,9 @@ func (k *kit) myCoursesTool() *Tool {
 					strconv.Itoa(omitted) + " earlier ones show role unknown (moodle_overview with a term or termFrom and termTo that matches them reads their roles)."
 			}
 			out.Note = joinNote(out.Note, view.Note)
+			if len(shown) == 0 && filter.teacher != "" {
+				out.Note = joinNote(out.Note, teacherNoneNote)
+			}
 			for _, co := range shown {
 				role := cmp.Or(roles[co.ID], moodle.RoleUnknown)
 				mc := myCourse{ID: co.ID, ShortName: co.ShortName, FullName: co.FullName, Role: role, Start: c.at(co.StartDate),

@@ -144,6 +144,22 @@ type termView struct {
 const emptyTermNote = "No course of the user is current (started and not ended; without an end date of its own, started at most 210 days ago). " +
 	"Year-long or older courses need term \"all\" or termFrom and termTo (YYYY-MM-DD)."
 
+// teacherNoneNote: the teacher filter matched no course; it never
+// quotes the name given.
+const teacherNoneNote = "No course has a teacher (Moodle's course contacts) whose name matches the teacher filter."
+
+// noTeacherNote is teacherNoneNote with the way to the courses the term
+// or semester left out.
+func noTeacherNote(term string) string {
+	switch term {
+	case termAll:
+		return teacherNoneNote
+	case "semester":
+		return teacherNoneNote + " Only the semester's courses were searched; without semester, term \"all\" searches every course."
+	}
+	return teacherNoneNote + " Only the term's courses were searched; term \"all\" searches every course."
+}
+
 // filter returns the term filter of the arguments; def is the tool's
 // default term.
 func (t termIn) filter(now time.Time, def string) (func(moodle.Course) bool, termView, error) {
@@ -265,8 +281,11 @@ func (c *call) termCourses(courseID int64, t termIn, now time.Time, def string, 
 			view.ExcludedNames = append(view.ExcludedNames, cmp.Or(co.ShortName, co.FullName))
 		}
 	}
-	if len(out) == 0 && view.Name == termCurrent && view.Excluded > 0 && !narrowing.active() {
+	switch {
+	case len(out) == 0 && view.Name == termCurrent && view.Excluded > 0 && !narrowing.active():
 		view.Note = emptyTermNote
+	case len(out) == 0 && narrowing.teacher != "":
+		view.Note = joinNote(view.Note, noTeacherNote(view.Name))
 	}
 	out, view.Omitted = capCourses(out)
 	view.Truncated = view.Omitted > 0
