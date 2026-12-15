@@ -35,8 +35,8 @@ type Entry struct {
 // ErrNoEntry is the error of an entry the archive does not have.
 var ErrNoEntry = errors.New("the archive has no entry of this name; ask for the outline to see its entries")
 
-// ErrImageFormat: an image in a format this package cannot decode (BMP,
-// WebP). It is an ErrUnsupported too.
+// ErrImageFormat is the error of an image in a format this package
+// cannot decode (BMP, WebP). It is an ErrUnsupported too.
 var ErrImageFormat error = imageFormatError{}
 
 type imageFormatError struct{}
@@ -277,12 +277,17 @@ func bmpSize(b []byte) (w, h int, ok bool) {
 // BMP. It runs without a time limit; DownscaleContext stops when its
 // context ends.
 func Downscale(data []byte, maxSide int) (out []byte, mime string, w, h int, err error) {
-	return DownscaleContext(context.Background(), data, maxSide)
+	return downscale(func() error { return nil }, data, maxSide)
 }
 
 // DownscaleContext is Downscale bounded by a context: it stops with the
 // context's error between decoding and each row of the shrinking.
 func DownscaleContext(ctx context.Context, data []byte, maxSide int) (out []byte, mime string, w, h int, err error) {
+	return downscale(ctx.Err, data, maxSide)
+}
+
+// downscale is Downscale that stops when stop answers an error.
+func downscale(stop func() error, data []byte, maxSide int) (out []byte, mime string, w, h int, err error) {
 	info, err := ImageInfo(data)
 	switch {
 	case err != nil:
@@ -293,14 +298,14 @@ func DownscaleContext(ctx context.Context, data []byte, maxSide int) (out []byte
 	if info.Width*info.Height > maxPixels || info.Width <= 0 || info.Height <= 0 {
 		return nil, "", 0, 0, ErrTooLarge
 	}
-	if err := ctx.Err(); err != nil {
+	if err := stop(); err != nil {
 		return nil, "", 0, 0, err
 	}
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, "", 0, 0, ErrBroken
 	}
-	img, err := boxScale(ctx, src, maxSide)
+	img, err := boxScale(stop, src, maxSide)
 	if err != nil {
 		return nil, "", 0, 0, err
 	}
@@ -318,8 +323,8 @@ func DownscaleContext(ctx context.Context, data []byte, maxSide int) (out []byte
 }
 
 // boxScale shrinks an image by averaging the source pixels under each
-// target pixel; it checks the context before each row.
-func boxScale(ctx context.Context, src image.Image, maxSide int) (image.Image, error) {
+// target pixel; it asks stop before each row.
+func boxScale(stop func() error, src image.Image, maxSide int) (image.Image, error) {
 	sb := src.Bounds()
 	sw, sh := sb.Dx(), sb.Dy()
 	long := max(sw, sh)
@@ -329,7 +334,7 @@ func boxScale(ctx context.Context, src image.Image, maxSide int) (image.Image, e
 	dw, dh := max(1, sw*maxSide/long), max(1, sh*maxSide/long)
 	dst := image.NewNRGBA(image.Rect(0, 0, dw, dh))
 	for y := range dh {
-		if err := ctx.Err(); err != nil {
+		if err := stop(); err != nil {
 			return nil, err
 		}
 		y0, y1 := sb.Min.Y+y*sh/dh, sb.Min.Y+max((y+1)*sh/dh, y*sh/dh+1)

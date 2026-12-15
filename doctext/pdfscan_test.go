@@ -12,6 +12,8 @@ import (
 
 // A PDF made of objects and trailers that never end (an open string) is
 // scanned in linear time: a failed object is skipped up to its endobj.
+//
+//nolint:paralleltest // measures its own allocations (runtime.MemStats), so it runs alone
 func TestPDFScanOfUnendingObjectsIsLinear(t *testing.T) {
 	for name, unit := range map[string]string{
 		"objects":         "1 0 obj (",
@@ -41,6 +43,8 @@ func TestPDFScanOfUnendingObjectsIsLinear(t *testing.T) {
 
 // An object stream whose objects all start in one open string is read in
 // linear time: each object is read only up to where the next one starts.
+//
+//nolint:paralleltest // measures its own allocations (runtime.MemStats), so it runs alone
 func TestPDFObjectStreamOffsetsAreLinear(t *testing.T) {
 	const n = 30_000
 	var head strings.Builder

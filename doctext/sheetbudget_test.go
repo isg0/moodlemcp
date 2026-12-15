@@ -29,6 +29,8 @@ func odsBomb(t testing.TB, tables int) []byte {
 
 // Repeated rows and columns of an ODS spread out within one text budget:
 // the sheets past it are left out with a note.
+//
+//nolint:paralleltest // measures its own allocations (runtime.MemStats), so it runs alone
 func TestODSRepeatsStayWithinTheTextBudget(t *testing.T) {
 	data := odsBomb(t, 40)
 	within(t, func(ctx context.Context) {
@@ -72,6 +74,8 @@ func xlsxOf(t testing.TB, method uint16, sheet, shared string) []byte {
 }
 
 // One long shared string named by every cell is charged per cell.
+//
+//nolint:paralleltest // measures its own allocations (runtime.MemStats), so it runs alone
 func TestXlsxSharedStringsStayWithinTheTextBudget(t *testing.T) {
 	shared := `<sst><si><t>` + strings.Repeat("word ", 6000) + `</t></si></sst>`
 	var s strings.Builder
@@ -102,6 +106,8 @@ func colName(c int) string { return strings.TrimSuffix(cellName(c, 1), "1") }
 
 // Cells far to the right are not padded past column 16384 (XFD, the last
 // column of Excel), and the padding counts toward the budget.
+//
+//nolint:paralleltest // measures its own allocations (runtime.MemStats), so it runs alone
 func TestXlsxColumnPaddingIsCapped(t *testing.T) {
 	var s strings.Builder
 	s.WriteString(`<worksheet><sheetData>`)
@@ -135,6 +141,7 @@ func TestXlsxColumnPaddingIsCapped(t *testing.T) {
 // collapseSpace and wrap, made cheaper for long cells and lines, keep
 // their results: compared with the plain forms.
 func TestCollapseSpaceAndWrapKeepTheirResults(t *testing.T) {
+	t.Parallel()
 	oldWrap := func(s string) []string {
 		if len([]rune(s)) <= maxLineRunes {
 			return []string{s}

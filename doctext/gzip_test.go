@@ -11,6 +11,7 @@ import (
 
 // A gzip file of one document is an archive of that one entry.
 func TestGzipOfOneFile(t *testing.T) {
+	t.Parallel()
 	var b bytes.Buffer
 	zw := gzip.NewWriter(&b)
 	_, _ = zw.Write([]byte("Hallo Welt\n"))

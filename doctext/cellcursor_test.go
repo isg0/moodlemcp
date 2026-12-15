@@ -7,6 +7,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -14,6 +15,7 @@ import (
 // The cursor of a cell range names its sheet, so going on reads the same
 // sheet.
 func TestCellsCursorNamesTheSheet(t *testing.T) {
+	t.Parallel()
 	var s strings.Builder
 	s.WriteString(`<worksheet><sheetData>`)
 	for r := 1; r <= 50; r++ {
@@ -37,7 +39,7 @@ func TestCellsCursorNamesTheSheet(t *testing.T) {
 	if err != nil || c.Continue == "" {
 		t.Fatalf("chunk %+v, %v", c, err)
 	}
-	if want := "cells 2!A" + fmt.Sprint(c.To+1) + ":A50"; c.Continue != want {
+	if want := "cells 2!A" + strconv.Itoa(c.To+1) + ":A50"; c.Continue != want {
 		t.Errorf("continue %q, want %q", c.Continue, want)
 	}
 	if f, err := d.Formulas(2, "A1:A50", 40); err != nil || !strings.HasPrefix(f.Continue, "formulas 2!") {

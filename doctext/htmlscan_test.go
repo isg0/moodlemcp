@@ -11,6 +11,8 @@ import (
 
 // Many script elements are skipped in linear time (no lower-cased copy of
 // the rest of the text per element).
+//
+//nolint:paralleltest // measures its own allocations (runtime.MemStats), so it runs alone
 func TestHTMLManyScriptsAreLinear(t *testing.T) {
 	data := strings.Repeat("<script>x</script>", 25_000) + "<p>Ende</p><SCRIPT>y</Script>z"
 	within(t, func(ctx context.Context) {

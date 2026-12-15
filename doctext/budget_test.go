@@ -100,6 +100,8 @@ func filterPDF(filter string, data []byte) []byte {
 // input; chained, a few kilobytes would unpack to gigabytes. Their output
 // counts toward MaxStream and MaxUncompressed as Flate's does, so the
 // stream is cut and the Doc says so.
+//
+//nolint:paralleltest // measures its own allocations (runtime.MemStats), so it runs alone
 func TestPDFFilterBombsStayWithinTheLimits(t *testing.T) {
 	rl := bytes.Repeat([]byte{0x81, 0x81}, 3<<10) // 6 KB, x64 a stage
 	within(t, func(ctx context.Context) {
@@ -142,6 +144,8 @@ func TestPDFFilterOutputCountsTowardTheLimits(t *testing.T) {
 
 // A stream names at most maxFilters filters; a longer chain is not
 // unpacked.
+//
+//nolint:paralleltest // measures its own allocations (runtime.MemStats), so it runs alone
 func TestPDFFilterChainIsCapped(t *testing.T) {
 	chain := "[" + strings.Repeat("/AHx ", 4096) + "]"
 	within(t, func(ctx context.Context) {

@@ -11,6 +11,7 @@ import (
 // A BMP image is described (format and size) and refused for downscaling
 // with its own error, which still is an ErrUnsupported.
 func TestBMPImage(t *testing.T) {
+	t.Parallel()
 	bmp := make([]byte, 54)
 	copy(bmp, "BM")
 	bmp[18], bmp[22] = 200, 100 // width 200, height 100 (little-endian int32)
