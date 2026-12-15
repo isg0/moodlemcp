@@ -1,0 +1,673 @@
+# Tools reference
+
+The [README](../README.md#what-it-can-do) gives a short list of the tools.
+This page has the details: how courses are filtered, what each tool
+returns, the fields every answer can carry, and every tool's arguments.
+[use-cases.md](use-cases.md) maps typical student, tutor and teacher
+questions to the tools.
+
+`moodlemcp tools` lists the tools with their groups.
+
+## Picking courses
+
+### Term
+
+The task tools (`moodle_overview`, `moodle_due`, `moodle_grade_summary`,
+`moodle_admission_progress`, `moodle_whats_new`) read everything they need
+in two to five Moodle requests, batched (a few more with many courses).
+They filter by term:
+
+- "This semester" (the default) is worked out from the course dates.
+- `term` takes `past`, `future` or `all`.
+- `termFrom` and `termTo` take dates (`YYYY-MM-DD`).
+- `semester` takes a label as people write it (see below).
+
+Give only one of `semester`, `term` or `termFrom`/`termTo`.
+
+### Semester labels
+
+`semester` takes labels such as `WiSe 2026/27`, `WS26`,
+`Wintersemester 2026`, `SoSe 2026`, `SS26`, `Fall 2026` or `Spring 2027`.
+A hyphen or an underscore may join the season and the year, as in
+`WS-2025` or `SS_26`. A winter semester is named by the year it starts in
+(`WS26` is 2026/27).
+
+A semester is matched against, in this order:
+
+1. the course's full name, short name, id number and category name;
+2. the names of the category's parents ("Faculty / WiSe 2026/27 /
+   Computer Science", read with `core_course_get_categories` only when
+   needed);
+3. only for a course that names no semester: its start date. The winter
+   semester starts October 1, the summer semester April 1. This is an
+   approximation.
+
+`semesterMatch` in the answer says which matched: `name`, `dates` or
+`name and dates`.
+
+A course name that names two semesters (`WS25/SS26`) matches both. In a
+course's name, a year pair that is not two years in a row
+(`INF-WS25-01`) keeps its first year.
+
+### Semester windows and time zones
+
+Each semester window starts at the earliest moment its first day begins
+anywhere (midnight at UTC+14) and ends where the next one starts, whatever
+your time zone. Moodle stores a course's start at midnight of the course's
+own zone. So a course that starts on October 1 in Berlin is in the winter
+semester for a user in New York too, and a start belongs to one semester
+only.
+
+The trade-off: a course that starts at midnight of September 30 in a zone
+10 or more hours behind UTC (Hawaii) counts as winter semester as well.
+
+### Teacher
+
+`teacher` keeps the courses where one of the Moodle course contacts (the
+teachers, as the site lists them on the course) has that name.
+
+- Every word you give must start a word of the name, in any order:
+  `Müller, Ada` finds Ada Müller, `Ott` does not find Scott.
+- Umlauts match with or without being written out.
+- Titles such as `Prof.` or `Dr.` are left out on both sides. A query of
+  titles alone matches nobody.
+
+`semester` and `teacher` work on `moodle_overview`, `moodle_due`,
+`moodle_whats_new`, `moodle_my_courses` and `moodle_search`.
+
+When no course matches, `moodle_overview`, `moodle_due` and
+`moodle_my_courses` say so in a `note`, never quoting the name. Unless the
+term is `all`, the first two add that term `all` searches every course.
+
+### Course by short name
+
+Every read tool that takes a `courseId` also takes `course`, the course's
+short name (`"ALGO"`, any case, one of your own courses). This costs one
+extra request. `moodle_read_file` and `moodle_search` take `courseId`
+only.
+
+## Task tools
+
+| Tool | Answers |
+| --- | --- |
+| `moodle_overview` | How many courses am I in this semester, what is coming up: courses with your role, due and open counts, grade, the next deadlines; with `detail: "full"` each course's teachers |
+| `moodle_due` | What do I have to hand in this week: assignments (sheets) and quizzes with my state (not submitted, draft, submitted, graded), overdue work, quizzes open now, the maximum points (`maxPoints`) |
+| `moodle_grade_summary` | My points per course so far against the maximum, course total and rank; with `detail: "full"` every grade item with range, letter, weight, average, rank, feedback and graded date |
+| `moodle_admission_progress` | How many points I still need for the exam admission, under the rule you state (or the host app's saved rule; never an invented one) |
+| `moodle_whats_new` | What changed since yesterday (or any time): files, settings, my new grades, new forum discussions |
+
+Quizzes that close after the window: in `moodle_overview`, a quiz open now
+that closes after the window (or never) is listed with `afterWindow` and
+counted in `counts.openLater`, not as due. A `note` names the `days` of
+`moodle_due` that reach it. `moodle_due` also counts the open quizzes due
+after the window in `counts.openLater`.
+
+## Teacher and tutor tools
+
+These are group `teach`. They only work where Moodle gives your account
+the grading capability, and they show other people by name only, live,
+never stored.
+
+| Tool | Answers |
+| --- | --- |
+| `moodle_grading_queue` | Ungraded submissions across my courses, most urgent first; a participation overview per assignment with `detail: "full"` |
+| `moodle_assignment_submissions` | Who has (not) submitted sheet 5, drafts, extensions, needs grading; per group |
+
+`moodle_grading_queue`:
+
+- Moodle's own capability filter decides which assignments you may grade,
+  also through a role above the course.
+- A course where every role you have is `student` and Moodle lists nothing
+  is counted in `skipped`. With `detail: "full"` it is named, with a note,
+  in `skippedCourses`.
+- With `group`, `truncated` says when a group's participant list reached
+  Moodle's cap.
+
+`moodle_assignment_submissions`:
+
+- Pick a group with `groupId`, or `group`: the group's name, matched
+  exactly, then as a whole word, then as a part, and passed to Moodle as
+  the group's id.
+- In a course where every role you have is `student`, it answers with a
+  `note` and lists nobody.
+
+## Detail tools
+
+These are always on.
+
+| Tool | What it returns |
+| --- | --- |
+| `moodle_my_courses` | Your courses with your role, progress and dates; with `detail: "full"` also id number, category, completion, last access and teachers |
+| `moodle_course_contents` | Sections and activities of a course, files, dates, completion, restrictions. See below |
+| `moodle_assignments` | Assignments with your submission and grading status (this semester's courses, or one course) |
+| `moodle_calendar_events` | Course, group and activity events around today |
+| `moodle_forum_discussions` | Forums of a course, or the discussions of one forum. See below |
+| `moodle_forum_posts` | The posts of one discussion |
+| `moodle_course_participants` | Names and roles only. See below |
+| `moodle_quizzes` | Quizzes with your best grade |
+| `moodle_course_resources` | Pages, files, links and folders as activities, without the files' links (`moodle_course_contents` answers those); a kind the site does not offer says so in `pageError`, `resourceError`, `urlError` or `folderError` |
+| `moodle_my_groups` | Your groups per course |
+| `moodle_recordings` | BigBlueButton recordings |
+| `moodle_notifications` | Your own Moodle notifications (the bell). See below |
+
+### `moodle_course_contents`
+
+With `detail: "full"` it adds each section's dates and which section is
+the current and which the highlighted one. This answers "what is this
+week" and "when is the next lecture".
+
+Section dates come from the weekly course format, else from dates in the
+section's name: `12.11.`, `12.11.-18.11.`, `2026-11-12`, `12. November`,
+`November 12`, or a calendar week `KW 45` (Monday to Sunday).
+`Kapitel 2.10.` and `1.2.` are chapter numbers, not dates. A subsection of
+a weekly course gets dates from its name only.
+
+With `moduleId` it answers only the section that holds that activity.
+
+### `moodle_forum_discussions`
+
+- With a course it lists the course's forums, with the unread posts where
+  Moodle tracks the forum for you.
+- With one forum it lists the discussions, newest first, with their unread
+  posts. `forum: "announcements"` reads the course's announcements forum.
+- `unread` keeps only discussions with unread posts.
+- `since` keeps only those changed since a date. The list of forums itself
+  is not filtered by `since`, and a `note` says so.
+- Moodle counts posts older than its read-tracking limit
+  (`forum_oldpostdays`, 14 days by default) as read, so `unread` never
+  lists them. A `note` says so, and `since` finds them.
+- A full page of discussions names `nextPage`. With `since`, it does so
+  only while the page's last discussion is not older than `since`.
+
+### `moodle_course_participants`
+
+`roles` picks roles. The concise answer lists everyone but the students
+and counts them in `studentCount`; `detail: "full"` lists all.
+
+Moodle answers at most 1000 members per read. With `roles` the tool reads
+further pages up to 5000 and filters them. Without `roles`, a `note` says
+only the first 1000 (in Moodle's order) were read.
+
+### `moodle_notifications`
+
+Subject, text, link, time and read state, newest first, with Moodle's
+unread count. `unread`, `since` and `limit` (default 20, at most 50)
+filter. Reading marks nothing read. The tool is not offered under a course
+limit (`--courses`), since notifications span every course.
+
+## Course files and search
+
+These are always on.
+
+| Tool | What it returns |
+| --- | --- |
+| `moodle_read_file` | One course file as text. See below and [reading-files.md](reading-files.md) |
+| `moodle_search` | Words in your courses. See below |
+
+### `moodle_read_file`
+
+It reads PDF, Word, slides with speaker notes, spreadsheets,
+OpenDocument, RTF, HTML, Markdown, text, code, LaTeX, notebooks, JSON and
+YAML, SVG, and the entries of zip and tar archives. Give `courseId` and a
+file link from a moodlemcp answer.
+
+- Small files come whole. Larger ones answer an outline with ranges and
+  token estimates. Then ask for a `section`, `pages`, `cells` or the hits
+  of `mode: "find"`, with `continue` for the rest.
+- An outline of one entry per page joins pages of the same title. An
+  outline whose first level has more than 120 entries goes on with
+  `continue`. `mode: "outline"` takes `pages` too.
+- `as` sends something other than text:
+  - `original`: the file itself. Image content only for PNG, JPEG, GIF and
+    WebP, judged by their bytes; every other file as an embedded resource.
+  - `image`: an image scaled to 1024 pixels.
+  - `source`: an SVG's markup or a sheet's formulas.
+- A file linked from the course's contents is read only when the link
+  stays in that course.
+
+### `moodle_search`
+
+What it searches:
+
+- the course summary;
+- the course's text blocks and custom fields, where exam rules and rooms
+  are often written (blocks Moodle fills itself, such as lists of events
+  or people, are left out);
+- section names and summaries, activity names and descriptions, pages and
+  labels;
+- the newest discussions of up to 20 forums, 25 each. The newest course's
+  forums come first, and in each course its announcements first. A `note`
+  counts the forums left out;
+- file names.
+
+Ranking: a hit matches any of the words. A hit with more of them, or with
+them in its name, ranks first (`sort: "relevance"`). With
+`sort: "newest"` the latest change comes first.
+
+How words match:
+
+- A word matches at the start of a word, with at most a short ending:
+  `exam` finds "exams" but not "Example", `Termin` not "determine", `Test`
+  not "contest".
+- A word of six letters or more matches fully only with a known ending:
+  `Termin` finds "Termine" and "Terminen", not "Terminal".
+- A word of six letters or more also matches inside a compound after at
+  least three letters (`Klausur` finds "Abschlussklausur"). A shorter word
+  matches at the start of a compound (`Bonus` finds "Bonuspunkte"). Both
+  kinds of hit are weighted half.
+- Case and accents do not matter, and an umlaut matches written out too
+  (`Prüfung`, `Pruefung`).
+- A "quoted phrase" matches only as those words in that order, inside
+  files too.
+
+Each hit names its course, section, kind, link and dates. A discussion hit
+also names its `discussionId` and `forumId` for `moodle_forum_posts`.
+
+`includeFiles` also searches inside course files (outline titles and
+text, by the same rules):
+
+- within a budget of 8 files and 40 MB per call (a failed download counts
+  too);
+- files that name a word, or look like scripts, slides, tutorials,
+  solutions or sheets, come first;
+- a file hit names the outline entry and the page for `moodle_read_file`;
+- it needs `moodle_read_file`. Where that tool is not offered, or the
+  host's check of it fails, `includeFiles` is ignored and the files are
+  left out, with a note.
+
+`kinds` and `limit` (default 20, at most 50) narrow the search. A search
+without hits says what to try in a `note`: term `all`, other words or the
+course's language, `includeFiles`, where they apply.
+
+## Fields in every answer
+
+Every tool answers concisely unless you ask for `detail: "full"`, and
+declares an output schema (structured content, with the same JSON as
+text). A few fields can appear in any answer:
+
+| Field | Meaning |
+| --- | --- |
+| `timezone`, `timezoneNote` | The zone the answer's times are in. See [Times](#times) |
+| `errors`, `incomplete` | A part could not be read (Moodle refused it, a function the site lists failed, time ran out). The answer lists what is missing instead of looking empty |
+| `completeUntil` | `moodle_due` and `moodle_overview` read two timeline pages (100 events) in the batch they send anyway. When both are full, everything before this time is complete (events at exactly this time may be missing) |
+| `course` | Calendar events, quizzes, assignments, groups and recordings name the course by its short name next to `courseId` (write previews name it in their summary) |
+| `truncated`, `omitted` | A list hit a cap (for example 60 assignments or 60 courses) and counts what it left out |
+| `term.excluded`, `term.note` | How many of your courses the term left out (names with `detail: "full"`), and how to reach the others |
+| `rolesOmitted`, `note` | `moodle_my_courses` reads the roles of at most 60 courses, the ones that started last; the others show role `unknown`, counted in `rolesOmitted` and explained in `note` |
+
+More on some of them:
+
+- **`errors` when time runs out.** `moodle_due`, `moodle_overview`,
+  `moodle_grade_summary`, `moodle_admission_progress` and
+  `moodle_whats_new` answer what they read so far, with "Moodle did not
+  answer in time; the answer is incomplete" in `errors`, and each read it
+  cut short followed by "Moodle did not answer in time". They fail only if
+  nothing was read yet.
+- **`completeUntil` note.** A `note` says to ask with a shorter `days`
+  window, or, when the time lies before now, with fewer `overdueDays` or a
+  `courseId`.
+- **What caps keep.** Assignments and quizzes keep what is due closest to
+  now, courses the ones that started last. An answer above the output cap
+  loses list entries and is marked `truncated` instead of failing.
+- **`term.note`.** It appears when the current term is empty, or when the
+  course cap kept only the 60 courses that started last.
+  `moodle_my_groups` has the same cap and `note`.
+
+## Times
+
+Times are in the zone Moodle shows you your own dates in, worked out the
+way Moodle does it:
+
+1. the site's forced zone, if the admin set one;
+2. else the zone of your Moodle profile;
+3. else (for "default") the site's zone.
+
+So a student abroad, or in an online course of another country, sees
+deadlines in their own time.
+
+Every answer with times names the zone in `timezone`, an IANA name such as
+`Europe/Berlin`. Each time is to the minute with its offset
+(`2026-12-15T00:00+01:00`); UTC ends in `Z`.
+
+When your own zone could not be read, `timezoneNote` says why (hidden by
+the site, not a zone name, an old offset Moodle maps to no zone). Then the
+site's zone is used, else UTC. UTC is also used when the site keeps the
+server's own zone, which Moodle does not show. Old numeric profile offsets
+("2", "-5.0") map to a zone as Moodle maps them.
+
+The zone comes with the tool's first requests, in the same batch, so it
+costs no extra round trip: `core_user_get_users_by_field` for your own
+profile only, and `tool_mobile_get_config` for the site's zone settings.
+
+"Today", the `days` windows of `moodle_due` and `moodle_overview`, and a
+`since` date of `moodle_whats_new` are whole days of that zone. Where
+summer time starts at midnight, a day starts at its first valid local
+time.
+
+A host app that knows the zone can name it instead (`tools.ZoneSession`);
+then nothing is read. The zone database is built into the binary (Go's
+`time/tzdata`, about 420 KB), so zones resolve on Windows and minimal
+systems too.
+
+## Your role per course
+
+`moodle_overview` and `moodle_my_courses` show `role` for each course:
+
+| Role | Meaning |
+| --- | --- |
+| `student` | Every role you have in the course is student |
+| `tutor` | Non-editing teacher |
+| `teacher` | Editing teacher, manager or course creator |
+| `unknown` | No role, a role the site made itself, or the role could not be read (as for a course hidden from students) |
+
+- Several roles give the highest standard teaching role. So a student
+  assistant with a role the site made itself reads `unknown`.
+- Roles given above the course (in a category or the whole site) are not
+  seen.
+- The role comes from your own course profile
+  (`core_user_get_course_user_profiles`, asked only for your own user id),
+  read in a batch the tool sends anyway.
+- On a site without that function, the overview shows `tutor` for a
+  course where Moodle's grading summary shows you grade, and `unknown`
+  elsewhere.
+- `moodle_my_courses` reads the roles of at most 60 courses (the ones that
+  started last); the others show `unknown`.
+
+The teacher tools leave the decision to Moodle's own capability checks.
+Only `moodle_assignment_submissions` answers a course where every role you
+have is `student` with a note instead of asking Moodle.
+
+## Discovery
+
+`moodle_list_functions` starts with:
+
+- the site: name, address, Moodle release and whether moodlemcp supports
+  it (`support`);
+- you: name and user id;
+- how many functions the token may call, and whether batching is on;
+- the setup (`setup`): your time zone, whether writes are on, how many
+  tools are offered, and where the token came from as `credentialSource`
+  (never the token).
+
+Then it lists those functions, each marked `read`, `write` or `denied`
+(`read (curated tools only)` when this connection has the generic call
+off, as with `--courses`).
+
+`moodle_describe_function` explains one function. `moodle_call_readonly`
+runs any allowlisted read-only function. Its answer counts dropped
+credential fields in `redactedKeys`. An answer above the output cap is
+cut, with the bytes left out in `omittedBytes` and a `note`.
+
+## Write tools
+
+Only with writes allowed:
+
+- `moodle_mark_activity_done`
+- `moodle_save_submission` (online text)
+- `moodle_submit_assignment`
+- `moodle_forum_post` (a reply or a new discussion; never in the
+  announcements forum)
+
+The preview warns when you posted the same text in the same place in the
+last 24 hours (a send with an unknown outcome may have gone through). It
+also warns when saving a submission hands it in at once (an assignment
+without a separate hand-in step). A sent write answers Moodle's ids and
+status only. How confirmation works:
+[security-model.md](security-model.md#writes).
+
+## Removed tools
+
+| Removed | Use instead |
+| --- | --- |
+| `moodle_upcoming_deadlines` | `moodle_due` |
+| `moodle_course_grades` | `moodle_grade_summary` |
+| `moodle_grade_items` | `moodle_grade_summary` with `courseId` and `detail: "full"` |
+| `moodle_site_info` | `moodle_list_functions` |
+
+See the [ADR](adr/0001-moodlemcp.md).
+
+## Arguments
+
+Every tool's arguments, as its input schema declares them. None is
+required unless marked; `detail` is `concise` or `full`.
+
+| Tool | Arguments |
+| --- | --- |
+| `moodle_overview` | `days` (1 to 60, default 7), `term`, `termFrom`, `termTo`, `semester`, `teacher`, `detail` |
+| `moodle_due` | `courseId` or `course`, `days`, `overdueDays`, `only`, `term`, `termFrom`, `termTo`, `semester`, `teacher`, `detail` |
+| `moodle_grade_summary` | `courseId` or `course`, `term`, `termFrom`, `termTo`, `detail` |
+| `moodle_admission_progress` | `courseId` or `course`, `rule`, `sheets`, `includeQuizzes`, `term`, `termFrom`, `termTo`, `detail` |
+| `moodle_whats_new` | `courseId` or `course`, `hours`, `since`, `term`, `termFrom`, `termTo`, `semester`, `teacher`, `detail` |
+| `moodle_my_courses` | `includeHidden`, `semester`, `teacher`, `detail` |
+| `moodle_course_contents` | `courseId` or `course`, `moduleId`, `includeText`, `detail` |
+| `moodle_assignments` | `courseId` or `course`, `withStatus`, `term`, `termFrom`, `termTo`, `detail` |
+| `moodle_calendar_events` | `courseId` or `course`, `pastDays`, `futureDays`, `detail` |
+| `moodle_forum_discussions` | `courseId` or `course` (its forums), or `forumId` or `forum: "announcements"` (with the course) for discussions; `page`, `perPage` (default 20, at most 50), `unread`, `since`, `detail` |
+| `moodle_forum_posts` | `discussionId`, `detail` |
+| `moodle_course_participants` | `courseId` or `course`, `roles`, `detail` |
+| `moodle_quizzes`, `moodle_course_resources` (also `kinds`), `moodle_my_groups`, `moodle_recordings` | `courseId` or `course`, `detail` |
+| `moodle_notifications` | `unread`, `since`, `limit`, `detail` |
+| `moodle_grading_queue` | `courseId` or `course`, `groupId` or `group`, `term`, `termFrom`, `termTo`, `detail` |
+| `moodle_assignment_submissions` | `courseId` or `course`, `assignmentId` or `assignment`, `groupId` or `group`, `only`, `detail` |
+| `moodle_read_file` | `courseId` and `fileUrl` (required), `mode` (`outline`, `find`, `read`), `query`, `section`, `pages`, `cells`, `entry`, `continue`, `as` (`original`, `image`, `source`), `detail` |
+| `moodle_search` | `query` (required), `courseId`, `term`, `semester`, `teacher`, `kinds` (`course`, `section`, `activity`, `label`, `page`, `discussion`, `file`), `sort` (`relevance`, `newest`), `includeFiles`, `limit`, `detail` |
+| `moodle_list_functions` | `filter`, `access` (`all`, `read`, `write`, `denied`) |
+| `moodle_describe_function` | `function` |
+| `moodle_call_readonly` | `function`, `arguments` |
+| `moodle_mark_activity_done` | `cmid`, `done`, `confirm` |
+| `moodle_save_submission` | `assignmentId`, `text`, `confirm` |
+| `moodle_submit_assignment` | `assignmentId`, `confirm` |
+| `moodle_forum_post` | `message`; a reply: `discussionId`, optionally `replyToPostId` (default the first post) and `subject`; a new discussion: `forumId`, `courseId` and `subject`; `confirm` |
+| `moodle_download` | See [Download course files](#download-course-files) |
+| `moodle_graph_sync`, `moodle_graph_query`, `moodle_graph_write`, `moodle_graph_export` | See [Course graph](#course-graph) |
+
+## Download course files
+
+Over stdio the server offers `moodle_download` (group `local`). It is
+never offered in HTTP mode, and `--deny-tools local` takes it away. It is
+separate from `--allow-write`: it writes to your disk, never to Moodle.
+
+### Where it saves
+
+It saves into one of two places.
+
+**The data folder** (`--data-dir`, `MOODLEMCP_DATA_DIR` or `dataDir` in
+the config file; the folder must exist), without asking. Downloads go into
+its `downloads` folder. The data folder is meant for everything moodlemcp
+keeps on your disk: the course graph goes into its `graph` folder
+([Course graph](#course-graph)), and later the files a hand-in uploads
+will live there too.
+
+**A folder you approve.** `to` names an absolute folder. Without `to` and
+without a data folder, the first root folder your client offers over MCP
+roots (such as the project folder) is proposed.
+
+- Before anything is written there, you are asked once. The question
+  names the exact folder and the number and size of the files.
+- Clients with MCP elicitation (Claude Code, Codex CLI, opencode, Cursor)
+  show it as a prompt. Others (Gemini CLI) get a preview with a confirm
+  token, as the write tools do; the assistant must ask you and call again
+  with the token only after you agreed.
+- A yes holds for that folder until the server stops; nothing about it is
+  stored. No or cancel saves nothing.
+- The folder must exist and be named by its real path, with no symbolic
+  link on the way. It must not be the file system's root, your home folder
+  or a folder above it, or a system folder (`/etc`, `/usr`, `C:\Windows`
+  and the like).
+- The manifest lives in that folder.
+
+### What it saves
+
+Files land as `downloads/<course>/<NN section>/<activity>/<file>`. A
+resource with one file has no activity level; a folder's subfolders are
+kept.
+
+Selection:
+
+- **Courses** like the other tools: `courseId`, `term`, `termFrom`,
+  `termTo`, `semester`, `teacher`.
+- **`subject`** matches course names first, else file, activity and
+  section names. `courses[].subject` says which.
+- **`kinds`**: `sheet`, `solution`, `script`, `slides`, `other`, judged by
+  file, activity and section names. The most specific rule comes first:
+  code, data and archives by their extension; solutions; exam practice
+  (other); exam information (script); organization slides; sheets; slides;
+  papers and books (other); scripts; then weak hints such as "Tutorium" or
+  "Vorlesung".
+- **`sections`**: numbers or parts of names.
+- **`due: "week"`**: the sections of assignments due in the next 7 days.
+- **`since`**: files changed since a date.
+
+Other arguments: `into` is a subfolder (never absolute, never `..`); `to`
+an absolute folder you approve; `dryRun` plans only.
+
+URL activities and files of other sites are listed in `links`, never
+fetched.
+
+The answer lists each file with its path relative to the data folder, its
+status and why, the totals and the bytes. The status is one of `new`,
+`updated`, `unchanged`, `kept-local-edit`, `too-large`, `not-fetched` or
+`failed`. Unchanged files are listed only with `detail: "full"`.
+
+### How it decides
+
+- **Only what changed.** A manifest in the download folder
+  (`.moodlemcp-download.json`) keeps, for each file it wrote, the Moodle
+  file, its `timemodified` and size, and the SHA-256 of the bytes written.
+  A file whose time and size are unchanged is not fetched again.
+- **Changed files are never overwritten.** When Moodle has a new version
+  of a file you changed (its SHA-256 differs from the manifest's), or of a
+  file moodlemcp did not write, the new version is saved next to it as
+  `name (moodle 2026-12-15).pdf` (`kept-local-edit`, `savedAs`). A file
+  with the same bytes is taken over silently.
+- **Limits, without asking.** At most 100 MB per file (checked on the
+  stream too, whatever size Moodle names), 200 files and 500 MB per call.
+  Over a limit the answer is the plan (`planOnly`, `limits`) and nothing
+  is fetched; narrow the selection or use the command line. Files stream
+  to disk, two at a time per server, within 10 minutes per call. Files
+  left when the time runs out are `not-fetched`, and the next call goes on
+  from there.
+- **Safe names and paths.** Names are cleaned for Windows, macOS and Linux
+  (no reserved characters or device names such as `CON`, at most 120
+  bytes per part and 240 characters per path). Two names that differ only
+  in case get a stable suffix (`a [1f2e3d4c].PDF`). Every write goes
+  through Go's `os.Root` below the data folder, and any symbolic link
+  inside it is refused. Each file is written to a temporary file and
+  renamed into place when complete, so a cut download leaves nothing
+  behind. Unicode normalization (NFC against NFD) is not done.
+
+### From the command line
+
+`moodlemcp download --to DIR` runs the same tool and saves into `DIR`
+itself (without `--to`, into the data folder's `downloads` folder). The
+selection is given as flags: `--course`, `--term`, `--term-from`,
+`--term-to`, `--semester`, `--teacher`, `--subject`,
+`--kinds sheet,solution`, `--sections 1,3`, `--due week`, `--since`,
+`--into`, `--dry-run` and `--all` (list unchanged files too). It allows an
+hour per run and exits with 1 when a file failed:
+
+```sh
+moodlemcp download --to ~/Uni --semester "WiSe 2026/27" --kinds sheet,solution --dry-run
+```
+
+## Course graph
+
+With a data folder the server also offers four tools of group `graph`
+(over stdio only, never in HTTP mode). They keep a course knowledge graph
+in one SQLite file, `graph/moodle.db` in the data folder (mode 0600).
+Without a data folder there are no graph tools.
+
+### `moodle_graph_sync`
+
+Reads courses into the graph, only when asked:
+
+- courses, sections, activities and files;
+- for new or changed files, their headings (outline levels 1 and 2);
+- deadlines of assignments and quizzes;
+- sentences of the course's own texts that name the exam (Klausur,
+  Prüfung, Zulassung, Bonus, Hilfsmittel, exam, admission).
+
+Topics come from section names and headings, cleaned of numbering
+("Woche 3:", "1.2") and generic words ("Einführung", "Literatur",
+"Blatt 2"), and folded the way `moodle_search` folds names.
+
+Courses are picked like the other tools (`courseId`, `term`, `semester`,
+`teacher`). `outlines: false` skips the files. At most 30 files' outlines
+are read per call; the rest follow on the next sync.
+
+### `moodle_graph_query`
+
+`ask` takes one of:
+
+- `topics`: the topics of a course;
+- `material`: material on a topic across courses (a topic id, or a German
+  or English name);
+- `overlap`: topics two or more courses cover;
+- `practice`: a course's exam rules, open deadlines, and topics ranked by
+  the exercises on them, with prerequisites;
+- `node`: one node and its links;
+- `search`: words of labels (SQLite FTS5);
+- `stats`.
+
+It reads only the file.
+
+### `moodle_graph_write`
+
+The agent's own additions, written to the file only:
+
+- `topic`;
+- `link`: `covers` from material to a topic, or `prerequisite_of` and
+  `same_topic_as` between topics, with a `confidence` and a `reason`;
+- `unlink`: only links added this way;
+- `alias`: another German or English name of a topic.
+
+A prerequisite that closes a cycle is refused.
+
+### `moodle_graph_export`
+
+Writes `graph/export`:
+
+- an Obsidian vault (`obsidian/<kind>/<name>.md`): one note per node,
+  frontmatter with id, kind, course, source, stale, the Moodle link and
+  due date, and the links as `[[wikilinks]]` in the body;
+- `moodle.graphml` (Gephi, yEd, Cytoscape, NetworkX);
+- `moodle.cytoscape.json` (Cytoscape.js elements);
+- `moodle-mermaid.md`: one Mermaid diagram per course, at most 300 links
+  and 40,000 characters each, below Mermaid's 500 and 50,000.
+
+`courseId` exports one course (`course-<id>.*`). `includeStale` adds what
+Moodle no longer has.
+
+### How the graph behaves
+
+- **What Moodle drops is marked stale.** What a sync does not see again
+  in Moodle is marked stale (`stale: true` in answers and exports), never
+  removed. Topics and links the agent added survive every sync.
+- **Topics match across courses and languages.** A topic's key is its
+  folded name. A German and English alias list ships with the server
+  ("Lineare Algebra" and "Linear Algebra", "Ableitung" and "Derivative",
+  about 70 topics), and the agent can add names (`alias`) and
+  `same_topic_as` links.
+- **What the file holds.** Names, headings, links, dates, and exam-rule
+  sentences of at most 240 characters from the course's own texts
+  (section summaries, activity descriptions). Never a file's text, never
+  forum posts, and never other people's names or tokens.
+- **Changed export files are never overwritten.** A manifest
+  (`graph/export/.moodlemcp-export.json`) keeps the SHA-256 of every file
+  written. A file you changed is left as it is (`kept`). A file of a node
+  that is no longer exported is removed only when it is unchanged.
+- **Open it with any SQLite tool** (DB Browser for SQLite, Datasette,
+  Python). The tables are `node`, `edge` and `alias`; `node_fts` is the
+  full-text index. A symbolic link at the folder or the file is refused.
+
+### From the command line
+
+`moodlemcp graph sync` (with `--course`, `--term`, `--term-from`,
+`--term-to`, `--semester`, `--teacher`, `--no-outlines`) and
+`moodlemcp graph export` (`--format obsidian,graphml,cytoscape,mermaid`,
+`--course`, `--stale`) work on the data folder:
+
+```sh
+moodlemcp graph sync --data-dir ~/Uni --semester "WiSe 2026/27"
+moodlemcp graph export --data-dir ~/Uni --format obsidian
+```
