@@ -136,7 +136,7 @@ call fails. The other tools fail as a whole.
 | Which quizzes are open, and did I attempt them? | `moodle_due` (kind `quiz`, status `not_attempted`, `in_progress` or `attempted`) | same (`mod_quiz_get_user_quiz_attempts`, or `mod_quiz_get_user_attempts` on older sites) | 4 |
 | When is my next deadline? | `moodle_overview` (`next[0]`) or `moodle_due` | same | 4 |
 | When is my next exam? | `moodle_calendar_events` (course events such as "Exam ...") | site info, users_courses, calendar events | 3 |
-| How many points do I have, per course? | `moodle_grade_summary` | site info, users_courses, batch [grade items ×courses] | 3 |
+| How many points do I have, per course? | `moodle_grade_summary` | site info, users_courses, batch [grade items ×courses] (and batch [assignments, quizzes] when the course hides the range column) | 3 (4) |
 | What feedback did I get? | `moodle_grade_summary` with `detail: "full"` (feedback per item) | same | 3 |
 | What are all my grade items in course X, with range, letter, weight and rank? | `moodle_grade_summary` with `courseId` and `detail: "full"` (one line per grade item) | same | 3 |
 | How many points do I still need for the exam admission? | `moodle_admission_progress` with `courseId` and the `rule` the user states, or the host's saved rule | site info, users_courses, batch [assignments, grade items ×courses] | 3 |

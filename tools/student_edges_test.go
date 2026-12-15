@@ -49,7 +49,7 @@ func TestGradeSummaryWithoutPointsHasNoPercent(t *testing.T) {
 	e := newEnv(t)
 	e.f.Lock(func() {
 		e.f.GradeItems[testmoodle.CourseAlgo] = []map[string]any{
-			{"id": 1, "itemname": "Pass/fail", "itemtype": "mod", "itemmodule": "assign", "iteminstance": 62, "graderaw": 1.0},
+			{"id": 1, "itemname": "Pass/fail", "itemtype": "mod", "itemmodule": "assign", "iteminstance": 69, "graderaw": 1.0},
 		}
 	})
 	v := e.ok(tools.ToolGradeSum, `{"courseId":12}`)

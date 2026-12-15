@@ -40,6 +40,10 @@ The first public release.
   group's record decides in `moodle_assignments`, `moodle_due` and the
   write checks, as in `moodle_admission_progress`; the empty individual
   record Moodle creates on grading no longer shows as a draft.
+- `moodle_grade_summary` adds up points on a site that hides the range
+  column: an assignment's or quiz's maximum comes from the activity.
+  `leftOut` names each item with its reason, and a course total that is
+  no number (such as "No") moves to `totalText`.
 
 ### Upgrading from a development build
 

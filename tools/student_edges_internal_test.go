@@ -76,13 +76,13 @@ func TestSheetMaximums(t *testing.T) {
 }
 
 // A grade item with a negative minimum and a maximum of 0 adds no points.
-func TestAddsPointsNeedsAPositiveMaximum(t *testing.T) {
+func TestLeftOutReasonNeedsAPositiveMaximum(t *testing.T) {
 	t.Parallel()
-	if addsPoints(moodle.GradeItem{ItemName: "Sheet", GradeMin: f64(-1), GradeMax: f64(0)}) {
+	if leftOutReason(moodle.GradeItem{ItemName: "Sheet", GradeMin: f64(-1), GradeMax: f64(0)}) != leftRange {
 		t.Error("max 0 adds points")
 	}
-	if !addsPoints(moodle.GradeItem{ItemName: "Sheet", GradeMin: f64(0), GradeMax: f64(10)}) {
-		t.Error("max 10 adds no points")
+	if why := leftOutReason(moodle.GradeItem{ItemName: "Sheet", GradeMin: f64(0), GradeMax: f64(10)}); why != "" {
+		t.Errorf("max 10 adds no points: %s", why)
 	}
 }
 

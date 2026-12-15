@@ -258,6 +258,20 @@ type gradeSumIn struct {
 	Detail   string `json:"detail,omitempty"`
 }
 
+// leftOutItem is a graded item whose points are not added, and why.
+type leftOutItem struct {
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
+}
+
+// Reasons of leftOutItem.
+const (
+	leftNoMax = "no maximum shown by the course"
+	leftScale = "scale"
+	leftExam  = "exam range"
+	leftRange = "no points range"
+)
+
 // gradeLine is one grade item (detail full): everything Moodle's user
 // grade report shows of it.
 type gradeLine struct {
@@ -294,17 +308,20 @@ type gradeCourse struct {
 	Percent   *float64 `json:"percent,omitempty"`
 	MaxAll    float64  `json:"maxAll"`
 	Total     string   `json:"total,omitempty"`
-	Rank      *int     `json:"rank,omitempty"`
-	Users     *int     `json:"users,omitempty"`
+	// TotalText is a course total that is no number (a Yes or No
+	// display, a letter): shown as Moodle formats it, never as points.
+	TotalText string `json:"totalText,omitempty"`
+	Rank      *int   `json:"rank,omitempty"`
+	Users     *int   `json:"users,omitempty"`
 	// Hidden counts the grade items whose grade is hidden from the user.
 	Hidden int `json:"hidden,omitempty"`
-	// LeftOut names graded items whose points do not add up (no maximum
-	// above the minimum, or an exam graded from a minimum other than 0):
-	// they are not added, so the percentage stays true. Percent counts
-	// every other grade from its minimum: (raw-min)/(max-min).
-	LeftOut []string    `json:"leftOut,omitempty"`
-	Lines   []gradeLine `json:"lines,omitempty"`
-	Error   string      `json:"error,omitempty"`
+	// LeftOut names graded items whose points do not add up, each with
+	// its reason (no maximum shown, a scale, an exam range not starting
+	// at 0, no range): they are not added, so the percentage stays true.
+	// Percent counts every other grade from its minimum: (raw-min)/(max-min).
+	LeftOut []leftOutItem `json:"leftOut,omitempty"`
+	Lines   []gradeLine   `json:"lines,omitempty"`
+	Error   string        `json:"error,omitempty"`
 }
 
 type gradeSumOut struct {
@@ -323,9 +340,11 @@ func (k *kit) gradeSummaryTool() *Tool {
 			"the graded ones (and of all), the percentage, the course total and rank where the course shows them. With detail full "+
 			"every grade item: type, module, grade, range, percentage, letter, weight, average, rank, number of users, feedback "+
 			"(\"what feedback did I get\"), graded date and role (bonus or exam, by its name). "+
-			"Hidden grades are counted as hidden; a grade without a maximum, on a scale (Pass, Fail), or an exam grade on a range not starting at 0, is listed in leftOut, not added to the points.",
+			"Hidden grades are counted as hidden; when the course hides the range column, an assignment's or quiz's maximum comes from the activity. "+
+			"A grade without a maximum, on a scale (Pass, Fail), or an exam grade on a range not starting at 0, is listed in leftOut with its reason, not added to the points. "+
+			"A course total that is no number is totalText.",
 		obj(termProps(termCurrent, map[string]any{"courseId": optionalCourseProp, "course": courseNameProp, "detail": detailProp()})),
-		[]string{moodle.FnUsersCourses, moodle.FnGradeItems},
+		[]string{moodle.FnUsersCourses, moodle.FnGradeItems, moodle.FnAssignments, moodle.FnQuizzes},
 		func(c *call, in gradeSumIn) (any, error) {
 			id, err := c.courseByName(in.CourseID, in.Course)
 			if err != nil {
@@ -339,6 +358,9 @@ func (k *kit) gradeSummaryTool() *Tool {
 			}
 			_, items, errs, err := c.gradeBatch(cs)
 			if err != nil {
+				return nil, err
+			}
+			if err := c.fillMaxima(cs, items, errs); err != nil {
 				return nil, err
 			}
 			out := gradeSumOut{Term: view, Courses: []gradeCourse{}}
@@ -361,6 +383,9 @@ func (k *kit) gradeSummaryTool() *Tool {
 					}
 					if g.ItemType == "course" {
 						gc.Total, gc.Rank, gc.Users = moodle.HTMLText(g.GradeFormatted), g.Rank, g.NumUsers
+						if gc.Total != "-" && !strings.ContainsAny(gc.Total, "0123456789") {
+							gc.TotalText, gc.Total = gc.Total, ""
+						}
 						continue
 					}
 					if isFull {
@@ -377,8 +402,8 @@ func (k *kit) gradeSummaryTool() *Tool {
 						continue
 					}
 					gc.Graded++
-					if !addsPoints(g) {
-						gc.LeftOut = append(gc.LeftOut, g.ItemName)
+					if why := leftOutReason(g); why != "" {
+						gc.LeftOut = append(gc.LeftOut, leftOutItem{Name: g.ItemName, Reason: why})
 						continue
 					}
 					lo := ptrVal(g.GradeMin)
@@ -403,19 +428,79 @@ func (k *kit) gradeSummaryTool() *Tool {
 	return t
 }
 
-// addsPoints tells whether a graded item's points add up with others: it
-// has a maximum above its minimum, it is not graded on a scale (Pass,
-// Fail), and it is no exam graded on a range that does not start at 0 (a
+// leftOutReason tells why a graded item's points do not add up with
+// others, or "" when they do: it needs a maximum above its minimum, no
+// scale (Pass, Fail), and no exam range that does not start at 0 (a
 // German 1.0 to 5.0, where less is better).
-func addsPoints(g moodle.GradeItem) bool {
+func leftOutReason(g moodle.GradeItem) string {
 	lo := ptrVal(g.GradeMin)
 	switch {
-	case g.GradeMax == nil || *g.GradeMax <= 0 || *g.GradeMax <= lo || isScale(g):
-		return false
+	case isScale(g):
+		return leftScale
+	case g.GradeMax == nil:
+		return leftNoMax
+	case *g.GradeMax <= 0 || *g.GradeMax <= lo:
+		return leftRange
 	case lo != 0 && admission.GradeItemRole(g.ItemName) == admission.RoleExam:
-		return false
+		return leftExam
 	}
-	return true
+	return ""
+}
+
+// fillMaxima gives assignments and quizzes the maximum of the activity
+// itself where the grade items carry none: Moodle sends grademin and
+// grademax only when the course's user report shows the range column.
+// The activities are read only when an item lacks its maximum; a failed
+// read leaves the items as they are (left out without a maximum).
+func (c *call) fillMaxima(cs []moodle.Course, items [][]moodle.GradeItem, errs []error) error {
+	var ids []int64
+	for i, co := range cs {
+		if errs[i] != nil {
+			continue
+		}
+		for _, g := range items[i] {
+			if g.GradeMax == nil && (g.ItemModule == "assign" || g.ItemModule == "quiz") {
+				ids = append(ids, co.ID)
+				break
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	res, err := c.batch([]moodle.Req{moodle.AssignmentsReq(ids), moodle.ByCoursesReq(moodle.FnQuizzes, ids)})
+	if err != nil {
+		return err
+	}
+	maxOf := map[string]map[int64]float64{"assign": {}, "quiz": {}}
+	if byCourse, err := moodle.AssignmentsByCourse(res[0]); err == nil {
+		for _, as := range byCourse {
+			for _, a := range as {
+				if a.Grade > 0 { // a negative grade is a scale's id
+					maxOf["assign"][a.ID] = a.Grade
+				}
+			}
+		}
+	}
+	if qs, err := moodle.Activities(res[1]); err == nil {
+		for _, q := range qs {
+			if q.Grade > 0 {
+				maxOf["quiz"][q.ID] = q.Grade
+			}
+		}
+	}
+	for i := range items {
+		for j := range items[i] {
+			g := &items[i][j]
+			if m, ok := maxOf[g.ItemModule][g.ItemInstance]; ok && g.GradeMax == nil {
+				g.GradeMax = ptr(m)
+				if g.GradeMin == nil {
+					g.GradeMin = ptr(0.0)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // ptrVal is *p, or 0 for nil.
