@@ -576,6 +576,11 @@ development state on `main`.
   a damaged zip; a BMP image is described (format, size), and downscaling
   a BMP or WebP image says that the format cannot be downscaled. A cell
   past a gap of more than 1000 columns keeps its column.
+- File reading (doctext): a Word table inside a table cell stays
+  in that cell (the outer row keeps its other cells); spreadsheet sheets
+  left out for the sheet limit, or because one sheet is larger than a
+  part may be, carry the note that only the first part was read (a sheet
+  too large was called damaged), and the sheets after it are read.
 
 - Prompts: decimal rubric points (0.1 + 0.2) add up in
   the LaTeX and Typst templates; the no-solutions switch uses double
@@ -732,6 +737,14 @@ development state on `main`.
   with many script elements is read in linear time; downscaling an image
   stops with its time budget (`DownscaleContext`). Each of the review's
   proofs of concept is a test that must finish within 2 s and 200 MB.
+- File reading (doctext): a Word table cell nested in itself
+  keeps its text once (a 1.4 KB document ran the server out of memory),
+  and each table cell counts toward the text budget; OpenDocument repeat
+  counts are capped at 1048576, so they cannot add up to a negative
+  column that paid the budget back (a 2.8 KB file took 10 s and 1.15 GB);
+  a picture is refused as too large before decoding when it would take
+  more than 200 MB decoded (`doctext.MaxDecodedBytes`; a 390 KB PNG of
+  16-bit pixels decoded to 752 MB).
 - The default token file names the site it was stored for, and its token
   goes to that site only: a file of another site, or one written before
   this change, is skipped, and `token status` says why (run `moodlemcp

@@ -223,20 +223,56 @@ func ImageTokens(w, h int) int { return (w*h + 749) / 750 }
 // maxPixels bounds the images decoded (a decompression bomb guard).
 const maxPixels = 50_000_000
 
+// MaxDecodedBytes bounds the memory a decoded image takes: a picture of
+// 16 bits per channel within maxPixels takes up to 400 MB. A host that
+// weighs reads by their memory can reserve this much for a picture it
+// shrinks.
+const MaxDecodedBytes = 200 << 20
+
+// decodedBytes is the memory the standard decoders hold a picture of
+// cfg in: its pixels times the bytes per pixel of its color model (8,
+// the largest, for a model not listed; YCbCr counted at 3 bytes, as
+// without chroma subsampling).
+func decodedBytes(cfg image.Config) int64 {
+	per := int64(8)
+	if _, ok := cfg.ColorModel.(color.Palette); ok {
+		per = 1
+	} else {
+		switch cfg.ColorModel {
+		case color.GrayModel, color.AlphaModel:
+			per = 1
+		case color.Gray16Model, color.Alpha16Model:
+			per = 2
+		case color.YCbCrModel:
+			per = 3
+		case color.RGBAModel, color.NRGBAModel, color.CMYKModel:
+			per = 4
+		}
+	}
+	return int64(cfg.Width) * int64(cfg.Height) * per
+}
+
 // ImageInfo reads the format and size of a PNG, JPEG, GIF, WebP or BMP
 // image without decoding it.
 func ImageInfo(data []byte) (Image, error) {
+	info, _, err := imageInfo(data)
+	return info, err
+}
+
+// imageInfo is ImageInfo with the decoder's configuration (its color
+// model) of a PNG, JPEG or GIF image.
+func imageInfo(data []byte) (Image, image.Config, error) {
 	if w, h, ok := webpSize(data); ok {
-		return Image{Format: "webp", Width: w, Height: h}, nil
+		return Image{Format: "webp", Width: w, Height: h}, image.Config{}, nil
 	}
 	if w, h, ok := bmpSize(data); ok {
-		return Image{Format: "bmp", Width: w, Height: h}, nil
+		return Image{Format: "bmp", Width: w, Height: h}, image.Config{}, nil
 	}
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
-		return Image{}, ErrUnsupported
+		return Image{}, image.Config{}, ErrUnsupported
 	}
-	return Image{Format: format, Width: cfg.Width, Height: cfg.Height}, nil
+	return Image{Format: format, Width: cfg.Width, Height: cfg.Height}, cfg, nil
 }
 
 // webpSize reads the size from a WebP header (VP8, VP8L, VP8X).
@@ -288,14 +324,14 @@ func DownscaleContext(ctx context.Context, data []byte, maxSide int) (out []byte
 
 // downscale is Downscale that stops when stop answers an error.
 func downscale(stop func() error, data []byte, maxSide int) (out []byte, mime string, w, h int, err error) {
-	info, err := ImageInfo(data)
+	info, cfg, err := imageInfo(data)
 	switch {
 	case err != nil:
 		return nil, "", 0, 0, ErrUnsupported
 	case info.Format == "webp" || info.Format == "bmp":
 		return nil, "", 0, 0, ErrImageFormat
 	}
-	if info.Width*info.Height > maxPixels || info.Width <= 0 || info.Height <= 0 {
+	if info.Width*info.Height > maxPixels || info.Width <= 0 || info.Height <= 0 || decodedBytes(cfg) > MaxDecodedBytes {
 		return nil, "", 0, 0, ErrTooLarge
 	}
 	if err := stop(); err != nil {
