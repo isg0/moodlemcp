@@ -21,6 +21,8 @@ import (
 // lockedSecretTool stands in for secret-tool on a keyring it cannot
 // read: every call fails with a message on stderr, as libsecret's tool
 // does for a locked collection or a missing service.
+//
+//nolint:gosec // a stand-in script, no credential
 const lockedSecretTool = `cat > /dev/null
 echo "secret-tool: Cannot get secret of a locked object" >&2
 exit 1
@@ -112,7 +114,7 @@ func TestNoSessionBusSkipsTheKeyring(t *testing.T) {
 	}
 	// $XDG_RUNTIME_DIR/bus (systemd's user bus) is a session bus too.
 	rt := t.TempDir()
-	l, err := net.Listen("unix", filepath.Join(rt, "bus"))
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", filepath.Join(rt, "bus"))
 	if err != nil {
 		t.Skipf("no unix socket here: %v", err)
 	}

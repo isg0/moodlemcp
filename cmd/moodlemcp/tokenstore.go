@@ -80,7 +80,7 @@ func (c *config) sessionBus() bool {
 	if c.runtimeDir == "" || !filepath.IsAbs(c.runtimeDir) {
 		return false
 	}
-	st, err := os.Stat(filepath.Join(c.runtimeDir, "bus"))
+	st, err := os.Stat(filepath.Join(c.runtimeDir, "bus")) //nolint:gosec // the session bus socket of the user's own runtime directory
 	return err == nil && st.Mode()&os.ModeSocket != 0
 }
 

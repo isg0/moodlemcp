@@ -26,11 +26,11 @@ func newPty(t *testing.T) (*os.File, *os.File) {
 	}
 	t.Cleanup(func() { _ = ptmx.Close() })
 	var n uint32
-	if err := ioctl(ptmx, syscall.TIOCGPTN, unsafe.Pointer(&n)); err != nil {
+	if err := ioctl(ptmx, syscall.TIOCGPTN, unsafe.Pointer(&n)); err != nil { //nolint:gosec // the ioctl of the pseudo terminal number
 		t.Skipf("no pseudo terminal number: %v", err)
 	}
 	var unlock int32
-	if err := ioctl(ptmx, syscall.TIOCSPTLCK, unsafe.Pointer(&unlock)); err != nil {
+	if err := ioctl(ptmx, syscall.TIOCSPTLCK, unsafe.Pointer(&unlock)); err != nil { //nolint:gosec // the ioctl that unlocks the pseudo terminal
 		t.Skipf("cannot unlock the pseudo terminal: %v", err)
 	}
 	tty, err := os.OpenFile(fmt.Sprintf("/dev/pts/%d", n), os.O_RDWR|syscall.O_NOCTTY, 0)
@@ -52,7 +52,7 @@ func ioctl(f *os.File, req uintptr, arg unsafe.Pointer) error {
 func echoOn(t *testing.T, tty *os.File) bool {
 	t.Helper()
 	var tio syscall.Termios
-	if err := ioctl(tty, syscall.TCGETS, unsafe.Pointer(&tio)); err != nil {
+	if err := ioctl(tty, syscall.TCGETS, unsafe.Pointer(&tio)); err != nil { //nolint:gosec // the ioctl that reads the terminal settings
 		t.Fatal(err)
 	}
 	return tio.Lflag&syscall.ECHO != 0
@@ -104,8 +104,6 @@ func TestAHangUpGivesTheEchoBack(t *testing.T) {
 
 // stty runs as the system's own and never sees a token in its
 // environment.
-//
-//nolint:paralleltest // t.Setenv
 func TestSttyIsTheSystemsAndGetsNoToken(t *testing.T) {
 	t.Setenv("MOODLE_TOKEN", "process-env-token-0123")
 	t.Setenv("MOODLEMCP_HTTP_TOKEN", "process-http-token-0123")

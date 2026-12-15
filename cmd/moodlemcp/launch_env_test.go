@@ -21,6 +21,8 @@ var tokenEnv = []string{"MOODLE_TOKEN=moodle-token-should-not-leak", "MOODLEMCP_
 
 // sawTokens is a stand-in body line that logs to $LEAK_LOG when a token
 // variable reaches it.
+//
+//nolint:gosec // a stand-in script line, no credential
 const sawTokens = `[ -n "${MOODLE_TOKEN:-}${MOODLEMCP_HTTP_TOKEN:-}${MOODLEMCP_GITLAB_TOKEN:-}" ] && printf '%s\n' "$(basename "$0") $*" >>"$LEAK_LOG"
 `
 
@@ -59,11 +61,11 @@ func TestLauncherHelpersGetNoTokens(t *testing.T) {
 	}
 
 	// A download: curl gets no token in its environment.
-	if real, err := exec.LookPath("curl"); err == nil {
+	if curl, err := exec.LookPath("curl"); err == nil {
 		rel := newRelease(t, "1.2.3", "")
 		rel.set("SHA256SUMS", sumsFor(name, serverSees))
 		rel.set(name, serverSees)
-		path := standIns(t, map[string]string{"curl": "#!/bin/sh\n" + sawTokens + "exec '" + real + "' \"$@\"\n"})
+		path := standIns(t, map[string]string{"curl": "#!/bin/sh\n" + sawTokens + "exec '" + curl + "' \"$@\"\n"})
 		root := fakeRoot(t)
 		env := rel.env(root, t.TempDir(), append([]string{"MOODLEMCP_VERSION=1.2.3", "PATH=" + path, "LEAK_LOG=" + log}, tokenEnv...)...)
 		if out, errs, err := launch(t, root, env, "serve"); err != nil || out != "server moodle http\n" {
