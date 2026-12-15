@@ -288,16 +288,21 @@ var reURLInText = regexp.MustCompile(`https?://[^\s"'<>]+`)
 var reCredentialInText = regexp.MustCompile(`(^|[^A-Za-z0-9_\-])([A-Za-z0-9_]+)=([^\s&"'<>#;,()\[\]{}]+)`)
 
 var (
-	reBlockTag = regexp.MustCompile(`(?i)<\s*(br|/p|/div|/li|/h[1-6]|/tr|p|li)\b[^>]*>`)
+	// reBlockTag: tags that start or end a line; reCellTag: table cells,
+	// which keep a row on one line with a space between them.
+	reBlockTag = regexp.MustCompile(`(?i)<\s*/?\s*(br|p|div|li|h[1-6]|tr|hr|table|ul|ol|blockquote|pre|dt|dd)\b[^>]*>`)
+	reCellTag  = regexp.MustCompile(`(?i)<\s*/?\s*(td|th)\b[^>]*>`)
 	reTag      = regexp.MustCompile(`<[^>]*>`)
 	reSpaces   = regexp.MustCompile(`[ \t\f\v\x{00a0}]+`)
 	reBlank    = regexp.MustCompile(`\n\s*\n+`)
 )
 
-// HTMLText reduces Moodle HTML to plain text: block tags become line
-// breaks, other tags go, entities are decoded, spaces collapse.
+// HTMLText reduces Moodle HTML to plain text: block tags (paragraphs,
+// lists, headings, rules, table rows) become line breaks, table cells
+// spaces, other tags go, entities are decoded, spaces collapse.
 func HTMLText(s string) string {
 	s = reBlockTag.ReplaceAllString(s, "\n")
+	s = reCellTag.ReplaceAllString(s, " ")
 	s = reTag.ReplaceAllString(s, "")
 	s = html.UnescapeString(s)
 	s = strings.Map(func(r rune) rune {

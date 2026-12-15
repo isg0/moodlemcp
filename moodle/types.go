@@ -626,6 +626,9 @@ func ForumsReq(courseIDs []int64) Req {
 func Forums(r Res) ([]Forum, error) {
 	var out []Forum
 	err := Decode(r, &out)
+	for i := range out {
+		out[i].plain()
+	}
 	return out, err
 }
 
@@ -667,6 +670,9 @@ func Discussions(r Res) ([]Discussion, error) {
 		Discussions []Discussion `json:"discussions"`
 	}
 	err := Decode(r, &out)
+	for i := range out.Discussions {
+		out.Discussions[i].plain()
+	}
 	return out.Discussions, err
 }
 
@@ -710,6 +716,9 @@ func PostsReq(discussionID int64) Req {
 func Posts(r Res) (DiscussionPosts, error) {
 	var out DiscussionPosts
 	err := Decode(r, &out)
+	for i := range out.Posts {
+		plainNames(&out.Posts[i].Subject)
+	}
 	return out, err
 }
 

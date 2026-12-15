@@ -88,6 +88,9 @@ type TrackedForum struct {
 func TrackedForums(r Res) ([]TrackedForum, error) {
 	var out []TrackedForum
 	err := Decode(r, &out)
+	for i := range out {
+		out[i].plain()
+	}
 	return out, err
 }
 
@@ -111,6 +114,9 @@ func TrackedDiscussions(r Res) ([]TrackedDiscussion, error) {
 		Discussions []TrackedDiscussion `json:"discussions"`
 	}
 	err := Decode(r, &out)
+	for i := range out.Discussions {
+		out.Discussions[i].plain()
+	}
 	return out.Discussions, err
 }
 

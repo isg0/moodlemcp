@@ -66,17 +66,20 @@ type discussionItem struct {
 
 type discussionsOut struct {
 	zoned
-	Page        int              `json:"page"`
-	PerPage     int              `json:"perPage"`
-	Forums      []forumItem      `json:"forums,omitempty"`
-	ForumID     int64            `json:"forumId,omitempty"`
-	Discussions []discussionItem `json:"discussions,omitempty"`
+	// Page and PerPage page the discussions; the forum list has none.
+	Page    *int `json:"page,omitempty"`
+	PerPage *int `json:"perPage,omitempty"`
+	// Forums and Discussions: the list the call asked for is there even
+	// when it is empty.
+	Forums      *[]forumItem      `json:"forums,omitempty"`
+	ForumID     int64             `json:"forumId,omitempty"`
+	Discussions *[]discussionItem `json:"discussions,omitempty"`
 	// Tracked is the forum's read tracking for the user, with unread.
 	Tracked *bool `json:"tracked,omitempty"`
 	// Since is the start of the since filter.
 	Since *stamp `json:"since,omitempty"`
-	// NextPage: the page was full and its filter (unread, since) may
-	// keep discussions of the next page too.
+	// NextPage: the page was full, so the next page may hold more
+	// discussions (with since: newer than since).
 	NextPage  *int   `json:"nextPage,omitempty"`
 	Truncated bool   `json:"truncated,omitempty"`
 	Note      string `json:"note,omitempty"`
@@ -183,7 +186,7 @@ const sinceListNote = "since filters a forum's discussions only: this list of fo
 func (c *call) forums(in discussionsIn, filter discussionFilter) (any, error) {
 	isFull := wantsFull(in.Detail)
 	perPage := min(cmp.Or(in.PerPage, defaultPerPage), maxPerPage)
-	out := discussionsOut{Page: in.Page, PerPage: perPage}
+	var out discussionsOut
 	// The forums of the course, or (to check that a forum belongs to
 	// an allowed course) of every course the user may reach.
 	cs, err := c.courses(in.CourseID)
@@ -221,8 +224,8 @@ func (c *call) forums(in discussionsIn, filter discussionFilter) (any, error) {
 		in.ForumID = forums[i].ID
 	}
 	if in.ForumID == 0 {
-		var untracked int
-		out.Forums, untracked = forumList(forums, in.CourseID, in.Unread, isFull)
+		list, untracked := forumList(forums, in.CourseID, in.Unread, isFull)
+		out.Forums = &list
 		if untracked > 0 {
 			out.Note = strconv.Itoa(untracked) + map[bool]string{true: " forum does not", false: " forums do not"}[untracked == 1] +
 				" track read posts for the user: their unread posts are unknown (read their discussions with since)."
@@ -240,7 +243,8 @@ func (c *call) forums(in discussionsIn, filter discussionFilter) (any, error) {
 		return nil, errNotInScope
 	}
 	if in.CourseID > 0 && !announcements {
-		out.Forums, _ = forumList(forums, in.CourseID, in.Unread, isFull)
+		list, _ := forumList(forums, in.CourseID, in.Unread, isFull)
+		out.Forums = &list
 	}
 	out.Tracked = ptr(bool(forums[i].IsTracked))
 	switch {
@@ -297,19 +301,21 @@ func (c *call) discussions(out discussionsOut, forumID int64, page, perPage int,
 	if err != nil {
 		return nil, err
 	}
-	out.ForumID = forumID
+	out.ForumID, out.Page, out.PerPage = forumID, ptr(page), ptr(perPage)
 	ds = ds[:min(len(ds), perPage)]
 	// Moodle lists the pinned, then the starred discussions first, then
-	// the others by their last post, newest first: a full page whose last
-	// one still passes the filter may have more on the next page.
-	if n := len(ds); n == perPage && n > 0 && (filter.unread || filter.since != nil) {
+	// the others by their last post, newest first: a full page may have
+	// more on the next page, unless since is given and the page's last
+	// discussion is older than since.
+	if n := len(ds); n == perPage && n > 0 {
 		last := ds[n-1]
 		if last.Pinned || bool(last.Starred) || filter.since == nil || last.TimeModified >= filter.since.Unix() {
 			out.NextPage = ptr(page + 1)
 		}
 	}
 	budget := textBudget
-	out.Discussions = []discussionItem{}
+	list := []discussionItem{}
+	out.Discussions = &list
 	for _, d := range ds {
 		if filter.unread && d.NumUnread == 0 || filter.since != nil && d.TimeModified < filter.since.Unix() {
 			continue
@@ -329,8 +335,8 @@ func (c *call) discussions(out discussionsOut, forumID int64, page, perPage int,
 		if isFull {
 			di.FirstPostID, di.Created = d.ID, c.at(d.Created)
 		}
-		out.Discussions = append(out.Discussions, di)
-		if len(out.Discussions) >= perPage {
+		list = append(list, di)
+		if len(list) >= perPage {
 			break
 		}
 	}

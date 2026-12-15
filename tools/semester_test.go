@@ -127,7 +127,8 @@ func TestTeacherFilter(t *testing.T) {
 	// No match: an empty answer that says the filter left the courses
 	// out, not that no course is current.
 	v = e.ok(tools.ToolOverview, `{"teacher":"Turing"}`)
-	if term := obj(v["term"]); len(items(v, "courses")) != 0 || term["excluded"] == nil || term["note"] != nil {
+	if term := obj(v["term"]); len(items(v, "courses")) != 0 || term["excluded"] == nil ||
+		!strings.HasPrefix(str(term["note"]), "No course has a teacher") {
 		t.Errorf("no match: %v", term)
 	}
 }

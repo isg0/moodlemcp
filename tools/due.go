@@ -65,6 +65,10 @@ type dueCounts struct {
 	Quizzes      int `json:"quizzes"`
 	Other        int `json:"other"`
 	Teaching     int `json:"teaching"`
+	// OpenLater counts the listed quizzes open now whose deadline is
+	// after the window, or that have none (afterWindow): they are not
+	// due in the window, though they are in total.
+	OpenLater int `json:"openLater"`
 }
 
 func countDue(items []dueItem) dueCounts {
@@ -84,6 +88,9 @@ func countDue(items []dueItem) dueCounts {
 		}
 		if it.Overdue {
 			n.Overdue++
+		}
+		if it.AfterWindow {
+			n.OpenLater++
 		}
 		switch it.Status {
 		case "not_submitted", "reopened", "not_attempted":

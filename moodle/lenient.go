@@ -104,6 +104,7 @@ func (m *Module) UnmarshalJSON(b []byte) error {
 		p.bad = joinBad("", bad...)
 	}
 	*m = Module(p)
+	plainNames(&m.Name)
 	parts := []string{m.bad}
 	for _, f := range m.Contents {
 		parts = append(parts, f.bad)
@@ -128,6 +129,7 @@ func (s *Section) UnmarshalJSON(b []byte) error {
 		p.bad = joinBad("section.", bad...)
 	}
 	*s = Section(p)
+	plainNames(&s.Name)
 	parts := []string{s.bad}
 	for _, m := range s.Modules {
 		parts = append(parts, m.bad)
