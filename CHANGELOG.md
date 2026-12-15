@@ -486,6 +486,11 @@ development state on `main`.
 
 ### Fixed
 
+- A grade item about the exam that is no exam (a question time, a review,
+  "Klausurbesprechung", "Repetitorium", "Tutorium", an office hour,
+  minutes, "Q&A", the exam rules) is no longer taken for the exam, and
+  "Final", "Resit", "Retake" and "Examination" are.
+
 - `moodle_download` tells a file's kind by ordered rules, the most
   specific first: code, notebooks and archives by their extension are
   `other` ("aufgabe3.py" is no sheet), "Übungsklausur" and "Probeklausur"

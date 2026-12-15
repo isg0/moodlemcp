@@ -185,8 +185,11 @@ func IsBonus(title string) bool { return reBonus.MatchString(title) && !reWithBo
 // The grade-item name rules.
 var (
 	// "Example sheet" is no exam, nor is "Homework 3: Exam questions".
-	reExam    = regexp.MustCompile(`(?i)klausur|prüfung|pruefung|\bexam(?:s|en)?\b`)
-	reNotExam = regexp.MustCompile(`(?i)probe|altklausur|mock|practice|sample|prep|zulassung|vorleistung|anmeld|einsicht|vorbereitung|übung|uebung|blatt|quiz|admission|registration|homework|assignment|sheet|exercise`)
+	reExam = regexp.MustCompile(`(?i)klausur|prüfung|pruefung|\b(?:exam(?:s|en|ination)?|final|resit|retake)\b`)
+	// Nor is a session about the exam: a review, a question time, an
+	// office hour, a revision course, its minutes or its rules.
+	reNotExam = regexp.MustCompile(`(?i)probe|altklausur|mock|practice|sample|prep|zulassung|vorleistung|anmeld|abmeld|einsicht|vorbereitung|übung|uebung|blatt|quiz|admission|registr|homework|assignment|sheet|exercise|` +
+		`review|inspection|besprechung|fragestunde|(?:^|[^\p{L}])fragen?(?:[^\p{L}]|$)|question|q\s*(?:&|\+|und|and)\s*a\b|sprechstunde|office.?hour|repetitorium|tutorium|protokoll|rules|regeln|regulation|info`)
 )
 
 // Grade item roles.
