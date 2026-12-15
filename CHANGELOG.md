@@ -484,6 +484,18 @@ development state on `main`.
   before the server's first answer. It is saved as UTF-8 with a BOM, so
   Windows PowerShell 5.1 reads its header correctly.
 
+- Prompts: decimal rubric points (0.1 + 0.2) add up in
+  the LaTeX and Typst templates; the no-solutions switch uses double
+  quotes, which work in POSIX shells, PowerShell and cmd; one proof status
+  everywhere, "verified by hand (not machine-checked)", and "verified"
+  only after an executed check; a student's forum post is never "course
+  material"; `forum_digest` takes `since` only as a date and uses the
+  announcements shortcut, the unread filter and notifications; `exam_prep`
+  searches once and `exam_rules` reads the contents once; `week_plan`
+  reads notifications as one incomplete source, links new material to the
+  deadline it feeds and places it by when it is used ("uploaded early,
+  used later", "date unknown"); Typst is the default document format.
+
 ### Security
 
 - Redaction covers private access keys and `token=`-style credentials in
@@ -540,3 +552,15 @@ development state on `main`.
   CHANGELOG heading agree, and unless it is signed and the repository
   holds `scripts/minisign.pub`. Only `vX.Y.Z` tags are published; a
   pre-release version builds from source.
+- Prompts: before every LaTeX compile the client runs a
+  read check (`grep -nE`, or `Select-String`) and compares the package
+  lines with the template's, since TeX reads any file the user can read
+  (`openin_any` is a no-op since TeX Live 2026; a canary test shows it);
+  Moodle text goes into documents escaped, and folder names are made of
+  letters, digits, `-` and `_` only. Executed checks run only the model's
+  own code in an empty folder, without network or installs, never code or
+  build files from Moodle. A small model that skims gets no tools and its
+  summary is data. The user's text in a prompt sits between markers with a
+  random code, so it cannot close its own fence. The server instructions
+  name everything a tool returns from Moodle (file names and contents,
+  search hits, notifications) as data.

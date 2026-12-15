@@ -16,7 +16,7 @@ var workedParts = []string{
 	"2 to 3 hints, from a nudge to the method", "Try first: hints", "its own page before the solutions",
 	"step by step", "why (the idea and the method", "method from:",
 	"checkpoint the learner can compare their own work against",
-	"final answer, clearly marked", "verification line", "verified or unverified",
+	"final answer, clearly marked", "verification line", "verified, verified by hand (not machine-checked) or unverified",
 	"Common mistakes and how to spot them", "another method if the course teaches one",
 	"grading rubric", "add up to the task's points", "grade their own attempt",
 	"appendix", "copied from the executed output, never retyped by hand",
@@ -115,13 +115,13 @@ func TestSolutionStyleArgument(t *testing.T) {
 func TestAttemptReviewComparesStepByStep(t *testing.T) {
 	t.Parallel()
 	fx := newFixture(t, false)
-	text := promptText(t, fx.getPrompt("attempt_review", map[string]any{
+	text := unfenced(promptText(t, fx.getPrompt("attempt_review", map[string]any{
 		"course": "Analysis I", "task": "Blatt 3, Aufgabe 2", "attempt": "Partielle Integration:\nI = e - 1",
-	}))
+	})))
 	for _, want := range []string{
 		"Analysis I", tools.ToolMyCourses, "quote the task exactly", "how the course solves such problems",
 		"client's own file tools", "ask the user to paste it", "never rewrite it",
-		"write the worked solution first, before you judge the attempt", "executed check", "verified or unverified",
+		"write the worked solution first, before you judge the attempt", "executed check", "verified, verified by hand (not machine-checked) or unverified",
 		"Compare step by step", "reaches its checkpoint", "Another valid method counts",
 		"first place where the attempt diverges and explain why",
 		"correctly from a wrong intermediate result",
@@ -148,9 +148,9 @@ func TestAttemptReviewComparesStepByStep(t *testing.T) {
 func TestAttemptReviewWithoutCourseWithSolution(t *testing.T) {
 	t.Parallel()
 	fx := newFixture(t, false)
-	text := promptText(t, fx.getPrompt("attempt_review", map[string]any{
+	text := unfenced(promptText(t, fx.getPrompt("attempt_review", map[string]any{
 		"task": "Berechnen Sie das Integral von x e^x auf [0, 1].", "attempt": "I = e - 1", "solution": "I = 1 (partielle Integration)",
-	}))
+	})))
 	for _, want := range []string{"No course was given", "could not be checked", "Check its results first",
 		"--- worked solution start ---\nI = 1 (partielle Integration)\n--- worked solution end ---"} {
 		if !strings.Contains(text, want) {

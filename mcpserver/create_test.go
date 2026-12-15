@@ -32,10 +32,10 @@ func TestExerciseCreateVerifiesEveryTask(t *testing.T) {
 		"fractions.Fraction", "never floats", "brute force", "SymPy", "simplify(a - b) == 0", "random points",
 		"differentiating", "substituting it back", "NumPy/SciPy", "Octave", "Julia", "R or scipy.stats",
 		"Monte Carlo run with a fixed seed", "PARI/GP", "GAP", "Maxima", "Sage", "Z3", "exhaustive enumeration",
-		"Lean 4 with Mathlib", "proof checked by hand, not machine-checked", "standard test runner", "pint",
+		"Lean 4 with Mathlib", "verified by hand (not machine-checked)", "standard test runner", "pint",
 		"two independent checks", "tool, version, command and output",
 		"Verification:", "verified", "unverified",
-		"Never call a task verified without an executed check or a complete proof.",
+		"Never call a task verified without an executed check; a complete proof without a proof assistant is verified by hand.",
 		"fixed or dropped",
 		// 4. meaningfulness
 		"learning goal", "grading criteria", "worth doing",
@@ -71,7 +71,7 @@ func TestExerciseCreateFormatsAndSolutions(t *testing.T) {
 	fx := newFixture(t, false)
 	cases := []struct{ format, solutions, uri, want string }{
 		{"typst", "separate", "moodlemcp://templates/sheet.typ", "typst compile --input solutions=false"},
-		{"latex", "separate", "moodlemcp://templates/sheet.tex", `-usepretex='\def\hidesolutions{}'`},
+		{"latex", "separate", "moodlemcp://templates/sheet.tex", `-usepretex="\def\hidesolutions{}"`},
 		{"typst", "no", "moodlemcp://templates/sheet.typ", "without solutions"},
 		{"latex", "yes", "moodlemcp://templates/sheet.tex", "latexmk -pdf -no-shell-escape"},
 	}
