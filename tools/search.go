@@ -1040,7 +1040,7 @@ func (c *call) fileHits(f searchFile, d *doctext.Doc, q searchQuery) []searchHit
 func (t searchTerm) findInFile(d *doctext.Doc, form string) []doctext.Hit {
 	found, total := d.Find(form, maxFileFinds)
 	var out []doctext.Hit
-	for pass := 0; pass < 2; pass++ {
+	for range 2 {
 		out = out[:0]
 		for _, fh := range found {
 			if match([]searchTerm{t}, fh.Title, fh.Snippet, 0).score > 0 || t.endsLine(fh.Snippet) {
