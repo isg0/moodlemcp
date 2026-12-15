@@ -486,6 +486,12 @@ development state on `main`.
 
 ### Fixed
 
+- Names and texts written in several languages (Moodle's multi-language
+  markup: `<span lang="de" class="multilang">`, `{mlang de}…{mlang}`,
+  `<lang lang="de">`) arrive in the user's language (the site info's
+  `lang`, else the markup's `other`, else its first language) instead of
+  with the markup or glued together; search matches them too.
+
 - moodle_overview and moodle_due mark a quiz that is open now and still
   needs an attempt, but closes after the window or never, with
   `afterWindow`; the overview's description says that its window also

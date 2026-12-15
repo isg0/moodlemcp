@@ -1052,3 +1052,13 @@ and a rule of only a quiz condition failed. What was decided:
   with it never reads `reached` on the points alone. The `rule` argument
   gains `exerciseType` (the user can say "half of the theory points");
   the host-only fields stay out of the tool list.
+- **Multi-language names in the user's language.** Web service answers
+  are not filtered (core_external's settings default to `filter` off), so
+  Moodle's multi-language markup (`<span lang class="multilang">`, the
+  multilang2 filter's `{mlang xx}`, the old `<lang>`) can arrive as it is.
+  `moodle.WS` reads every answer string that holds it for the site
+  info's `lang` (then the markup's `other`, then its first language)
+  before any decoder sees it, so names, descriptions and search agree.
+  Asking Moodle to filter (`moodlewssettingfilter`) was not taken: it
+  runs every enabled filter, which adds links and markup to the texts.
+  A name the site already stripped of its tags comes glued and stays so.
