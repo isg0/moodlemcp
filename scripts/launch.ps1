@@ -38,6 +38,15 @@ $root = if ($env:CLAUDE_PLUGIN_ROOT) { $env:CLAUDE_PLUGIN_ROOT } else { Split-Pa
 $arch = if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Arm64') { 'arm64' } else { 'amd64' }
 $name = "moodlemcp-windows-$arch.exe"
 
+# Puts a finished file in place in one step. On Linux and macOS,
+# Move-Item -Force removes the target before it moves, so a start running
+# the binary at that moment finds nothing; File.Move with overwrite is one
+# rename there. Windows PowerShell 5.1 has no such overload, and on
+# Windows Move-Item replaces the file in one call.
+function Move-InPlace([string]$from, [string]$to) {
+	if ($IsLinux -or $IsMacOS) { [IO.File]::Move($from, $to, $true) } else { Move-Item -Force $from $to }
+}
+
 function Test-Sum($file, $sums) {
 	$line = Get-Content $sums | Where-Object { ($_ -split '\s+')[1] -replace '^\*', '' -eq $name } | Select-Object -First 1
 	if (-not $line) { return $false }
@@ -212,7 +221,7 @@ if ($version -and $version -ne 'source') {
 					# pwsh on Linux or macOS (where the tests run this script)
 					# runs only a file with the execute bit; Windows needs none.
 					if ($IsLinux -or $IsMacOS) { [IO.File]::SetUnixFileMode($part, [IO.UnixFileMode]'UserRead, UserWrite, UserExecute') }
-					Move-Item -Force $part $bin
+					Move-InPlace $part $bin
 					$run = $true
 				} else {
 					Say "the download of $name $version does not match its SHA256SUMS; not using it"
@@ -249,7 +258,7 @@ if (-not (Test-Path $bin)) {
 		Remove-Item -Force -ErrorAction SilentlyContinue $part
 		Say "the build failed (it needs Go 1.27.4 or later; or $goHint)"; exit 1
 	}
-	try { Move-Item -Force $part $bin } catch {
+	try { Move-InPlace $part $bin } catch {
 		# Another start put the same build in place first and may be
 		# running it (Windows keeps a running binary in place).
 		Remove-Item -Force -ErrorAction SilentlyContinue $part
