@@ -428,6 +428,11 @@ development state on `main`.
 
 ### Fixed
 
+- `week_plan` reads the contents of courses with a calendar event this
+  week too, lists the material the week uses even if it was uploaded
+  earlier, groups each day (events, hand-ins, material, work blocks) and
+  ends with the items whose date is unknown. The prompts' data rule names
+  search hits.
 - Found by mutation testing: the network guard followed one redirect
   fewer than `MaxRedirects` (two instead of the default three; login still
   refuses every redirect); `moodle_read_file` with `as: "source"` on an SVG
@@ -610,6 +615,16 @@ development state on `main`.
 
 ### Security
 
+- LaTeX documents pass a name check before every compile, next to the
+  read check: every command and environment must be the template's own or
+  a common math or text one (`templates.LaTeXAllowed`). The read check
+  alone missed names built at compile time (`\UseName{input}`,
+  `\begin{input}`, `\@@input` after `\makeatletter`, `\use:c` or
+  `\tex_input:D` after `\ExplSyntaxOn`), and seven such forms put a file
+  outside the folder into the PDF. A document that needs a refused name
+  goes to Typst. The canary test now fails when the canary reaches a PDF
+  the checks pass. The LaTeX templates' descriptions and headers carry the
+  safety line.
 - Redaction covers private access keys and `token=`-style credentials in
   plain text.
 - `moodle_search` reads inside files (`includeFiles`) only for a caller

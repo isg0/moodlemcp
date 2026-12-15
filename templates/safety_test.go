@@ -80,40 +80,6 @@ func TestLaTeXReadCheckFindsEveryReadForm(t *testing.T) {
 	}
 }
 
-// A canary file outside the compile folder, made for this test: TeX reads
-// it into the PDF (openin_any is a no-op since TeX Live 2026, so no
-// setting blocks it), which is why the prompts make the client run the
-// read check before every compile; the check finds this document.
-//
-// Not parallel: it sets openin_any for its run.
-func TestLaTeXCanaryReadIsCaughtByTheCheck(t *testing.T) {
-	const canary = "CANARYmoodlemcpXQ"
-	canaryFile := filepath.Join(t.TempDir(), "canary.txt")
-	if err := os.WriteFile(canaryFile, []byte(canary+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	doc := "\\documentclass{article}\n\\usepackage{listings}\n\\begin{document}\n" +
-		"\\input{" + canaryFile + "}\n" +
-		"\\newread\\r\\openin\\r=" + canaryFile + " \\read\\r to\\x \\x\\closein\\r\n" +
-		"\\lstinputlisting{" + canaryFile + "}\n\\end{document}\n"
-	if !grepFinds(t, templates.LaTeXReadCheck, doc) {
-		t.Fatal("the read check misses the canary document")
-	}
-	// The paranoid setting once proposed, to show whether this
-	// TeX honors it.
-	t.Setenv("openin_any", "p")
-	dir, out, err := run(t, "leak.tex", doc, "latexmk", append(append([]string{}, latexArgs...), "leak.tex")...)
-	if err != nil {
-		t.Fatalf("latexmk: %v\n%s", err, logTail(dir, "leak.tex", out))
-	}
-	text := pdfText(t, filepath.Join(dir, "leak.pdf"))
-	if strings.Contains(text, canary) {
-		t.Log("TeX read the canary outside the folder with openin_any=p: only the read check protects")
-	} else {
-		t.Log("this TeX refused to read the canary outside the folder")
-	}
-}
-
 // Decimal points add up despite TeX's dimension rounding and Typst's
 // floats (0.1 + 0.2 is not 0.3 in either); a wrong total still stops the
 // compile.
