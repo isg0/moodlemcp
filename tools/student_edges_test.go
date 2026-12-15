@@ -29,10 +29,17 @@ func TestOverviewCountsAndNextItems(t *testing.T) {
 	if n := len(list(v["next"])); n != 5 {
 		t.Errorf("%d next items, want 5", n)
 	}
+	db := 0
 	for _, c := range items(v, "courses") {
-		if c["courseId"] == float64(testmoodle.CourseDB) && c["needsAction"] != float64(7) {
+		if c["id"] == float64(testmoodle.CourseDB) {
+			db++
+		}
+		if c["id"] == float64(testmoodle.CourseDB) && c["needsAction"] != float64(7) {
 			t.Errorf("DB needsAction %v, want 7", c["needsAction"])
 		}
+	}
+	if db != 1 {
+		t.Errorf("DB listed %d times", db)
 	}
 }
 
@@ -84,7 +91,7 @@ func TestNoCoursesNoTermNote(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	e.f.Lock(func() { e.f.Courses = nil })
-	if v := e.ok(tools.ToolMyCourses, `{}`); v["note"] != nil || obj(v["term"])["note"] != nil {
+	if v := e.ok(tools.ToolOverview, `{}`); v["note"] != nil || obj(v["term"])["note"] != nil {
 		t.Errorf("note %v %v", v["note"], obj(v["term"])["note"])
 	}
 }

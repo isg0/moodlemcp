@@ -85,7 +85,7 @@ func TestZoneEdges(t *testing.T) {
 	}
 	for in, want := range map[string]string{
 		"Europe/Paris": "Europe/Paris", "Asia/Tokyo": "Asia/Tokyo", "America/New_York": "America/New_York",
-		"9.5": "Australia/Darwin", "UTC+9": "Etc/GMT-9", "Etc/GMT-9": "Etc/GMT-9", "Europe/Zurich": "Europe/Zurich",
+		"9.5": "Australia/Darwin", "UTC+9": "Etc/GMT-9", "Etc/GMT-9": "Etc/GMT-9", "Europe/Zurich": "Europe/Zurich", "America/Mazatlan": "America/Mazatlan",
 	} {
 		loc, ok := zoneOf(in)
 		if !ok || loc.String() != want {
@@ -268,8 +268,7 @@ func TestFitAnswerEdges(t *testing.T) {
 	for i := range small {
 		small[i] = entry
 	}
-	// The larger list has the later name, so only its size puts it first;
-	// an excess of exactly four entries drops five in one pass.
+	// The larger list has the later name, so only its size puts it first.
 	ans := map[string]any{"zbig": big, "asmall": small, "omitted": json.Number("0")}
 	whole, _ := json.Marshal(ans)
 	out, ok = fitAnswer(ans, len(whole)-404)
