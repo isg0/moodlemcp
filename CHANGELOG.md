@@ -668,6 +668,11 @@ development state on `main`.
   `q` ... `Q`, and a form's `/Matrix`) keeps its lines: such a slide was
   one line before, which spoiled outline titles, headings and footer
   removal.
+- Slides (pptx): alt text that a tool filled in by itself (`Google
+  Shape;56;p13`, `Picture 3`, `Grafik 2`, `Bild 1`, `Image 4`) is left
+  out instead of becoming `[image: ...]` lines and slide titles, and only
+  a picture's own alt text is shown (a shape after a picture showed its
+  alt text as a picture's).
 
 ### Security
 

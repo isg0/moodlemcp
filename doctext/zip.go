@@ -403,12 +403,20 @@ type pptxPara struct {
 // slides and notes, left out; sldImg is the slide picture on a notes page.
 var noisePlaceholders = map[string]bool{"dt": true, "ftr": true, "sldNum": true, "hdr": true, "sldImg": true}
 
+// reGenericAlt matches the alt text that tools fill in by themselves: the
+// shape names of Google Slides ("Google Shape;123;p4") and the numbered
+// picture names of PowerPoint, in English and German ("Picture 3",
+// "Grafik 2", "Bild 1", "Image 4"). They say nothing about the picture.
+var reGenericAlt = regexp.MustCompile(`(?i)^(?:google shape;\d+;p\d+|(?:picture|image|grafik|bild|graphic)\s*\d+)$`)
+
 // pptxText reads the paragraphs of a slide or notes part: placeholders
 // of dates, footers and numbers left out (skipped reports them), the
-// pictures counted with their alt text.
+// pictures counted, each with its alt text unless that is generic.
 func pptxText(data []byte, stop func() bool) (paras []pptxPara, images int, skipped bool, err error) {
 	var cur strings.Builder
 	title, noise, inText := false, false, false
+	// pic: inside a picture whose alt text is not read yet.
+	pic := false
 	err = xmlWalk(data, stop, func(t xml.Token) {
 		switch e := t.(type) {
 		case xml.StartElement:
@@ -426,13 +434,20 @@ func pptxText(data []byte, stop func() bool) (paras []pptxPara, images int, skip
 				cur.WriteByte(' ')
 			case "pic":
 				images++
+				pic = true
 			case "cNvPr":
-				if d := strings.TrimSpace(attr(e, "descr")); d != "" && images > 0 {
+				if !pic {
+					break
+				}
+				pic = false
+				if d := strings.TrimSpace(attr(e, "descr")); d != "" && !reGenericAlt.MatchString(d) {
 					paras = append(paras, pptxPara{text: "[image: " + clip(d, 200) + "]"})
 				}
 			}
 		case xml.EndElement:
 			switch e.Name.Local {
+			case "pic":
+				pic = false
 			case "t":
 				inText = false
 			case "p":
