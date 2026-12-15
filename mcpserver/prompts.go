@@ -914,9 +914,11 @@ func weekPlan(a map[string]string) string {
 		fmt.Sprintf("Call %s with days 7 for every deadline (assignments and quizzes) and its status.", tools.ToolDue),
 		fmt.Sprintf("Call %s with futureDays 7 for lectures, tutorials and exams.", tools.ToolCalendar),
 		fmt.Sprintf("Call %s with hours 168 for new and changed material and announcements that need action.", tools.ToolWhatsNew),
-		fmt.Sprintf("For each course with new material or a deadline this week, call %s with detail full: the section "+
-			"names and dates tell which week, lecture or exercise each item belongs to and which section is current. To find "+
-			"the sheet or file of a deadline, call %s with the courseId, the assignment's or quiz's name and sort newest.",
+		fmt.Sprintf("For each course with new material, a deadline or a calendar event this week, call %s with detail full: "+
+			"the section names and dates tell which week, lecture or exercise each item belongs to and which section is "+
+			"current. List the material this week's lectures and deadlines use even if it was uploaded earlier, marked "+
+			"\"uploaded earlier\". To find the sheet or file of a deadline, call %s with the courseId, the assignment's or "+
+			"quiz's name and sort newest.",
 			tools.ToolCourseContents, toolSearch),
 		fmt.Sprintf("Call %s with the courseId and forum \"announcements\" since the date 7 days ago for each course.", tools.ToolForums),
 		fmt.Sprintf("Call %s since the date 7 days ago as one supplementary source next to the steps above: it is "+
@@ -927,11 +929,12 @@ func weekPlan(a map[string]string) string {
 			"section or name) and that due date. Its relevance comes from when it is used (the linked deadline, the "+
 			"section's dates or the current section, the lecture it belongs to), never from the upload date: material is "+
 			"often uploaded weeks before it is used.",
-		"Order: first \"new and due soon\" (new items whose deadline is this week), then new material for this week's "+
-			"lectures, then the rest. Items used later go to a short list \"uploaded early, used later\" with the week they "+
-			"belong to, if known; an item with no date says \"date unknown\" and is never guessed into this week.",
-		"Answer day by day: fixed events with their times as Moodle gives them; hand-ins with exact time and status; new "+
-			"material with the deadline it feeds; suggested work blocks (label them \"my inference\") ordered by due date "+
-			"and effort. Do not invent lecture times the calendar does not show; say which courses have none there.",
+		"Answer: first a short list \"new and due soon\" (new items whose deadline is this week). Then day by day, each "+
+			"day in these groups, in this order: fixed events with their times as Moodle gives them; hand-ins with exact "+
+			"time and status; material for that day's lectures and deadlines (new material with the deadline it feeds, "+
+			"earlier material marked \"uploaded earlier\"); suggested work blocks (label them \"my inference\") ordered by "+
+			"due date and effort. Then a short list \"uploaded early, used later\" with the week each item belongs to, if "+
+			"known. Last, a list \"date unknown\" for items with no date: never guess them into this week. Do not invent "+
+			"lecture times the calendar does not show; say which courses have none there.",
 	)
 }
