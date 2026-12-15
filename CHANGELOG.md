@@ -806,3 +806,7 @@ development state on `main`.
   binary, curl, minisign, the Go build) without `MOODLE_TOKEN`,
   `MOODLEMCP_HTTP_TOKEN` and `MOODLEMCP_GITLAB_TOKEN`; only the server
   gets them.
+- On Windows, `login --browser` and `handle-url` check the access list of
+  the handoff directory (`%LocalAppData%\moodlemcp`): one that lets
+  anyone in besides you, SYSTEM and the administrators is refused, and
+  the link is pasted instead. Before, only Unix checked the directory.
