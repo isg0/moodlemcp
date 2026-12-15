@@ -132,8 +132,9 @@ Commands:
   check     check the Moodle site and the token; prints the site, the user, the functions
             and where the token came from
   login     ask Moodle for a token with your user name and password (asked, not shown,
-            never stored) and store the token; flags --username, --store keyring|file
-  token set     read a token from stdin (not shown) and store it; --store keyring|file
+            never stored) and store the token; flags --username, --store keyring|file, --force
+  token set     read a token from stdin (not shown) and store it; --store keyring|file;
+                --force replaces a token file that holds another site's token
   token status  list where a token may come from and which one is used (never the token)
   token delete  remove the stored token; --store keyring|file|all (default all)
   tools     list the tools and their groups (for --tools and --deny-tools)
@@ -471,6 +472,9 @@ type config struct {
 	// the run's PATH, where the keyring tool is looked for; busAddr and
 	// runtimeDir tell whether there is a session bus for the keyring.
 	tokenFileFrom, searchPath, busAddr, runtimeDir string
+	// force: token set and login may replace a token file of another
+	// site (--force).
+	force bool
 }
 
 func (c *config) logLevel() slog.Level {

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -49,14 +50,64 @@ func defaultTokenPath() string {
 	return ""
 }
 
-// siteKey is the site's normalized base URL, the keyring entry's key, or
-// "" when the site setting is not a site.
+// siteKey is the site's normalized base URL, the keyring entry's key and
+// a token file's site line, or "" when the site setting is not a site.
+// The host is lowercased and the scheme's default port dropped, so
+// https://Moodle.Example.org:443 and https://moodle.example.org are one
+// site with one key.
 func (c *config) siteKey() string {
 	u, err := moodle.ParseSite(c.Site, c.AllowPrivateSite)
 	if err != nil {
 		return ""
 	}
+	return canonicalSite(u)
+}
+
+// olderSiteKey is the key moodlemcp used before siteKey was normalized
+// (the site as typed, host case and port kept), or "" when it is the
+// same as siteKey. A keyring entry stored under it is still read and
+// removed; a new save goes under siteKey.
+func (c *config) olderSiteKey() string {
+	u, err := moodle.ParseSite(c.Site, c.AllowPrivateSite)
+	if err != nil || u.String() == canonicalSite(u) {
+		return ""
+	}
 	return u.String()
+}
+
+// canonicalSite is u with its host lowercased and without the scheme's
+// default port.
+func canonicalSite(u *url.URL) string {
+	v := *u
+	v.Host = strings.ToLower(v.Host)
+	if p := v.Port(); (v.Scheme == "https" && p == "443") || (v.Scheme == "http" && p == "80") {
+		v.Host = strings.TrimSuffix(v.Host, ":"+p)
+	}
+	return v.String()
+}
+
+// sameSite tells whether a token file's site line names the site whose
+// key is key. A line an older moodlemcp wrote (host case and port as
+// typed) counts too.
+func sameSite(line, key string) bool {
+	if line == key {
+		return true
+	}
+	u, err := url.Parse(line)
+	return err == nil && u.Host != "" && canonicalSite(u) == key
+}
+
+// keyringToken reads the site's token from kr: under siteKey, else under
+// olderSiteKey.
+func (c *config) keyringToken(ctx context.Context, kr *keyring) (string, bool, error) {
+	t, found, err := kr.get(ctx, c.siteKey())
+	if err != nil || found {
+		return t, found, err
+	}
+	if old := c.olderSiteKey(); old != "" {
+		return kr.get(ctx, old)
+	}
+	return "", false, nil
 }
 
 // keyring is the system's keyring tool (findKeyring). On Linux and the
@@ -103,7 +154,7 @@ func (c *config) tokenWithSource(ctx context.Context) (string, string, error) {
 	var krErr error
 	if site := c.siteKey(); site != "" {
 		if kr, err := c.keyring(); err == nil {
-			t, found, err := kr.get(ctx, site)
+			t, found, err := c.keyringToken(ctx, kr)
 			switch {
 			case err != nil:
 				krErr = err
@@ -156,7 +207,7 @@ func (c *config) defaultFileToken(p string) (string, error) {
 		return "", err
 	case site == "":
 		return "", fmt.Errorf("the default token file %s names no Moodle site (an older moodlemcp wrote it), %w", p, errDefaultFileSkipped)
-	case site != c.siteKey():
+	case !sameSite(site, c.siteKey()):
 		return "", fmt.Errorf("the default token file %s holds the token of another Moodle site, %w", p, errDefaultFileSkipped)
 	}
 	return t, nil
