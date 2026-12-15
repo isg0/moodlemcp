@@ -64,6 +64,7 @@ type loginFlags struct {
 	username *string
 	browser  *bool
 	noOpen   *bool
+	paste    *bool
 }
 
 // storeConfig reads the settings of a token command (the serve flags
@@ -77,6 +78,7 @@ func storeConfig(args []string, getenv env, store *string, lf *loginFlags) (*con
 			fs.StringVar(lf.username, "username", "", "login: your Moodle user name (default: asked)")
 			fs.BoolVar(lf.browser, "browser", false, "login: sign in on Moodle's page in your browser, as the Moodle app does (for single sign-on), and paste the link it shows")
 			fs.BoolVar(lf.noOpen, "no-open", false, "login --browser: only print the sign-in address, do not open the browser")
+			fs.BoolVar(lf.paste, "paste", false, "login --browser: take only the pasted link; register no moodlemcp:// link handler and wait for no click")
 		}
 	})
 	if err != nil {

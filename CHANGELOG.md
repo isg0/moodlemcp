@@ -670,6 +670,20 @@ development state on `main`.
   overrides as "set, but ... comes first" instead of "not set".
 - "No Moodle token" names the keyring it asked when that keyring had no
   token for the site, and says that a closed unlock prompt looks the same.
+- `login --browser` leaves a `moodlemcp-url.desktop` that moodlemcp did
+  not write as it is (the same check `login --unregister` makes) and says
+  so, instead of overwriting it. When xdg-mime still names another
+  handler for `moodlemcp://` after moodlemcp set itself as the default (a
+  `mimeapps.list` that comes first), the login says so in one line and
+  no longer prints "Registered moodlemcp:// links" on every run.
+- `moodle_list_functions`, `moodle_describe_function` and a refused
+  `moodle_call_readonly` give `tool_mobile_call_external_functions` the
+  reason "the server uses it itself for batching" instead of "area tool
+  is never reached".
+- `login --browser` with stdin at its end (not a terminal) no longer
+  stops at once with "the link from Moodle's page is needed": it waits
+  for the click, for at most 15 minutes. At a terminal an empty line asks
+  for the link again.
 
 ### Security
 
@@ -808,3 +822,12 @@ development state on `main`.
   binary, curl, minisign, the Go build) without `MOODLE_TOKEN`,
   `MOODLEMCP_HTTP_TOKEN` and `MOODLEMCP_GITLAB_TOKEN`; only the server
   gets them.
+- On Windows, `login --browser` and `handle-url` check the access list of
+  the handoff directory (`%LocalAppData%\moodlemcp`): one that lets
+  anyone in besides you, SYSTEM and the administrators is refused, and
+  the link is pasted instead. Before, only Unix checked the directory.
+- `moodlemcp login --browser --paste` registers no `moodlemcp://` link
+  handler and waits for no click: the desktop passes the link, which
+  holds the token, to the handler on its command line, which other users
+  of a shared machine may see for a moment. README and SECURITY.md say
+  so and name `login --unregister` and `--paste` for shared machines.

@@ -51,6 +51,11 @@ var (
 	errLinkNoBinary    = errors.New("the path of this program cannot be used in a link handler")
 	errLinkFailed      = errors.New("the desktop refused the link handler")
 	errLinkForeign     = errors.New("the moodlemcp:// link handler was not written by moodlemcp: left as it is")
+	// errLinkShadowed is a handler moodlemcp registered that the desktop
+	// still passes over: xdg-mime answers another program for the scheme
+	// (a mimeapps.list that comes first names it). The login listens all
+	// the same and says so in one line.
+	errLinkShadowed = errors.New("another program answers moodlemcp:// links on this desktop (xdg-mime query default names it)")
 )
 
 // desktopEntry is the desktop file that runs exe with the link. The
@@ -86,7 +91,10 @@ func desktopEntry(exe string) (string, error) {
 }
 
 // ensureLinkHandler registers the handler unless it is registered for
-// this binary already; changed tells whether it wrote anything.
+// this binary already; changed tells whether it wrote anything. A desktop
+// file of that name that moodlemcp did not write stays as it is
+// (errLinkForeign). When xdg-mime still answers another handler after
+// the default was set, it returns errLinkShadowed (with changed).
 func (d desktop) ensureLinkHandler(ctx context.Context) (bool, error) {
 	switch d.goos {
 	case "windows":
@@ -110,11 +118,16 @@ func (d desktop) ensureLinkHandler(ctx context.Context) (bool, error) {
 	}
 	dir := filepath.Join(d.dataHome, "applications")
 	file := filepath.Join(dir, desktopFileName)
-	if cur, err := os.ReadFile(file); err == nil && string(cur) == entry { //nolint:gosec // the user's own applications directory
-		r, err := runTool(ctx, mime, "query", "default", linkMime)
-		if err == nil && r.code == 0 && strings.TrimSpace(string(r.out)) == desktopFileName {
+	cur, err := os.ReadFile(file) //nolint:gosec // the user's own applications directory
+	switch {
+	case err == nil && string(cur) == entry:
+		if queryDefault(ctx, mime) == desktopFileName {
 			return false, nil
 		}
+		// The file is ours already: only the default is set again.
+		return d.setDefault(ctx, mime, false)
+	case err == nil && !ourDesktopFile(cur), err != nil && !os.IsNotExist(err):
+		return false, errLinkForeign
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return false, errLinkNoDir
@@ -127,10 +140,36 @@ func (d desktop) ensureLinkHandler(ctx context.Context) (bool, error) {
 		_ = os.Remove(tmp)
 		return false, errLinkNoDir
 	}
+	return d.setDefault(ctx, mime, true)
+}
+
+// setDefault makes the desktop file xdg-mime's default for the scheme
+// and asks again: another answer is errLinkShadowed. wrote tells whether
+// the desktop file was just written; an unchanged file whose default
+// does not stick is no change.
+func (d desktop) setDefault(ctx context.Context, mime string, wrote bool) (bool, error) {
 	if r, err := runTool(ctx, mime, "default", desktopFileName, linkMime); err != nil || r.code != 0 {
 		return false, errLinkFailed
 	}
+	if now := queryDefault(ctx, mime); now != "" && now != desktopFileName {
+		return wrote, errLinkShadowed
+	}
 	return true, nil
+}
+
+// queryDefault is xdg-mime's handler of the scheme; "" when it names none.
+func queryDefault(ctx context.Context, mime string) string {
+	r, err := runTool(ctx, mime, "query", "default", linkMime)
+	if err != nil || r.code != 0 {
+		return ""
+	}
+	return strings.TrimSpace(string(r.out))
+}
+
+// ourDesktopFile tells whether a desktop file is one moodlemcp wrote: it
+// runs handle-url for the scheme.
+func ourDesktopFile(b []byte) bool {
+	return strings.Contains(string(b), " handle-url %u\n") && strings.Contains(string(b), "MimeType="+linkMime+";\n")
 }
 
 // regCommand is the command the registry runs for a link.
@@ -195,7 +234,7 @@ func (d desktop) removeLinkHandler(ctx context.Context) (bool, error) {
 	if os.IsNotExist(err) {
 		return false, nil
 	}
-	if err != nil || !strings.Contains(string(cur), " handle-url %u\n") || !strings.Contains(string(cur), "MimeType="+linkMime+";\n") {
+	if err != nil || !ourDesktopFile(cur) {
 		return false, errLinkForeign
 	}
 	if err := os.Remove(file); err != nil {

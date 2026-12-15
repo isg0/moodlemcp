@@ -19,8 +19,9 @@ import (
 
 // The handoff: a waiting "moodlemcp login --browser" listens on a Unix
 // socket in a directory only the user may open (handoffDir: 0700 on
-// Unix; on Windows %LocalAppData%, whose access list admits only the user
-// and the administrators; Windows 10 1803 and later have Unix sockets).
+// Unix; on Windows under %LocalAppData%, whose access list admits only
+// the user, the system and the administrators, checked by onlyMine;
+// Windows 10 1803 and later have Unix sockets).
 // "moodlemcp handle-url <link>", which the desktop runs for a click on
 // Moodle's link, connects, sends the link in one line and reads one word
 // back. Only the user can connect, and the login still checks the link
@@ -55,10 +56,11 @@ var (
 )
 
 // privateDir tells whether dir is a directory of the current user that
-// only the user may open (Windows: its access list, not checked here).
+// only the user may open (onlyMine: its mode on Unix, its access list on
+// Windows).
 func privateDir(dir string) bool {
 	st, err := os.Lstat(dir)
-	return err == nil && st.IsDir() && ownedByMe(st) && (runtime.GOOS == "windows" || st.Mode().Perm()&0o077 == 0)
+	return err == nil && st.IsDir() && ownedByMe(st) && onlyMine(dir, st)
 }
 
 // listenHandoff listens in dir, which it makes (0700) or narrows to
@@ -71,7 +73,9 @@ func listenHandoff(ctx context.Context, dir string) (net.Listener, error) {
 	if st, err := os.Lstat(dir); err != nil || !st.IsDir() || !ownedByMe(st) {
 		return nil, errHandoffDir
 	}
-	if !privateDir(dir) && os.Chmod(dir, 0o700) != nil { //nolint:gosec // a directory: 0700 is the user's alone
+	// Windows' Chmod does not narrow an access list: asked again, a list
+	// that lets others in is refused.
+	if !privateDir(dir) && (os.Chmod(dir, 0o700) != nil || !privateDir(dir)) { //nolint:gosec // a directory: 0700 is the user's alone
 		return nil, errHandoffDir
 	}
 	p := filepath.Join(dir, handoffSocket)

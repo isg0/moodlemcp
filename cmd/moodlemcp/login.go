@@ -97,8 +97,8 @@ func loginCommand(ctx context.Context, args []string, getenv env, stdin io.Reade
 		return exitCode(unregisterLinks(ctx, newDesktop(getenv), stdout), stderr)
 	}
 	var store, username string
-	var browser, noOpen bool
-	cfg, err := storeConfig(args, getenv, &store, &loginFlags{username: &username, browser: &browser, noOpen: &noOpen})
+	var browser, noOpen, paste bool
+	cfg, err := storeConfig(args, getenv, &store, &loginFlags{username: &username, browser: &browser, noOpen: &noOpen, paste: &paste})
 	if err != nil {
 		return exitCode(err, stderr)
 	}
@@ -106,7 +106,7 @@ func loginCommand(ctx context.Context, args []string, getenv env, stdin io.Reade
 		if username != "" {
 			return exitCode(errBrowserUsername, stderr)
 		}
-		opts := browserOptions{noOpen: noOpen, desk: newDesktop(getenv)}
+		opts := browserOptions{noOpen: noOpen, paste: paste, desk: newDesktop(getenv)}
 		return exitCode(loginBrowser(ctx, cfg, store, opts, stdin, stdout, stderr), stderr)
 	}
 	return exitCode(login(ctx, cfg, store, username, stdin, stdout, stderr), stderr)
