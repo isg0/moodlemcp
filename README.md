@@ -153,6 +153,11 @@ drops unread).
   login by itself, over a socket in a directory only you can open. If the
   program moves, the next `login --browser` registers it again;
   `moodlemcp login --unregister` removes the handler.
+  The desktop hands the link, which holds the token, to the handler on
+  its command line, which other users of the machine may see for a
+  moment: on a shared machine run `moodlemcp login --unregister` once
+  and then `moodlemcp login --browser --paste`, which registers no
+  handler, and paste the link (`--no-open` does not change this).
 - **macOS, or when nothing comes back:** a URL scheme on macOS needs an
   app bundle, so there moodlemcp registers nothing. Cancel the browser's
   offer to open an app, right-click the link, choose **Copy link

@@ -32,6 +32,16 @@ security fixes.
   `secret-tool` or `security`, or a token file of mode 600, by default
   `token` in the `moodlemcp` folder of your user config directory, whose
   token goes only to the site it names);
+- the link handoff of `moodlemcp login --browser`: the socket lies in a
+  directory only you can open (mode 0700; on Windows an access list of
+  you, SYSTEM and the administrators, checked before each use). The
+  desktop starts the handler (`moodlemcp handle-url`) with the app link,
+  which holds the token, on its command line, so for the moment it runs
+  other users of the machine who can see its process list
+  (`/proc/<pid>/cmdline`) could read it. On a shared machine run
+  `moodlemcp login --unregister` once and then
+  `moodlemcp login --browser --paste`, which registers no handler, and
+  paste the link at the prompt (`--no-open` does not change this);
 - the SSRF-safe HTTP client (`netguard`);
 - the function allowlists, the generic call's own-user-id check and the
   write confirmation (including a shared `ConfirmStore`);

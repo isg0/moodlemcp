@@ -144,8 +144,9 @@ Commands:
             moodlemcp:// links (once; it says so), so the link Moodle's page then opens
             comes back to the login by itself; on macOS, or when the site sends the link
             to its own app, copy the address of that link and paste it (not shown). The
-            token in it is stored the same way. Moodle's own errors (web services or the
-            app service off, an account that may not have a token) show on that page
+            token in it is stored the same way. --paste: register no handler and only
+            take the pasted link (on a shared machine). Moodle's own errors (web services
+            or the app service off, an account that may not have a token) show on that page
   login --unregister
             remove the moodlemcp:// link handler again
   token set     read a token from stdin (not shown) and store it; --store keyring|file;

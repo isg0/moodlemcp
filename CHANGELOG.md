@@ -810,3 +810,8 @@ development state on `main`.
   the handoff directory (`%LocalAppData%\moodlemcp`): one that lets
   anyone in besides you, SYSTEM and the administrators is refused, and
   the link is pasted instead. Before, only Unix checked the directory.
+- `moodlemcp login --browser --paste` registers no `moodlemcp://` link
+  handler and waits for no click: the desktop passes the link, which
+  holds the token, to the handler on its command line, which other users
+  of a shared machine may see for a moment. README and SECURITY.md say
+  so and name `login --unregister` and `--paste` for shared machines.

@@ -141,6 +141,7 @@ const (
 // browserOptions are login --browser's settings beyond the config.
 type browserOptions struct {
 	noOpen bool    // --no-open: only print the address
+	paste  bool    // --paste: no link handler, no click; only the paste
 	desk   desktop // the browser and the link handler
 }
 
@@ -168,7 +169,10 @@ func loginBrowser(ctx context.Context, cfg *config, store string, opts browserOp
 	if err != nil {
 		return err
 	}
-	ln := listenForClick(ctx, opts.desk, stderr, colors)
+	var ln net.Listener
+	if !opts.paste {
+		ln = listenForClick(ctx, opts.desk, stderr, colors)
+	}
 	addr := browserLoginURL(site, passport)
 	_, _ = fmt.Fprint(stderr, browserSteps(colors, site.Host, addr, ln != nil))
 	if !opts.noOpen {
