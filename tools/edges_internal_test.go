@@ -401,3 +401,80 @@ func TestSplitConfirmEmptyArgs(t *testing.T) {
 		}
 	}
 }
+
+// status decodes a submission status answer.
+func status(t *testing.T, raw string) *moodle.StatusWithSummary {
+	t.Helper()
+	var st moodle.StatusWithSummary
+	if err := json.Unmarshal([]byte(raw), &st); err != nil {
+		t.Fatal(err)
+	}
+	return &st
+}
+
+// An assignment's state at the edges of its deadline and cut-off: due or
+// cut off exactly now is not yet past; no cut-off never closes it; an
+// extension of 0 is none.
+func TestAssignStateEdges(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(1_800_000_000, 0)
+	n := now.Unix()
+	notSub := `{"lastattempt":{"submission":{"status":"new"},"extensionduedate":0}}`
+	for _, c := range []struct {
+		what        string
+		a           moodle.Assignment
+		status      string
+		overdue     bool
+		needsAction bool
+	}{
+		{"overdue, no cut-off", moodle.Assignment{DueDate: n - 86400}, "not_submitted", true, true},
+		{"due now", moodle.Assignment{DueDate: n}, "not_submitted", false, true},
+		{"cut off now", moodle.Assignment{DueDate: n - 86400, CutoffDate: n}, "not_submitted", true, true},
+		{"cut off before", moodle.Assignment{DueDate: n - 86400, CutoffDate: n - 1}, "closed", false, false},
+	} {
+		it := dueItem{}
+		assignState(&it, status(t, notSub), c.a, now, time.UTC)
+		if it.Status != c.status || it.Overdue != c.overdue || it.NeedsAction != c.needsAction || it.Extension != nil {
+			t.Errorf("%s: %s overdue %v needs %v extension %v", c.what, it.Status, it.Overdue, it.NeedsAction, it.Extension)
+		}
+	}
+}
+
+// A quiz's state at its dates: due next week and not attempted is not
+// overdue; closing or due exactly now is not yet past.
+func TestQuizStateEdges(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(1_800_000_000, 0)
+	n := now.Unix()
+	for _, c := range []struct {
+		what    string
+		qz      moodle.Activity
+		atts    []moodle.QuizAttempt
+		overdue bool
+		needs   bool
+	}{
+		{"due next week", moodle.Activity{DueDate: n + 7*86400}, nil, false, true},
+		{"closes next week", moodle.Activity{TimeClose: n + 7*86400}, nil, false, true},
+		{"closes now", moodle.Activity{TimeClose: n}, nil, false, true},
+		{"due now", moodle.Activity{DueDate: n}, nil, false, true},
+		{"due before", moodle.Activity{DueDate: n - 1}, nil, true, true},
+		{"finished, closes next week", moodle.Activity{TimeClose: n + 7*86400}, []moodle.QuizAttempt{{State: "finished"}}, false, false},
+	} {
+		it := dueItem{}
+		quizState(&it, c.atts, c.qz, now)
+		if it.Overdue != c.overdue || it.NeedsAction != c.needs {
+			t.Errorf("%s: overdue %v needs %v", c.what, it.Overdue, it.NeedsAction)
+		}
+	}
+}
+
+// distance is the same before and after now; no time is farthest.
+func TestDistance(t *testing.T) {
+	t.Parallel()
+	if a, b := distance(95, 100), distance(105, 100); a != 5 || b != 5 {
+		t.Errorf("distance %d %d", a, b)
+	}
+	if distance(0, 100) <= distance(1, 1<<40) {
+		t.Error("no time is not the farthest")
+	}
+}
