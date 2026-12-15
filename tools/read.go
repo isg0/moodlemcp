@@ -303,7 +303,7 @@ type contentsOut struct {
 
 func (k *kit) contentsTool() *Tool {
 	t := readTool(k, ToolCourseContents, "Course contents",
-		"The sections and activities of a course: each activity's course module id (cmid), type, name, link, description as text, dates, completion state, restriction and files (name and link without token; with detail full also path, size, type and change date, and section dates with the current and the highlighted section). With moduleId only that activity in its section.",
+		"The sections and activities of a course: each activity's course module id (cmid), type, name, link, description as text, dates, completion state, restriction and files (name and link without token; with detail full also path, size, type and change date, and section dates with the current and the highlighted section). With moduleId only that activity.",
 		obj(map[string]any{
 			"courseId":    courseIDProp,
 			"course":      courseNameProp,
@@ -880,7 +880,7 @@ var resourceKinds = map[string]string{"page": moodle.FnPages, "resource": moodle
 
 func (k *kit) resourcesTool() *Tool {
 	t := readTool(k, ToolResources, "Pages, files and links",
-		"The page, file (resource), link (url) and folder activities of one course or every course: name, cmid, description, a page's content as text, a link's target; with detail full also the last change.",
+		"The page, file (resource), link (url) and folder activities of one course or every course: name, cmid, description, a page's content as text, a link's target; detail full adds the last change. File links: moodle_course_contents.",
 		obj(map[string]any{
 			"courseId": optionalCourseProp,
 			"course":   courseNameProp,
