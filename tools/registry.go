@@ -438,6 +438,8 @@ func New(client *moodle.Client, opts Options) (*Registry, error) {
 	ts := builtins(k)
 	if opts.DataDir != "" || opts.FolderApproval {
 		ts = append(ts, k.downloadTool())
+	}
+	if opts.DataDir != "" {
 		ts = append(ts, k.graphTools()...)
 	}
 	for _, t := range ts {
