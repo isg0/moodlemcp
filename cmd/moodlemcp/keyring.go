@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -54,11 +55,20 @@ const keyringStartTimeout = 20 * time.Second
 // stopped (a child it started may still hold the pipe).
 const keyringWaitDelay = time.Second
 
-// systemToolDir is where the system's own keyring tools live. macOS's
-// security is only taken from there; secret-tool from there first, then
-// from the PATH (the BSDs and Nix keep it elsewhere). The tests point it
-// at nothing, so they never reach a real keyring.
-var systemToolDir = "/usr/bin"
+// systemToolDir is where the system's own tools live: the keyring tools
+// and the desktop's (desktop). macOS's security is only taken from there;
+// secret-tool from there first, then from the PATH (the BSDs and Nix keep
+// it elsewhere). On Windows it is System32. The tests point it at
+// nothing, so they never reach a real keyring, browser or registry.
+var systemToolDir = defaultSystemToolDir(runtime.GOOS)
+
+// defaultSystemToolDir is the system tool directory of goos.
+func defaultSystemToolDir(goos string) string {
+	if goos == "windows" {
+		return `C:\Windows\System32`
+	}
+	return "/usr/bin"
+}
 
 // maxKeyringOut caps what the keyring tool may print.
 const maxKeyringOut = 4096

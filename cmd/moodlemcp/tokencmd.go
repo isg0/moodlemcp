@@ -63,6 +63,7 @@ func exitCode(err error, stderr io.Writer) int {
 type loginFlags struct {
 	username *string
 	browser  *bool
+	noOpen   *bool
 }
 
 // storeConfig reads the settings of a token command (the serve flags
@@ -75,6 +76,7 @@ func storeConfig(args []string, getenv env, store *string, lf *loginFlags) (*con
 		if lf != nil {
 			fs.StringVar(lf.username, "username", "", "login: your Moodle user name (default: asked)")
 			fs.BoolVar(lf.browser, "browser", false, "login: sign in on Moodle's page in your browser, as the Moodle app does (for single sign-on), and paste the link it shows")
+			fs.BoolVar(lf.noOpen, "no-open", false, "login --browser: only print the sign-in address, do not open the browser")
 		}
 	})
 	if err != nil {

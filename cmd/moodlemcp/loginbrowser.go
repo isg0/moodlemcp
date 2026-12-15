@@ -53,7 +53,8 @@ var (
 
 // browserSteps is what the user does; %[1]s is the site, %[2]s the address.
 const browserSteps = `Sign in to %[1]s in your browser the way the Moodle app does:
-  1. Open this address in your browser and sign in as usual (single sign-on works):
+  1. moodlemcp opens this address in your browser (else open it yourself);
+     sign in there as usual (single sign-on works):
      %[2]s
   2. Moodle then shows a page with a link that launches the app. If the browser
      offers to open an app, cancel that.
@@ -121,8 +122,20 @@ func decodeAppLink(site *url.URL, passport, link string) (string, error) {
 	return parts[1], nil
 }
 
+// Lines about opening the browser.
+const (
+	browserOpened    = "Opened the address in your browser."
+	browserNotOpened = "Could not open a browser here: open the address above in your browser yourself."
+)
+
+// browserOptions are login --browser's settings beyond the config.
+type browserOptions struct {
+	noOpen bool    // --no-open: only print the address
+	desk   desktop // the browser and the link handler
+}
+
 // loginBrowser is "moodlemcp login --browser".
-func loginBrowser(ctx context.Context, cfg *config, store string, stdin io.Reader, stdout, stderr io.Writer) error {
+func loginBrowser(ctx context.Context, cfg *config, store string, opts browserOptions, stdin io.Reader, stdout, stderr io.Writer) error {
 	site, err := parseLoginSite(cfg)
 	if err != nil {
 		return err
@@ -138,7 +151,15 @@ func loginBrowser(ctx context.Context, cfg *config, store string, stdin io.Reade
 	if err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(stderr, browserSteps, site.Host, browserLoginURL(site, passport))
+	addr := browserLoginURL(site, passport)
+	_, _ = fmt.Fprintf(stderr, browserSteps, site.Host, addr)
+	if !opts.noOpen {
+		if opts.desk.openURL(ctx, addr) == nil {
+			_, _ = fmt.Fprintln(stderr, browserOpened)
+		} else {
+			_, _ = fmt.Fprintln(stderr, browserNotOpened)
+		}
+	}
 	link, err := readSecret(ctx, bufio.NewReader(stdin), stdin, "Link address (not shown, never stored): ", stderr)
 	if err != nil {
 		return err
