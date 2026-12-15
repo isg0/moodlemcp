@@ -430,7 +430,8 @@ func findCourse(course string) string {
 func examRules(a map[string]string) string {
 	return fmt.Sprintf("Find the exam rules of the course %q.\n", a["course"]) + steps(
 		findCourse(a["course"]),
-		fmt.Sprintf("Call %s with the courseId and the words %s (sort newest; includeFiles within its budget).", toolSearch, examWords),
+		fmt.Sprintf("Call %s with the courseId and the words %s (sort newest; includeFiles within its budget); for a "+
+			"discussion hit, pass its discussionId straight to %s.", toolSearch, examWords, tools.ToolForumPosts),
 		fmt.Sprintf("Call %s with the courseId and detail full for the course's organizational parts (syllabus, "+
 			"Organisatorisches, module description, the first lecture's slides) and their files; read those parts with %s "+
 			"(outline first).", tools.ToolCourseContents, toolReadFile),
@@ -565,7 +566,8 @@ const ruleExec = "Running checks: Run only code you wrote yourself, in a new, em
 func courseMethod() string {
 	return fmt.Sprintf("Find how the course solves such problems: %s with those terms and includeFiles, preferring the lecture "+
 		"script, slides, tutorial slides (Tutorium, Übung), published solutions of earlier sheets (Lösung, solution) and "+
-		"answers by tutors or teachers in the forum (%s). Read only the matching parts with %s (section or pages).",
+		"answers by tutors or teachers in the forum (for a discussion hit, pass its discussionId straight to %s). Read only "+
+		"the matching parts with %s (section or pages).",
 		toolSearch, tools.ToolForumPosts, toolReadFile)
 }
 
@@ -874,7 +876,9 @@ func forumDigest(a map[string]string) string {
 		findCourse(a["course"]),
 		fmt.Sprintf("Call %s with the courseId and %s to see which forums changed.", tools.ToolWhatsNew, since),
 		discussions,
-		fmt.Sprintf("To see what the user has not read yet, call %s again with unread true (Moodle's own read tracking).", tools.ToolForums),
+		fmt.Sprintf("To see what the user has not read yet, call %s again with unread true (Moodle's own read tracking). "+
+			"Moodle counts posts older than 14 days (the default) as read, so unread never lists those: for them the "+
+			"since window above is the source.", tools.ToolForums),
 		fmt.Sprintf("Call %s for discussions with replies; %s with roles tutor and teacher tells which answers come from staff.",
 			tools.ToolForumPosts, tools.ToolParticipants),
 		fmt.Sprintf("Call %s with %s as one supplementary source: it is incomplete (not every post creates a notification, "+

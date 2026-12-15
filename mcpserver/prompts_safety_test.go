@@ -251,3 +251,20 @@ var fenceCode = regexp.MustCompile(` (start|end) [0-9a-f]{12} ---`)
 func unfenced(text string) string {
 	return fenceCode.ReplaceAllString(text, " $1 ---")
 }
+
+// The unread filter misses posts older than Moodle's read-tracking limit,
+// so forum_digest relies on since for those; a search's discussion hit
+// goes straight to moodle_forum_posts by its discussionId.
+func TestForumPromptsKnowUnreadLimitAndDiscussionHits(t *testing.T) {
+	t.Parallel()
+	fx := newFixture(t, false)
+	digest := promptText(t, fx.getPrompt("forum_digest", map[string]any{"course": "Analysis I"}))
+	if !strings.Contains(digest, "counts posts older than 14 days (the default) as read") {
+		t.Error("forum_digest does not say what unread misses")
+	}
+	for _, name := range []string{"exam_rules", "exercise_help", "exercise_solve"} {
+		if text := promptText(t, fx.getPrompt(name, promptArgs(name))); !strings.Contains(text, "pass its discussionId straight to moodle_forum_posts") {
+			t.Errorf("%s does not use the discussion hits' ids", name)
+		}
+	}
+}
