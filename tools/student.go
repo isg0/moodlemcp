@@ -136,22 +136,7 @@ func (k *kit) overviewTool() *Tool {
 					oc.Progress, oc.Start, oc.End = co.Progress, c.at(co.StartDate), c.at(co.EndDate)
 					oc.Teachers = teachers[co.ID]
 				}
-				for _, it := range items {
-					if it.CourseID == co.ID {
-						if it.Status == "teaching" && oc.Role == moodle.RoleUnknown {
-							// No role name: Moodle's grading summary shows the
-							// user grades here; tutor is the smaller claim.
-							oc.Role = moodle.RoleTutor
-						}
-						if it.AfterWindow {
-							continue // listed, not due in the window
-						}
-						oc.Due++
-						if it.NeedsAction {
-							oc.NeedsAction++
-						}
-					}
-				}
+				oc.count(items)
 				out.Courses = append(out.Courses, oc)
 			}
 			n := countDue(slices.DeleteFunc(slices.Clone(items), func(it dueItem) bool { return it.AfterWindow }))
@@ -171,6 +156,28 @@ func (k *kit) overviewTool() *Tool {
 		})
 	t.OutputSchema = outSchema[overviewOut](dueEnums, roleEnums)
 	return t
+}
+
+// count adds the course's items to its counts; an item past the window
+// (afterWindow) is listed, not due in it.
+func (oc *overviewCourse) count(items []dueItem) {
+	for _, it := range items {
+		if it.CourseID != oc.ID {
+			continue
+		}
+		if it.Status == "teaching" && oc.Role == moodle.RoleUnknown {
+			// No role name: Moodle's grading summary shows the user
+			// grades here; tutor is the smaller claim.
+			oc.Role = moodle.RoleTutor
+		}
+		if it.AfterWindow {
+			continue
+		}
+		oc.Due++
+		if it.NeedsAction {
+			oc.NeedsAction++
+		}
+	}
 }
 
 // openLaterNote says that the quizzes open now that close after the

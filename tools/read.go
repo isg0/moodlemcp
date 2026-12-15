@@ -358,22 +358,15 @@ func (k *kit) contentsTool() *Tool {
 			for _, s := range secs {
 				// With a cmid Moodle answers every section (4.5 and 5.3);
 				// only the module's own section belongs to the answer.
-				if in.ModuleID > 0 && !slices.ContainsFunc(s.Modules, func(m moodle.Module) bool { return m.ID == in.ModuleID }) {
+				if !holds(s, in.ModuleID) {
 					continue
 				}
 				sec := contentSection{ID: s.ID, Number: s.Section, Name: s.Name, Activities: []contentActivity{}}
 				for _, m := range s.Modules {
 					a := contentActivity{CMID: m.ID, Name: m.Name, Type: m.ModName, URL: moodle.RedactURL(m.URL), Open: m.Open(),
-						Files: []contentFile{}, Description: clip(m.Description)}
+						Files: c.contentFiles(m.Contents, isFull), Description: clip(m.Description)}
 					if isFull {
 						a.Instance = m.Instance
-					}
-					for _, f := range m.Contents {
-						cf := contentFile{Name: f.FileName, URL: moodle.RedactURL(f.FileURL)}
-						if isFull {
-							cf.Path, cf.Size, cf.MIME, cf.Type, cf.Modified = f.FilePath, f.FileSize, f.MimeType, f.Type, c.at(f.TimeModified)
-						}
-						a.Files = append(a.Files, cf)
 					}
 					for _, d := range m.Dates {
 						a.Dates = append(a.Dates, contentDate{Label: d.Label, At: c.at(d.Timestamp)})
@@ -401,6 +394,26 @@ func (k *kit) contentsTool() *Tool {
 		})
 	t.OutputSchema = outSchema[contentsOut]()
 	return t
+}
+
+// contentFiles are a module's files; detail full adds path, size, type
+// and change date.
+func (c *call) contentFiles(files []moodle.File, isFull bool) []contentFile {
+	out := []contentFile{}
+	for _, f := range files {
+		cf := contentFile{Name: f.FileName, URL: moodle.RedactURL(f.FileURL)}
+		if isFull {
+			cf.Path, cf.Size, cf.MIME, cf.Type, cf.Modified = f.FilePath, f.FileSize, f.MimeType, f.Type, c.at(f.TimeModified)
+		}
+		out = append(out, cf)
+	}
+	return out
+}
+
+// holds tells whether a section holds the module cmid (any section when
+// cmid is 0).
+func holds(s moodle.Section, cmid int64) bool {
+	return cmid == 0 || slices.ContainsFunc(s.Modules, func(m moodle.Module) bool { return m.ID == cmid })
 }
 
 // moodle_assignments
