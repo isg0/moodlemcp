@@ -18,27 +18,32 @@ import (
 // latexArgs are the prompts' compile flags (no shell escape).
 var latexArgs = []string{"-pdf", "-no-shell-escape", "-interaction=nonstopmode", "-halt-on-error"}
 
-// grepFinds runs the check the prompts give (grep -nE with the pattern)
-// on text, or Go's regexp where grep is missing, and tells whether it
-// found anything.
+// grepFinds runs the check the prompts give for pattern (the read or the
+// package check, in sh) on text, or Go's regexp where sh or grep is
+// missing, and tells whether it printed anything: a check passes a
+// document only by printing nothing.
 func grepFinds(t *testing.T, pattern, text string) bool {
 	t.Helper()
-	if _, err := exec.LookPath("grep"); err != nil {
+	_, errSh := exec.LookPath("sh")
+	if _, err := exec.LookPath("grep"); err != nil || errSh != nil {
 		return regexp.MustCompile(pattern).MatchString(text)
 	}
 	file := filepath.Join(t.TempDir(), "doc.tex")
 	if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out, err := exec.CommandContext(t.Context(), "grep", "-nE", pattern, file).CombinedOutput() //nolint:gosec // the check under test on the test's own file
-	var exit *exec.ExitError
-	if errors.As(err, &exit) && exit.ExitCode() == 1 {
-		return false
+	cmd := templates.LaTeXReadCheckCommand(file)
+	if pattern == templates.LaTeXPackageCheck {
+		cmd = templates.LaTeXPackageCheckCommand(file)
+	} else if pattern != templates.LaTeXReadCheck {
+		t.Fatalf("no check with the pattern %s", pattern)
 	}
-	if err != nil {
+	out, err := exec.CommandContext(t.Context(), "sh", "-c", cmd).Output() //nolint:gosec // the check under test on the test's own file
+	var exit *exec.ExitError
+	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
 		t.Fatalf("grep: %v\n%s", err, out)
 	}
-	return true
+	return len(out) > 0
 }
 
 // readForms are the ways a LaTeX document can pull in another file's
@@ -58,6 +63,11 @@ var readForms = map[string]string{
 	"caret":         `^^5cinput{%s}`,
 	"expl3":         `\ExplSyntaxOn \file_input:n {%s} \ExplSyntaxOff`,
 	"lua":           `\directlua{tex.print(io.open("%s"):read("*a"))}`,
+	// listings' inputencoding key reads value.def.
+	"inputencoding": "\\begin{lstlisting}[inputencoding=%s]\nx\n\\end{lstlisting}",
+	// One NUL byte (TeX ignores it) made grep take the file for binary
+	// and print nothing.
+	"nul": "%\x00\n\\input{%s}",
 }
 
 // The read check the prompts give finds every way a document can read a

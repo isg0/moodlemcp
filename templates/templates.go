@@ -58,8 +58,10 @@ const LaTeXNoSolutions = `-usepretex="\def\hidesolutions{}"`
 // Select-String) of the common ways a LaTeX document can read another
 // file: \input, \include (and \includegraphics), listings and verbatim
 // input, \openin and \read, the file tests, catchfile, pdfTeX's file
-// primitives and \pdfobj file, expl3's file functions, Lua, and ^^
-// notation. It is the first of two checks; the name check (LaTeXNames and
+// primitives and \pdfobj file, expl3's file functions, Lua, ^^
+// notation, and listings' inputencoding key (inputenc's \inputencoding
+// reads value.def; the templates load no inputenc, and the package check
+// keeps it out, which also stops a key built from macros). It is the first of two checks; the name check (LaTeXNames and
 // LaTeXAllowed) is the one that holds, as a list of known reads can never
 // be complete. TeX reads any file the user can read: openin_any does not
 // stop absolute reads here (TeX Live 2026 made it a no-op, and before it
@@ -67,8 +69,30 @@ const LaTeXNoSolutions = `-usepretex="\def\hidesolutions{}"`
 // of the PDF. A document from the templates needs none of these.
 const LaTeXReadCheck = `\\(input|include|lstinputlisting|verbatiminput|openin|read|IfFileExists|InputIfFileExists|` +
 	`CatchFile|pdffiledump|pdfmdfivesum|pdffilesize|pdfobj|pdfximage|embedfile|attachfile|file_|directlua|luaexec|` +
-	`csname|catcode|scantokens)|\^\^`
+	`csname|catcode|scantokens)|\^\^|inputencoding`
 
 // LaTeXPackageCheck finds the lines that load packages or a class; they
 // must be exactly the template's own (a package can read files too).
 const LaTeXPackageCheck = `\\(documentclass|usepackage|RequirePackage)`
+
+// LaTeXReadCheckCommand is the read check as a POSIX shell command on
+// file: it prints the reads it finds, and nothing for a document that may
+// be compiled. -a reads the file as text even with a NUL (which TeX
+// ignores) or a byte that is not UTF-8: without it grep takes the file for
+// binary, says so on stderr and prints nothing. The checks of this
+// package all use it.
+func LaTeXReadCheckCommand(file string) string {
+	return "grep -anE '" + LaTeXReadCheck + "' " + file
+}
+
+// LaTeXReadCheckPowerShell is the read check in PowerShell, case-sensitive.
+func LaTeXReadCheckPowerShell(file string) string {
+	return "Select-String -CaseSensitive -Pattern '" + LaTeXReadCheck + "' " + file
+}
+
+// LaTeXPackageCheckCommand is the package check as a POSIX shell command
+// on file: it prints the package and class lines, which must be exactly
+// the template's own.
+func LaTeXPackageCheckCommand(file string) string {
+	return "grep -anE '" + LaTeXPackageCheck + "' " + file
+}

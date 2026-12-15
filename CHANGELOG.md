@@ -685,6 +685,18 @@ development state on `main`.
   for the click, for at most 15 minutes. At a terminal an empty line asks
   for the link again.
 
+- Prompts: week_plan asks moodle_due for 21 days and
+  plans the first seven, with a list "due later, start now" for open work
+  due just after the week (a holiday week hid it); it reads the courses'
+  other forums that changed (at most 3 per course), where exam dates are
+  often announced, and leaves out changes of activities whose deadline
+  has passed, except new grades and feedback. exam_rules and exam_prep
+  sort the rules search by relevance (sorted newest, undated rule pages
+  came after dated files that only shared part of a word). exam_prep
+  reads every grade item when the grade summary has `leftOut` (its points
+  can then read 0 of 0) and bases gaps on the sheets' status. The LaTeX
+  templates' descriptions quote the read and package check commands.
+
 ### Security
 
 - LaTeX documents pass a name check before every compile, next to the
@@ -831,3 +843,17 @@ development state on `main`.
   holds the token, to the handler on its command line, which other users
   of a shared machine may see for a moment. README and SECURITY.md say
   so and name `login --unregister` and `--paste` for shared machines.
+- LaTeX checks: the read, name and package checks the
+  prompts give run grep with `-a`, so one NUL byte (TeX ignores it) or a
+  byte that is not UTF-8 no longer makes grep take the document for
+  binary and print nothing while the read reaches the PDF. PowerShell's
+  `Select-String` already read such a file as text; a test runs both.
+- LaTeX templates: a code listing's `inputencoding`
+  option handed its value to inputenc, which reads `value.def`, so
+  `\begin{lstlisting}[inputencoding=/path/file]`, or the key built from
+  macros (`\lstset{\a\b=...}`), put another file into the PDF past both
+  checks. The templates no longer load inputenc (pdfLaTeX reads UTF-8 by
+  default since 2018); the package check keeps it out, and the read check
+  also finds the written-out key. Of the listings keys, only this one
+  reads a file named in the document (the others load listings' own
+  driver files).

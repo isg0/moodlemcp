@@ -184,8 +184,10 @@ func TestNameCheckInPowerShell(t *testing.T) {
 func TestCanaryNeverReachesAPDFTheChecksPass(t *testing.T) {
 	const canary = "CANARYmoodlemcpXQ"
 	canaryFile := filepath.Join(t.TempDir(), "canary.txt")
-	if err := os.WriteFile(canaryFile, []byte(canary+"\n"), 0o600); err != nil {
-		t.Fatal(err)
+	for _, f := range []string{canaryFile, canaryFile + ".def"} { // inputencoding reads the path with .def
+		if err := os.WriteFile(f, []byte(canary+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	t.Setenv("openin_any", "p")
 	allowed := templates.LaTeXAllowed(templates.LaTeX())
@@ -203,9 +205,11 @@ func TestCanaryNeverReachesAPDFTheChecksPass(t *testing.T) {
 	if !refused(t, allowed, doc(`\input{%s}`, canaryFile)) {
 		t.Error("the checks pass the plain \\input form")
 	}
-	for name, form := range buildForms {
-		if leaks(form) && !refused(t, allowed, doc(form, canaryFile)) {
-			t.Errorf("%s: the canary reached the PDF and the checks pass it: %s", name, form)
+	for _, forms := range []map[string]string{buildForms, readForms} {
+		for name, form := range forms {
+			if leaks(form) && !refused(t, allowed, doc(form, canaryFile)) {
+				t.Errorf("%s: the canary reached the PDF and the checks pass it: %q", name, form)
+			}
 		}
 	}
 }

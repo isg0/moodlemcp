@@ -57,7 +57,7 @@ func docTemplates() []docTemplate {
 			desc: "Typst template for a worked exercise solution" + helpers + ". Compile with: typst compile solution.typ",
 			text: templates.Typst()},
 		{kind: kindSolution, format: formatLaTeX, uri: uriLaTeX, name: "solution.tex", title: "Solution template (LaTeX)", mime: mimeLaTeX,
-			desc: "LaTeX template for a worked exercise solution" + helpers + ". Compile with: " + cmdLaTeX + " solution.tex. " + latexResourceSafety,
+			desc: "LaTeX template for a worked exercise solution" + helpers + ". Compile with: " + cmdLaTeX + " solution.tex. " + latexResourceSafety("solution.tex"),
 			text: templates.LaTeX()},
 		{kind: kindSheet, format: formatTypst, uri: uriSheetTypst, name: "sheet.typ", title: "Exercise sheet template (Typst)", mime: mimeTypst,
 			desc: "Typst template for an exercise sheet with points and time per task and its worked solutions" + helpers +
@@ -66,17 +66,23 @@ func docTemplates() []docTemplate {
 		{kind: kindSheet, format: formatLaTeX, uri: uriSheetLaTeX, name: "sheet.tex", title: "Exercise sheet template (LaTeX)", mime: mimeLaTeX,
 			desc: "LaTeX template for an exercise sheet with points and time per task and its worked solutions" + helpers +
 				"; a switch shows or hides hints and solutions. Compile with: " + cmdLaTeX + " sheet.tex; without solutions add " +
-				preLaTeXNoSolutions + ". " + latexResourceSafety,
+				preLaTeXNoSolutions + ". " + latexResourceSafety("sheet.tex"),
 			text: templates.SheetLaTeX()},
 	}
 }
 
 // latexResourceSafety is the safety line of a LaTeX template's
-// description: a client that reads the template without a prompt learns
-// that the checks come before every compile.
-const latexResourceSafety = "Safety: TeX reads any file the user can read into the PDF and no TeX setting stops it; before " +
-	"every compile run the read check and the name check that the exercise_solve and exercise_create prompts give " +
-	"(format latex), and put Moodle text in escaped, never as LaTeX."
+// description: a client that reads the template file without a prompt
+// learns that the checks come before every compile, with the read and
+// package checks as commands (the name check's allowed pattern is too
+// long for a listed description; the prompts give it).
+func latexResourceSafety(file string) string {
+	return "Safety: TeX reads any file the user can read into the PDF and no TeX setting stops it; before " +
+		"every compile run the read check and the name check that the exercise_solve and exercise_create prompts give " +
+		"(format latex); each must print nothing. The read check: " + templates.LaTeXReadCheckCommand(file) +
+		". The package lines (" + templates.LaTeXPackageCheckCommand(file) + ") must be exactly the template's own. " +
+		"Put Moodle text in escaped, never as LaTeX."
+}
 
 // Compile commands the templates and prompts give. LaTeX runs without
 // shell escape; Typst has none.
