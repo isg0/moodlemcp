@@ -696,7 +696,10 @@ whose Moodle course contacts (the teachers, as the site lists them on the
 course) has that name: every word you give must start a word of the
 name, in any order (`Müller, Ada` finds Ada Müller, `Ott` does not find
 Scott), with or without umlauts written out, and titles such as `Prof.`
-or `Dr.` are left out on both sides. Both work on
+or `Dr.` are left out on both sides. When no course matches,
+`moodle_overview`, `moodle_due` and `moodle_my_courses` say so in a
+`note` (never quoting the name); the first two add, unless the term is
+`all`, that term `all` searches every course. Both work on
 `moodle_overview`, `moodle_due`, `moodle_whats_new`, `moodle_my_courses`
 and `moodle_search`. Every read tool that takes a `courseId` also takes
 `course`, the course's short name (`"ALGO"`, any case, one of your own
@@ -707,8 +710,8 @@ teacher questions to them.
 
 | Tool | Answers |
 | --- | --- |
-| `moodle_overview` | How many courses am I in this semester, what is coming up: courses with your role, due and open counts, grade, the next deadlines; with `detail: "full"` each course's teachers |
-| `moodle_due` | What do I have to hand in this week: assignments (sheets) and quizzes with my state (not submitted, draft, submitted, graded), overdue work, quizzes open now, the maximum points (`maxPoints`) |
+| `moodle_overview` | How many courses am I in this semester, what is coming up: courses with your role, due and open counts, grade, the next deadlines; with `detail: "full"` each course's teachers. A quiz open now that closes after the window (or never) is listed with `afterWindow` and counted in `counts.openLater`, not as due, and a `note` names the `days` of `moodle_due` that reach it |
+| `moodle_due` | What do I have to hand in this week: assignments (sheets) and quizzes with my state (not submitted, draft, submitted, graded), overdue work, quizzes open now, the maximum points (`maxPoints`); `counts.openLater` counts the open quizzes due after the window |
 | `moodle_grade_summary` | My points per course so far against the maximum, course total and rank; with `detail: "full"` every grade item with range, letter, weight, average, rank, feedback and graded date |
 | `moodle_admission_progress` | How many points I still need for the exam admission, under the rule you state (or the host app's saved rule; never an invented one) |
 | `moodle_whats_new` | What changed since yesterday (or any time): files, settings, my new grades, new forum discussions |
@@ -727,14 +730,14 @@ Detail tools (always on):
 | Tool | What it returns |
 | --- | --- |
 | `moodle_my_courses` | Your courses with your role, progress and dates; with `detail: "full"` also id number, category, completion, last access and teachers |
-| `moodle_course_contents` | Sections and activities of a course, files, dates, completion, restrictions; with `detail: "full"` each section's dates (from the weekly course format, else from dates in the section's name: `12.11.`, `12.11.-18.11.`, `2026-11-12`, `12. November`, `November 12`, or a calendar week `KW 45`, Monday to Sunday; `Kapitel 2.10.` and `1.2.` are chapter numbers, not dates; a subsection of a weekly course gets dates from its name only) and which section is the current and which the highlighted one, for "what is this week" and "when is the next lecture" |
+| `moodle_course_contents` | Sections and activities of a course, files, dates, completion, restrictions; with `detail: "full"` each section's dates (from the weekly course format, else from dates in the section's name: `12.11.`, `12.11.-18.11.`, `2026-11-12`, `12. November`, `November 12`, or a calendar week `KW 45`, Monday to Sunday; `Kapitel 2.10.` and `1.2.` are chapter numbers, not dates; a subsection of a weekly course gets dates from its name only) and which section is the current and which the highlighted one, for "what is this week" and "when is the next lecture". With `moduleId` it answers only the section that holds that activity |
 | `moodle_assignments` | Assignments with your submission and grading status (this semester's courses, or one course) |
 | `moodle_calendar_events` | Course, group and activity events around today |
-| `moodle_forum_discussions` | Forums of a course (with the unread posts where Moodle tracks the forum for you), or the discussions of one forum, newest first, with their unread posts; `forum: "announcements"` reads the course's announcements forum, `unread` keeps only discussions with unread posts, `since` only those changed since a date (the list of forums itself is not filtered by `since`, and a `note` says so). Moodle counts posts older than its read-tracking limit (`forum_oldpostdays`, 14 days by default) as read, so `unread` never lists them; a `note` says so, and `since` finds them |
+| `moodle_forum_discussions` | Forums of a course (with the unread posts where Moodle tracks the forum for you), or the discussions of one forum, newest first, with their unread posts; `forum: "announcements"` reads the course's announcements forum, `unread` keeps only discussions with unread posts, `since` only those changed since a date (the list of forums itself is not filtered by `since`, and a `note` says so). Moodle counts posts older than its read-tracking limit (`forum_oldpostdays`, 14 days by default) as read, so `unread` never lists them; a `note` says so, and `since` finds them. A full page of discussions names `nextPage` (with `since`, only while the page's last discussion is not older than `since`) |
 | `moodle_forum_posts` | The posts of one discussion |
 | `moodle_course_participants` | Names and roles only; `roles` picks roles. Concise lists everyone but the students and counts them in `studentCount`; `detail: "full"` lists all. Moodle answers at most 1000 members per read: with `roles` the tool reads further pages up to 5000 and filters them; without, a `note` says only the first 1000 (in Moodle's order) were read |
 | `moodle_quizzes` | Quizzes with your best grade |
-| `moodle_course_resources` | Pages, files, links and folders; a kind the site does not offer says so in `pageError`, `resourceError`, `urlError` or `folderError` |
+| `moodle_course_resources` | Pages, files, links and folders as activities, without the files' links (`moodle_course_contents` answers those); a kind the site does not offer says so in `pageError`, `resourceError`, `urlError` or `folderError` |
 | `moodle_my_groups` | Your groups per course |
 | `moodle_recordings` | BigBlueButton recordings |
 | `moodle_notifications` | Your own Moodle notifications (the bell), newest first: subject, text, link, time and read state, with Moodle's unread count; `unread`, `since` and `limit` (default 20, at most 50) filter. Reading marks nothing read. Not offered under a course limit (`--courses`), since notifications span every course |

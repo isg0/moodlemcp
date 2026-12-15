@@ -136,6 +136,13 @@ and applies Moodle's rule; see docs/use-cases.md for the fallbacks.
   (`admin/settings/courses.php`, default `YEARSECS` = 31 536 000 seconds,
   `lib/moodlelib.php`; used as `usergetmidnight(time()) + courseduration` in
   `course/lib.php`); the term rule ignores an end date within a day of it.
+- Course, section, module, forum and event names and discussion subjects
+  pass through `format_string` (4.5 and 5.3), which writes `&` as `&amp;`.
+  moodlemcp decodes these HTML entities, so the answers and the search
+  use the plain names.
+- `core_course_get_contents` with the `cmid` option (4.5 and 5.3) answers
+  every section with its summary, and only the module in its own section.
+  `moodle_course_contents` with `moduleId` keeps only that section.
 
 ## Functions and fields of the study features
 
