@@ -104,18 +104,19 @@
 // Another method the course teaches, in brief.
 #let alternative(body) = block(inset: (left: 8pt), stroke: (left: 1.5pt + luma(200)))[*#L.alternative:* #body]
 // Points per step for grading one's own attempt; they must add up to the
-// task's points, else the document does not compile:
+// task's points (to 0.001, as decimals are floats), else the document does
+// not compile:
 // #rubric(points: 6, ([Ansatz], 1), ([Grenzwert], 1.5), ...)
 #let rubric(points: none, ..rows) = {
   let sum = rows.pos().map(r => r.at(1)).sum(default: 0)
-  assert(sum == points, message: "rubric: the points of the steps do not add up to the task's points")
+  assert(calc.abs(sum - points) < 0.001, message: "rubric: the points of the steps do not add up to the task's points")
   block(above: 0.8em)[*#L.rubric*]
   table(
     columns: (1fr, auto),
     stroke: 0.4pt + luma(160),
     table.header([*#L.criterion*], [*#L.points*]),
     ..rows.pos().map(r => (r.at(0), [#r.at(1)])).flatten(),
-    [*#L.total*], [*#sum*],
+    [*#L.total*], [*#points*],
   )
 }
 

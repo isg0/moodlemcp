@@ -93,14 +93,17 @@
 % Another method the course teaches, in brief.
 \newcommand{\alternative}[1]{\par\smallskip\noindent\textbf{\alternativename:} #1\par}
 % Points per step for grading one's own attempt; they must add up to the
-% task's points, else the document does not compile:
+% task's points (to 0.01, as TeX rounds decimal points), else the document
+% does not compile:
 % \begin{rubric}{4} \criterion{Ansatz}{1} \criterion{Randterm}{1.5} ... \end{rubric}
 \newdimen\rubricsum
+\newdimen\rubricdiff
 \newcommand{\criterion}[2]{#1 & #2\global\advance\rubricsum by #2pt\\}
 \newenvironment{rubric}[1]{\def\rubrictotal{#1}\global\rubricsum=0pt\par\medskip\noindent\textbf{\rubricname}\par\noindent
   \tabular{|p{\dimexpr\linewidth-6em\relax}|r|}\hline\textbf{\criterionname} & \textbf{\pointsname}\\\hline}{\hline
   \textbf{\totalname} & \textbf{\rubrictotal}\\\hline\endtabular
-  \ifdim\rubricsum=\rubrictotal pt\else\errmessage{rubric: the points of the steps do not add up to the task's points}\fi\par}
+  \rubricdiff=\rubricsum\advance\rubricdiff by -\rubrictotal pt\relax\ifdim\rubricdiff<0pt\relax\rubricdiff=-\rubricdiff\fi
+  \ifdim\rubricdiff<0.01pt\relax\else\errmessage{rubric: the points of the steps do not add up to the task's points}\fi\par}
 
 \title{\course\\[2pt]\large\sheet}
 \author{\solutionauthor}

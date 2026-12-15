@@ -75,7 +75,7 @@ func docTemplates() []docTemplate {
 const (
 	cmdLaTeX            = "latexmk -pdf -no-shell-escape -interaction=nonstopmode -halt-on-error"
 	cmdTypstNoSolutions = "typst compile --input solutions=false sheet.typ sheet.pdf"
-	preLaTeXNoSolutions = `-usepretex='\def\hidesolutions{}'`
+	preLaTeXNoSolutions = templates.LaTeXNoSolutions
 )
 
 // templateFor is the template of a kind in a format.
