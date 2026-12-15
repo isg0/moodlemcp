@@ -168,3 +168,20 @@ func TestPDFFilterChainIsCapped(t *testing.T) {
 // Many script elements are skipped in linear time (no lower-cased copy of
 // The cursor of a cell range names its sheet, so going on reads the same
 // A BMP image is described (format and size) and refused for downscaling
+
+// Flate output counts toward MaxUncompressed across streams: two pages
+// that each fit alone do not fit together.
+func TestPDFTotalUnpackedCountsEveryStream(t *testing.T) {
+	t.Parallel()
+	page := textOps(strings.Repeat("Wort ", 120_000))
+	data := buildPDF(t, nil, helv, true, page, page)
+	lim := DefaultLimits()
+	lim.MaxUncompressed = int64(len(page)) * 3 / 2
+	d, err := Extract(t.Context(), data, "a.pdf", "", lim)
+	if err != nil || !hasNote(d, NoteCapped) {
+		t.Errorf("two pages over the total: err %v, doc %v", err, d)
+	}
+	if d, err := Extract(t.Context(), data, "a.pdf", "", DefaultLimits()); err != nil || hasNote(d, NoteCapped) {
+		t.Errorf("within the default limits: err %v, doc %v", err, d)
+	}
+}
