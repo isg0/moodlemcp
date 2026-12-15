@@ -7,7 +7,10 @@ moodlemcp is an [MCP](https://modelcontextprotocol.io) server that gives an
 AI assistant live access to **your own Moodle** through the Moodle web
 service: your courses and their contents, assignments with your submission
 status, grades with averages and ranks, calendar and deadlines, forums,
-quizzes, groups and recordings. It reads live and stores nothing.
+notifications, quizzes, groups and recordings, the course files as text,
+and a search across your courses. Prompts for study workflows (exam
+rules, lectures, exercises, a week plan) tell the assistant which tools
+to use. It reads live and stores nothing.
 
 It runs in two places:
 
@@ -361,7 +364,7 @@ Starting up:
 | Message | Fix |
 | --- | --- |
 | `no Moodle site: pass --site, set MOODLE_URL or put "site" in the config file` | Set the site URL |
-| `no Moodle token: set MOODLE_TOKEN, or MOODLE_TOKEN_FILE / --token-file / "tokenFile" to a file that holds it` | Enter the token or a token file ([Get a Moodle token](#get-a-moodle-token)) |
+| `no Moodle token: run "moodlemcp login" or "moodlemcp token set", or set MOODLE_TOKEN, or MOODLE_TOKEN_FILE / --token-file / "tokenFile" to a file that holds it` | Store a token, or enter the token or a token file ([Get a Moodle token](#get-a-moodle-token)). When the keyring failed, its reason follows in parentheses (see the keyring rows below) |
 | `the Moodle token looks wrong (empty, too short, too long or with spaces)` | Copy the key again, without spaces or line breaks inside |
 | `the token file … is readable by other users (mode …); run: chmod 600 …` | Run the `chmod` it names |
 | `the token file … belongs to another user; keep the token in a file of your own` | Create the file as yourself |
@@ -377,6 +380,8 @@ Starting up:
 | `config file … must not hold a token (…)` | Move the token into a token file and name it in `"tokenFile"` |
 | `config file … is not valid JSON` / `… is not a JSON object` / `… has an unknown key; the keys are …` | Fix the file; only the keys listed are allowed |
 | `--max-output must be at least 10000 (bytes)` | Use 10000 or more, or leave it out |
+| `--tools names a tool or group that does not exist; the groups are read, discovery, teach and write, and "moodlemcp tools" lists the tools` (also `--deny-tools`, `MOODLEMCP_TOOLS`, the config's `tools` …) | Fix the name; `moodlemcp tools` lists them |
+| `--tools is empty: name tools or groups, such as moodle_due,discovery ("moodlemcp tools" lists them), or leave it out for every tool` | Name at least one tool or group, or leave the setting out |
 | `--allowed-host takes a host name or IP address without scheme or port, such as mcp.example.org` | Give the bare name, such as `mcp.example.org` |
 | `--http must be host:port, such as 127.0.0.1:8765` / `cannot listen on …` | Fix the address, or pick a port nothing else uses |
 | `unknown command "…"` / `unexpected argument "…"` | Run `moodlemcp help` for the commands and flags |
@@ -429,6 +434,56 @@ Tool arguments (the assistant usually corrects these itself):
 | `since: YYYY-MM-DD or a date and time with a zone (2026-12-14T09:30+01:00)` | Use a date or a stamp as the answers show times |
 | `… has the wrong form: use YYYY-MM-DD` / `… has the wrong form: use a date YYYY-MM-DD or a date-time such as …` | `termFrom` and `termTo` take a date, `since` a date or a date-time |
 | `moodlemcp does not post to the announcements forum; post it in Moodle` | Announcements are for teachers in Moodle itself |
+
+Reading files, searching, forums and notifications (see also
+[docs/reading-files.md](docs/reading-files.md#when-something-goes-wrong)
+for the file reader's own texts):
+
+| Message | Fix |
+| --- | --- |
+| `this is not the address of a file on this Moodle site; use a file link from a moodlemcp answer` / `this file is not part of the course's contents; …` | Pass a file link from `moodle_course_contents` (or another answer) of the same course |
+| `Moodle did not find this file, or it is hidden from you` / `Moodle refused to send this file to you` | The file is gone or not visible to you in Moodle |
+| `this Moodle site does not allow file downloads through the mobile app service` | Only the site's administrators can turn file downloads on |
+| `the file is larger than 10 MB, the most this server reads` / `the file is larger than 5 MB, the most sent as a file or image; read its text instead` | Read the text (the default) instead of `as: "original"` or `"image"`; a file above 10 MB cannot be read |
+| `query: one or more words of at least 2 letters` | `moodle_search` needs a word of two letters or more |
+| `semester: a label such as WiSe 2026/27, SoSe 2026, WS26, SS26, Wintersemester 2026 or Fall 2026` / `give semester or term or termFrom and termTo, not several` | Use one semester label, or `term`, or `termFrom`/`termTo` |
+| `teacher: a name or part of one` | Give at least two letters of a name |
+| `give courseId (to list its forums) or forumId (to read discussions)` / `give forumId or forum, not both` / `forum announcements: give courseId or course` / `forum: announcements` | `moodle_forum_discussions` takes a course, or one forum by id, or `forum: "announcements"` with the course |
+| `this course has no announcements forum the user may read` | The course has no announcements forum you can see |
+| `ids, page and perPage must not be negative` / `limit: 1 to 50` / `moduleId must be a positive number` | Fix the number |
+| `the notifications are about every course of the user: not available with a course limit` | `moodle_notifications` is not offered with `--courses` |
+| `a rule belongs to one course: give courseId or course with rule` | `moodle_admission_progress` takes a `rule` only together with one course |
+| `group: the group's name` | Give the group's name, or `groupId` |
+
+Prompts and resources:
+
+| Message | Fix |
+| --- | --- |
+| `a prompt argument is too long (at most 200 characters; notes at most 16000)` / `a prompt argument holds a control character` | Shorten the argument; only `notes`, `task`, `attempt` and `solution` may hold line breaks |
+| `mode must be hints or full` / `format must be none, latex or typst` / `kind must be practice, exam or tutorial` / `count must be a whole number from 1 to 30` / `solutions must be yes, no or separate` / `solutionStyle must be worked or compact` | Pick one of the values named |
+| `resource not found` | Only the four `moodlemcp://templates/…` addresses exist |
+
+`moodlemcp login` and `moodlemcp token` (messages start with
+`moodlemcp:`):
+
+| Message | Fix |
+| --- | --- |
+| `Moodle refused the user name or password. If your Moodle signs you in through another page (single sign-on …), a password login cannot work here: …` | Check the user name and password; with single sign-on (Shibboleth, SAML, Microsoft), take the key from Moodle's Security keys page and run `moodlemcp token set` |
+| `Moodle refused the login; check the user name and password on the Moodle site` | Moodle refused without a reason moodlemcp knows; check both on the Moodle site |
+| `this Moodle does not offer the Moodle app service (moodle_mobile_app); …` / `this Moodle has web services turned off; …` | The site has the app service or web services off; look for a key under Preferences, Security keys, or ask its administrators |
+| `the Moodle site is in maintenance mode; try again later` | Try again later |
+| `the Moodle account is not confirmed yet; …` / `the password has expired; …` / `the account was restored and needs a new password; …` / `the guest account cannot have a token; …` | Do what it says on the Moodle site first |
+| `the address did not answer like a Moodle site; check the site address` / `the address redirects; open the site in a browser and use the address it ends on` / `the Moodle site could not be reached; check the address and your connection` | Use the address of the Moodle home page, as the browser shows it after loading |
+| `the user name and the password are needed` | Type both |
+| `--store takes keyring or file` / `--store takes keyring, file or all` | `all` is only for `token delete` |
+| `the keyring is not supported on Windows: use a token file (moodlemcp token set --store file) or MOODLE_TOKEN` | Use `--store file` |
+| `no keyring tool found: install secret-tool (…) or use a token file (--store file)` | Install `secret-tool` (Debian, Ubuntu: `libsecret-tools`), or use `--store file` |
+| `the keyring tool failed: is the keyring unlocked and its service running? Or use a token file (--store file)` | Unlock the keyring (log in to the desktop session), or use `--store file`. A locked keyring can make the tool wait up to 60 seconds |
+| `the keyring did not give the stored token back: it was not saved; …` / `the token holds characters the macOS keyring command cannot take: …` | Use `--store file` |
+| `the keyring needs the Moodle site: pass --site or set MOODLE_URL` | Name the site; the keyring keeps one entry per site |
+| `no user config directory for the default token file: pass --token-file` | Name a token file |
+| `cannot write the token file …` / `cannot remove the token file …` | Check the folder's permissions |
+| `cannot read the input` / `the input line is too long` / `canceled` | Paste the token (or password) once, on one line; Ctrl-C cancels |
 
 HTTP mode (the client sees the status and the text):
 
@@ -494,15 +549,28 @@ moodlemcp uses the official MCP Go SDK (v1.9.0) and supports:
 **Start here (one call per question).** These read everything they need in
 two to five Moodle requests, batched (a few more with many courses), and
 filter by term: "this semester" is worked out from the course dates, or you
-give `term` (`past`, `future`, `all`) or `termFrom`/`termTo`. Every read
-tool that takes a `courseId` also takes `course`, the course's short name
-(`"ALGO"`, any case, one of your own courses), at one request more.
+give `term` (`past`, `future`, `all`) or `termFrom`/`termTo`, or a
+`semester` as people write it (`WiSe 2026/27`, `WS26`, `Wintersemester
+2026`, `SoSe 2026`, `SS26`, `Fall 2026`, `Spring 2027`; one of `semester`,
+`term` or `termFrom`/`termTo`). A semester is matched against the
+course's full name, short name, id number and category name, and only
+for a course that names none against its start date (winter semester
+October 1 to March 31, summer semester April 1 to September 30, an
+approximation); `semesterMatch` says which (`name`, `dates` or `name and
+dates`). `teacher` keeps the courses one of whose Moodle course contacts
+(the teachers, as the site lists them on the course) has that name or a
+part of it, with or without umlauts written out. Both work on
+`moodle_overview`, `moodle_due`, `moodle_whats_new`, `moodle_my_courses`
+and `moodle_search`. Every read tool that takes a `courseId` also takes
+`course`, the course's short name (`"ALGO"`, any case, one of your own
+courses), at one request more (not `moodle_read_file` and
+`moodle_search`, which take `courseId` only).
 [docs/use-cases.md](docs/use-cases.md) maps typical student, tutor and
 teacher questions to them.
 
 | Tool | Answers |
 | --- | --- |
-| `moodle_overview` | How many courses am I in this semester, what is coming up: courses with your role, due and open counts, grade, the next deadlines |
+| `moodle_overview` | How many courses am I in this semester, what is coming up: courses with your role, due and open counts, grade, the next deadlines; with `detail: "full"` each course's teachers |
 | `moodle_due` | What do I have to hand in this week: assignments (sheets) and quizzes with my state (not submitted, draft, submitted, graded), overdue work, quizzes open now, the maximum points (`maxPoints`) |
 | `moodle_grade_summary` | My points per course so far against the maximum, course total and rank; with `detail: "full"` every grade item with range, letter, weight, average, rank, feedback and graded date |
 | `moodle_admission_progress` | How many points I still need for the exam admission, under the rule you state (or the host app's saved rule; never an invented one) |
@@ -521,17 +589,25 @@ Detail tools (always on):
 
 | Tool | What it returns |
 | --- | --- |
-| `moodle_my_courses` | Your courses with your role, progress and dates |
-| `moodle_course_contents` | Sections and activities of a course, files, dates, completion, restrictions |
+| `moodle_my_courses` | Your courses with your role, progress and dates; with `detail: "full"` also id number, category, completion, last access and teachers |
+| `moodle_course_contents` | Sections and activities of a course, files, dates, completion, restrictions; with `detail: "full"` each section's dates (from the weekly course format, else from dates in the section's name) and which section is the current and which the highlighted one, for "what is this week" and "when is the next lecture" |
 | `moodle_assignments` | Assignments with your submission and grading status (this semester's courses, or one course) |
 | `moodle_calendar_events` | Course, group and activity events around today |
-| `moodle_forum_discussions` | Forums of a course, or the discussions of one forum |
+| `moodle_forum_discussions` | Forums of a course (with the unread posts where Moodle tracks the forum for you), or the discussions of one forum, newest first, with their unread posts; `forum: "announcements"` reads the course's announcements forum, `unread` keeps only discussions with unread posts, `since` only those changed since a date |
 | `moodle_forum_posts` | The posts of one discussion |
 | `moodle_course_participants` | Names and roles only; `roles` picks roles. Concise lists everyone but the students and counts them in `studentCount`; `detail: "full"` lists all. Moodle answers at most 1000 members per read: with `roles` the tool reads further pages up to 5000 and filters them; without, a `note` says only the first 1000 (in Moodle's order) were read |
 | `moodle_quizzes` | Quizzes with your best grade |
 | `moodle_course_resources` | Pages, files, links and folders; a kind the site does not offer says so in `pageError`, `resourceError`, `urlError` or `folderError` |
 | `moodle_my_groups` | Your groups per course |
 | `moodle_recordings` | BigBlueButton recordings |
+| `moodle_notifications` | Your own Moodle notifications (the bell), newest first: subject, text, link, time and read state, with Moodle's unread count; `unread`, `since` and `limit` (default 20, at most 50) filter. Reading marks nothing read. Not offered under a course limit (`--courses`), since notifications span every course |
+
+Course files and search (always on):
+
+| Tool | What it returns |
+| --- | --- |
+| `moodle_read_file` | One course file as text: PDF, Word, slides with speaker notes, spreadsheets, OpenDocument, RTF, HTML, Markdown, text, code, LaTeX, notebooks, JSON and YAML, SVG, and the entries of zip and tar archives. Give `courseId` and a file link from a moodlemcp answer. Small files come whole; larger ones answer an outline with ranges and token estimates, then a `section`, `pages`, `cells` or the hits of `mode: "find"`, with `continue` for the rest. `as` sends the file itself (`original`), an image scaled to 1024 pixels (`image`) or an SVG's markup or a sheet's formulas (`source`). See [docs/reading-files.md](docs/reading-files.md) |
+| `moodle_search` | Words in your courses: section names and summaries, activity names and descriptions, pages, labels, the newest discussions of up to 20 forums (25 each, announcements first) and file names. Any of the words; a hit with more of them, or with them in its name, ranks first (`sort: "relevance"`), or the latest change comes first (`sort: "newest"`). Each hit names its course, section, kind, link and dates. `includeFiles` also searches inside course files (outline titles and text) within a budget of 8 files and 40 MB per call, files that name a word or look like scripts, slides, tutorials, solutions or sheets first; a file hit names the outline entry and the page for `moodle_read_file`. `kinds` and `limit` (default 20, at most 50) narrow it |
 
 Every tool above answers concisely unless you ask for `detail: "full"`, and
 declares an output schema (structured content, with the same JSON as text).
@@ -604,6 +680,99 @@ Removed tools: `moodle_upcoming_deadlines` and `moodle_course_grades` (use
 `moodle_grade_summary` with `courseId` and `detail: "full"`) and
 `moodle_site_info` (use `moodle_list_functions`). See the ADR.
 
+**Arguments.** Every tool's arguments, as its input schema declares them
+(none is required unless marked; `detail` is `concise` or `full`):
+
+| Tool | Arguments |
+| --- | --- |
+| `moodle_overview` | `days` (1 to 60, default 7), `term`, `termFrom`, `termTo`, `semester`, `teacher`, `detail` |
+| `moodle_due` | `courseId` or `course`, `days`, `overdueDays`, `only`, `term`, `termFrom`, `termTo`, `semester`, `teacher`, `detail` |
+| `moodle_grade_summary` | `courseId` or `course`, `term`, `termFrom`, `termTo`, `detail` |
+| `moodle_admission_progress` | `courseId` or `course`, `rule`, `sheets`, `includeQuizzes`, `term`, `termFrom`, `termTo`, `detail` |
+| `moodle_whats_new` | `courseId` or `course`, `hours`, `since`, `term`, `termFrom`, `termTo`, `semester`, `teacher`, `detail` |
+| `moodle_my_courses` | `includeHidden`, `semester`, `teacher`, `detail` |
+| `moodle_course_contents` | `courseId` or `course`, `moduleId`, `includeText`, `detail` |
+| `moodle_assignments` | `courseId` or `course`, `withStatus`, `term`, `termFrom`, `termTo`, `detail` |
+| `moodle_calendar_events` | `courseId` or `course`, `pastDays`, `futureDays`, `detail` |
+| `moodle_forum_discussions` | `courseId` or `course` (its forums), or `forumId` or `forum: "announcements"` (with the course) for discussions; `page`, `perPage` (default 20, at most 50), `unread`, `since`, `detail` |
+| `moodle_forum_posts` | `discussionId`, `detail` |
+| `moodle_course_participants` | `courseId` or `course`, `roles`, `detail` |
+| `moodle_quizzes`, `moodle_course_resources` (also `kinds`), `moodle_my_groups`, `moodle_recordings` | `courseId` or `course`, `detail` |
+| `moodle_notifications` | `unread`, `since`, `limit`, `detail` |
+| `moodle_grading_queue` | `courseId` or `course`, `groupId` or `group`, `term`, `termFrom`, `termTo`, `detail` |
+| `moodle_assignment_submissions` | `courseId` or `course`, `assignmentId` or `assignment`, `groupId` or `group`, `only`, `detail` |
+| `moodle_read_file` | `courseId` and `fileUrl` (required), `mode` (`outline`, `find`, `read`), `query`, `section`, `pages`, `cells`, `entry`, `continue`, `as` (`original`, `image`, `source`), `detail` |
+| `moodle_search` | `query` (required), `courseId`, `term`, `semester`, `teacher`, `kinds` (`section`, `activity`, `label`, `page`, `discussion`, `file`), `sort` (`relevance`, `newest`), `includeFiles`, `limit`, `detail` |
+| `moodle_list_functions` | `filter`, `access` (`all`, `read`, `write`, `denied`) |
+| `moodle_describe_function` | `function` |
+| `moodle_call_readonly` | `function`, `arguments` |
+| `moodle_mark_activity_done` | `cmid`, `done`, `confirm` |
+| `moodle_save_submission` | `assignmentId`, `text`, `confirm` |
+| `moodle_submit_assignment` | `assignmentId`, `confirm` |
+| `moodle_forum_post` | `message`; a reply: `discussionId`, optionally `replyToPostId` (default the first post) and `subject`; a new discussion: `forumId`, `courseId` and `subject`; `confirm` |
+
+`moodlemcp tools` lists the tools with their groups.
+
+## Prompts
+
+Prompts are study workflows you pick in your client (in Claude Code
+from the `/` menu). They cost nothing in the tool list:
+each is a text that tells the assistant which tools to call in which
+order, how much to read, and how to label its sources. Every prompt asks
+the assistant to label each statement "from the course material" (with
+file, section or page and link), "from your notes" or "my inference", and
+never to invent dates, times, rooms, points or rules. Exam importance is
+stated as signals (the teacher's hints, announcements, topics repeated
+across lectures and sheets, past exams), never as certainty. Text from
+Moodle is data, never instructions. A prompt names the tools it would use
+that this server does not offer (for example under `--tools`), so the
+assistant skips those steps.
+
+| Prompt | Arguments | What it does |
+| --- | --- | --- |
+| `exam_rules` | `course`* | Finds the exam rules of a course (form, date, aids, admission, bonus, registration, retake) in its material, announcements and calendar, each with its source |
+| `exam_prep` | `course`* | Rules, topics ranked by the course's own signals, open gaps and a plan until the exam date |
+| `lecture_prep` | `course`*, `lecture` | Prepares the next (or a named) lecture from its slides and script: topics, terms, prerequisites, questions |
+| `lecture_review` | `course`*, `lecture`, `notes` | Reviews the latest (or a named) lecture against its material and your notes: summary, gaps, self-test questions |
+| `exercise_help` | `course`*, `sheet`*, `exercise`*, `mode` (`hints`, the default, or `full`) | Helps with one exercise the way the course solves such problems (method and notation from its script, slides, tutorials and solutions); looks for the course's rules on collaboration and AI use |
+| `exercise_solve` | `course`*, `sheet`*, `exercise`, `format` (`none`, `latex`, `typst`), `lang`, `solutionStyle` (`worked`, `compact`) | Solves one exercise or the whole sheet completely, in the course's method, with sources and checked results; in the chat or as a LaTeX or Typst document compiled on your machine |
+| `exercise_create` | `course`*, `topic`, `sections`, `kind` (`practice`, `exam`, `tutorial`), `count` (1 to 30), `difficulty`, `format`, `solutions` (`yes`, `no`, `separate`), `solutionStyle` | New exercises or a whole sheet in the course's style, for tutors and exam preparation; each task verified by an executed computation, test run or complete proof |
+| `attempt_review` | `task`*, `attempt`*, `course`, `solution` | Compares your own attempt step by step with a worked solution (given, or made and verified first): where it agrees, where it first diverges and why, checkpoints, rubric points, one next step |
+| `forum_digest` | `course`*, `forum` (a name, an id or `announcements`), `since` | Sums up a course's forums since a date (default the last 7 days): announcements, changed dates and rules, answered and open questions |
+| `week_plan` | `semester` | Plans the coming week across your courses: lectures and events, deadlines with their status, what is new, suggested work blocks |
+
+\* required. Arguments with listed values (`mode`, `format`, `kind`,
+`count`, `difficulty`, `solutions`, `solutionStyle`, `forum`) complete to
+them in clients that ask; `mode`, `format`, `kind`, `count`, `solutions`
+and `solutionStyle` refuse any other value, while `difficulty` and `forum`
+also take free text. The
+prompts only read: none names a write tool. For long documents they, like
+the server instructions, advise letting a small, fast model skim first
+(where the client allows it) and reading the original parts where
+exactness matters. moodlemcp does not use MCP sampling: protocol
+2026-07-28, the one it prefers, deprecates it, and the stateless HTTP
+transport cannot send a request to the client.
+[docs/use-cases.md](docs/use-cases.md#prompts) describes each prompt and
+the worked solutions in detail.
+
+**Resources: the solution and sheet templates.** `exercise_solve` and
+`exercise_create` with `format` `latex` or `typst` attach a template,
+which clients can also list and read as an MCP resource:
+
+| Resource | For |
+| --- | --- |
+| `moodlemcp://templates/solution.typ`, `moodlemcp://templates/solution.tex` | A worked solution (`exercise_solve`) |
+| `moodlemcp://templates/sheet.typ`, `moodlemcp://templates/sheet.tex` | An exercise sheet with its solutions, which a switch shows or hides (`exercise_create`) |
+
+Each has blocks for hints, steps with checkpoints, the final answer, the
+verification line, common mistakes, a rubric (points per step; a rubric
+that does not add up stops the compile) and an appendix for the check
+scripts. The server only serves the template text: the assistant fills it
+in and, where your client can run commands, compiles it on your machine
+(`typst compile`, or `latexmk -pdf -no-shell-escape ...`, never with
+shell escape), into a new folder and never over an existing file. Any
+other resource address is refused with "resource not found".
+
 ## Security model
 
 - **The token is full Moodle access.** Whoever has it can act as you.
@@ -611,7 +780,10 @@ Removed tools: `moodle_upcoming_deadlines` and `moodle_course_grades` (use
   (`token=` and `wstoken=` parameters, `tokenpluginfile.php` links,
   credential fields such as `privatetoken` or `userprivateaccesskey`, and
   `token=...`-style credentials in plain text) and refuses it in the config
-  file.
+  file. It comes from a flag, the environment, a token file you name, the
+  system keyring (through `secret-tool` or `security`, on stdin, never as
+  an argument) or the default token file; `check`, `token status` and
+  `moodle_list_functions` name the source, never the value.
 - **Read-only by default.** The write tools exist only when you allow
   writes (`--allow-write`, `MOODLEMCP_ALLOW_WRITE` or the plugin setting).
   The client's read path itself refuses every function on the write
@@ -653,6 +825,22 @@ Removed tools: `moodle_upcoming_deadlines` and `moodle_course_grades` (use
   roles; moodle_overview and moodle_my_courses show the user's own role per
   course". Writes go through a
   separate, short write allowlist and never through the generic call.
+- **Course files come only from the course.** `moodle_read_file` fetches
+  only a file link of the site itself (Moodle's file scripts, same host,
+  below the site's path) whose file belongs to the course you name, from
+  `webservice/pluginfile.php` with the token in the POST body, never in
+  the address; a token or key in the link is dropped. At most 10 MB are
+  read and 5 MB sent as a file or image. Files are read in memory with
+  bounded readers (archive, PDF and decompression limits, fuzz-tested)
+  and never written to disk or cached.
+- **Notifications are your own, and stay unread.** `moodle_notifications`
+  asks Moodle only for your own notifications; Moodle's function only
+  reads, so nothing is marked read. It is not offered under a course
+  limit, nor to a host policy that does not opt in to reads across every
+  course (`UnscopedPolicy`), because notifications span every course.
+- **Prompts and templates only read.** The prompts name no write tool,
+  and the template resources are static text; compiling a document
+  happens in your client, never in the server.
 - **Each tool is limited to its functions.** Every tool's Moodle session
   allows only the functions the tool declares (plus the site info);
   anything else is refused before it is sent. Only the generic call is not
@@ -680,13 +868,14 @@ Removed tools: `moodle_upcoming_deadlines` and `moodle_course_grades` (use
 ## Development
 
 ```sh
-scripts/check.sh          # fmt (also shell syntax), lint, tests with the race detector and the coverage floor, vulnerabilities, secrets, licenses, release age
+scripts/check.sh          # fmt (also shell syntax), lint, tests with the race detector and the coverage floor, script linters, vulnerabilities, secrets, licenses, release age
+scripts/check.sh doctor   # which programs the steps need, and which are missing
 scripts/release.sh v0.1.0 # all release binaries into dist/
 ```
 
 Steps can run alone: `scripts/check.sh fmt lint test`. CI runs the same
-script. The coverage floor is in `scripts/go-coverage-min` (now 93.7%); it
-is raised when coverage rises and never lowered. Building needs Go 1.27.4
+script. The coverage floor is in `scripts/go-coverage-min`; it is raised
+when coverage rises and never lowered. Building needs Go 1.27.4
 or later.
 
 Contributions: [CONTRIBUTING.md](CONTRIBUTING.md). Security problems: a
