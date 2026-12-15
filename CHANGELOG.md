@@ -515,6 +515,9 @@ development state on `main`.
 - netguard blocks IPv4-translated (`::ffff:0:0:0/96`), benchmarking
   (`2001:2::/48`) and documentation (`3fff::/20`) IPv6 ranges.
 - The release tag pattern in CI is anchored.
+- `moodle_read_file` accepts a file linked from a course's contents only
+  when the link stays in that course: one of its activities or one of its
+  own sections. A link into another course's context is refused.
 - `moodle_call_readonly` gives the grade report functions your own user id
   when none is given and refuses 0, empty and null ones, which Moodle reads
   as every user a teacher may see.
