@@ -44,6 +44,17 @@ development state on `main`.
   plan and fetches nothing. New group `local`; `moodlemcp download --to
   DIR` runs it from the command line. `check` and `moodle_list_functions`
   say whether downloads are on.
+- `moodle_download` also saves into a folder the user approves in the
+  client (`to`, an absolute folder; without it and without a data folder
+  the client's first MCP root is proposed), so over stdio it is offered
+  without a data folder too. The question names the exact folder, the
+  file count and size; it goes through MCP elicitation where the client
+  has it (a prompt on the initialize handshake, an input request on
+  2026-07-28) and else through a preview with a confirm token, as the
+  write tools do. A yes holds for that folder until the server stops;
+  nothing is stored. The folder must exist, have no symbolic link on its
+  path, and not be the root, the home folder or above it, or a system
+  folder.
 - An MCP server for Moodle, over stdio and HTTP, using the Moodle mobile
   web service with your own token.
 - Read tools for courses, contents, assignments and submission status,

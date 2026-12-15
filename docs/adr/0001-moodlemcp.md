@@ -974,3 +974,55 @@ into my folder"). What was decided:
   calls `moodle_download` through the registry with the selection as
   flags and saves into `DIR` itself; without `--to` into the data
   folder's `downloads` folder.
+
+## Addendum 2026-12-15: folders the user approves
+
+The user decided to keep the fixed data folder and also let the user
+allow other folders through the client's approval prompt. What was
+decided:
+
+- **`to` and an approval per folder.** `moodle_download` takes `to`, an
+  absolute folder. The data folder's `downloads` folder needs no
+  approval; any other folder is used only after the user approved it in
+  the client. The question names the exact resolved folder, the number
+  of files and their size by Moodle's sizes (`Preview` with `folder`,
+  `files`, `bytes`, `courses`), and nothing in the folder is read or
+  written before the answer. A yes holds for that folder, Moodle session
+  and token for the rest of the server's life (a keyed hash in the
+  registry's memory, at most 1000 entries); nothing is stored on disk.
+- **The write tools' confirmation, reused.** The tool is in group `local`
+  and asks (`Tool.AsksUser`): it takes `confirm`, and a `Result.Preview`
+  waits for the user as a write's does, bound to the tool, its exact
+  arguments, the session and the token, and to the preview's hash, so a
+  token for one folder or selection does not open another, and a plan
+  that changed on Moodle in between asks again. Three ways to answer:
+  protocol 2026-07-28 with form elicitation gets an MRTR input request;
+  earlier revisions whose client declared form elicitation get a
+  synchronous `elicitation/create` (`ServerSession.Elicit`), after which
+  the server calls the tool again with the token itself; any other
+  client gets the preview with a confirm token, and the tool description
+  tells the model to ask the user and call again only after a yes.
+  Declined or canceled answers a fixed text (`tools.FolderNotApproved`).
+  Client support checked on 2026-12-15: Claude Code, Codex CLI,
+  opencode and Cursor declare elicitation; Gemini CLI does not and uses
+  the token.
+- **Offered over stdio without a data folder.** Whether a client can
+  answer an elicitation is known only per session or per request, and the
+  token flow works for every client, so the tool is listed in stdio mode
+  always (`tools.Options.FolderApproval`, set by the binary for stdio
+  only) and never in HTTP mode. `--deny-tools local` still removes it.
+- **Roots only to propose.** Without `to` and without a data folder, the
+  first `file://` root the client lists (MCP roots, on a session of the
+  initialize handshake whose client declared roots) that passes the
+  folder rules is proposed, and asked for like any other folder. On
+  2026-07-28 roots are deprecated (SEP-2577) and not asked; without a
+  folder the answer says to name one in `to` or set `--data-dir`.
+- **Folder rules.** `datadir.Folder`: an absolute path to an existing
+  folder, `Lstat` on every level so no symbolic link or junction lies on
+  the way, and neither the root, the home folder or a folder above it,
+  nor a system folder or one below it (`/etc`, `/usr`, `/bin`,
+  `/var/lib`, `/System`, `/Library`, `C:\Windows`, `Program Files`,
+  `ProgramData`, and the like). `datadir.OpenFolder` opens it through
+  `os.Root` and checks that the folder opened is the one checked; every
+  write then goes through the same `datadir` code as the data folder,
+  and the manifest lives in the approved folder.

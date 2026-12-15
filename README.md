@@ -309,7 +309,7 @@ User:      Alex Example (alex, id 1234)
 Functions: 412 available: 160 readable by the generic call, 5 writable by the write tools, 247 denied
 Batching:  on
 Writes:    off (turn on with --allow-write, MOODLEMCP_ALLOW_WRITE=true or the plugin's Allow writes setting)
-Data:      off (turn on with --data-dir DIR or MOODLEMCP_DATA_DIR; stdio only)
+Data:      none: moodle_download asks the user to approve each folder (stdio only); --data-dir DIR or MOODLEMCP_DATA_DIR saves into DIR/downloads without asking
 Token:     the keyring
 ```
 
@@ -348,7 +348,7 @@ the first one that sets a value wins.
 | `--allow-write` | `MOODLEMCP_ALLOW_WRITE` | `allowWrite` | Offer the write tools (default off). The variable takes `true`, `false`, `1` or `0`; anything else is an error |
 | `--tools moodle_due,discovery` | `MOODLEMCP_TOOLS` | `tools` | Offer only these tools: tool names or the groups `read`, `discovery`, `teach`, `write`, `local` (comma-separated or repeated; `moodlemcp tools` lists them). A name that is no tool or group is an error. It never turns writes on |
 | `--deny-tools teach` | `MOODLEMCP_DENY_TOOLS` | `denyTools` | Never offer these tools or groups; wins over `--tools`. Unlike the other settings, the three add up: a tool any of them denies stays denied |
-| `--data-dir ~/Uni` | `MOODLEMCP_DATA_DIR` | `dataDir` | The one folder moodlemcp may write to, which must exist. Off by default; with it, `moodle_download` saves course files into its `downloads` folder ([Download course files](#download-course-files)). Over stdio only: HTTP mode never offers it, and `--allow-write` neither needs nor turns it on |
+| `--data-dir ~/Uni` | `MOODLEMCP_DATA_DIR` | `dataDir` | The folder moodlemcp writes to without asking, which must exist. Off by default; with it, `moodle_download` saves course files into its `downloads` folder ([Download course files](#download-course-files)). Without it, `moodle_download` saves only into a folder you approve in your client. Over stdio only: HTTP mode never offers it, and `--allow-write` neither needs nor turns it on |
 | `--courses 12,13` | | `courses` | Only these course ids; turns the generic read call off. Positive whole numbers; a set but empty list (`--courses ""`, `"courses": []`) is an error, not "every course" |
 | `--rate` | | `ratePerMinute` | Most tool calls per minute, at least 1 (default 60) |
 | `--http 127.0.0.1:8765` | | `http` | Serve Streamable HTTP instead of stdio |
@@ -865,17 +865,34 @@ Removed tools: `moodle_upcoming_deadlines` and `moodle_course_grades` (use
 
 ### Download course files
 
-With a data folder (`--data-dir`, `MOODLEMCP_DATA_DIR` or `dataDir` in
-the config file; the folder must exist) the server offers
-`moodle_download` (group `local`) over stdio. It is off by default, never
-offered in HTTP mode, and separate from `--allow-write`: it writes to your
-disk, never to Moodle. The data folder is meant for everything moodlemcp
-keeps on your disk: downloads go into its `downloads` folder now; later
-the graph file and the files a hand-in uploads will live there too.
+Over stdio the server offers `moodle_download` (group `local`). It is
+never offered in HTTP mode, `--deny-tools local` takes it away, and it is
+separate from `--allow-write`: it writes to your disk, never to Moodle.
+It saves into one of two places:
+
+- **The data folder** (`--data-dir`, `MOODLEMCP_DATA_DIR` or `dataDir` in
+  the config file; the folder must exist), without asking: downloads go
+  into its `downloads` folder. The data folder is meant for everything
+  moodlemcp keeps on your disk; later the graph file and the files a
+  hand-in uploads will live there too.
+- **A folder you approve.** `to` names an absolute folder (without `to`
+  and without a data folder, the first root folder your client offers
+  over MCP roots, such as the project folder, is proposed). Before
+  anything is written there, you are asked once: the question names the
+  exact folder and the number and size of the files. Clients with MCP
+  elicitation (Claude Code, Codex CLI, opencode, Cursor) show it as a
+  prompt; others (Gemini CLI) get a preview with a confirm token, as the
+  write tools do, and the assistant must ask you and call again with the
+  token only after you agreed. A yes holds for that folder until the
+  server stops (nothing about it is stored); no or cancel saves nothing.
+  The folder must exist, be named by its real path with no symbolic link
+  on the way, and must not be the file system's root, your home folder
+  or a folder above it, or a system folder (`/etc`, `/usr`,
+  `C:\Windows` and the like). The manifest lives in that folder.
 
 | Tool | What it does |
 | --- | --- |
-| `moodle_download` | Saves course files as `downloads/<course>/<NN section>/<activity>/<file>` (a resource with one file without the activity level; a folder's subfolders kept). Picks courses like the other tools (`courseId`, `term`, `termFrom`, `termTo`, `semester`, `teacher`) and files by `subject` (course names first, else file, activity and section names; `courses[].subject` says which), `kinds` (`sheet`, `solution`, `script`, `slides`, `other`, by file, activity and section names), `sections` (numbers or parts of names), `due: "week"` (the sections of assignments due in the next 7 days) and `since`. `into` is a subfolder (never absolute, never `..`); `dryRun` plans only. URL activities and files of other sites are listed in `links`, never fetched. The answer lists each file with its path relative to the data folder, its status (`new`, `updated`, `unchanged`, `kept-local-edit`, `too-large`, `not-fetched`, `failed`) and why, the totals and the bytes; unchanged files only with `detail: "full"` |
+| `moodle_download` | Saves course files as `downloads/<course>/<NN section>/<activity>/<file>` (a resource with one file without the activity level; a folder's subfolders kept). Picks courses like the other tools (`courseId`, `term`, `termFrom`, `termTo`, `semester`, `teacher`) and files by `subject` (course names first, else file, activity and section names; `courses[].subject` says which), `kinds` (`sheet`, `solution`, `script`, `slides`, `other`, by file, activity and section names), `sections` (numbers or parts of names), `due: "week"` (the sections of assignments due in the next 7 days) and `since`. `into` is a subfolder (never absolute, never `..`); `to` an absolute folder you approve (see above); `dryRun` plans only. URL activities and files of other sites are listed in `links`, never fetched. The answer lists each file with its path relative to the data folder, its status (`new`, `updated`, `unchanged`, `kept-local-edit`, `too-large`, `not-fetched`, `failed`) and why, the totals and the bytes; unchanged files only with `detail: "full"` |
 
 How it decides:
 
@@ -1126,15 +1143,16 @@ without it is "verified by hand (not machine-checked)"; anything else is
 - **HTTP mode stays local.** It needs a bearer token of at least 32
   characters, binds only to loopback unless `--allow-remote` is given, and
   checks the `Host` header against DNS rebinding.
-- **Downloads only into the folder you allow.** `moodle_download` exists
-  only with a data folder (`--data-dir`) and only over stdio; it writes
-  below that folder through `os.Root`, refuses every symbolic link in it,
+- **Downloads only into folders you allow.** `moodle_download` exists
+  only over stdio; it writes below the data folder (`--data-dir`) or a
+  folder you approved in your client for this session, through
+  `os.Root`, refuses every symbolic link in it,
   never overwrites a file you changed and fetches only the course's own
   files (from `webservice/pluginfile.php`, the token in the POST body).
   Links to other sites are listed, never fetched.
 - **Nothing is stored.** Every answer is read live from Moodle; only
   `moodle_download` writes, the files you asked for and their manifest,
-  into the data folder. What the
+  into the data folder or the folder you approved. What the
   assistant receives does reach your AI provider and your client's chat
   history; see [Responsible use](docs/responsible-use.md).
 - **Teacher tools never widen access.** They rely on Moodle's own
