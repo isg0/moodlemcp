@@ -7,6 +7,7 @@
 //
 //	moodlemcp [serve] [flags]   serve MCP (stdio unless --http)
 //	moodlemcp check [flags]     check the site and the token, print the site and the user
+//	moodlemcp download --to DIR save course files into a folder
 //	moodlemcp login [flags]     ask Moodle for a token with your password and store it
 //	moodlemcp login --browser   sign in in the browser (single sign-on), paste the app link
 //	moodlemcp token set|status|delete [flags]
@@ -16,7 +17,7 @@
 //
 // Settings come from flags, then the environment (MOODLE_URL,
 // MOODLE_TOKEN, MOODLE_TOKEN_FILE, MOODLEMCP_ALLOW_WRITE, MOODLEMCP_HTTP_TOKEN,
-// MOODLEMCP_TOOLS, MOODLEMCP_DENY_TOOLS), then the config file
+// MOODLEMCP_TOOLS, MOODLEMCP_DENY_TOOLS, MOODLEMCP_DATA_DIR), then the config file
 // (os.UserConfigDir()/moodlemcp/config.json), which may name a token file
 // but never holds a token. Without a token setting the token comes from
 // the keyring or the default token file (tokenstore.go). The token is
@@ -88,6 +89,8 @@ func run(ctx context.Context, args []string, getenv env, stdin io.Reader, stdout
 		return loginCommand(ctx, args, getenv, stdin, stdout, stderr)
 	case "token":
 		return tokenCommand(ctx, args, getenv, stdin, stdout, stderr)
+	case "download":
+		return downloadCommand(ctx, args, getenv, stdout, stderr)
 	case "handle-url":
 		// Hidden: the desktop runs it for a click on a moodlemcp:// link.
 		return handleURLCommand(ctx, args, getenv, stdout, stderr)
@@ -129,12 +132,17 @@ func run(ctx context.Context, args []string, getenv env, stdin io.Reader, stdout
 
 // usage is the one help screen: "moodlemcp help", --help and -h.
 func usage(w io.Writer) {
-	_, _ = fmt.Fprintf(w, `usage: moodlemcp [serve|check|login|token|tools|version|help] [flags]
+	_, _ = fmt.Fprintf(w, `usage: moodlemcp [serve|check|download|login|token|tools|version|help] [flags]
 
 Commands:
   serve     serve MCP over stdio (the default) or, with --http, Streamable HTTP
   check     check the Moodle site and the token; prints the site, the user, the functions
             and where the token came from
+  download  save course files into a folder: --to DIR (else the data folder's downloads
+            folder), --dry-run, and the selection --course ID, --term, --term-from,
+            --term-to, --semester, --teacher, --subject, --kinds sheet,solution,script,slides,other,
+            --sections 1,3,"week 2", --due week, --since YYYY-MM-DD, --into SUBFOLDER.
+            Fetches only new or changed files and never overwrites a file you changed
   login     ask Moodle for a token with your user name and password (asked, not shown,
             never stored) and store the token; flags --username, --store keyring|file, --force
   login --browser
@@ -162,7 +170,7 @@ the config file's tokenFile, the keyring (Linux: secret-tool; macOS: Keychain;
 not on Windows), the default token file %s
 (it names the site it was stored for and is used for that site only).
 
-Flags (serve, check, login and token):
+Flags (serve, check, download, login and token):
 `, tokenPathText())
 	fs := flag.NewFlagSet("moodlemcp", flag.ContinueOnError)
 	defineFlags(fs)
@@ -177,11 +185,12 @@ Environment (flags win over the environment, the environment over the config fil
   MOODLEMCP_HTTP_TOKEN   the bearer token clients must send in HTTP mode (at least %d characters)
   MOODLEMCP_TOOLS        offer only these tools or groups, comma-separated (plugin: the Tools setting)
   MOODLEMCP_DENY_TOOLS   never offer these tools or groups; adds to --deny-tools and denyTools (plugin: the Denied tools setting)
+  MOODLEMCP_DATA_DIR     the one folder moodlemcp may write to (moodle_download; stdio only)
 
 Config file: %s
   JSON with the keys site, tokenFile, allowWrite, courses, http, allowRemote,
-  ratePerMinute, allowPrivateSite, logLevel, tools and denyTools. It never
-  holds a token.
+  ratePerMinute, allowPrivateSite, logLevel, tools, denyTools and dataDir. It
+  never holds a token.
 `, minBearer, configPathText())
 }
 
@@ -229,8 +238,26 @@ func newApp(ctx context.Context, cfg *config, log *slog.Logger) (*app, error) {
 	}
 	nopts := netOptions(site, cfg.AllowPrivateSite, nil)
 	nopts.Timeout, nopts.MaxBytes = 20*time.Second, 10<<20
+	opts := tools.Options{Log: log, MaxOutputBytes: cfg.MaxOutput}
 	mc := moodle.New(netguard.New(nopts))
-	reg, err := tools.New(mc, tools.Options{Log: log, MaxOutputBytes: cfg.MaxOutput})
+	if cfg.DataDir != "" && cfg.HTTP != "" {
+		// The folder is the local user's: an HTTP client never gets it.
+		log.WarnContext(ctx, "the data folder is not used in HTTP mode: moodle_download is offered over stdio only")
+	}
+	if cfg.DataDir != "" && cfg.HTTP == "" {
+		dir, err := dataFolder(cfg.DataDir)
+		if err != nil {
+			return nil, err
+		}
+		opts.DataDir, opts.DownloadFolder, opts.DownloadTimeout = dir, cfg.downloadFolder, cfg.downloadTimeout
+		// Downloads to disk stream through a client of their own: more
+		// time and a size cap above the largest file.
+		fopts := netOptions(site, cfg.AllowPrivateSite, nil)
+		fopts.Timeout = max(cfg.downloadTimeout, tools.DefaultDownloadTimeout)
+		fopts.MaxBytes = tools.DefaultDownloadFileBytes + 1<<20
+		mc = moodle.NewWithFiles(netguard.New(nopts), netguard.New(fopts))
+	}
+	reg, err := tools.New(mc, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -421,11 +448,15 @@ func (a *app) check(ctx context.Context, stdout, stderr io.Writer) int {
 		batching = "off (slower)"
 	}
 	clean := func(s string) string { return moodle.RedactString(s, a.sess.TokenValue) }
-	_, _ = fmt.Fprintf(stdout, "Site:      %s (%s), Moodle %s\nSupport:   %s\nUser:      %s (%s, id %d)\nFunctions: %d available: %d readable by the generic call, %d writable by the write tools, %d denied\nBatching:  %s\nWrites:    %s\nToken:     %s\n",
+	data := "off (turn on with --data-dir DIR or MOODLEMCP_DATA_DIR; stdio only)"
+	if a.cfg.DataDir != "" {
+		data = a.cfg.DataDir + " (moodle_download saves course files into its downloads folder; stdio only)"
+	}
+	_, _ = fmt.Fprintf(stdout, "Site:      %s (%s), Moodle %s\nSupport:   %s\nUser:      %s (%s, id %d)\nFunctions: %d available: %d readable by the generic call, %d writable by the write tools, %d denied\nBatching:  %s\nWrites:    %s\nData:      %s\nToken:     %s\n",
 		clean(info.SiteName), a.sess.SiteURL.Host, clean(info.Release), clean(moodle.SupportText(info.Release)),
 		clean(info.FullName), clean(info.Username), info.UserID,
 		len(info.Functions), counts[moodle.AccessRead], counts[moodle.AccessWrite], counts[moodle.AccessDenied],
-		batching, write, a.tokenSource)
+		batching, write, data, a.tokenSource)
 	missing := map[string][]string{}
 	for _, t := range a.reg.AllowedContext(ctx, a.pol) {
 		for _, f := range t.Functions {
@@ -464,6 +495,14 @@ type config struct {
 	AllowPrivateSite bool    `json:"allowPrivateSite"`
 	AllowRemote      bool    `json:"allowRemote"`
 	LogLevel         string  `json:"logLevel"`
+	// DataDir is the one folder the user allows moodlemcp to write to
+	// (--data-dir, MOODLEMCP_DATA_DIR, dataDir): moodle_download saves
+	// into its downloads folder. Over stdio only.
+	DataDir string `json:"dataDir"`
+	// downloadFolder and downloadTimeout: the download command's own
+	// (see tools.Options); empty and 0 take the registry's defaults.
+	downloadFolder  string
+	downloadTimeout time.Duration
 	// MaxOutput caps one tool answer in bytes (0: the registry's default).
 	MaxOutput int `json:"-"`
 
@@ -656,12 +695,12 @@ func checkCourses(ids []int64) error {
 
 // flagValues are the command-line flags.
 type flagValues struct {
-	site, tokenFile, httpAddr, cfgPath, logLevel *string
-	allowWrite, private, remote                  *bool
-	rate, maxOutput                              *int
-	courses                                      courseList
-	hosts                                        hostList
-	tools, denyTools                             toolList
+	site, tokenFile, httpAddr, cfgPath, logLevel, dataDir *string
+	allowWrite, private, remote                           *bool
+	rate, maxOutput                                       *int
+	courses                                               courseList
+	hosts                                                 hostList
+	tools, denyTools                                      toolList
 }
 
 func defineFlags(fs *flag.FlagSet) *flagValues {
@@ -675,11 +714,13 @@ func defineFlags(fs *flag.FlagSet) *flagValues {
 		remote:     fs.Bool("allow-remote", false, "let --http listen on an address other computers can reach (config allowRemote)"),
 		cfgPath:    fs.String("config", "", "config file (default: "+configPathText()+")"),
 		logLevel:   fs.String("log-level", "", "debug, info, warn or error (stderr; default info)"),
+		dataDir: fs.String("data-dir", "", "the one folder moodlemcp may write to: moodle_download saves course files into its downloads folder "+
+			"(env MOODLEMCP_DATA_DIR, config dataDir; stdio only, off by default)"),
 		maxOutput: fs.Int("max-output", 0, fmt.Sprintf("most bytes of one tool answer, at least %d (default %d); longer lists are cut and marked truncated",
 			minMaxOutput, tools.DefaultMaxOutputBytes)),
 	}
 	fs.Var(&v.hosts, "allowed-host", "a further host name the HTTP server answers to, such as the name of a reverse proxy (repeatable)")
-	fs.Var(&v.tools, "tools", "offer only these tools: tool names or the groups read, discovery, teach, write, comma-separated or repeated (env MOODLEMCP_TOOLS, config tools; \"moodlemcp tools\" lists them)")
+	fs.Var(&v.tools, "tools", "offer only these tools: tool names or the groups read, discovery, teach, write, local, comma-separated or repeated (env MOODLEMCP_TOOLS, config tools; \"moodlemcp tools\" lists them)")
 	fs.Var(&v.denyTools, "deny-tools", "never offer these tools or groups; wins over --tools and adds to MOODLEMCP_DENY_TOOLS and the config denyTools")
 	fs.Var(&v.courses, "courses", "only these Moodle course ids, comma-separated (turns the generic read-only call off)")
 	return v
@@ -761,6 +802,12 @@ func loadConfigWith(args []string, getenv env, extra func(*flag.FlagSet)) (*conf
 		c.tokenGiven = append(c.tokenGiven, srcEnv)
 	}
 	c.HTTPToken = strings.TrimSpace(getenv("MOODLEMCP_HTTP_TOKEN"))
+	if v := strings.TrimSpace(getenv("MOODLEMCP_DATA_DIR")); v != "" {
+		c.DataDir = v
+	}
+	if set["data-dir"] {
+		c.DataDir = *v.dataDir
+	}
 	if set["site"] {
 		c.Site, c.siteFromEnv = *site, false
 	}

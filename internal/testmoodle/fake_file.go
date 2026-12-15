@@ -30,6 +30,9 @@ type File struct {
 	Name string
 	// Chunked leaves out Content-Length (Moodle sends it).
 	Chunked bool
+	// Cut sends only the first Cut bytes of a declared length (a
+	// connection that breaks).
+	Cut int
 	// ErrorCode, when set, answers Moodle's JSON error with this code
 	// (HTTP 200, as an exception of the file script is).
 	ErrorCode string
@@ -116,6 +119,10 @@ func (f *Fake) serveFile(w http.ResponseWriter, r *http.Request) {
 		name = path.Base(r.URL.Path)
 	}
 	w.Header().Set("Content-Disposition", `inline; filename="`+name+`"`)
+	if file.Cut > 0 && file.Cut < len(file.Data) {
+		_, _ = w.Write(file.Data[:file.Cut])
+		return
+	}
 	_, _ = w.Write(file.Data)
 }
 

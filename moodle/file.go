@@ -133,8 +133,39 @@ func ErrFileTooLarge(limit int64) error {
 // File reads a file of the site (a path from FilePath) of at most limit
 // bytes. The token goes in the POST body; redirects are not followed.
 func (s *WS) File(ctx context.Context, filePath string, limit int64) (FileData, error) {
-	if _, err := cleanFilePath(strings.TrimPrefix(filePath, "/")); err != nil {
+	var buf bytes.Buffer
+	meta, err := s.fetch(ctx, s.c.api, filePath, limit, &buf, func(n int64) { buf.Grow(int(n) + 1) })
+	if err != nil {
 		return FileData{}, err
+	}
+	return FileData{Name: meta.Name, MIME: meta.MIME, Data: buf.Bytes()}, nil
+}
+
+// FileMeta describes a file StreamFile copied.
+type FileMeta struct {
+	// Name is the file name (from Moodle's Content-Disposition, else the
+	// path); MIME the type Moodle sent, without parameters.
+	Name, MIME string
+	// Bytes is the number of bytes copied.
+	Bytes int64
+}
+
+// StreamFile copies a file of the site (a path from FilePath) of at most
+// limit bytes to w as it arrives, for files too large to hold in memory.
+// A declared size above limit fails before anything is copied; a size
+// Moodle does not declare is enforced on the stream, so w may then have
+// received up to limit bytes of a file that fails: write to a temporary
+// file. The request goes through the Client's files Doer (NewWithFiles),
+// with the token in the POST body and no redirects.
+func (s *WS) StreamFile(ctx context.Context, filePath string, limit int64, w io.Writer) (FileMeta, error) {
+	return s.fetch(ctx, s.c.filesDoer(), filePath, limit, w, nil)
+}
+
+// fetch requests a file through d and copies at most limit bytes of it
+// to w; grow, when set, learns the declared size first.
+func (s *WS) fetch(ctx context.Context, d Doer, filePath string, limit int64, w io.Writer, grow func(int64)) (FileMeta, error) {
+	if _, err := cleanFilePath(strings.TrimPrefix(filePath, "/")); err != nil {
+		return FileMeta{}, err
 	}
 	// The base has no query or fragment (ParseSite): the escaped path
 	// goes after it as it is.
@@ -142,45 +173,47 @@ func (s *WS) File(ctx context.Context, filePath string, limit int64) (FileData, 
 	ctx = netguard.WithoutRedirects(ctx)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, strings.NewReader(encodeForm(url.Values{"token": {s.token}})))
 	if err != nil {
-		return FileData{}, ErrFileAddress
+		return FileMeta{}, ErrFileAddress
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	s.mu.Lock()
 	s.Requests++
 	s.mu.Unlock()
-	resp, err := s.c.api.Do(req)
+	resp, err := d.Do(req)
 	if err != nil {
-		return FileData{}, netFailure(ctx, err)
+		return FileMeta{}, netFailure(ctx, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	ctype, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if resp.StatusCode != http.StatusOK {
-		return FileData{}, fileFailure(resp.StatusCode, ctype, resp.Body)
+		return FileMeta{}, fileFailure(resp.StatusCode, ctype, resp.Body)
 	}
 	if resp.ContentLength > limit {
-		return FileData{}, ErrFileTooLarge(limit)
+		return FileMeta{}, ErrFileTooLarge(limit)
 	}
-	var buf bytes.Buffer
-	if n := resp.ContentLength; n > 0 {
-		buf.Grow(int(n) + 1)
+	if n := resp.ContentLength; n > 0 && grow != nil {
+		grow(n)
 	}
-	if _, err := buf.ReadFrom(io.LimitReader(resp.Body, limit+1)); err != nil {
-		if errors.Is(err, netguard.ErrTooLarge) {
-			// The Doer's own cap (the server's is the same 10 MB).
-			return FileData{}, ErrFileTooLarge(limit)
-		}
-		return FileData{}, netFailure(ctx, err)
-	}
-	if int64(buf.Len()) > limit {
-		return FileData{}, ErrFileTooLarge(limit)
-	}
+	body := io.Reader(resp.Body)
 	// Moodle sends every file with Content-Disposition (send_file), its
 	// JSON errors without one: a course's JSON file shaped like an error
 	// stays a file.
 	if resp.Header.Get("Content-Disposition") == "" {
-		if err := moodleFileError(ctype, buf.Bytes()); err != nil {
-			return FileData{}, err
+		head, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10+1))
+		if err != nil {
+			return FileMeta{}, readFailure(ctx, err, limit)
 		}
+		if err := moodleFileError(ctype, head); err != nil {
+			return FileMeta{}, err
+		}
+		body = io.MultiReader(bytes.NewReader(head), resp.Body)
+	}
+	n, err := io.Copy(w, io.LimitReader(body, limit+1))
+	if err != nil {
+		return FileMeta{}, readFailure(ctx, err, limit)
+	}
+	if n > limit {
+		return FileMeta{}, ErrFileTooLarge(limit)
 	}
 	name := path.Base(filePath)
 	if n, err := url.PathUnescape(name); err == nil {
@@ -189,7 +222,16 @@ func (s *WS) File(ctx context.Context, filePath string, limit int64) (FileData, 
 	if _, params, err := mime.ParseMediaType(resp.Header.Get("Content-Disposition")); err == nil && params["filename"] != "" {
 		name = path.Base(params["filename"])
 	}
-	return FileData{Name: name, MIME: ctype, Data: buf.Bytes()}, nil
+	return FileMeta{Name: name, MIME: ctype, Bytes: n}, nil
+}
+
+// readFailure is the error of a file body that could not be read.
+func readFailure(ctx context.Context, err error, limit int64) error {
+	if errors.Is(err, netguard.ErrTooLarge) {
+		// The Doer's own cap.
+		return ErrFileTooLarge(limit)
+	}
+	return netFailure(ctx, err)
 }
 
 // fileFailure reads a refused file request: Moodle's JSON error (by its

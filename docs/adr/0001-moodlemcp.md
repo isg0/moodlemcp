@@ -908,3 +908,69 @@ token on a command line. What was decided:
   registers no handler and waits for no click; it takes only the pasted
   link. The default stays the click, which most single-user machines
   want.
+
+## Addendum 2026-12-15: downloads into a data folder
+
+The user asked for course files on disk ("all sheets of this semester
+into my folder"). What was decided:
+
+- **One data folder the user allows.** `--data-dir`, `MOODLEMCP_DATA_DIR`
+  or `dataDir` in the config file names one existing folder
+  (`tools.Options.DataDir`). It is off by default, and without it there is
+  no `moodle_download`. Downloads go into its `downloads` folder; the
+  graph file and the source of file hand-ins will live in the same folder
+  later, so one setting covers all three. It is separate from
+  `--allow-write`: that one is about Moodle, this one about the disk.
+- **Stdio only.** The folder is the local user's. HTTP mode never offers
+  the tool (the binary does not pass the folder there and logs why), and
+  a host such as the host app never sets `DataDir`. The new group `local`
+  holds it, so `--deny-tools local` takes it away.
+- **"Nothing stored" holds.** The server keeps no state or cache: the
+  folder and its manifest are output the user asked for. The manifest
+  (`.moodlemcp-download.json` in the download folder) keeps, per path,
+  the Moodle file, its `timemodified` and size, and the SHA-256 of the
+  bytes written. Moodle names no hash, so time and size decide whether a
+  file changed on Moodle, and the hash whether the user changed it here.
+- **A user's edit is never overwritten.** A file changed here and on
+  Moodle, or a file moodlemcp did not write, keeps its place; Moodle's
+  version is saved next to it as `name (moodle YYYY-MM-DD).ext`. A file
+  of the same bytes is taken over without a copy.
+- **No confirmation; limits instead.** The tool only creates files below
+  the allowed folder and never overwrites an edit, so it asks nothing.
+  Over the limits (100 MB a file, enforced on the stream; 200 files and
+  500 MB a call, `tools.Options.DownloadLimits`) it fetches nothing and
+  answers the plan. Downloads stream to disk through a client of their
+  own (`moodle.NewWithFiles`, `WS.StreamFile`), two at a time per
+  registry, apart from the 64 MB budget of in-memory reads, within
+  `Options.DownloadTimeout` (10 minutes; the command line allows an
+  hour). Files the time did not reach are `not-fetched`, and the next
+  call goes on from there.
+- **Paths through `os.Root`.** The `datadir` package does every create,
+  mkdir, link and rename through `os.Root`, refuses any symbolic link in
+  the folder (each part is checked with `Lstat`), writes a temporary file
+  and links or renames it into place (a new file never replaces one),
+  and cleans each name for every system: no control or reserved
+  characters, no device names (`CON`, `COM1`, also with an extension), at
+  most 120 bytes a part and 240 characters a path. Names that differ only
+  in case get the stable suffix ` [<8 hex digits of the Moodle path>]`
+  (a fuzz test keeps every cleaned name valid). NFC and NFD are not
+  normalized: the standard library has no normalization, and
+  `golang.org/x/text` would be a new dependency.
+- **Course files only.** Files come from the course's contents
+  (`core_course_get_contents`), from `webservice/pluginfile.php` with the
+  token in the POST body, and a file must lie in its activity's context
+  (`modules.contextid`); URL activities and files of other sites are
+  listed as links, never fetched.
+- **Selection from Moodle's own fields.** `kinds` reads file, activity and
+  section names (Lösung, Blatt, Folien, Skript and their English words);
+  `subject` matches course names first and else file, activity and
+  section names, with `moodle_search`'s word rules. `due: "week"` takes
+  the sections of assignments whose `duedate`
+  (`mod_assign_get_assignments`) lies in the next 7 days. The files
+  attached to an assignment's description (`introattachments`) are left
+  out for now: their fields (`external_files`) were not in the source
+  read for this change.
+- **The command line runs the same tool.** `moodlemcp download --to DIR`
+  calls `moodle_download` through the registry with the selection as
+  flags and saves into `DIR` itself; without `--to` into the data
+  folder's `downloads` folder.

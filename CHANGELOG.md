@@ -31,6 +31,19 @@ development state on `main`.
 
 ### Added
 
+- `moodle_download` saves course files into a data folder the user
+  allows (`--data-dir`, `MOODLEMCP_DATA_DIR`, config `dataDir`; off by
+  default, stdio only, never in HTTP mode, separate from `--allow-write`):
+  `downloads/<course>/<NN section>/<activity>/<file>` with names safe on
+  every system. A manifest (`timemodified`, size, SHA-256) lets a second
+  call fetch only what changed, and a file the user changed is never
+  overwritten: the new version is saved next to it. Selection by course,
+  term or semester, `subject`, `kinds` (sheet, solution, script, slides),
+  `sections`, `due: "week"`, `since` and `into`; `dryRun` plans only. Over
+  the limits (100 MB a file, 200 files, 500 MB a call) it answers the
+  plan and fetches nothing. New group `local`; `moodlemcp download --to
+  DIR` runs it from the command line. `check` and `moodle_list_functions`
+  say whether downloads are on.
 - An MCP server for Moodle, over stdio and HTTP, using the Moodle mobile
   web service with your own token.
 - Read tools for courses, contents, assignments and submission status,
