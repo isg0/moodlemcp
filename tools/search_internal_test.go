@@ -42,7 +42,8 @@ func TestMatchSnippetAndScore(t *testing.T) {
 	long := "Am Anfang steht viel Text, der nichts mit dem Thema zu tun hat, und noch mehr davon, damit der Ausschnitt geschnitten wird. " +
 		"Die Klausur findet in der Hauptstrasse 5 statt. Danach folgt wieder sehr viel Text ohne jeden Bezug zum Thema der Suche hier."
 	m := match(terms, "", long, 80)
-	if m.score != 2*weightText+searchMoreWords || len(m.matched) != 2 {
+	// Straße is inside Hauptstrasse: half the weight.
+	if m.score != weightText+weightText/2+searchMoreWords || len(m.matched) != 2 {
 		t.Errorf("score %d matched %v", m.score, m.matched)
 	}
 	if m.snippet == "" || m.snippet[:3] != "…" || m.snippet[len(m.snippet)-3:] != "…" {

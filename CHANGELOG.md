@@ -485,11 +485,28 @@ development state on `main`.
   Windows PowerShell 5.1 reads its header correctly.
 - `moodle_read_file`: the continue value of a cell range names its sheet
   (`cells 2!A7:A50`), so reading on from sheet 2 no longer reads sheet 1.
+- `moodle_search`: a word matches as a word, not as
+  letters inside another one (`exam` no longer finds "Example", `Termin`
+  no longer "determine", `Test` no longer "contest"); a word of six or
+  more letters still matches inside a compound ("Abschlussklausur"), and a
+  shorter one at the start of a compound ("Bonuspunkte"), both weighted
+  half. Decomposed letters (macOS file names) match like composed ones,
+  and inside files an umlaut matches written out and the other way round.
+  Hits inside files follow the same word rules, and a quoted phrase must
+  stand as that phrase. A failed download takes its place in the file
+  budget, a page's own `index.html` is not read as a course file, `kinds`
+  without `file` reads no file, and a timeout keeps the hits read before
+  it (marked incomplete). Assignment hits carry the date the assignment
+  last changed, discussion hits their `discussionId` and `forumId`, and
+  the course-cap note names only arguments the search takes.
 
 ### Security
 
 - Redaction covers private access keys and `token=`-style credentials in
   plain text.
+- `moodle_search` reads inside files (`includeFiles`) only for a caller
+  who may use `moodle_read_file`; otherwise it says so in a note and
+  names no tool the caller lacks.
 - The generic call refuses user ids other than your own and strips e-mail
   addresses, profile pictures and other people's user ids.
 - The client's read path refuses write functions.

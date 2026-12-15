@@ -106,3 +106,37 @@ func Intros(r Res) (map[int64]Intro, error) {
 	}
 	return out, nil
 }
+
+// AssignmentTimes reads when each assignment of a
+// mod_assign_get_assignments answer last changed, by course module id:
+// its timemodified, which Moodle 4.5 and 5.3 declare alike (PARAM_INT,
+// required, the assign record's timemodified;
+// mod/assign/externallib.php get_assignments_assignment_structure at
+// v4.5.17 and v5.3.2). Best effort like ContentTimes: the answer itself
+// is checked by AssignmentsByCourse, and an entry that does not fit is
+// left out (its hit then carries no date).
+func AssignmentTimes(r Res) map[int64]int64 {
+	out := map[int64]int64{}
+	if r.Err != nil {
+		return out
+	}
+	var ans struct {
+		Courses []struct {
+			Assignments []struct {
+				CMID         int64 `json:"cmid"`
+				TimeModified int64 `json:"timemodified"`
+			} `json:"assignments"`
+		} `json:"courses"`
+	}
+	if json.Unmarshal(r.Raw, &ans) != nil {
+		return out
+	}
+	for _, co := range ans.Courses {
+		for _, a := range co.Assignments {
+			if a.CMID > 0 && a.TimeModified > 0 {
+				out[a.CMID] = a.TimeModified
+			}
+		}
+	}
+	return out
+}
