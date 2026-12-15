@@ -8,6 +8,7 @@
 //	moodlemcp [serve] [flags]   serve MCP (stdio unless --http)
 //	moodlemcp check [flags]     check the site and the token, print the site and the user
 //	moodlemcp login [flags]     ask Moodle for a token with your password and store it
+//	moodlemcp login --browser   sign in in the browser (single sign-on), paste the app link
 //	moodlemcp token set|status|delete [flags]
 //	                            store, show the source of or remove the token
 //	moodlemcp tools             list the tools and their groups
@@ -133,6 +134,12 @@ Commands:
             and where the token came from
   login     ask Moodle for a token with your user name and password (asked, not shown,
             never stored) and store the token; flags --username, --store keyring|file, --force
+  login --browser
+            for sites with single sign-on (Shibboleth, SAML, Microsoft): sign in on Moodle's
+            page in your browser, as the Moodle app does, then copy the address of the link
+            that launches the app and paste it (not shown); the token in it is stored the
+            same way. Moodle's own errors (web services or the app service off, an account
+            that may not have a token) show on that page, not here
   token set     read a token from stdin (not shown) and store it; --store keyring|file;
                 --force replaces a token file that holds another site's token
   token status  list where a token may come from and which one is used (never the token)

@@ -213,6 +213,13 @@ development state on `main`.
   - `moodle_course_contents` with detail full dates each section (weekly
     format, or dates in the section name) and marks the current and the
     highlighted section.
+- `moodlemcp login --browser` signs in on sites with single sign-on
+  (Shibboleth, SAML, Microsoft), also where students have no Security keys
+  page: it prints the Moodle app's sign-in address on your site
+  (`admin/tool/mobile/launch.php`), you sign in in the browser and paste
+  the address of the link that launches the app at a prompt that does not
+  show it. moodlemcp checks that the link is for this site and this run,
+  stores the token like `login` and drops the private token unread.
 - `moodlemcp login` asks Moodle's `login/token.php` for a token
   of the `moodle_mobile_app` service with your user name and password (the
   password not shown, never stored; the private token never kept) and

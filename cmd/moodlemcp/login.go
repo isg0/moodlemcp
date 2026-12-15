@@ -71,17 +71,42 @@ var (
 // loginCommand is "moodlemcp login".
 func loginCommand(ctx context.Context, args []string, getenv env, stdin io.Reader, stdout, stderr io.Writer) int {
 	var store, username string
-	cfg, err := storeConfig(args, getenv, &store, &username)
+	var browser bool
+	cfg, err := storeConfig(args, getenv, &store, &loginFlags{username: &username, browser: &browser})
 	if err != nil {
 		return exitCode(err, stderr)
+	}
+	if browser {
+		if username != "" {
+			return exitCode(errBrowserUsername, stderr)
+		}
+		return exitCode(loginBrowser(ctx, cfg, store, stdin, stdout, stderr), stderr)
 	}
 	return exitCode(login(ctx, cfg, store, username, stdin, stdout, stderr), stderr)
 }
 
-func login(ctx context.Context, cfg *config, store, username string, stdin io.Reader, stdout, stderr io.Writer) error {
+// parseLoginSite is the configured site; a bad one is a usage error.
+func parseLoginSite(cfg *config) (*url.URL, error) {
 	site, err := moodle.ParseSite(cfg.Site, cfg.AllowPrivateSite)
 	if err != nil {
-		return &commandError{code: 2, err: err}
+		return nil, &commandError{code: 2, err: err}
+	}
+	return site, nil
+}
+
+// saveLogin stores a login's token in t and names the next step.
+func saveLogin(ctx context.Context, cfg *config, t target, tok string, stdout io.Writer) error {
+	if err := save(ctx, cfg, t, tok, stdout); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintln(stdout, "Run \"moodlemcp check\" to see the site and the functions the token may call.")
+	return nil
+}
+
+func login(ctx context.Context, cfg *config, store, username string, stdin io.Reader, stdout, stderr io.Writer) error {
+	site, err := parseLoginSite(cfg)
+	if err != nil {
+		return err
 	}
 	ts, note, err := targets(ctx, cfg, store, false)
 	if err != nil {
@@ -110,11 +135,7 @@ func login(ctx context.Context, cfg *config, store, username string, stdin io.Re
 		return err
 	}
 	_, _ = fmt.Fprintf(stdout, "Logged in to %s as %s.\n", site.Host, username)
-	if err := save(ctx, cfg, ts[0], tok, stdout); err != nil {
-		return err
-	}
-	_, _ = fmt.Fprintln(stdout, "Run \"moodlemcp check\" to see the site and the functions the token may call.")
-	return nil
+	return saveLogin(ctx, cfg, ts[0], tok, stdout)
 }
 
 // requestToken posts the login to login/token.php and returns the token.

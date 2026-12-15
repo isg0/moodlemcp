@@ -127,8 +127,30 @@ type and never stored), asks Moodle's `login/token.php` for a token of the
 `moodle_mobile_app` service, the way the Moodle app does, and stores the
 token. It prints where the token went, never the token. If your Moodle
 signs you in through another page (single sign-on: Shibboleth, SAML,
-Microsoft), a password login cannot work; take the token from Moodle
-instead.
+Microsoft), a password login cannot work; use the browser login below.
+
+**In the browser** (sites with single sign-on, also when you have no
+Security keys page):
+
+```sh
+moodlemcp login --browser --site https://moodle.example.org
+```
+
+This is the sign-in the Moodle app uses on such sites
+(`admin/tool/mobile/launch.php`). moodlemcp prints an address on your
+site; open it in your browser and sign in as usual. Moodle then shows a
+page with a link that launches the app (cancel it if the browser offers
+to open an app). Right-click that link, choose **Copy link address**, and
+paste it at the prompt, which does not show it. The link holds the token
+(and a private token, which moodlemcp drops unread). moodlemcp checks
+that the link belongs to this site and this run, stores the token the
+same way `login` does (`--store`, `--force`) and never prints it. The
+address is good for one run only; the site address must be the one Moodle
+itself uses. Moodle's own refusals (web services or the app service off,
+an account that may not have a token) show on that browser page, not in
+moodlemcp; only the site's Moodle administrators can change them. If
+Moodle says the mobile app plugin is not enabled or configured, sign out
+of Moodle in the browser and open the address again.
 
 **From Moodle's Security keys page** (every site):
 
