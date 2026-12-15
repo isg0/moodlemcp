@@ -204,8 +204,8 @@ func TestDueCapKeepsTheClosest(t *testing.T) {
 			e.f.Status[int64(id)] = notSubmitted()
 		}
 		for i := range 35 {
-			add(5000+i, testmoodle.Now-int64(i+1)*3600)        // past, 1 to 35 hours ago
-			add(5100+i, testmoodle.Now+int64(i+1)*3600)        // ahead, 1 to 35 hours
+			add(5000+i, testmoodle.Now-int64(i+1)*3600)         // past, 1 to 35 hours ago
+			add(5100+i, testmoodle.Now+int64(i+1)*3600)         // ahead, 1 to 35 hours
 			add(5200+i, testmoodle.Now+int64(i+1)*3600+5*86400) // far ahead
 		}
 	})
