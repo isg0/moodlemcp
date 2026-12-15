@@ -244,12 +244,18 @@ func newApp(ctx context.Context, cfg *config, log *slog.Logger) (*app, error) {
 		// The folder is the local user's: an HTTP client never gets it.
 		log.WarnContext(ctx, "the data folder is not used in HTTP mode: moodle_download is offered over stdio only")
 	}
-	if cfg.DataDir != "" && cfg.HTTP == "" {
-		dir, err := dataFolder(cfg.DataDir)
-		if err != nil {
-			return nil, err
+	if cfg.HTTP == "" {
+		// Over stdio the one user sits at the client: moodle_download may
+		// save into a folder that user approves there, and without asking
+		// into the data folder when one is set.
+		opts.FolderApproval, opts.DownloadTimeout = true, cfg.downloadTimeout
+		if cfg.DataDir != "" {
+			dir, err := dataFolder(cfg.DataDir)
+			if err != nil {
+				return nil, err
+			}
+			opts.DataDir, opts.DownloadFolder = dir, cfg.downloadFolder
 		}
-		opts.DataDir, opts.DownloadFolder, opts.DownloadTimeout = dir, cfg.downloadFolder, cfg.downloadTimeout
 		// Downloads to disk stream through a client of their own: more
 		// time and a size cap above the largest file.
 		fopts := netOptions(site, cfg.AllowPrivateSite, nil)
@@ -448,7 +454,7 @@ func (a *app) check(ctx context.Context, stdout, stderr io.Writer) int {
 		batching = "off (slower)"
 	}
 	clean := func(s string) string { return moodle.RedactString(s, a.sess.TokenValue) }
-	data := "off (turn on with --data-dir DIR or MOODLEMCP_DATA_DIR; stdio only)"
+	data := "none: moodle_download asks the user to approve each folder (stdio only); --data-dir DIR or MOODLEMCP_DATA_DIR saves into DIR/downloads without asking"
 	if a.cfg.DataDir != "" {
 		data = a.cfg.DataDir + " (moodle_download saves course files into its downloads folder; stdio only)"
 	}

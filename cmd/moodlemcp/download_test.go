@@ -69,9 +69,17 @@ func offers(a *app, name string) bool {
 func TestDataDirOffersTheDownloadOverStdioOnly(t *testing.T) {
 	dir := isolate(t)
 	f := testmoodle.New(t)
+	// Over stdio the tool is offered without a data folder: the user
+	// approves each folder in the client.
 	a, err := appFor(t, f)
-	if err != nil || offers(a, tools.ToolDownload) {
-		t.Fatalf("no data folder: %v, offered %v", err, offers(a, tools.ToolDownload))
+	if err != nil || !offers(a, tools.ToolDownload) {
+		t.Fatalf("no data folder over stdio: %v, offered %v", err, offers(a, tools.ToolDownload))
+	}
+	if a, err = appFor(t, f, "--deny-tools", "local"); err != nil || offers(a, tools.ToolDownload) {
+		t.Fatalf("--deny-tools local: %v, offered %v", err, offers(a, tools.ToolDownload))
+	}
+	if a, err = appFor(t, f, "--http", "127.0.0.1:0"); err != nil || offers(a, tools.ToolDownload) {
+		t.Fatalf("HTTP without a data folder: %v, offered %v", err, offers(a, tools.ToolDownload))
 	}
 	if a, err = appFor(t, f, "--data-dir", dir); err != nil || !offers(a, tools.ToolDownload) {
 		t.Fatalf("a data folder over stdio: %v", err)
