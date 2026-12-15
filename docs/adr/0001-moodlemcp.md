@@ -895,9 +895,9 @@ token on a command line. What was decided:
   deadline that it left out. Such a quiz stays in the list
   (`afterWindow`) but counts in `counts.openLater`, not in due or
   needsAction, and a note names the `days` of `moodle_due` that reach
-  the last of them. Listing the assignments due after the window as
-  well would have made the window meaningless; `moodle_due` with a
-  longer `days` lists them.
+  the last of them. The assignments due after the window are not listed:
+  they are not due this week, and `moodle_due` with that `days` lists
+  them.
 - **Table cells are spaces in HTML text.** `moodle.HTMLText` starts a
   new line at rules, tables, rows, lists, headings, blocks and line
   breaks, and puts a space between table cells (`td`, `th`), so a row
