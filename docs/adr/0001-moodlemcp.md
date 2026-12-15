@@ -1086,3 +1086,12 @@ and a rule of only a quiz condition failed. What was decided:
   `returncontents`). Only blocks of type `html` are read: other blocks
   are lists Moodle makes (events, people online, links), and a person's
   name must not become a search hit of its own.
+- **Sheets split into one assignment per task.** This changes "without
+  per-task points" above: where each task of a sheet is an assignment of
+  its own ("Blatt 3, Aufgabe 2", "Aufgabe 3.2"), two or more of one sheet
+  become one sheet with the tasks' points (`admission.Sheet.Tasks`), read
+  from the titles alone (fixed name rules, no rule invented). A sheet
+  some of whose tasks are graded is `partial`: its ungraded tasks'
+  maximum stays open, it passes once its points reach the per-sheet
+  minimum and fails only when the open tasks can no longer reach it.
+  `moodle_due` keeps listing each task: each is a hand-in of its own.

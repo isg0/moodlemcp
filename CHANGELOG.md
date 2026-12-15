@@ -31,6 +31,13 @@ development state on `main`.
 
 ### Added
 
+- `moodle_admission_progress` counts tasks that are assignments of their
+  own ("Blatt 3, Aufgabe 1", "Aufgabe 3.2") as one sheet with the tasks'
+  points instead of one sheet per task; a partly graded sheet (`partial`)
+  passes once its points reach the per-sheet minimum, fails only when
+  its open tasks can no longer reach it, and lists its tasks with
+  `detail: "full"`.
+
 - `moodle_search` also searches each course's summary, its text blocks
   (`core_block_get_course_blocks`; only blocks of type `html`, never the
   lists Moodle makes of events or people) and its custom fields, as hits

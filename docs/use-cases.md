@@ -194,6 +194,12 @@ note to ask the user. Sheets are the course's assignments:
 - `sheets` narrows the list by title keywords ("Blatt", "Sheet");
 - trackers (Zulassung, Übungsschein, Vorrechnen) are left out;
 - bonus sheets add points but not maximum.
+- tasks that are assignments of their own ("Blatt 3, Aufgabe 1",
+  "Aufgabe 3.2"; two or more of one sheet) count as one sheet ("Sheet
+  3") with the tasks' points; while only some are graded the sheet is
+  `partial`: it passes once its points reach the per-sheet minimum and
+  fails only when its open tasks can no longer reach it. `detail: "full"`
+  lists the tasks.
 
 ## Tutors
 

@@ -461,6 +461,10 @@ type sheetLine struct {
 	Closed bool `json:"closed,omitempty"`
 	// Scale: graded on a scale, no points (result unknown).
 	Scale bool `json:"scale,omitempty"`
+	// Partial: some of the sheet's tasks are graded; Tasks (detail full)
+	// are its tasks when each is an assignment of its own.
+	Partial bool             `json:"partial,omitempty"`
+	Tasks   []admission.Task `json:"tasks,omitempty"`
 }
 
 type admissionCourse struct {
@@ -720,8 +724,12 @@ func fillAdmission(ac *admissionCourse, rule *admission.Rule, st admission.Statu
 		if !isFull && (s.Expected || s.Result == admission.ResultPass || s.Result == admission.ResultBonus) {
 			continue
 		}
-		ac.Sheets = append(ac.Sheets, sheetLine{Title: s.Title, Due: dues[s.ID], Achieved: s.Achieved, Max: s.Max,
-			Result: s.Result, Expected: s.Expected, Closed: s.Closed, Scale: s.Scale})
+		line := sheetLine{Title: s.Title, Due: dues[s.ID], Achieved: s.Achieved, Max: s.Max,
+			Result: s.Result, Expected: s.Expected, Closed: s.Closed, Scale: s.Scale, Partial: s.Partial}
+		if isFull {
+			line.Tasks = s.Tasks
+		}
+		ac.Sheets = append(ac.Sheets, line)
 	}
 }
 
@@ -731,11 +739,7 @@ func fillAdmission(ac *admissionCourse, rule *admission.Rule, st admission.Statu
 func sheetsOf(courseID int64, items []moodle.GradeItem, assigns map[int64]moodle.Assignment, closed map[int64]bool,
 	types map[modKey]string, words []string, quizzes bool, loc *time.Location,
 ) ([]admission.Sheet, map[int64]*stamp) {
-	type row struct {
-		s   admission.Sheet
-		due int64
-	}
-	var rows []row
+	var rows []sheetRow
 	dues := map[int64]*stamp{}
 	seen := map[int64]bool{}
 	match := func(title string) bool {
@@ -780,7 +784,7 @@ func sheetsOf(courseID int64, items []moodle.GradeItem, assigns map[int64]moodle
 		if s.Max != nil && *s.Max <= 0 {
 			s.Max = nil
 		}
-		rows = append(rows, row{s, due})
+		rows = append(rows, sheetRow{s, due})
 		dues[s.ID] = minuteAt(due, loc)
 	}
 	// Assignments with points that have no grade item the user may see.
@@ -790,10 +794,11 @@ func sheetsOf(courseID int64, items []moodle.GradeItem, assigns map[int64]moodle
 		}
 		s := admission.Sheet{ID: -a.ID, Title: a.Name, Max: ptr(a.Grade), Closed: closed[a.ID],
 			CourseID: courseID, Type: types[modKey{"assign", a.ID}]}
-		rows = append(rows, row{s, a.DueDate})
+		rows = append(rows, sheetRow{s, a.DueDate})
 		dues[s.ID] = minuteAt(a.DueDate, loc)
 	}
-	slices.SortStableFunc(rows, func(a, b row) int {
+	rows = groupTasks(rows, dues)
+	slices.SortStableFunc(rows, func(a, b sheetRow) int {
 		ad, bd := a.due, b.due
 		if ad == 0 {
 			ad = 1 << 62
@@ -835,6 +840,98 @@ func sectionTypes(r moodle.Res) map[modKey]string {
 		}
 	}
 	return out
+}
+
+// sheetRow is a sheet with its due date, for the order.
+type sheetRow struct {
+	s   admission.Sheet
+	due int64
+}
+
+// groupTasks makes the assignments that are tasks of one sheet ("Blatt
+// 3, Aufgabe 1", "Aufgabe 3.2"; two or more of the same sheet) one sheet
+// with the tasks' points: graded when every task is, partly graded while
+// some are (the others' maximum stays open), its maximum the sum when
+// every task's is known, hidden or on a scale when a task is. A task not
+// handed in before its cut-off counts with no points. The sheet keeps the
+// first task's id and the earliest due date.
+func groupTasks(rows []sheetRow, dues map[int64]*stamp) []sheetRow {
+	byNum := map[int][]int{}
+	var order []int
+	for i, r := range rows {
+		if n, _, ok := admission.SheetTask(r.s.Title); ok {
+			if byNum[n] == nil {
+				order = append(order, n)
+			}
+			byNum[n] = append(byNum[n], i)
+		}
+	}
+	drop := map[int]bool{}
+	var made []sheetRow
+	for _, n := range order {
+		idx := byNum[n]
+		if len(idx) < 2 {
+			continue
+		}
+		first := rows[idx[0]]
+		sh := admission.Sheet{ID: first.s.ID, Title: "Sheet " + strconv.Itoa(n), CourseID: first.s.CourseID, Type: first.s.Type}
+		due, dueID := first.due, first.s.ID
+		var top, got, pending float64
+		maxKnown, graded, open, closed := true, 0, 0, 0
+		for _, i := range idx {
+			drop[i] = true
+			t := rows[i].s
+			_, label, _ := admission.SheetTask(t.Title)
+			task := admission.Task{Label: label, Title: t.Title, Max: t.Max, Achieved: t.Achieved}
+			if t.Closed && t.Achieved == nil && !t.Hidden {
+				task.Achieved = ptr(0.0)
+				closed++
+			}
+			sh.Tasks = append(sh.Tasks, task)
+			sh.Hidden = sh.Hidden || t.Hidden
+			sh.Scale = sh.Scale || t.Scale
+			if t.Max == nil {
+				maxKnown = false
+			} else {
+				top += *t.Max
+			}
+			if task.Achieved != nil && !t.Hidden {
+				got += *task.Achieved
+				graded++
+			} else if !t.Hidden {
+				open++
+				if t.Max != nil {
+					pending += *t.Max
+				}
+			}
+			if d := rows[i].due; d > 0 && (due == 0 || d < due) {
+				due, dueID = d, t.ID
+			}
+		}
+		if maxKnown {
+			sh.Max = ptr(top)
+		}
+		switch {
+		case closed == len(idx):
+			sh.Closed = true
+		case graded > 0 && open == 0:
+			sh.Achieved = ptr(got)
+		case graded > 0:
+			sh.Achieved, sh.Partial, sh.Pending = ptr(got), true, pending
+		}
+		dues[sh.ID] = dues[dueID]
+		made = append(made, sheetRow{sh, due})
+	}
+	if len(made) == 0 {
+		return rows
+	}
+	out := make([]sheetRow, 0, len(rows)-len(drop)+len(made))
+	for i, r := range rows {
+		if !drop[i] {
+			out = append(out, r)
+		}
+	}
+	return append(out, made...)
 }
 
 // closedSheets finds the assignments that can no longer be handed in and

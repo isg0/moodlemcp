@@ -1,6 +1,7 @@
 // Copyright 2026 Alexander Butenschön
 // SPDX-License-Identifier: Apache-2.0
-// Moodle grades a sheet (an assignment) as a whole, so a status has no tasks.
+// Moodle grades an assignment as a whole; a sheet whose tasks are
+// assignments of their own has the tasks' points (tasks.go).
 
 package admission
 
@@ -30,6 +31,12 @@ type Sheet struct {
 	// the exercise type its Moodle section names (ExerciseTypeOf), if any.
 	CourseID int64
 	Type     string
+	// Partial: some tasks are graded, some with a maximum are not; their
+	// maximum is Pending, still open, and Achieved the points so far.
+	Partial bool
+	Pending float64
+	// Tasks are the sheet's tasks when each is an assignment of its own.
+	Tasks []Task
 }
 
 // State is where a condition or the whole admission stands.
@@ -92,6 +99,10 @@ type SheetStatus struct {
 	// is hidden) or unknown (a scale, or graded without a known maximum
 	// against a percent minimum).
 	Result string `json:"result"`
+	// Partial: some tasks are graded, some are open (Open is their
+	// maximum); Tasks are the sheet's tasks with their points.
+	Partial bool   `json:"partial,omitempty"`
+	Tasks   []Task `json:"tasks,omitempty"`
 	// origin is the sheet's course and type, for its group.
 	origin Sheet
 }
@@ -328,27 +339,45 @@ func estimateMax(sheets []Sheet) *float64 {
 // sheetStatus is a sheet as the status counts it, before the rule.
 func sheetStatus(s Sheet, estimate *float64) SheetStatus {
 	ss := SheetStatus{ID: s.ID, Title: s.Title, Bonus: IsBonus(s.Title), Hidden: s.Hidden, Scale: s.Scale,
-		Graded: s.Achieved != nil && !s.Hidden, Max: s.Max, origin: Sheet{CourseID: s.CourseID, Type: s.Type}}
+		Graded: s.Achieved != nil && !s.Hidden && !s.Partial, Max: s.Max, origin: Sheet{CourseID: s.CourseID, Type: s.Type},
+		Partial: s.Partial && s.Achieved != nil && !s.Hidden && !s.Scale, Tasks: s.Tasks}
 	ss.Closed = s.Closed && !ss.Graded && !s.Hidden
 	switch {
 	case ss.Scale:
 		// A scale's value is a position on the scale, not points.
 		ss.Max = nil
-	case ss.Graded:
+	case ss.Graded, ss.Partial:
 		ss.Achieved = s.Achieved
 	}
 	if ss.Max == nil && !ss.Bonus && !ss.Scale && estimate != nil {
 		ss.Max, ss.Estimated = estimate, true
 	}
 	ss.Open, ss.Lost = openLost(ss)
+	if ss.Partial {
+		ss.Open, ss.Lost = partialOpenLost(ss, s.Pending)
+	}
 	return ss
+}
+
+// partialOpenLost is what a partly graded sheet can still add (the
+// maximum of its ungraded tasks, at most what its maximum leaves) and
+// what its graded tasks lost.
+func partialOpenLost(s SheetStatus, pending float64) (float64, float64) {
+	if s.Bonus {
+		return 0, 0
+	}
+	if s.Max == nil || s.Estimated {
+		return round2(pending), 0
+	}
+	open := math.Min(pending, math.Max(0, *s.Max-*s.Achieved))
+	return round2(open), round2(math.Max(0, *s.Max-*s.Achieved-open))
 }
 
 // unknownPoints tells a counted sheet whose points cannot be told: a
 // hidden grade, a scale, or an open sheet without a known or estimated
 // maximum.
 func unknownPoints(s *SheetStatus) bool {
-	return !s.Bonus && (s.Hidden || s.Scale || !s.Graded && !s.Closed && s.Max == nil)
+	return !s.Bonus && (s.Hidden || s.Scale || !s.Graded && !s.Partial && !s.Closed && s.Max == nil)
 }
 
 // perSheet counts the sheets against the per-sheet minimum.
@@ -594,6 +623,8 @@ func sheetResult(s *SheetStatus, per *Min, failsCounted bool) string {
 		return ResultFail
 	case s.Scale:
 		return ResultUnknown
+	case s.Partial:
+		return partialResult(s, per, failsCounted)
 	case !s.Graded:
 		return ResultOpen
 	case per != nil && s.Required != nil && (!s.Estimated || per.Unit != Percent):
