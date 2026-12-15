@@ -659,6 +659,18 @@ development state on `main`.
 - "No Moodle token" names the keyring it asked when that keyring had no
   token for the site, and says that a closed unlock prompt looks the same.
 
+- Prompts: week_plan asks moodle_due for 21 days and
+  plans the first seven, with a list "due later, start now" for open work
+  due just after the week (a holiday week hid it); it reads the courses'
+  other forums that changed (at most 3 per course), where exam dates are
+  often announced, and leaves out changes of activities whose deadline
+  has passed, except new grades and feedback. exam_rules and exam_prep
+  sort the rules search by relevance (sorted newest, undated rule pages
+  came after dated files that only shared part of a word). exam_prep
+  reads every grade item when the grade summary has `leftOut` (its points
+  can then read 0 of 0) and bases gaps on the sheets' status. The LaTeX
+  templates' descriptions quote the read and package check commands.
+
 ### Security
 
 - LaTeX documents pass a name check before every compile, next to the

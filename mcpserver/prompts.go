@@ -430,7 +430,8 @@ func findCourse(course string) string {
 func examRules(a map[string]string) string {
 	return fmt.Sprintf("Find the exam rules of the course %q.\n", a["course"]) + steps(
 		findCourse(a["course"]),
-		fmt.Sprintf("Call %s with the courseId and the words %s (sort newest; includeFiles within its budget); for a "+
+		fmt.Sprintf("Call %s with the courseId and the words %s (sort relevance, so that rule pages, labels and sections come "+
+			"before files that only share part of a word; includeFiles within its budget); for a "+
 			"discussion hit, pass its discussionId straight to %s.", toolSearch, examWords, tools.ToolForumPosts),
 		fmt.Sprintf("Call %s with the courseId and detail full for the course's organizational parts (syllabus, "+
 			"Organisatorisches, module description, the first lecture's slides) and their files; read those parts with %s "+
@@ -453,14 +454,17 @@ const examPrepWords = `Klausur, exam, Prüfung, Altklausur, Probeklausur, klausu
 func examPrep(a map[string]string) string {
 	return fmt.Sprintf("Prepare the exam of the course %q.\n", a["course"]) + steps(
 		findCourse(a["course"]),
-		fmt.Sprintf("One search for the rules, past exams and hints: %s with the courseId, the words %s, sort newest and "+
-			"includeFiles. Quote date, form and allowed aids with their source; keep the hits on past or mock exams and on "+
+		fmt.Sprintf("One search for the rules, past exams and hints: %s with the courseId, the words %s, sort relevance and "+
+			"includeFiles. Quote date, form and allowed aids with their source and its date (a newer source overrides an older one); keep the hits on past or mock exams and on "+
 			"the teacher's hints for the steps below.", toolSearch, examPrepWords),
 		fmt.Sprintf("Topics: %s with detail full (sections and their dates) gives the lectures; %s with mode outline on the "+
 			"script or slides; %s for the exercise sheets; the past or mock exams the search found.",
 			tools.ToolCourseContents, toolReadFile, tools.ToolAssignments),
 		fmt.Sprintf("Signals: the teacher's hints the search found, and the announcements: %s with the courseId and forum \"announcements\".", tools.ToolForums),
-		fmt.Sprintf("Standing: %s with the courseId; %s only with a rule the user gave or confirmed.", tools.ToolGradeSum, tools.ToolAdmission),
+		fmt.Sprintf("Standing: %s with the courseId; if its leftOut is not empty (the points can then read 0 of 0), call it "+
+			"again with detail full for each item's grade. Base the gaps on the sheets' submission and grading status from %s, "+
+			"not on the points alone; %s only with a rule the user gave or confirmed.",
+			tools.ToolGradeSum, tools.ToolAssignments, tools.ToolAdmission),
 		"Answer: the topics ranked by their signals (each with its signals and sources), gaps (sheets not done or with low points), "+
 			"a plan until the exam date (only if the date was found; else ask for it), and practice from the course's own exercises.",
 	)
@@ -911,16 +915,23 @@ func weekPlan(a map[string]string) string {
 	}
 	return fmt.Sprintf("Plan the coming seven days across the user's courses of %s.\n", term) + steps(
 		fmt.Sprintf("Call %s for %s: courses, roles and the next deadlines.", tools.ToolOverview, term),
-		fmt.Sprintf("Call %s with days 7 for every deadline (assignments and quizzes) and its status.", tools.ToolDue),
+		fmt.Sprintf("Call %s with days 21 for every deadline (assignments and quizzes) and its status; plan only the first "+
+			"seven days, and keep the open work due later that needs work now (a long sheet, a project, an exam).", tools.ToolDue),
 		fmt.Sprintf("Call %s with futureDays 7 for lectures, tutorials and exams.", tools.ToolCalendar),
-		fmt.Sprintf("Call %s with hours 168 for new and changed material and announcements that need action.", tools.ToolWhatsNew),
+		fmt.Sprintf("Call %s with hours 168 for new and changed material and announcements that need action. Leave out "+
+			"changes of activities whose deadline has already passed (a submission change on an old sheet), except new "+
+			"grades and feedback.", tools.ToolWhatsNew),
 		fmt.Sprintf("For each course with new material, a deadline or a calendar event this week, call %s with detail full: "+
 			"the section names and dates tell which week, lecture or exercise each item belongs to and which section is "+
 			"current. List the material this week's lectures and deadlines use even if it was uploaded earlier, marked "+
 			"\"uploaded earlier\". To find the sheet or file of a deadline, call %s with the courseId, the assignment's or "+
 			"quiz's name and sort newest.",
 			tools.ToolCourseContents, toolSearch),
-		fmt.Sprintf("Call %s with the courseId and forum \"announcements\" since the date 7 days ago for each course.", tools.ToolForums),
+		fmt.Sprintf("Call %s with the courseId and forum \"announcements\" since the date 7 days ago for each course. For "+
+			"the course's other forums that changed (the %s answer names them), call %s with the courseId for their "+
+			"forumIds, then each with since the date 7 days ago, at most 3 forums per course, the most recently changed "+
+			"first: exam dates, changed deadlines and rooms are often announced in a discussion.",
+			tools.ToolForums, tools.ToolWhatsNew, tools.ToolForums),
 		fmt.Sprintf("Call %s since the date 7 days ago as one supplementary source next to the steps above: it is "+
 			"incomplete (not every event creates a notification, users can turn them off, non-urgent items may never appear), "+
 			"so never treat a missing notification as \"nothing happened\".", tools.ToolNotifications),
@@ -933,7 +944,8 @@ func weekPlan(a map[string]string) string {
 			"day in these groups, in this order: fixed events with their times as Moodle gives them; hand-ins with exact "+
 			"time and status; material for that day's lectures and deadlines (new material with the deadline it feeds, "+
 			"earlier material marked \"uploaded earlier\"); suggested work blocks (label them \"my inference\") ordered by "+
-			"due date and effort. Then a short list \"uploaded early, used later\" with the week each item belongs to, if "+
+			"due date and effort. Then a short list \"due later, start now\": open work due after the seven days that needs "+
+			"work now, with its due date and status. Then a short list \"uploaded early, used later\" with the week each item belongs to, if "+
 			"known. Last, a list \"date unknown\" for items with no date: never guess them into this week. Do not invent "+
 			"lecture times the calendar does not show; say which courses have none there.",
 	)
