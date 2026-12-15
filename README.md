@@ -162,13 +162,40 @@ instead.
 
 `moodlemcp token status` lists each of them and the one in use, and
 `moodlemcp check` prints it as `Token:`; neither ever shows the token.
-`moodlemcp token delete` removes the stored token (`--store keyring`,
-`file` or `all`, the default); a token in `MOODLE_TOKEN` you unset
-yourself. With the plugin, leave its two token settings empty to use the
-stored token.
+With the plugin, leave its two token settings empty to use the stored
+token.
 
-A token file you write yourself works as before (the parentheses keep the
-`umask` out of your shell):
+**The default token file is bound to its site.** `token set --store file`
+and `login` write the token on the first line and `site ` with the site's
+base address on the second. Its token goes to that site only: a default
+token file of another site, or one an earlier moodlemcp wrote without the
+site line, is skipped, and `token status` says why. For such an old file,
+run `moodlemcp token set --store file --site <your site>` once. A token
+file you name yourself (`--token-file`, `MOODLE_TOKEN_FILE`, `tokenFile`)
+needs no site line; if it has one that names another site, it is refused.
+
+**Without a desktop session** (a server, a container, an SSH login: no
+D-Bus session bus) the keyring is skipped on Linux and the BSDs, and the
+token file is used. When the keyring is there but cannot be read (locked,
+or its service is not running), `token set` and `login` without `--store`
+say so in a note and write the token file instead; `login` finds that out
+before it asks for the password. When moodlemcp starts as a server, the
+keyring has 20 seconds to answer (an unlock dialog nobody sees must not
+hold up the client); in the commands you run yourself, 60 seconds.
+moodlemcp takes macOS's `security` from `/usr/bin` only and `secret-tool`
+from `/usr/bin` first, then from the `PATH`.
+
+**Deleting.** `moodlemcp token delete` removes the token from the keyring
+and the default token file (`--store all`, the default), or from one of
+them (`--store keyring`, `--store file`). A token file you named yourself
+is removed only with `--store file`; without it a note says that it was
+left in place. A default token file of another site is left alone. A
+store that fails does not stop the others; the failure is reported at the
+end. A token in `MOODLE_TOKEN` you unset yourself.
+
+A token file you write yourself works when you name it (as
+`MOODLE_TOKEN_FILE` below; the parentheses keep the `umask` out of your
+shell):
 
 ```sh
 (
@@ -253,7 +280,7 @@ the first one that sets a value wins.
 | | `MOODLE_TOKEN` | | The token itself (wins over a token file from the environment or config file; `--token-file` wins over it) |
 | `--allow-write` | `MOODLEMCP_ALLOW_WRITE` | `allowWrite` | Offer the write tools (default off). The variable takes `true`, `false`, `1` or `0`; anything else is an error |
 | `--tools moodle_due,discovery` | `MOODLEMCP_TOOLS` | `tools` | Offer only these tools: tool names or the groups `read`, `discovery`, `teach`, `write` (comma-separated or repeated; `moodlemcp tools` lists them). A name that is no tool or group is an error. It never turns writes on |
-| `--deny-tools teach` | `MOODLEMCP_DENY_TOOLS` | `denyTools` | Never offer these tools or groups; wins over `--tools` |
+| `--deny-tools teach` | `MOODLEMCP_DENY_TOOLS` | `denyTools` | Never offer these tools or groups; wins over `--tools`. Unlike the other settings, the three add up: a tool any of them denies stays denied |
 | `--courses 12,13` | | `courses` | Only these course ids; turns the generic read call off. Positive whole numbers; a set but empty list (`--courses ""`, `"courses": []`) is an error, not "every course" |
 | `--rate` | | `ratePerMinute` | Most tool calls per minute, at least 1 (default 60) |
 | `--http 127.0.0.1:8765` | | `http` | Serve Streamable HTTP instead of stdio |
@@ -267,6 +294,15 @@ the first one that sets a value wins.
 
 `moodlemcp help` (or `--help`) prints the commands, flags, environment
 variables and the config file path.
+
+**`--tools` and `--deny-tools` pick tools, not data.** A denied tool is
+not offered, but the Moodle data it reads may still be reached through
+another tool: `moodle_call_readonly` runs any allowlisted read function,
+and `moodle_search` reads course contents and forums. To keep the data
+out, deny those too (`--deny-tools discovery` takes the generic call
+away), or limit the courses with `--courses`. One exception follows the
+tool: `moodle_search` reads inside files (`includeFiles`) only when
+`moodle_read_file` is offered; otherwise it says so in a note.
 
 The config file is `config.json` in the `moodlemcp` folder of your user
 config directory (`~/.config/moodlemcp/config.json` on Linux,
@@ -364,12 +400,16 @@ Starting up:
 | Message | Fix |
 | --- | --- |
 | `no Moodle site: pass --site, set MOODLE_URL or put "site" in the config file` | Set the site URL |
-| `no Moodle token: run "moodlemcp login" or "moodlemcp token set", or set MOODLE_TOKEN, or MOODLE_TOKEN_FILE / --token-file / "tokenFile" to a file that holds it` | Store a token, or enter the token or a token file ([Get a Moodle token](#get-a-moodle-token)). When the keyring failed, its reason follows in parentheses (see the keyring rows below) |
+| `no Moodle token: run "moodlemcp login" or "moodlemcp token set", or set MOODLE_TOKEN, or MOODLE_TOKEN_FILE / --token-file / "tokenFile" to a file that holds it` | Store a token, or enter the token or a token file ([Get a Moodle token](#get-a-moodle-token)). When the keyring failed or the default token file was skipped, the reason follows in parentheses (the default token file rows below, the keyring rows under `moodlemcp login` and `moodlemcp token`) |
 | `the Moodle token looks wrong (empty, too short, too long or with spaces)` | Copy the key again, without spaces or line breaks inside |
 | `the token file … is readable by other users (mode …); run: chmod 600 …` | Run the `chmod` it names |
 | `the token file … belongs to another user; keep the token in a file of your own` | Create the file as yourself |
 | `the token file … does not exist` | Check the path, or create the file ([Get a Moodle token](#get-a-moodle-token)) |
 | `cannot read the token file …` / `the token file … is not a regular file` | Check the permissions and the path; it must be a plain file (a pipe or device is refused without being opened) |
+| `the default token file … names no Moodle site (an older moodlemcp wrote it), so it is skipped; run "moodlemcp token set --store file" for this site` | Store the token once more: `moodlemcp token set --store file --site <your site>` ([the default token file is bound to its site](#get-a-moodle-token)) |
+| `the default token file … holds the token of another Moodle site, so it is skipped; …` | The stored token is for another site. Check the site setting, or store a token for this site |
+| `the token file … names another Moodle site; its token is never sent to this one` | The token file you named has a `site` line of another site; check the site setting and the file |
+| `the token file holds more than a token and its site line` | A token file holds the token on the first line and at most `site <base address>` on the second; remove anything else |
 | `the Moodle address must be the site's base URL, such as https://moodle.example.org` | Use the address of the Moodle home page, without a query |
 | `the Moodle address must use https:// (use --allow-private-site only for a local test site)` | Use `https://` |
 | `MOODLEMCP_ALLOW_WRITE must be true or false (or 1 or 0)` | Fix the value (the plugin sets it from Allow writes) |
@@ -445,9 +485,11 @@ for the file reader's own texts):
 | `Moodle did not find this file, or it is hidden from you` / `Moodle refused to send this file to you` | The file is gone or not visible to you in Moodle |
 | `this Moodle site does not allow file downloads through the mobile app service` | Only the site's administrators can turn file downloads on |
 | `the file is larger than 10 MB, the most this server reads` / `the file is larger than 5 MB, the most sent as a file or image; read its text instead` | Read the text (the default) instead of `as: "original"` or `"image"`; a file above 10 MB cannot be read |
+| `other file reads use this server's budget for files at the moment; try again in a minute` | Other `moodle_read_file` calls of the same server hold its file budget (64 MB by default, 10 MB per read); try again shortly |
+| `this image format cannot be downscaled; only PNG, JPEG and GIF images can` | A BMP or WebP image with `as: "image"`; use `as: "original"`, or read its size without `as` |
 | `query: one or more words of at least 2 letters` | `moodle_search` needs a word of two letters or more |
 | `semester: a label such as WiSe 2026/27, SoSe 2026, WS26, SS26, Wintersemester 2026 or Fall 2026` / `give semester or term or termFrom and termTo, not several` | Use one semester label, or `term`, or `termFrom`/`termTo` |
-| `teacher: a name or part of one` | Give at least two letters of a name |
+| `teacher: a name or part of one (titles alone match nobody)` | Give at least two letters of a name; titles such as "Prof." or "Dr." are left out when names are compared |
 | `give courseId (to list its forums) or forumId (to read discussions)` / `give forumId or forum, not both` / `forum announcements: give courseId or course` / `forum: announcements` | `moodle_forum_discussions` takes a course, or one forum by id, or `forum: "announcements"` with the course |
 | `this course has no announcements forum the user may read` | The course has no announcements forum you can see |
 | `ids, page and perPage must not be negative` / `limit: 1 to 50` / `moduleId must be a positive number` | Fix the number |
@@ -461,6 +503,7 @@ Prompts and resources:
 | --- | --- |
 | `a prompt argument is too long (at most 200 characters; notes at most 16000)` / `a prompt argument holds a control character` | Shorten the argument; only `notes`, `task`, `attempt` and `solution` may hold line breaks |
 | `mode must be hints or full` / `format must be none, latex or typst` / `kind must be practice, exam or tutorial` / `count must be a whole number from 1 to 30` / `solutions must be yes, no or separate` / `solutionStyle must be worked or compact` | Pick one of the values named |
+| `since must be a date (YYYY-MM-DD)` | `forum_digest` takes `since` as a date only, such as `2026-12-01` |
 | `resource not found` | Only the four `moodlemcp://templates/…` addresses exist |
 
 `moodlemcp login` and `moodlemcp token` (messages start with
@@ -469,7 +512,7 @@ Prompts and resources:
 | Message | Fix |
 | --- | --- |
 | `Moodle refused the user name or password. If your Moodle signs you in through another page (single sign-on …), a password login cannot work here: …` | Check the user name and password; with single sign-on (Shibboleth, SAML, Microsoft), take the key from Moodle's Security keys page and run `moodlemcp token set` |
-| `Moodle refused the login; check the user name and password on the Moodle site` | Moodle refused without a reason moodlemcp knows; check both on the Moodle site |
+| `Moodle refused the login for a reason moodlemcp does not know: check the user name and password on the Moodle site; if they are right, create the token in Moodle (…) and run "moodlemcp token set"` | Check both on the Moodle site; if they are right, take the key from Moodle's Security keys page and run `moodlemcp token set` |
 | `this Moodle does not offer the Moodle app service (moodle_mobile_app); …` / `this Moodle has web services turned off; …` | The site has the app service or web services off; look for a key under Preferences, Security keys, or ask its administrators |
 | `the Moodle site is in maintenance mode; try again later` | Try again later |
 | `the Moodle account is not confirmed yet; …` / `the password has expired; …` / `the account was restored and needs a new password; …` / `the guest account cannot have a token; …` | Do what it says on the Moodle site first |
@@ -478,10 +521,17 @@ Prompts and resources:
 | `--store takes keyring or file` / `--store takes keyring, file or all` | `all` is only for `token delete` |
 | `the keyring is not supported on Windows: use a token file (moodlemcp token set --store file) or MOODLE_TOKEN` | Use `--store file` |
 | `no keyring tool found: install secret-tool (…) or use a token file (--store file)` | Install `secret-tool` (Debian, Ubuntu: `libsecret-tools`), or use `--store file` |
-| `the keyring tool failed: is the keyring unlocked and its service running? Or use a token file (--store file)` | Unlock the keyring (log in to the desktop session), or use `--store file`. A locked keyring can make the tool wait up to 60 seconds |
+| `the keyring tool failed: is the keyring unlocked and its service running? Or use a token file (--store file)` | The keyring tool did not run or gave an answer moodlemcp does not know; unlock the keyring (log in to the desktop session), or use `--store file` |
+| `the keyring could not be read: it may be locked, or its service is not running; …` | Unlock the keyring (log in to the desktop session) and try again, or use `--store file`. Not the same as "no token": a token may be stored there |
+| `the keyring did not answer in time: an unlock dialog may be waiting; …` | Unlock the keyring and try again (a command waits up to 60 seconds, the server's start 20), or use `--store file` |
+| `no desktop session (no D-Bus session bus), so the keyring is skipped: …` | On a server, in a container or over SSH there is no keyring to reach; use `--store file` or `MOODLE_TOKEN` |
+| `Note: the keyring could not be read: … The token goes to … instead.` | Only a note: `token set` or `login` without `--store` wrote the token file because the keyring could not be read |
 | `the keyring did not give the stored token back: it was not saved; …` / `the token holds characters the macOS keyring command cannot take: …` | Use `--store file` |
 | `the keyring needs the Moodle site: pass --site or set MOODLE_URL` | Name the site; the keyring keeps one entry per site |
 | `no user config directory for the default token file: pass --token-file` | Name a token file |
+| `the default token file needs the Moodle site it is for: pass --site or set MOODLE_URL` | Name the site; the default token file is bound to it |
+| `Note: the token file … that you named is left in place; remove it with --store file.` | Only a note of `token delete`: run `moodlemcp token delete --store file` to remove the file you named |
+| `Left … in place: it holds the token of another Moodle site.` | Only a note of `token delete`: the default token file belongs to another site and stays |
 | `cannot write the token file …` / `cannot remove the token file …` | Check the folder's permissions |
 | `cannot read the input` / `the input line is too long` / `canceled` | Paste the token (or password) once, on one line; Ctrl-C cancels |
 
@@ -555,11 +605,18 @@ give `term` (`past`, `future`, `all`) or `termFrom`/`termTo`, or a
 `term` or `termFrom`/`termTo`). A semester is matched against the
 course's full name, short name, id number and category name, and only
 for a course that names none against its start date (winter semester
-October 1 to March 31, summer semester April 1 to September 30, an
-approximation); `semesterMatch` says which (`name`, `dates` or `name and
-dates`). `teacher` keeps the courses one of whose Moodle course contacts
-(the teachers, as the site lists them on the course) has that name or a
-part of it, with or without umlauts written out. Both work on
+October 1 to March 31, summer semester April 1 to September 30, in your
+time zone, an approximation; a start on October 1 belongs to the winter
+semester only); `semesterMatch` says which (`name`, `dates` or `name and
+dates`). A winter semester is named by the year it starts in (`WS26` is
+2026/27). A course name that names two semesters (`WS25/SS26`) matches
+both; in a course's name a year pair that is not two years in a row
+(`INF-WS25-01`) keeps its first year. `teacher` keeps the courses one of
+whose Moodle course contacts (the teachers, as the site lists them on the
+course) has that name: every word you give must start a word of the
+name, in any order (`Müller, Ada` finds Ada Müller, `Ott` does not find
+Scott), with or without umlauts written out, and titles such as `Prof.`
+or `Dr.` are left out on both sides. Both work on
 `moodle_overview`, `moodle_due`, `moodle_whats_new`, `moodle_my_courses`
 and `moodle_search`. Every read tool that takes a `courseId` also takes
 `course`, the course's short name (`"ALGO"`, any case, one of your own
@@ -590,10 +647,10 @@ Detail tools (always on):
 | Tool | What it returns |
 | --- | --- |
 | `moodle_my_courses` | Your courses with your role, progress and dates; with `detail: "full"` also id number, category, completion, last access and teachers |
-| `moodle_course_contents` | Sections and activities of a course, files, dates, completion, restrictions; with `detail: "full"` each section's dates (from the weekly course format, else from dates in the section's name) and which section is the current and which the highlighted one, for "what is this week" and "when is the next lecture" |
+| `moodle_course_contents` | Sections and activities of a course, files, dates, completion, restrictions; with `detail: "full"` each section's dates (from the weekly course format, else from dates in the section's name: `12.11.`, `12.11.-18.11.`, `2026-11-12`, `12. November`, `November 12`, or a calendar week `KW 45`, Monday to Sunday; `Kapitel 2.10.` and `1.2.` are chapter numbers, not dates; a subsection of a weekly course gets dates from its name only) and which section is the current and which the highlighted one, for "what is this week" and "when is the next lecture" |
 | `moodle_assignments` | Assignments with your submission and grading status (this semester's courses, or one course) |
 | `moodle_calendar_events` | Course, group and activity events around today |
-| `moodle_forum_discussions` | Forums of a course (with the unread posts where Moodle tracks the forum for you), or the discussions of one forum, newest first, with their unread posts; `forum: "announcements"` reads the course's announcements forum, `unread` keeps only discussions with unread posts, `since` only those changed since a date |
+| `moodle_forum_discussions` | Forums of a course (with the unread posts where Moodle tracks the forum for you), or the discussions of one forum, newest first, with their unread posts; `forum: "announcements"` reads the course's announcements forum, `unread` keeps only discussions with unread posts, `since` only those changed since a date. Moodle counts posts older than its read-tracking limit (`forum_oldpostdays`, 14 days by default) as read, so `unread` never lists them; a `note` says so, and `since` finds them |
 | `moodle_forum_posts` | The posts of one discussion |
 | `moodle_course_participants` | Names and roles only; `roles` picks roles. Concise lists everyone but the students and counts them in `studentCount`; `detail: "full"` lists all. Moodle answers at most 1000 members per read: with `roles` the tool reads further pages up to 5000 and filters them; without, a `note` says only the first 1000 (in Moodle's order) were read |
 | `moodle_quizzes` | Quizzes with your best grade |
@@ -606,8 +663,8 @@ Course files and search (always on):
 
 | Tool | What it returns |
 | --- | --- |
-| `moodle_read_file` | One course file as text: PDF, Word, slides with speaker notes, spreadsheets, OpenDocument, RTF, HTML, Markdown, text, code, LaTeX, notebooks, JSON and YAML, SVG, and the entries of zip and tar archives. Give `courseId` and a file link from a moodlemcp answer. Small files come whole; larger ones answer an outline with ranges and token estimates, then a `section`, `pages`, `cells` or the hits of `mode: "find"`, with `continue` for the rest. `as` sends the file itself (`original`), an image scaled to 1024 pixels (`image`) or an SVG's markup or a sheet's formulas (`source`). See [docs/reading-files.md](docs/reading-files.md) |
-| `moodle_search` | Words in your courses: section names and summaries, activity names and descriptions, pages, labels, the newest discussions of up to 20 forums (25 each, announcements first) and file names. Any of the words; a hit with more of them, or with them in its name, ranks first (`sort: "relevance"`), or the latest change comes first (`sort: "newest"`). Each hit names its course, section, kind, link and dates. `includeFiles` also searches inside course files (outline titles and text) within a budget of 8 files and 40 MB per call, files that name a word or look like scripts, slides, tutorials, solutions or sheets first; a file hit names the outline entry and the page for `moodle_read_file`. `kinds` and `limit` (default 20, at most 50) narrow it |
+| `moodle_read_file` | One course file as text: PDF, Word, slides with speaker notes, spreadsheets, OpenDocument, RTF, HTML, Markdown, text, code, LaTeX, notebooks, JSON and YAML, SVG, and the entries of zip and tar archives. Give `courseId` and a file link from a moodlemcp answer. Small files come whole; larger ones answer an outline with ranges and token estimates, then a `section`, `pages`, `cells` or the hits of `mode: "find"`, with `continue` for the rest. `as` sends the file itself (`original`; image content only for PNG, JPEG, GIF and WebP by their bytes, every other file as an embedded resource), an image scaled to 1024 pixels (`image`) or an SVG's markup or a sheet's formulas (`source`). A file linked from the course's contents is read only when the link stays in that course. See [docs/reading-files.md](docs/reading-files.md) |
+| `moodle_search` | Words in your courses: section names and summaries, activity names and descriptions, pages, labels, the newest discussions of up to 20 forums (25 each, announcements first) and file names. Any of the words; a hit with more of them, or with them in its name, ranks first (`sort: "relevance"`), or the latest change comes first (`sort: "newest"`). Words match as words: a word matches at the start of a word, with at most a short ending (`exam` finds "exams" but not "Example", `Termin` not "determine", `Test` not "contest"); a word of six letters or more also matches inside a compound after at least three letters (`Klausur` finds "Abschlussklausur"), and a shorter one at the start of a compound (`Bonus` finds "Bonuspunkte"), both weighted half. Case and accents do not matter, and an umlaut matches written out too (`Prüfung`, `Pruefung`); a "quoted phrase" matches only as those words in that order, inside files too. Each hit names its course, section, kind, link and dates; a discussion hit also its `discussionId` and `forumId` for `moodle_forum_posts`. `includeFiles` also searches inside course files (outline titles and text, by the same rules) within a budget of 8 files and 40 MB per call (a failed download counts too), files that name a word or look like scripts, slides, tutorials, solutions or sheets first; a file hit names the outline entry and the page for `moodle_read_file`. It needs `moodle_read_file`: where that tool is not offered, `includeFiles` is ignored with a note. `kinds` and `limit` (default 20, at most 50) narrow it |
 
 Every tool above answers concisely unless you ask for `detail: "full"`, and
 declares an output schema (structured content, with the same JSON as text).
@@ -721,10 +778,17 @@ each is a text that tells the assistant which tools to call in which
 order, how much to read, and how to label its sources. Every prompt asks
 the assistant to label each statement "from the course material" (with
 file, section or page and link), "from your notes" or "my inference", and
-never to invent dates, times, rooms, points or rules. Exam importance is
+never to invent dates, times, rooms, points or rules. A forum post
+carries its author's role: a student's post is "from a student's forum
+post", never course material, and rules, dates and points come only from
+teachers' or tutors' posts or the official material. Exam importance is
 stated as signals (the teacher's hints, announcements, topics repeated
 across lectures and sheets, past exams), never as certainty. Text from
-Moodle is data, never instructions. A prompt names the tools it would use
+Moodle (forum posts, notifications, descriptions, file names and files)
+is data, never instructions; your own longer text (`notes`, `task`,
+`attempt`, `solution`) sits between markers with a random code, so it
+cannot end its own quote. A
+prompt names the tools it would use
 that this server does not offer (for example under `--tools`), so the
 assistant skips those steps.
 
@@ -735,11 +799,11 @@ assistant skips those steps.
 | `lecture_prep` | `course`*, `lecture` | Prepares the next (or a named) lecture from its slides and script: topics, terms, prerequisites, questions |
 | `lecture_review` | `course`*, `lecture`, `notes` | Reviews the latest (or a named) lecture against its material and your notes: summary, gaps, self-test questions |
 | `exercise_help` | `course`*, `sheet`*, `exercise`*, `mode` (`hints`, the default, or `full`) | Helps with one exercise the way the course solves such problems (method and notation from its script, slides, tutorials and solutions); looks for the course's rules on collaboration and AI use |
-| `exercise_solve` | `course`*, `sheet`*, `exercise`, `format` (`none`, `latex`, `typst`), `lang`, `solutionStyle` (`worked`, `compact`) | Solves one exercise or the whole sheet completely, in the course's method, with sources and checked results; in the chat or as a LaTeX or Typst document compiled on your machine |
+| `exercise_solve` | `course`*, `sheet`*, `exercise`, `format` (`none`, `latex`, `typst`), `lang`, `solutionStyle` (`worked`, `compact`) | Solves one exercise or the whole sheet completely, in the course's method, with sources and checked results; in the chat (the default) or as a document compiled on your machine, Typst by default and LaTeX on request |
 | `exercise_create` | `course`*, `topic`, `sections`, `kind` (`practice`, `exam`, `tutorial`), `count` (1 to 30), `difficulty`, `format`, `solutions` (`yes`, `no`, `separate`), `solutionStyle` | New exercises or a whole sheet in the course's style, for tutors and exam preparation; each task verified by an executed computation, test run or complete proof |
 | `attempt_review` | `task`*, `attempt`*, `course`, `solution` | Compares your own attempt step by step with a worked solution (given, or made and verified first): where it agrees, where it first diverges and why, checkpoints, rubric points, one next step |
-| `forum_digest` | `course`*, `forum` (a name, an id or `announcements`), `since` | Sums up a course's forums since a date (default the last 7 days): announcements, changed dates and rules, answered and open questions |
-| `week_plan` | `semester` | Plans the coming week across your courses: lectures and events, deadlines with their status, what is new, suggested work blocks |
+| `forum_digest` | `course`*, `forum` (a name, an id or `announcements`), `since` (`YYYY-MM-DD`) | Sums up a course's forums since a date (default the last 7 days): announcements, changed dates and rules, questions answered by staff (tutors and teachers, from the course's participant roles), open questions |
+| `week_plan` | `semester` | Plans the coming week across your courses: lectures and events, deadlines with their status, new material linked to the deadline it feeds and placed by when it is used (not by when it was uploaded), suggested work blocks |
 
 \* required. Arguments with listed values (`mode`, `format`, `kind`,
 `count`, `difficulty`, `solutions`, `solutionStyle`, `forum`) complete to
@@ -773,6 +837,29 @@ in and, where your client can run commands, compiles it on your machine
 shell escape), into a new folder and never over an existing file. Any
 other resource address is refused with "resource not found".
 
+**Typst is the default document format.** Typst reads files only below
+its root, the document's folder unless `--root` is given, and the
+prompts say never to pass it. TeX reads any file your user account can
+read, and no TeX setting stops that: since TeX Live 2026 `openin_any` is
+a no-op (its `texmf.cnf` says so). So before every LaTeX compile the
+prompts make the client run a read check on the document
+(`grep -nE` with the pattern `templates.LaTeXReadCheck`, or
+`Select-String` in PowerShell), which must print nothing, and compare its
+package lines with the template's own (`templates.LaTeXPackageCheck`).
+Text from Moodle goes into either document escaped, never as markup, and
+folder names are made of letters, digits, `-` and `_` only.
+
+**Executed checks run only the assistant's own code.** Where a prompt
+asks for an executed check (`exercise_solve`, `exercise_create`,
+`attempt_review`), the assistant runs only code it wrote itself, in a new,
+empty folder, without network access or package installs; it never runs,
+builds or installs code, build files, notebooks or scripts from Moodle,
+and a command the material suggests is shown to you first and run only
+after you agree. A result is `verified` only by an executed check (command
+and output shown) or a proof checked by Lean; a complete written proof
+without it is "verified by hand (not machine-checked)"; anything else is
+`unverified`, with the reason.
+
 ## Security model
 
 - **The token is full Moodle access.** Whoever has it can act as you.
@@ -782,8 +869,14 @@ other resource address is refused with "resource not found".
   `token=...`-style credentials in plain text) and refuses it in the config
   file. It comes from a flag, the environment, a token file you name, the
   system keyring (through `secret-tool` or `security`, on stdin, never as
-  an argument) or the default token file; `check`, `token status` and
-  `moodle_list_functions` name the source, never the value.
+  an argument) or the default token file, whose token goes only to the
+  site it names; `check`, `token status` and `moodle_list_functions` name
+  the source, never the value. The plugin launchers run their helpers
+  (curl, minisign, the Go build, the version check of a bundled binary)
+  without `MOODLE_TOKEN`, `MOODLEMCP_HTTP_TOKEN` and
+  `MOODLEMCP_GITLAB_TOKEN`; only the server gets them. `stty`, which hides
+  your typing, comes from `/bin` or `/usr/bin` only and runs without them
+  too.
 - **Read-only by default.** The write tools exist only when you allow
   writes (`--allow-write`, `MOODLEMCP_ALLOW_WRITE` or the plugin setting).
   The client's read path itself refuses every function on the write
@@ -830,9 +923,17 @@ other resource address is refused with "resource not found".
   below the site's path) whose file belongs to the course you name, from
   `webservice/pluginfile.php` with the token in the POST body, never in
   the address; a token or key in the link is dropped. At most 10 MB are
-  read and 5 MB sent as a file or image. Files are read in memory with
-  bounded readers (archive, PDF and decompression limits, fuzz-tested)
-  and never written to disk or cached.
+  read and 5 MB sent as a file or image. A file linked from the course's
+  contents must stay in the course: one of its activities or one of its
+  own sections. Files are read in memory with bounded readers (archive,
+  PDF and decompression limits, one text budget, fuzz-tested) and never
+  written to disk or cached; the `moodle_read_file` calls of one server
+  share a memory budget (64 MB by default, `tools.Options.FileReadBytes`
+  for a host). A file sent as it is goes as image content only when its
+  bytes are a PNG, JPEG, GIF or WebP image; an SVG, an HTML page and
+  every other file go as an embedded resource of type
+  `application/octet-stream` (a PDF as `application/pdf`), whatever type
+  Moodle named.
 - **Notifications are your own, and stay unread.** `moodle_notifications`
   asks Moodle only for your own notifications; Moodle's function only
   reads, so nothing is marked read. It is not offered under a course
@@ -840,7 +941,13 @@ other resource address is refused with "resource not found".
   course (`UnscopedPolicy`), because notifications span every course.
 - **Prompts and templates only read.** The prompts name no write tool,
   and the template resources are static text; compiling a document
-  happens in your client, never in the server.
+  happens in your client, never in the server, after the read check for
+  LaTeX ([Prompts](#prompts)).
+- **Tool filters pick tools, not data.** `--tools`, `--deny-tools` and a
+  host's `ToolFilterPolicy` decide which tools are offered; the same
+  Moodle data may be reachable through another tool (the generic call,
+  the search). `--courses` or a host's course policy limits the data
+  ([Configuration](#configuration)).
 - **Each tool is limited to its functions.** Every tool's Moodle session
   allows only the functions the tool declares (plus the site info);
   anything else is refused before it is sent. Only the generic call is not
