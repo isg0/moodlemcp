@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/isg0/moodlemcp/moodle"
 )
@@ -40,6 +41,12 @@ type changedActivity struct {
 	Changes     []string        `json:"changes"`
 	At          *stamp          `json:"at,omitempty"`
 	Discussions []newDiscussion `json:"discussions,omitempty"`
+	// keys counts the activity's changes per counts key, each area once
+	// (a new grade comes as gradeitems and grades).
+	keys map[string]int
+	// assign is the assignment whose submission record changed: its
+	// submission status tells whether that is the user's submission.
+	assign int64
 }
 
 type whatsNewOut struct {
@@ -64,7 +71,8 @@ const maxForumReads = 20
 // areaLabels name Moodle's update areas for people.
 var areaLabels = map[string]string{
 	"configuration": "settings or description", "fileareas": "files", "contentfiles": "files", "introfiles": "files",
-	"completion": "your completion", "ratings": "ratings", "comments": "comments", "gradeitems": "your grade",
+	"introattachmentfiles": "files",
+	"completion":           "your completion", "ratings": "ratings", "comments": "comments", "gradeitems": "your grade",
 	"outcomes": "outcomes", "discussions": "forum discussions", "submissions": "your submission", "grades": "your grade",
 	"entries": "entries", "attempts": "attempts", "answers": "answers", "pages": "pages", "chapters": "chapters",
 }
@@ -76,10 +84,12 @@ func countKey(area string) string {
 		return "grades"
 	case "discussions":
 		return "forumDiscussions"
-	case "fileareas", "contentfiles", "introfiles":
+	case "fileareas", "contentfiles", "introfiles", "introattachmentfiles":
 		return "files"
 	case "configuration":
 		return "settings"
+	case "submissions":
+		return "submissions"
 	}
 	return "other"
 }
@@ -87,7 +97,7 @@ func countKey(area string) string {
 func (k *kit) whatsNewTool() *Tool {
 	t := readTool(k, ToolWhatsNew, "What changed",
 		"What changed in the user's courses since a time (default the last 24 hours): per activity, new or changed files, "+
-			"settings, the user's new grades, forum discussions, comments and ratings, with counts. With detail full, the new forum "+
+			"settings, the user's new grades, the user's (or the group's) submissions, forum discussions, comments and ratings, with counts (each change once per activity). With detail full, the new forum "+
 			"discussions' subjects and authors (read live, never stored; of the 20 forums changed last). Answers \"what changed since yesterday\" and \"what did I "+
 			"miss in the forum this week\".",
 		obj(termProps(termCurrent, map[string]any{
@@ -97,7 +107,7 @@ func (k *kit) whatsNewTool() *Tool {
 			"hours":    intProp("hours back (default 24, at most 336)", 1, maxNewHours),
 			"detail":   detailProp(),
 		})),
-		[]string{moodle.FnUsersCourses, moodle.FnUpdatesSince, moodle.FnContents, moodle.FnDiscussions},
+		[]string{moodle.FnUsersCourses, moodle.FnUpdatesSince, moodle.FnContents, moodle.FnDiscussions, moodle.FnSubmissionStatus},
 		func(c *call, in whatsNewIn) (any, error) {
 			id, err := c.courseByName(in.CourseID, in.Course)
 			if err != nil {
@@ -131,6 +141,10 @@ func (k *kit) whatsNewTool() *Tool {
 			if err := c.newDiscussions(&out, forums, since, &probs); err != nil {
 				return nil, err
 			}
+			if err := c.checkSubmissions(&out, since); err != nil {
+				return nil, err
+			}
+			countChanges(&out)
 			slices.SortStableFunc(out.Activities, func(a, b changedActivity) int {
 				return cmp.Or(cmp.Compare(timeSec(b.At), timeSec(a.At)), cmp.Compare(a.Course, b.Course))
 			})
@@ -177,8 +191,7 @@ func (c *call) changedModules(cs []moodle.Course, since time.Time, probs *proble
 type forumAt struct{ act, forum int64 }
 
 // changedActivities names the changed activities (one light contents
-// read per course with changes, in one batch) and counts the changes
-// into out. With isFull it returns the forums with new discussions.
+// read per course with changes, in one batch) into out. With isFull it returns the forums with new discussions.
 func (c *call) changedActivities(out *whatsNewOut, withChanges []moodle.Course, changed map[int64][]moodle.UpdatedInstance,
 	isFull bool, probs *problems,
 ) ([]forumAt, error) {
@@ -211,7 +224,7 @@ func (c *call) changedActivities(out *whatsNewOut, withChanges []moodle.Course, 
 			case !ok:
 				continue // not visible to the user (anymore)
 			}
-			a, forum := c.changedActivity(out, co, u, m, isFull)
+			a, forum := c.changedActivity(co, u, m, isFull)
 			if forum {
 				forums = append(forums, forumAt{act: int64(len(out.Activities)), forum: m.Instance})
 			}
@@ -221,13 +234,17 @@ func (c *call) changedActivities(out *whatsNewOut, withChanges []moodle.Course, 
 	return forums, nil
 }
 
-// changedActivity is one changed activity with its change labels, its
-// changes counted into out; forum: a forum with new discussions.
-func (c *call) changedActivity(out *whatsNewOut, co moodle.Course, u moodle.UpdatedInstance, m moodle.Module, isFull bool) (changedActivity, bool) {
-	a := changedActivity{CourseID: co.ID, Course: co.ShortName, CMID: u.ID, Name: m.Name, Type: m.ModName, Changes: []string{}}
+// changedActivity is one changed activity with its change labels and
+// its changes per counts key; forum: a forum with new discussions.
+func (c *call) changedActivity(co moodle.Course, u moodle.UpdatedInstance, m moodle.Module, isFull bool) (changedActivity, bool) {
+	a := changedActivity{CourseID: co.ID, Course: co.ShortName, CMID: u.ID, Name: activityName(m), Type: m.ModName, Changes: []string{},
+		keys: map[string]int{}}
 	var latest int64
 	forum := false
 	for _, up := range u.Updates {
+		if up.Name == "submissions" && m.ModName == "assign" {
+			a.assign = m.Instance
+		}
 		label := areaLabels[up.Name]
 		if label == "" {
 			label = strings.ReplaceAll(up.Name, "_", " ")
@@ -238,12 +255,12 @@ func (c *call) changedActivity(out *whatsNewOut, co moodle.Course, u moodle.Upda
 		if !slices.Contains(a.Changes, label) {
 			a.Changes = append(a.Changes, label)
 		}
-		key := countKey(up.Name)
+		n := 1
 		if up.Name == "discussions" {
-			out.Counts[key] += max(1, len(up.ItemIDs))
-		} else {
-			out.Counts[key]++
+			n = max(1, len(up.ItemIDs))
 		}
+		key := countKey(up.Name)
+		a.keys[key] = max(a.keys[key], n)
 		latest = max(latest, up.TimeUpdated)
 		forum = forum || up.Name == "discussions" && m.ModName == "forum" && isFull
 	}
@@ -254,7 +271,6 @@ func (c *call) changedActivity(out *whatsNewOut, co moodle.Course, u moodle.Upda
 // newDiscussions reads the new discussions of the changed forums (of the
 // maxForumReads changed last) into out, in one batch.
 func (c *call) newDiscussions(out *whatsNewOut, forums []forumAt, since time.Time, probs *problems) error {
-	out.Counts["activities"] = len(out.Activities)
 	if len(forums) > maxForumReads {
 		slices.SortStableFunc(forums, func(a, b forumAt) int {
 			return cmp.Compare(timeSec(out.Activities[b.act].At), timeSec(out.Activities[a.act].At))
@@ -291,6 +307,98 @@ func (c *call) newDiscussions(out *whatsNewOut, forums []forumAt, since time.Tim
 		out.Activities[f.act].Discussions = list
 	}
 	return nil
+}
+
+// activityName is an activity's name as the answer shows it: trimmed,
+// and a label named by dashes alone ("---", a separator on the course
+// page) as what it is.
+func activityName(m moodle.Module) string {
+	name := strings.TrimSpace(m.Name)
+	if strings.IndexFunc(name, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) < 0 {
+		if m.ModName == "label" {
+			return "text on the course page"
+		}
+		return cmp.Or(m.ModName, name)
+	}
+	return name
+}
+
+// submissionLabel and recordLabel name a changed submission area: the
+// user's (or the group's) submission when its status shows it changed in
+// the window, else a record whose meaning is unknown.
+const (
+	submissionLabel = "your submission"
+	recordLabel     = "submission record"
+)
+
+// checkSubmissions reads the submission status of the assignments whose
+// submission area changed (at most maxStatusPerCall, in one batch).
+// Moodle also reports an empty record it created itself (on grading, or
+// a teacher's action on an old sheet): a submission that is still new,
+// or that the user last changed before since, is no news and its change
+// is dropped (with the activity, when nothing else changed). A status
+// not read leaves the change as a submission record.
+func (c *call) checkSubmissions(out *whatsNewOut, since time.Time) error {
+	var at []int
+	var reqs []moodle.Req
+	for i, a := range out.Activities {
+		if a.assign != 0 && len(reqs) < maxStatusPerCall && c.ws.Has(moodle.FnSubmissionStatus) {
+			at = append(at, i)
+			reqs = append(reqs, moodle.SubmissionStatusReq(a.assign))
+		}
+	}
+	res, err := c.batch(reqs)
+	if err != nil {
+		return err
+	}
+	verdict := map[int]bool{} // activity index: the change is the user's submission
+	for j, i := range at {
+		var st moodle.SubmissionStatus
+		if moodle.Decode(res[j], &st) != nil {
+			continue
+		}
+		sub := st.Own()
+		verdict[i] = sub != nil && sub.Status != "new" && sub.TimeModified >= since.Unix()
+	}
+	kept := out.Activities[:0]
+	for i, a := range out.Activities {
+		if a.assign != 0 {
+			mine, read := verdict[i]
+			switch {
+			case !read:
+				a.Changes = relabel(a.Changes, submissionLabel, recordLabel)
+			case !mine:
+				a.Changes = slices.DeleteFunc(a.Changes, func(l string) bool { return l == submissionLabel })
+				delete(a.keys, "submissions")
+			}
+		}
+		if len(a.Changes) > 0 {
+			kept = append(kept, a)
+		}
+	}
+	out.Activities = kept
+	return nil
+}
+
+// relabel replaces label from with to in changes.
+func relabel(changes []string, from, to string) []string {
+	for i, l := range changes {
+		if l == from {
+			changes[i] = to
+		}
+	}
+	return changes
+}
+
+// countChanges counts the activities and their changes into out, each
+// change area of an activity once.
+func countChanges(out *whatsNewOut) {
+	out.Counts["activities"] = len(out.Activities)
+	for _, a := range out.Activities {
+		for k, n := range a.keys {
+			out.Counts[k] += n
+		}
+	}
 }
 
 // sinceOf reads the start of a "what changed" window; date tells that

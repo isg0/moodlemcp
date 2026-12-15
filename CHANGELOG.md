@@ -44,6 +44,9 @@ The first public release.
   column: an assignment's or quiz's maximum comes from the activity.
   `leftOut` names each item with its reason, and a course total that is
   no number (such as "No") moves to `totalText`.
+- `moodle_whats_new` counts a new grade once, not once per Moodle area;
+  an empty submission record Moodle created on an old sheet is no longer
+  "your submission", and attachment areas read as files.
 
 ### Upgrading from a development build
 
