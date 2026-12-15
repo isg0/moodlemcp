@@ -399,6 +399,10 @@ development state on `main`.
 
 ### Changed
 
+- The project's home is GitHub (`github.com/isg0/moodlemcp`): clone URL,
+  plugin marketplace, issues and private vulnerability reports. Install
+  with `go install github.com/isg0/moodlemcp/cmd/moodlemcp@latest`. CI and
+  the release binaries stay on the GitLab mirror's Package Registry.
 - Docs: the README lists every tool with its arguments, the ten prompts and
   the template resources, and has troubleshooting rows for the messages of
   the file reader, search, forum and notification tools, the prompts and

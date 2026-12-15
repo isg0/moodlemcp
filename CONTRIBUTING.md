@@ -1,7 +1,8 @@
 # Contributing
 
 Thank you for helping. moodlemcp is a work in progress, so please open an
-issue to discuss a larger change before you build it.
+[issue](https://github.com/isg0/moodlemcp/issues) to discuss a larger
+change before you build it.
 
 ## License of contributions
 
@@ -19,8 +20,9 @@ Apache-2.0.
   fake Moodle in `internal/testmoodle`.
 - **No course material.** Don't add slides, exercise sheets, exams or
   solutions from any course, not even as test files.
-- **Security problems** go through a confidential issue, not a public one or
-  a pull request; see [SECURITY.md](SECURITY.md).
+- **Security problems** go through GitHub's private vulnerability
+  reporting, not a public issue or a pull request; see
+  [SECURITY.md](SECURITY.md).
 - **Tools and AI assistants** are fine to use. You stay responsible for what
   you submit: review it, test it and make sure you may license it.
 
@@ -92,7 +94,7 @@ The first full run downloads and builds the pinned tools, which takes a few
 minutes and about 1 GB in Go's caches. When the disk gets low,
 `go clean -cache -testcache` frees that space; it is rebuilt on the next run.
 
-## Before you open a merge request
+## Before you open a pull request
 
 ```sh
 scripts/check.sh            # formatting and shell syntax, lint, tests with the race detector and the coverage floor, script linters, vulnerabilities, secrets, licenses, release age
@@ -101,7 +103,8 @@ scripts/check.sh doctor     # which programs the steps need, and which are missi
 scripts/check.sh mutation   # mutation testing (slow, not a default step); MUTATION_PACKAGES=tools for one package
 ```
 
-It has to pass; CI runs the same script, step by step. What it needs is in
+It has to pass. CI runs the same script, step by step, on the project's
+GitLab mirror (`.gitlab-ci.yml`); GitHub runs no CI, so run it yourself. What it needs is in
 [Development setup](#development-setup); a step whose tool is missing fails
 and says so, so leave such a step out by naming the others, for example
 `scripts/check.sh fmt lint test vuln licenses age`. New
@@ -120,7 +123,8 @@ it anyway and the reason.
 
 ## Releases
 
-A release is a tag `vX.Y.Z` on `main`. Before you tag:
+A release is a tag `vX.Y.Z` on `main`, pushed to the GitLab mirror, where
+the release pipeline runs. Before you tag:
 
 1. Set `"version": "X.Y.Z"` in `.claude-plugin/plugin.json`. The launcher
    downloads the plugin's own version, so the tag and this field must agree.
@@ -139,7 +143,8 @@ and then `release:publish`:
   `moodlemcp X.Y.Z SHA256SUMS`. On a tag it fails without the key. When
   `scripts/minisign.pub` is in the repository, the new signature must
   verify with it.
-- Only then is `dist/` uploaded to the Generic Package Registry.
+- Only then is `dist/` uploaded to the GitLab mirror's Generic Package
+  Registry.
 
 The launcher checks the signature when the plugin holds
 `scripts/minisign.pub`, and accepts it only when the trusted comment names
@@ -166,7 +171,8 @@ PowerShell 5.1 needs for the non-ASCII letter in its header.
 
 ### Project settings (once, by a maintainer)
 
-CI cannot set these; the release relies on them:
+These are settings of the GitLab mirror. CI cannot set them; the release
+relies on them:
 
 - **Protected tags:** Settings, Repository, Protected tags: protect `v*`,
   allowed to create: Maintainers. Only a protected tag gets protected

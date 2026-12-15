@@ -2,11 +2,9 @@
 
 ## Reporting a vulnerability
 
-Please report security problems privately, not in a public issue:
-
-- open a **confidential issue** at
-  <https://gitlab.com/isg0/moodlemcp/-/issues/new?issue[confidential]=true>
-  (tick "This issue is confidential" if the box is not already set).
+Please report security problems privately, not in a public issue. Use
+GitHub's private vulnerability reporting:
+<https://github.com/isg0/moodlemcp/security/advisories/new>.
 
 Please include:
 - the version (`moodlemcp version` or the commit);
@@ -17,7 +15,7 @@ Never include real tokens, passwords or other people's Moodle data. A
 synthetic example is enough.
 
 You will get an answer as soon as possible. Once a fix is released, the
-issue is made public, crediting you if you want.
+advisory is published, crediting you if you want.
 
 ## Supported versions
 
