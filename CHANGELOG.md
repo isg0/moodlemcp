@@ -443,6 +443,12 @@ development state on `main`.
 - A function the site does not offer is a note, not an incomplete answer,
   unless the site's Moodle line has it in its mobile service (a quiz
   attempts function on 4.5 and 5.x).
+- `moodle_read_file`: an outline of one entry per page or slide gives
+  consecutive pages with the same title one entry over their range and
+  clips titles to 60 characters. A longer outline than 120 entries ends
+  with a continue value (`outline 121`) that lists the next entries, and
+  mode `outline` takes `pages` to list the entries of those pages; the
+  entries past the 120th could not be reached before.
 
 ### Fixed
 
