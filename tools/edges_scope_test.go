@@ -4,6 +4,7 @@
 package tools_test
 
 import (
+	"net/netip"
 	"strconv"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/isg0/moodlemcp/internal/testmoodle"
 	"github.com/isg0/moodlemcp/moodle"
+	"github.com/isg0/moodlemcp/netguard"
 	"github.com/isg0/moodlemcp/tools"
 )
 
@@ -200,5 +202,61 @@ func TestMemoryConfirmStoreSweepsWhenExactlyFull(t *testing.T) {
 	later := now.Add(2 * time.Minute)
 	if err := s.PutToken(ctx, "fresh", "b", later.Add(time.Minute), later); err != nil {
 		t.Errorf("after the others expired: %v", err)
+	}
+}
+
+// Without a highlighted section (marker 0) no section is highlighted,
+// section 0 included.
+func TestNoMarkerHighlightsNothing(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	v := e.ok(tools.ToolCourseContents, `{"courseId":12,"detail":"full"}`)
+	for _, s := range items(v, "sections") {
+		if s["highlighted"] != nil {
+			t.Errorf("section %v highlighted", s["number"])
+		}
+	}
+}
+
+// The audit event of a failed call carries its public error text; a
+// successful call's carries none.
+func TestEventErrorText(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.ok(tools.ToolCalendar, `{}`)
+	a := e.call(tools.ToolForumPosts, `{"discussionId":999}`, tools.Confirm{})
+	e.pol.mu.Lock()
+	defer e.pol.mu.Unlock()
+	if len(e.pol.events) != 2 {
+		t.Fatalf("%d events", len(e.pol.events))
+	}
+	if ok := e.pol.events[0]; ok.Error != "" || ok.Outcome == tools.OutcomeError {
+		t.Errorf("successful call event %+v", ok)
+	}
+	if bad := e.pol.events[1]; a.Err == "" || bad.Error != a.Err || bad.Outcome != tools.OutcomeError {
+		t.Errorf("failed call event %+v, answer %q", bad, a.Err)
+	}
+}
+
+// An answer at 90 % of the output cap comes back whole.
+func TestAnswerBelowTheCapIsWhole(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	evs := make([]map[string]any, 90)
+	for i := range evs {
+		evs[i] = map[string]any{"id": i + 1, "name": "Event " + strconv.Itoa(i), "courseid": testmoodle.CourseAlgo, "eventtype": "course",
+			"timestart": testmoodle.Now + int64(i)*60}
+	}
+	e.f.Lock(func() { e.f.Override[moodle.FnCalendarEvents] = calendarAnswer(evs...) })
+	size := len(e.call(tools.ToolCalendar, `{}`, tools.Confirm{}).Value)
+	mc := moodle.New(netguard.New(netguard.Options{AllowHTTP: true, AllowAddr: func(netip.Addr) bool { return true }}))
+	reg, err := tools.New(mc, tools.Options{Now: func() time.Time { return time.Unix(testmoodle.Now, 0) }, MaxOutputBytes: size * 10 / 9})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.reg = reg
+	v := e.ok(tools.ToolCalendar, `{}`)
+	if v["truncated"] != nil || len(list(v["events"])) != 90 {
+		t.Errorf("an answer of 90 %% of the cap: truncated %v, %d events", v["truncated"], len(list(v["events"])))
 	}
 }

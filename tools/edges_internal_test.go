@@ -491,3 +491,35 @@ func TestStatusOfWithoutLastAttempt(t *testing.T) {
 		t.Errorf("status %v", out)
 	}
 }
+
+// Attachments of exactly the cap in all are sent; one byte more is not.
+func TestAttachmentsAtTheCap(t *testing.T) {
+	t.Parallel()
+	half := make([]byte, MaxAttachmentBytes/2)
+	if _, err := attachments([]Attachment{{Data: half}, {Data: make([]byte, MaxAttachmentBytes-len(half))}}, "tok"); err != nil {
+		t.Errorf("exactly the cap: %v", err)
+	}
+	if _, err := attachments([]Attachment{{Data: half}, {Data: make([]byte, MaxAttachmentBytes-len(half)+1)}}, "tok"); err != errAttachmentTooLarge {
+		t.Errorf("one byte over: %v", err)
+	}
+}
+
+// The texts of schema errors: an empty list names nothing, the function
+// name pattern names its form and another pattern none.
+func TestSchemaErrorTexts(t *testing.T) {
+	t.Parallel()
+	for _, v := range []any{[]string{}, []any{}} {
+		if s, ok := listText(v); ok || s != "" {
+			t.Errorf("%#v: %q %v", v, s, ok)
+		}
+	}
+	if s, ok := listText([]any{"a", 2}); !ok || s != "a, 2" {
+		t.Errorf("list: %q %v", s, ok)
+	}
+	if f := patternForm(map[string]any{"pattern": `^[a-z0-9_]{3,100}$`}); f != "lower-case letters, digits and _" {
+		t.Errorf("function name form %q", f)
+	}
+	if f := patternForm(map[string]any{"pattern": "p"}); f != "" {
+		t.Errorf("other pattern form %q", f)
+	}
+}
