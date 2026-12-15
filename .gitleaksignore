@@ -1,5 +1,4 @@
-fd3f5e45918cf3f0567440cdd8712b6ed13ef536:cmd/moodlemcp/launch_test.go:generic-api-key:179
 cmd/moodlemcp/launch_test.go:generic-api-key:179
-978b04620fea18fc5ccb362e52410679aa903f1e:tools/session_print_test.go:generic-api-key:20
-0e79fdad83f5112be855e1536bb580325f8b0b25:cmd/moodlemcp/launch_ps1_test.go:generic-api-key:227
-5e84044b4b8b271d019cb58e462e150e16e54030:cmd/moodlemcp/loginbrowser_test.go:generic-api-key:26
+2efce38978b7a905ea066440011d6c3d5e78d5ce:cmd/moodlemcp/loginbrowser_test.go:generic-api-key:26
+de55085ffc8ad4059b0f74da4af39fb9f2c0bd79:cmd/moodlemcp/launch_ps1_test.go:generic-api-key:227
+820b1b7341f38fc03199378e8bf7c0b973cde7a4:tools/session_print_test.go:generic-api-key:20
