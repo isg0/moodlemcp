@@ -346,9 +346,9 @@ the first one that sets a value wins.
 | `--token-file` | `MOODLE_TOKEN_FILE` | `tokenFile` | File with the token; refused if group or others can read it or another user owns it (Unix) |
 | | `MOODLE_TOKEN` | | The token itself (wins over a token file from the environment or config file; `--token-file` wins over it) |
 | `--allow-write` | `MOODLEMCP_ALLOW_WRITE` | `allowWrite` | Offer the write tools (default off). The variable takes `true`, `false`, `1` or `0`; anything else is an error |
-| `--tools moodle_due,discovery` | `MOODLEMCP_TOOLS` | `tools` | Offer only these tools: tool names or the groups `read`, `discovery`, `teach`, `write`, `local` (comma-separated or repeated; `moodlemcp tools` lists them). A name that is no tool or group is an error. It never turns writes on |
+| `--tools moodle_due,discovery` | `MOODLEMCP_TOOLS` | `tools` | Offer only these tools: tool names or the groups `read`, `discovery`, `teach`, `write`, `local`, `graph` (comma-separated or repeated; `moodlemcp tools` lists them). A name that is no tool or group is an error. It never turns writes on |
 | `--deny-tools teach` | `MOODLEMCP_DENY_TOOLS` | `denyTools` | Never offer these tools or groups; wins over `--tools`. Unlike the other settings, the three add up: a tool any of them denies stays denied |
-| `--data-dir ~/Uni` | `MOODLEMCP_DATA_DIR` | `dataDir` | The one folder moodlemcp may write to, which must exist. Off by default; with it, `moodle_download` saves course files into its `downloads` folder ([Download course files](#download-course-files)). Over stdio only: HTTP mode never offers it, and `--allow-write` neither needs nor turns it on |
+| `--data-dir ~/Uni` | `MOODLEMCP_DATA_DIR` | `dataDir` | The one folder moodlemcp may write to, which must exist. Off by default; with it, `moodle_download` saves course files into its `downloads` folder ([Download course files](#download-course-files)) and the graph tools keep the course graph in its `graph` folder ([Course graph](#course-graph)). Over stdio only: HTTP mode never offers it, and `--allow-write` neither needs nor turns it on |
 | `--courses 12,13` | | `courses` | Only these course ids; turns the generic read call off. Positive whole numbers; a set but empty list (`--courses ""`, `"courses": []`) is an error, not "every course" |
 | `--rate` | | `ratePerMinute` | Most tool calls per minute, at least 1 (default 60) |
 | `--http 127.0.0.1:8765` | | `http` | Serve Streamable HTTP instead of stdio |
@@ -870,8 +870,9 @@ the config file; the folder must exist) the server offers
 `moodle_download` (group `local`) over stdio. It is off by default, never
 offered in HTTP mode, and separate from `--allow-write`: it writes to your
 disk, never to Moodle. The data folder is meant for everything moodlemcp
-keeps on your disk: downloads go into its `downloads` folder now; later
-the graph file and the files a hand-in uploads will live there too.
+keeps on your disk: downloads go into its `downloads` folder, the course
+graph into its `graph` folder ([Course graph](#course-graph)); later the
+files a hand-in uploads will live there too.
 
 | Tool | What it does |
 | --- | --- |
@@ -915,6 +916,52 @@ an hour per run and exits with 1 when a file failed:
 
 ```sh
 moodlemcp download --to ~/Uni --semester "WiSe 2026/27" --kinds sheet,solution --dry-run
+```
+
+### Course graph
+
+With a data folder the server also offers four tools of group `graph`
+(over stdio only, never in HTTP mode) that keep a course knowledge graph
+in one SQLite file, `graph/moodle.db` in the data folder (mode 0600).
+Without a data folder there are no graph tools.
+
+| Tool | What it does |
+| --- | --- |
+| `moodle_graph_sync` | Reads courses into the graph, only when asked: courses, sections, activities, files and, for new or changed files, their headings (outline levels 1 and 2), deadlines of assignments and quizzes, and sentences of the course's own texts that name the exam (Klausur, Prüfung, Zulassung, Bonus, Hilfsmittel, exam, admission). Topics come from section names and headings, cleaned of numbering ("Woche 3:", "1.2") and generic words ("Einführung", "Literatur", "Blatt 2"), and folded the way `moodle_search` folds names. Courses like the other tools (`courseId`, `term`, `semester`, `teacher`); `outlines: false` skips the files. At most 30 files' outlines a call; the rest follow on the next sync |
+| `moodle_graph_query` | `ask`: `topics` of a course, `material` on a topic across courses (a topic id or a German or English name), `overlap` (topics two or more courses cover), `practice` (a course's exam rules, open deadlines and topics ranked by the exercises on them, with prerequisites), `node` (one node and its links), `search` (words of labels, SQLite FTS5) and `stats`. Reads only the file |
+| `moodle_graph_write` | The agent's own additions, to the file only: `topic`, `link` (`covers` from material to a topic, `prerequisite_of` and `same_topic_as` between topics, with a `confidence` and a `reason`), `unlink` (only links added this way) and `alias` (another German or English name of a topic). A prerequisite that closes a cycle is refused |
+| `moodle_graph_export` | Writes `graph/export`: an Obsidian vault (`obsidian/<kind>/<name>.md`, one note per node, frontmatter with id, kind, course, source, stale, the Moodle link and due date, the links as `[[wikilinks]]` in the body), `moodle.graphml` (Gephi, yEd, Cytoscape, NetworkX), `moodle.cytoscape.json` (Cytoscape.js elements) and `moodle-mermaid.md` (one Mermaid diagram per course, at most 300 links and 40,000 characters each, below Mermaid's 500 and 50,000). `courseId` exports one course (`course-<id>.*`), `includeStale` adds what Moodle no longer has |
+
+How it behaves:
+
+- **Nothing is deleted silently.** What a sync does not see again in
+  Moodle is marked stale (`stale: true` in answers and exports), never
+  removed. Topics and links the agent added survive every sync.
+- **Topics meet across courses and languages.** A topic's key is its
+  folded name; a German and English alias list ships with the server
+  ("Lineare Algebra" and "Linear Algebra", "Ableitung" and "Derivative",
+  about 70 topics), and the agent can add names (`alias`) and
+  `same_topic_as` links.
+- **What the file holds.** Names, headings, links, dates and exam-rule
+  sentences of at most 240 characters from the course's own texts
+  (section summaries, activity descriptions). Never a file's text, never
+  forum posts and never other people's names or tokens.
+- **Your edits of an export stay.** A manifest
+  (`graph/export/.moodlemcp-export.json`) keeps the SHA-256 of every file
+  written. A file you changed is left as it is (`kept`), and a file of a
+  node that is no longer exported is removed only when it is unchanged.
+- **The file is yours.** Any SQLite tool opens it (DB Browser for SQLite,
+  Datasette, Python). Tables `node`, `edge` and `alias`; `node_fts` is the
+  full-text index. A symbolic link at the folder or the file is refused.
+
+From the command line: `moodlemcp graph sync` (with `--course`, `--term`,
+`--term-from`, `--term-to`, `--semester`, `--teacher`, `--no-outlines`)
+and `moodlemcp graph export` (`--format obsidian,graphml,cytoscape,mermaid`,
+`--course`, `--stale`) on the data folder:
+
+```sh
+moodlemcp graph sync --data-dir ~/Uni --semester "WiSe 2026/27"
+moodlemcp graph export --data-dir ~/Uni --format obsidian
 ```
 
 ## Prompts
@@ -1132,9 +1179,15 @@ without it is "verified by hand (not machine-checked)"; anything else is
   never overwrites a file you changed and fetches only the course's own
   files (from `webservice/pluginfile.php`, the token in the POST body).
   Links to other sites are listed, never fetched.
-- **Nothing is stored.** Every answer is read live from Moodle; only
-  `moodle_download` writes, the files you asked for and their manifest,
-  into the data folder. What the
+- **The course graph stays local.** The graph tools exist only with a
+  data folder and only over stdio. The file holds structure, names,
+  headings, dates and short exam-rule sentences, never a file's text,
+  forum posts or other people's names; a sync from Moodle runs only when
+  asked, and nothing in Moodle changes.
+- **Nothing is stored unless you name a data folder.** Every answer is
+  read live from Moodle; only `moodle_download` (the files you asked for
+  and their manifest) and the graph tools (`graph/moodle.db` and its
+  exports) write, into the data folder. What the
   assistant receives does reach your AI provider and your client's chat
   history; see [Responsible use](docs/responsible-use.md).
 - **Teacher tools never widen access.** They rely on Moodle's own

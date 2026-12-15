@@ -974,3 +974,87 @@ into my folder"). What was decided:
   calls `moodle_download` through the registry with the selection as
   flags and saves into `DIR` itself; without `--to` into the data
   folder's `downloads` folder.
+
+## Addendum 2026-12-15: a course knowledge graph in SQLite
+
+The user wants a live course knowledge graph: what each course covers,
+where the material on a topic is, which topics courses share, and what
+to practice for an exam, kept between sessions and viewable in the
+user's own tools. What was decided:
+
+- **SQLite through `modernc.org/sqlite`.** v1.64.0, the newest release
+  at least 14 days old on 2026-12-15 (BSD-3-Clause; its dependencies
+  are BSD, MIT and Apache-2.0, all on the allowlist). It is SQLite's C
+  translated to Go, so the release builds keep `CGO_ENABLED=0` for all
+  six targets, and it includes FTS5 and JSON functions. Recursive common
+  table expressions cover what the graph needs (everything a course
+  contains, prerequisite chains, `same_topic_as` groups, topics shared
+  by courses) in milliseconds: a few courses make thousands of nodes,
+  not millions. The file opens in any SQLite tool the user already has.
+  The binary grows by about 5 MB (see the commit). `depguard` now allows
+  this one module in shipped code.
+- **Not Kùzu, not DuckDB.** Kùzu, the embedded Cypher engine, was
+  archived in October 2025; its fork's Go binding trails the engine and
+  needs cgo. DuckDB with the DuckPGQ extension needs cgo and prebuilt
+  native libraries per target (no Windows on arm64), and loads the
+  extension over the network at runtime, a supply-chain hole; DuckPGQ is
+  a research project. Both would break the cgo-free cross builds and
+  open the file only in their own tools. Cayley is unmaintained since
+  2019; a key-value store would mean writing a graph engine.
+- **One file in the data folder, stdio only.** `<data>/graph/moodle.db`,
+  0600 (the token file's rule); the folder is made through `os.Root`
+  (the `datadir` package), and a symbolic link at the folder, the file
+  or SQLite's `-journal`, `-wal` and `-shm` names is refused. SQLite
+  itself opens the file by path, so this is a check before the open, not
+  an `os.Root` operation. Without a data folder there are no graph tools,
+  and HTTP mode never gets the folder. The tools are group `graph`, so
+  `--deny-tools graph` takes them away.
+- **Tables.** `node` (id, kind, label, folded label, course, URL, JSON
+  properties, source, first and last seen, stale), `edge` (source,
+  target, kind, source, confidence, reason, seen, stale), `alias`
+  (folded name, the topic key it stands for, `de` or `en`, source) and
+  `node_fts` (FTS5 over labels). Node kinds: course, section, activity,
+  file, heading, deadline, exam_rule, topic. Edge kinds: contains,
+  covers, prerequisite_of, same_topic_as, has_deadline. Ids come from
+  Moodle (`course:12`, `section:41`, `cm:901`, `file:<cmid>/<path>`); a
+  topic's id is its folded name (`topic:lineare algebra`).
+- **Sync only when asked.** `moodle_graph_sync` and `moodlemcp graph
+  sync`, never as a side effect of another tool. One transaction per
+  course; a sync's time is later than every earlier one, and what it does
+  not see again is marked stale, never deleted. A course Moodle no longer
+  lists is marked stale only when the sync read the whole course list
+  (`term: "all"` without filters) and the policy allows the course. A
+  read that failed keeps what it would have refreshed. Files are read for
+  their outline only when new or changed (`timemodified`), at most 30 a
+  call, through the registry's budget for files without waiting.
+- **What is stored.** Structure, names, headings (levels 1 and 2, at
+  most 60 a file), URLs without tokens, due dates, and exam-rule
+  sentences of at most 240 characters from the course's own texts
+  (section summaries, activity and label descriptions) found by keywords
+  (Klausur, Prüfung, Zulassung, Bonus, Hilfsmittel, Testat, exam,
+  admission, midterm, retake). Never a file's text, never forum posts,
+  never other people's names. "Nothing is stored" becomes "nothing is
+  stored unless you name a data folder".
+- **Topics without a model in the server.** Topics are derived from
+  section names and headings, cleaned of numbering and course-structure
+  words ("Woche 3:", "Aufgabe 2:", "1.2"), dates and generic names
+  ("Einführung", "Literatur", sheet names). The key is the name folded
+  the way `moodle_search` folds it (lower case, marks dropped, umlauts
+  written out). A German and English alias list ships with the server
+  (`graph/aliases.txt`, about 70 topics), so "Linear Algebra" and
+  "Lineare Algebra" are one topic.
+- **The agent writes the file, not Moodle.** Once the folder is set,
+  `moodle_graph_write` adds topics, `covers`, `prerequisite_of` (a
+  cycle is refused) and `same_topic_as` links with a confidence and a
+  reason, and aliases. It removes only links the agent or the user
+  added. No confirmation: it changes only the local file, and a sync
+  never overwrites these additions.
+- **Exports, no visualization.** `moodle_graph_export` writes an
+  Obsidian vault (one note per node, frontmatter, the links as body
+  wikilinks, which graph view and backlinks see), GraphML, Cytoscape.js
+  elements JSON and Markdown with one Mermaid diagram per course, cut
+  below 300 links and 40,000 characters (Mermaid's defaults are 500 and
+  50,000, and Obsidian does not let users raise them). A manifest keeps
+  the SHA-256 of what it wrote: a file the user changed stays, and a file
+  of a node no longer exported is removed only when unchanged.
+  moodlemcp draws nothing itself.

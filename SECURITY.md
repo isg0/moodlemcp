@@ -60,6 +60,11 @@ security fixes.
   it), never overwriting a file the user changed, fetching only the
   course's own files, its limits, and that it is offered over stdio only
   and never in HTTP mode.
+- the course graph (`moodle_graph_*`, `moodlemcp graph`): the SQLite file
+  and its exports only below the data folder, refusing symbolic links,
+  never overwriting an export file the user changed, storing no file
+  text, forum posts or other people's names, the agent's writes reaching
+  only the local file, and that it is offered over stdio only.
 
 **Out of scope:** problems in Moodle itself, or in your institution's Moodle
 site. Report those to the Moodle project (<https://moodle.org/security>) or
