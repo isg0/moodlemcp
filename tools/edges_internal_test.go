@@ -5,6 +5,7 @@ package tools
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -162,7 +163,7 @@ func TestGenericAnswerEdges(t *testing.T) {
 	if _, err := genericAnswer("f", pad(maxCallRawBytes), "tok", 7, 2*maxCallRawBytes); err != nil {
 		t.Errorf("exactly the raw limit: %v", err)
 	}
-	if _, err := genericAnswer("f", pad(maxCallRawBytes+1), "tok", 7, 2*maxCallRawBytes); err != errCallTooLarge {
+	if _, err := genericAnswer("f", pad(maxCallRawBytes+1), "tok", 7, 2*maxCallRawBytes); !errors.Is(err, errCallTooLarge) {
 		t.Errorf("one byte over the raw limit: %v", err)
 	}
 	raw := pad(5000)
@@ -213,8 +214,8 @@ func TestFileGateServesExactFit(t *testing.T) {
 	waitFor(t, func() bool { return g.waiting() == 1 })
 	g.release(1) // 5 used, 8 do not fit
 	select {
-	case <-got:
-		t.Fatal("a waiter ran past the budget")
+	case err := <-got:
+		t.Fatalf("a waiter ran past the budget: %v", err)
 	case <-time.After(20 * time.Millisecond):
 	}
 	g.release(3) // 2 used, 8 fit exactly
@@ -500,7 +501,7 @@ func TestAttachmentsAtTheCap(t *testing.T) {
 	if _, err := attachments([]Attachment{{Data: half}, {Data: make([]byte, MaxAttachmentBytes-len(half))}}, "tok"); err != nil {
 		t.Errorf("exactly the cap: %v", err)
 	}
-	if _, err := attachments([]Attachment{{Data: half}, {Data: make([]byte, MaxAttachmentBytes-len(half)+1)}}, "tok"); err != errAttachmentTooLarge {
+	if _, err := attachments([]Attachment{{Data: half}, {Data: make([]byte, MaxAttachmentBytes-len(half)+1)}}, "tok"); !errors.Is(err, errAttachmentTooLarge) {
 		t.Errorf("one byte over: %v", err)
 	}
 }
