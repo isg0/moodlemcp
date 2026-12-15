@@ -700,14 +700,15 @@ func (d *Doc) lineRange(sel Selection) (start, end int, err error) {
 
 // Cells returns a range of cells ("B2:D40", "A:C" for whole columns, "5:9"
 // for whole rows) of a sheet (1-based), one line per row, at most maxRunes
-// characters.
+// characters. The cursor to the rest names the sheet:
+// "cells <sheet>!<range>", e.g. "cells 2!A7:A50".
 func (d *Doc) Cells(sheet int, rng string, maxRunes int) (Chunk, error) {
 	return d.cells(sheet, rng, maxRunes, false)
 }
 
 // Formulas is Cells with the formula text ("=A1*2") in place of the
-// computed value where a cell has a formula; its cursor starts with
-// "formulas ".
+// computed value where a cell has a formula; its cursor is
+// "formulas <sheet>!<range>".
 func (d *Doc) Formulas(sheet int, rng string, maxRunes int) (Chunk, error) {
 	return d.cells(sheet, rng, maxRunes, true)
 }
@@ -755,7 +756,7 @@ func (d *Doc) cells(sheet int, rng string, maxRunes int, formulas bool) (Chunk, 
 				prefix = "formulas "
 			}
 			return Chunk{Text: b.String(), From: first, To: last, Tokens: EstimateTokens(n),
-				Continue: prefix + cellName(c1, r) + ":" + cellName(c2, min(r2, 1<<20))}, nil
+				Continue: prefix + strconv.Itoa(sheet) + "!" + cellName(c1, r) + ":" + cellName(c2, min(r2, 1<<20))}, nil
 		}
 		if first == 0 {
 			first = r
