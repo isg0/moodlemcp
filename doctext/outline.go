@@ -619,6 +619,9 @@ func (d *Doc) Read(sel Selection, maxRunes int) (Chunk, error) {
 		if d.Unit != UnitLine && l.unit != unit {
 			marker = d.marker(l.unit)
 			add += utf8.RuneCountInString(marker) + 1
+			if i > start {
+				add++ // the blank line before the marker
+			}
 		}
 		if maxRunes > 0 && n+add > maxRunes && i > start {
 			stop = i
