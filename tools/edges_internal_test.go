@@ -478,3 +478,16 @@ func TestDistance(t *testing.T) {
 		t.Error("no time is not the farthest")
 	}
 }
+
+// A submission status without a last attempt shows only the submission.
+func TestStatusOfWithoutLastAttempt(t *testing.T) {
+	t.Parallel()
+	var st moodle.SubmissionStatus
+	if err := json.Unmarshal([]byte(`{"warnings":[]}`), &st); err != nil {
+		t.Fatal(err)
+	}
+	out := statusOf(&st, time.UTC)
+	if out["submission"] != "none" || out["grading"] != nil || out["locked"] != nil {
+		t.Errorf("status %v", out)
+	}
+}
