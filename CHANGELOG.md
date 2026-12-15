@@ -664,6 +664,10 @@ development state on `main`.
   handler for `moodlemcp://` after moodlemcp set itself as the default (a
   `mimeapps.list` that comes first), the login says so in one line and
   no longer prints "Registered moodlemcp:// links" on every run.
+- `moodle_list_functions`, `moodle_describe_function` and a refused
+  `moodle_call_readonly` give `tool_mobile_call_external_functions` the
+  reason "the server uses it itself for batching" instead of "area tool
+  is never reached".
 - `login --browser` with stdin at its end (not a terminal) no longer
   stops at once with "the link from Moodle's page is needed": it waits
   for the click, for at most 15 minutes. At a terminal an empty line asks

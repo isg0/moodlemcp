@@ -176,7 +176,7 @@ func (k *kit) listFunctionsTool() *Tool {
 					continue
 				}
 				item := map[string]any{"name": f.Name, "access": k.accessText(a, p)}
-				if why := moodle.DeniedReason(f.Name); why != "" {
+				if why := deniedReason(f.Name); why != "" {
 					item["reason"] = why
 				}
 				list = append(list, item)
@@ -227,7 +227,7 @@ func (k *kit) describeTool() *Tool {
 				out["offered"], out["version"] = true, f.Version
 			}
 		}
-		if why := moodle.DeniedReason(fn); why != "" {
+		if why := deniedReason(fn); why != "" {
 			out["reason"] = why
 		}
 		if d, ok := moodle.WriteDescription(fn); ok {
@@ -554,12 +554,27 @@ func marshalPlain(v any) ([]byte, error) {
 	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
 }
 
+// batchReason is why the batch function is denied to callers: the
+// server calls it itself.
+const batchReason = "the server uses it itself for batching (several read calls in one request); it is not called directly"
+
+// deniedReason is the allowlist's reason a function is denied ("" when
+// it is not), except for the batch function, which the allowlist's area
+// rule would call "never reached" although every batch goes through it.
+func deniedReason(fn string) string {
+	why := moodle.DeniedReason(fn)
+	if why != "" && fn == moodle.BatchFunction {
+		return batchReason
+	}
+	return why
+}
+
 // refusal is the text of a generic call the allowlist refused: the
 // allowlist's fixed reason for the function when it has one, never the
 // name the caller sent.
 func refusal(fn string, err error) string {
 	msg := err.Error()
-	if why := moodle.DeniedReason(fn); why != "" && !strings.Contains(msg, why) {
+	if why := deniedReason(fn); why != "" && !strings.Contains(msg, why) {
 		msg += ": " + why
 	}
 	return msg + " (read-only get functions only; see moodle_list_functions)"
