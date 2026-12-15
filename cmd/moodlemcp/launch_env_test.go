@@ -17,13 +17,13 @@ import (
 
 // tokenEnv are the token variables of a plugin start.
 var tokenEnv = []string{"MOODLE_TOKEN=moodle-token-should-not-leak", "MOODLEMCP_HTTP_TOKEN=http-token-should-not-leak",
-	"MOODLEMCP_GITLAB_TOKEN=gitlab-token-should-not-leak"}
+	"MOODLEMCP_GITHUB_TOKEN=github-token-should-not-leak"}
 
 // sawTokens is a stand-in body line that logs to $LEAK_LOG when a token
 // variable reaches it.
 //
 //nolint:gosec // a stand-in script line, no credential
-const sawTokens = `[ -n "${MOODLE_TOKEN:-}${MOODLEMCP_HTTP_TOKEN:-}${MOODLEMCP_GITLAB_TOKEN:-}" ] && printf '%s\n' "$(basename "$0") $*" >>"$LEAK_LOG"
+const sawTokens = `[ -n "${MOODLE_TOKEN:-}${MOODLEMCP_HTTP_TOKEN:-}${MOODLEMCP_GITHUB_TOKEN:-}" ] && printf '%s\n' "$(basename "$0") $*" >>"$LEAK_LOG"
 `
 
 // serverSees is a stand-in server that prints which tokens it got.

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -46,12 +48,12 @@ func repoRoot(t *testing.T) string {
 }
 
 // cleanEnv is the environment without the launcher's own settings. Its
-// GitLab is an unreachable local address, so a test that forgets to name
-// its own registry fails instead of downloading from the network.
+// GitHub is an unreachable local address, so a test that forgets to name
+// its own release server fails instead of downloading from the network.
 func cleanEnv(extra ...string) []string {
-	out := []string{"MOODLEMCP_GITLAB_URL=https://127.0.0.1:9"}
+	out := githubAt("https://127.0.0.1:9")
 	for _, kv := range os.Environ() {
-		if strings.HasPrefix(kv, "MOODLEMCP_") || strings.HasPrefix(kv, "CLAUDE_PLUGIN_") || strings.HasPrefix(kv, "GITLAB_TOKEN=") {
+		if strings.HasPrefix(kv, "MOODLEMCP_") || strings.HasPrefix(kv, "CLAUDE_PLUGIN_") || strings.HasPrefix(kv, "GITHUB_TOKEN=") {
 			continue
 		}
 		out = append(out, kv)
@@ -184,54 +186,146 @@ func TestLauncherPrebuiltIsChecked(t *testing.T) {
 	}
 }
 
-// release is a local GitLab package registry for the launcher tests: no
-// test ever downloads from the network.
+// release is a local GitHub for the launcher tests; no test ever downloads
+// from the network. Its web host answers releases/download/v<version>/<asset>
+// with a redirect to a second host (as github.com sends a release download
+// to objects.githubusercontent.com). Its API answers the release by tag and
+// each asset with Accept: application/octet-stream, again as a redirect to
+// the second host; a private fork's API wants the token and its web host
+// serves nothing.
 type release struct {
 	t       *testing.T
-	srv     *httptest.Server
+	srv     *httptest.Server // github.com and api.github.com
+	cdn     *httptest.Server // the host downloads are redirected to
 	ca      string
 	version string
-	token   string // required PRIVATE-TOKEN; "" for a public project
+	repo    string // owner/name: isg0/moodlemcp, or fork/moodlemcp for a private fork
+	token   string // the token a private fork wants; "" for a public repository
 	mu      sync.Mutex
 	files   map[string]string // by file name
-	paths   []string
-	tokens  []string // PRIVATE-TOKEN of every request
-	// redirect sends SHA256SUMS through a redirect when set.
+	paths   []string          // every request on both hosts; the second host's start with /cdn/
+	auths   []string          // the Authorization header of every request
+	// redirect sends the API's release by tag through a redirect (a
+	// renamed repository) when set.
 	redirect bool
 }
 
+// forkRepo is the repository of a private fork in these tests.
+const forkRepo = "fork/moodlemcp"
+
 func newRelease(t *testing.T, version, token string) *release {
 	t.Helper()
-	r := &release{t: t, version: version, token: token, files: map[string]string{}}
+	r := &release{t: t, version: version, token: token, repo: "isg0/moodlemcp", files: map[string]string{}}
+	if token != "" {
+		r.repo = forkRepo
+	}
 	r.srv = httptest.NewTLSServer(http.HandlerFunc(r.serve))
 	t.Cleanup(r.srv.Close)
+	r.cdn = httptest.NewTLSServer(http.HandlerFunc(r.serveCDN))
+	t.Cleanup(r.cdn.Close)
 	r.ca = filepath.Join(t.TempDir(), "ca.pem")
-	if err := os.WriteFile(r.ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: r.srv.Certificate().Raw}), 0o600); err != nil {
+	var ca []byte
+	for _, s := range []*httptest.Server{r.srv, r.cdn} {
+		ca = append(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: s.Certificate().Raw})...)
+	}
+	if err := os.WriteFile(r.ca, ca, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return r
 }
 
+func (r *release) record(req *http.Request) {
+	r.paths = append(r.paths, req.URL.EscapedPath())
+	r.auths = append(r.auths, req.Header.Get("Authorization"))
+}
+
+// toCDN redirects to the second host, as GitHub does with a signed address.
+func (r *release) toCDN(w http.ResponseWriter, req *http.Request, name string) {
+	http.Redirect(w, req, r.cdn.URL+"/cdn/"+name+"?X-Amz-Signature=test", http.StatusFound) //nolint:gosec // test: the fake release server's own second host
+}
+
 func (r *release) serve(w http.ResponseWriter, req *http.Request) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.paths = append(r.paths, req.URL.EscapedPath())
-	r.tokens = append(r.tokens, req.Header.Get("PRIVATE-TOKEN"))
-	if r.token != "" && req.Header.Get("PRIVATE-TOKEN") != r.token {
-		http.Error(w, "401", http.StatusUnauthorized)
-		return
-	}
-	base := "/api/v4/projects/isg0%2Fmoodlemcp/packages/generic/moodlemcp/" + r.version + "/"
+	r.record(req)
 	p := req.URL.EscapedPath()
-	if p == base+"SHA256SUMS" && r.redirect {
-		http.Redirect(w, req, "/moved/SHA256SUMS", http.StatusFound)
+	tag := "v" + r.version
+	// The web host: public downloads only.
+	if name, ok := strings.CutPrefix(p, "/"+r.repo+"/releases/download/"+tag+"/"); ok {
+		if r.token != "" {
+			http.NotFound(w, req)
+			return
+		}
+		r.toCDN(w, req, name)
 		return
 	}
-	if p == "/moved/SHA256SUMS" {
-		p = base + "SHA256SUMS"
+	api := "/repos/" + r.repo + "/releases/"
+	if !strings.HasPrefix(p, api) {
+		http.NotFound(w, req)
+		return
 	}
-	body, ok := r.files[strings.TrimPrefix(p, base)]
-	if !ok || !strings.HasPrefix(p, base) {
+	// GitHub hides a private repository from a request without its token.
+	if r.token != "" && req.Header.Get("Authorization") != "Bearer "+r.token {
+		http.NotFound(w, req)
+		return
+	}
+	names := slices.Sorted(maps.Keys(r.files))
+	if p == api+"tags/"+tag {
+		if r.redirect {
+			http.Redirect(w, req, "/repos/moved/moodlemcp/releases/tags/"+tag, http.StatusMovedPermanently)
+			return
+		}
+		// GitHub's shape: ids of the release, its author and each asset's
+		// uploader around the asset ids the launcher wants.
+		type person struct {
+			Login string `json:"login"`
+			ID    int    `json:"id"`
+		}
+		type asset struct {
+			URL      string `json:"url"`
+			Uploader person `json:"uploader"`
+			ID       int    `json:"id"`
+			Name     string `json:"name"`
+			Download string `json:"browser_download_url"`
+		}
+		var assets []asset
+		for i, n := range names {
+			assets = append(assets, asset{URL: r.srv.URL + api + "assets/" + strconv.Itoa(1000+i), Uploader: person{"ci", 7},
+				ID: 1000 + i, Name: n, Download: r.srv.URL + "/" + r.repo + "/releases/download/" + tag + "/" + n})
+		}
+		body, _ := json.Marshal(struct {
+			ID     int     `json:"id"`
+			Author person  `json:"author"`
+			Name   string  `json:"name"`
+			Tag    string  `json:"tag_name"`
+			Assets []asset `json:"assets"`
+		}{1, person{"isg0", 2}, "moodlemcp " + tag + " \"stable\" {x}", tag, assets})
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(body)
+		return
+	}
+	if id, ok := strings.CutPrefix(p, api+"assets/"); ok {
+		i, err := strconv.Atoi(id)
+		if err != nil || i < 1000 || i-1000 >= len(names) {
+			http.NotFound(w, req)
+			return
+		}
+		if req.Header.Get("Accept") != "application/octet-stream" {
+			_, _ = w.Write([]byte(`{"id":` + strconv.Itoa(i) + `}`)) // the asset's description, not its bytes
+			return
+		}
+		r.toCDN(w, req, names[i-1000])
+		return
+	}
+	http.NotFound(w, req)
+}
+
+func (r *release) serveCDN(w http.ResponseWriter, req *http.Request) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.record(req)
+	body, ok := r.files[strings.TrimPrefix(req.URL.EscapedPath(), "/cdn/")]
+	if !ok || !strings.HasPrefix(req.URL.EscapedPath(), "/cdn/") || req.URL.Query().Get("X-Amz-Signature") == "" {
 		http.NotFound(w, req)
 		return
 	}
@@ -249,18 +343,18 @@ func (r *release) set(name, body string) {
 	r.files[name] = body
 }
 
-// setRedirect sends SHA256SUMS through a redirect from now on.
+// setRedirect sends the API's release by tag through a redirect from now on.
 func (r *release) setRedirect() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.redirect = true
 }
 
-// seen returns the request paths and the PRIVATE-TOKEN headers so far.
+// seen returns the request paths and the Authorization headers so far.
 func (r *release) seen() ([]string, []string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return slices.Clone(r.paths), slices.Clone(r.tokens)
+	return slices.Clone(r.paths), slices.Clone(r.auths)
 }
 
 func (r *release) requests() int {
@@ -269,10 +363,33 @@ func (r *release) requests() int {
 	return len(r.paths)
 }
 
-// env is a launcher environment that downloads from this registry.
+// checkTokenPlaces fails the test when a request carried an Authorization
+// header other than "Bearer "+tok, or carried it anywhere but the fork's API.
+func (r *release) checkTokenPlaces(t *testing.T, tok string) {
+	t.Helper()
+	paths, auths := r.seen()
+	for i, a := range auths {
+		if a == "" {
+			continue
+		}
+		if a != "Bearer "+tok {
+			t.Errorf("%s got an unexpected Authorization header", paths[i])
+		}
+		if !strings.HasPrefix(paths[i], "/repos/"+forkRepo+"/") {
+			t.Errorf("the token went to %s", paths[i])
+		}
+	}
+}
+
+// githubAt points the launcher's GitHub web and API hosts at url.
+func githubAt(url string) []string {
+	return []string{"MOODLEMCP_GITHUB_URL=" + url, "MOODLEMCP_GITHUB_API_URL=" + url}
+}
+
+// env is a launcher environment that downloads from this GitHub.
 func (r *release) env(root, data string, extra ...string) []string {
-	return cleanEnv(append([]string{"CLAUDE_PLUGIN_ROOT=" + root, "CLAUDE_PLUGIN_DATA=" + data,
-		"MOODLEMCP_GITLAB_URL=" + r.srv.URL, "CURL_CA_BUNDLE=" + r.ca}, extra...)...)
+	return cleanEnv(append(append([]string{"CLAUDE_PLUGIN_ROOT=" + root, "CLAUDE_PLUGIN_DATA=" + data,
+		"CURL_CA_BUNDLE=" + r.ca}, githubAt(r.srv.URL)...), extra...)...)
 }
 
 func needCurl(t *testing.T) {
@@ -287,53 +404,67 @@ func TestLauncherDownload(t *testing.T) {
 	plat := launcherOS(t)
 	needCurl(t)
 	name := "moodlemcp-" + plat
-	const gitlabToken = "glpat-test-0123456789"
-	rel := newRelease(t, "1.2.3", gitlabToken)
+	const ghToken = "ghp_test0123456789"
+	rel := newRelease(t, "1.2.3", ghToken) // a private fork
 	rel.set("SHA256SUMS", sumsFor(name, fakeBinary))
 	rel.set(name, fakeBinary)
 
 	root := fakeRoot(t) // no source: a failed download cannot fall back to a build
 	data := t.TempDir()
-	base := rel.env(root, data, "MOODLEMCP_VERSION=1.2.3")
+	base := rel.env(root, data, "MOODLEMCP_VERSION=1.2.3", "MOODLEMCP_GITHUB_REPO="+forkRepo)
 
-	// A private project refuses a download without a token; the generic
-	// GITLAB_TOKEN is never sent.
-	if _, errs, err := launch(t, root, append(base, "GITLAB_TOKEN="+gitlabToken), "x"); err == nil || !strings.Contains(errs, "could not download") {
+	// A private fork refuses a download without a token; the generic
+	// GITHUB_TOKEN is never sent.
+	if _, errs, err := launch(t, root, append(base, "GITHUB_TOKEN="+ghToken), "x"); err == nil || !strings.Contains(errs, "could not download") {
 		t.Errorf("without a token: %v %s", err, errs)
 	}
-	_, tokens := rel.seen()
-	for _, tok := range tokens {
-		if tok != "" {
-			t.Errorf("GITLAB_TOKEN was sent")
+	_, auths := rel.seen()
+	if len(auths) == 0 {
+		t.Fatal("no request reached the release server")
+	}
+	for _, a := range auths {
+		if a != "" {
+			t.Errorf("GITHUB_TOKEN was sent")
 		}
 	}
 	rel.set(name, "#!/bin/sh\necho tampered\n")
-	_, errs, err := launch(t, root, append(base, "MOODLEMCP_GITLAB_TOKEN="+gitlabToken), "x")
+	_, errs, err := launch(t, root, append(base, "MOODLEMCP_GITHUB_TOKEN="+ghToken), "x")
 	if err == nil || !strings.Contains(errs, "does not match") {
 		t.Errorf("a tampered download: %v %s", err, errs)
 	}
-	if strings.Contains(errs, gitlabToken) {
-		t.Error("the launcher printed the GitLab token")
+	if strings.Contains(errs, ghToken) {
+		t.Error("the launcher printed the GitHub token")
 	}
 	rel.set(name, fakeBinary)
-	out, errs, err := launch(t, root, append(base, "MOODLEMCP_GITLAB_TOKEN="+gitlabToken), "serve")
+	out, errs, err := launch(t, root, append(base, "MOODLEMCP_GITHUB_TOKEN="+ghToken), "serve")
 	if err != nil || out != "prebuilt serve\n" {
 		t.Fatalf("download: %v %q %s", err, out, errs)
 	}
 	if !strings.Contains(errs, "no signing key") {
 		t.Errorf("no word about the missing signature: %s", errs)
 	}
+	// The token went only to the fork's API; the redirected downloads
+	// reached the second host without it.
+	rel.checkTokenPlaces(t, ghToken)
+	if paths, _ := rel.seen(); !slices.Contains(paths, "/cdn/"+name) {
+		t.Errorf("the asset redirect was not followed: %v", paths)
+	}
 	// Now cached: no token needed.
 	n := rel.requests()
 	if out, _, err := launch(t, root, base, "again"); err != nil || out != "prebuilt again\n" || rel.requests() != n {
 		t.Errorf("cached release: %v %q", err, out)
 	}
-	// A public project's registry needs no token.
+	// The public repository needs no token; its downloads redirect to
+	// another host.
 	pub := newRelease(t, "1.2.3", "")
 	pub.set("SHA256SUMS", sumsFor(name, fakeBinary))
 	pub.set(name, fakeBinary)
 	if out, errs, err := launch(t, root, pub.env(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3"), "public"); err != nil || out != "prebuilt public\n" {
 		t.Errorf("public download without a token: %v %q %s", err, out, errs)
+	}
+	paths, _ := pub.seen()
+	if want := "/isg0/moodlemcp/releases/download/v1.2.3/" + name; !slices.Contains(paths, want) || !slices.Contains(paths, "/cdn/"+name) {
+		t.Errorf("public download paths %v, want %s and its redirect", paths, want)
 	}
 }
 
@@ -355,7 +486,7 @@ func TestLauncherDefaultsToThePluginVersion(t *testing.T) {
 	}
 	out, errs, err := launch(t, root, rel.env(root, t.TempDir()), "serve")
 	paths, _ := rel.seen()
-	if err != nil || out != "prebuilt serve\n" || !strings.Contains(strings.Join(paths, " "), "/moodlemcp/4.5.6/") {
+	if err != nil || out != "prebuilt serve\n" || !strings.Contains(strings.Join(paths, " "), "/releases/download/v4.5.6/") {
 		t.Fatalf("plugin version: %v %q %s %v", err, out, errs, paths)
 	}
 	// MOODLEMCP_VERSION=source skips the download (here: no source).
@@ -404,32 +535,34 @@ func TestLauncherRefusesABadVersion(t *testing.T) {
 	}
 }
 
-// A token never follows a redirect; a public download may.
+// A token never crosses a redirect: the request a redirect points to goes
+// without it. A public download follows its redirect to another host.
 func TestLauncherTokenNeverFollowsARedirect(t *testing.T) {
 	t.Parallel()
 	plat := launcherOS(t)
 	needCurl(t)
 	name := "moodlemcp-" + plat
-	const tok = "glpat-redirect-0123456789"
+	const tok = "ghp_redirect0123456789"
 	rel := newRelease(t, "1.2.3", tok)
 	rel.set("SHA256SUMS", sumsFor(name, fakeBinary))
 	rel.set(name, fakeBinary)
 	rel.setRedirect()
 	root := fakeRoot(t)
-	_, errs, err := launch(t, root, rel.env(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3", "MOODLEMCP_GITLAB_TOKEN="+tok), "x")
+	_, errs, err := launch(t, root, rel.env(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3", "MOODLEMCP_GITHUB_REPO="+forkRepo,
+		"MOODLEMCP_GITHUB_TOKEN="+tok), "x")
 	if err == nil || !strings.Contains(errs, "could not download") {
 		t.Errorf("redirect with a token: %v %s", err, errs)
 	}
-	paths, _ := rel.seen()
-	for _, p := range paths {
-		if strings.HasPrefix(p, "/moved/") {
+	paths, auths := rel.seen()
+	for i, p := range paths {
+		if strings.HasPrefix(p, "/repos/moved/") && auths[i] != "" {
 			t.Error("the token followed a redirect")
 		}
 	}
+	rel.checkTokenPlaces(t, tok)
 	pub := newRelease(t, "1.2.3", "")
 	pub.set("SHA256SUMS", sumsFor(name, fakeBinary))
 	pub.set(name, fakeBinary)
-	pub.setRedirect()
 	if out, errs, err := launch(t, root, pub.env(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3"), "p"); err != nil || out != "prebuilt p\n" {
 		t.Errorf("public redirect: %v %q %s", err, out, errs)
 	}

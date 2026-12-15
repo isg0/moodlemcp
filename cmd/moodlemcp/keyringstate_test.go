@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -166,5 +167,24 @@ func TestASlowKeyringEndsTheStartWithAnError(t *testing.T) {
 	}
 	if d := time.Since(start); d > 5*time.Second {
 		t.Errorf("the start waited %v", d)
+	}
+}
+
+// The keyring tool gets none of the token variables, the launcher's
+// MOODLEMCP_GITHUB_TOKEN included; the generic GITHUB_TOKEN is not one of
+// ours and stays.
+func TestKeyringToolGetsNoTokenVariables(t *testing.T) {
+	for _, k := range []string{"MOODLE_TOKEN", "MOODLEMCP_HTTP_TOKEN", "MOODLEMCP_GITHUB_TOKEN"} {
+		t.Setenv(k, "child-env-token-0123")
+	}
+	t.Setenv("GITHUB_TOKEN", "generic-0123")
+	env := childEnv()
+	for _, kv := range env {
+		if strings.Contains(kv, "child-env-token-") {
+			t.Errorf("the keyring tool gets %s", kv)
+		}
+	}
+	if !slices.Contains(env, "GITHUB_TOKEN=generic-0123") {
+		t.Error("childEnv dropped a variable that is not ours")
 	}
 }

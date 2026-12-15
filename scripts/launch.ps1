@@ -7,10 +7,11 @@
 # MOODLEMCP_BIN, a checked prebuilt in dist\ of the wanted version, a
 # checked release (MOODLEMCP_VERSION, else the plugin's own version;
 # re-checked before every start; signed SHA256SUMS, whose trusted comment
-# names the release, when the plugin holds scripts\minisign.pub; https
-# only, also across redirects; MOODLEMCP_GITLAB_TOKEN only for another
-# GitLab in MOODLEMCP_GITLAB_URL and never across a redirect;
-# MOODLEMCP_VERSION=source skips it), else a build
+# names the release, when the plugin holds scripts\minisign.pub; from
+# GitHub Releases, https only, also across redirects; a fork in
+# MOODLEMCP_GITHUB_REPO, MOODLEMCP_GITHUB_TOKEN only to the GitHub API for
+# such a fork and never across a redirect; MOODLEMCP_VERSION=source skips
+# it), else a build
 # from source with Go 1.27.4 or later. Writes nothing to stdout, never
 # prints a token; only the server gets the token variables, never a
 # helper it runs (minisign, go).
@@ -19,7 +20,7 @@ function Say($m) { [Console]::Error.WriteLine("moodlemcp launcher: $m") }
 
 # Invoke-Bare runs a helper (a version check, minisign, go) without the
 # token variables: only the server this script hands over to gets them.
-$tokenVars = 'MOODLE_TOKEN', 'MOODLEMCP_HTTP_TOKEN', 'MOODLEMCP_GITLAB_TOKEN'
+$tokenVars = 'MOODLE_TOKEN', 'MOODLEMCP_HTTP_TOKEN', 'MOODLEMCP_GITHUB_TOKEN'
 function Invoke-Bare([scriptblock]$Block) {
 	$saved = @{}
 	foreach ($n in $tokenVars) {
@@ -88,14 +89,22 @@ if ($version -and $version -ne 'source') {
 		if ((Get-Sum $bin) -eq (Get-Content -Raw "$bin.sha256").Trim()) { & $bin @args; exit $LASTEXITCODE }
 		Say "the cached $name $version no longer matches its digest; downloading it again"
 	}
-	$defaultGitlab = 'https://gitlab.com'
-	$gitlab = if ($env:MOODLEMCP_GITLAB_URL) { $env:MOODLEMCP_GITLAB_URL } else { $defaultGitlab }
-	if (-not $gitlab.StartsWith('https://', [StringComparison]::OrdinalIgnoreCase)) { Say 'MOODLEMCP_GITLAB_URL must start with https://'; exit 1 }
-	$project = if ($env:MOODLEMCP_GITLAB_PROJECT) { $env:MOODLEMCP_GITLAB_PROJECT } else { 'isg0%2Fmoodlemcp' }
+	$web = if ($env:MOODLEMCP_GITHUB_URL) { $env:MOODLEMCP_GITHUB_URL } else { 'https://github.com' }
+	$api = if ($env:MOODLEMCP_GITHUB_API_URL) { $env:MOODLEMCP_GITHUB_API_URL } else { 'https://api.github.com' }
+	if (-not $web.StartsWith('https://', [StringComparison]::OrdinalIgnoreCase)) { Say 'MOODLEMCP_GITHUB_URL must start with https://'; exit 1 }
+	if (-not $api.StartsWith('https://', [StringComparison]::OrdinalIgnoreCase)) { Say 'MOODLEMCP_GITHUB_API_URL must start with https://'; exit 1 }
+	$defaultRepo = 'isg0/moodlemcp'
+	$repo = if ($env:MOODLEMCP_GITHUB_REPO) { $env:MOODLEMCP_GITHUB_REPO } else { $defaultRepo }
+	# owner/name of letters, digits, - _ and ., neither part . or ..: never
+	# a longer path.
+	$parts = $repo -split '/'
+	if ($repo -cnotmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' -or $parts[0].StartsWith('.') -or $parts[1] -eq '.' -or $parts[1] -eq '..') {
+		Say 'MOODLEMCP_GITHUB_REPO must be owner/name'; exit 1
+	}
 	$token = $null
-	if ($env:MOODLEMCP_GITLAB_TOKEN) {
-		if ($gitlab -eq $defaultGitlab) { Say 'MOODLEMCP_GITLAB_TOKEN is only sent to the GitLab in MOODLEMCP_GITLAB_URL; downloading without it' }
-		else { $token = $env:MOODLEMCP_GITLAB_TOKEN }
+	if ($env:MOODLEMCP_GITHUB_TOKEN) {
+		if ($repo -eq $defaultRepo) { Say 'MOODLEMCP_GITHUB_TOKEN is only sent for a fork in MOODLEMCP_GITHUB_REPO; downloading without it' }
+		else { $token = $env:MOODLEMCP_GITHUB_TOKEN }
 	}
 	$sigKey = Join-Path $root 'scripts\minisign.pub'
 	$hasKey = Test-Path $sigKey
@@ -103,27 +112,32 @@ if ($version -and $version -ne 'source') {
 		Say "the plugin has a signing key but minisign is missing, so release $version cannot be checked; building from source instead"
 	} else {
 		New-Item -ItemType Directory -Force -Path $dir | Out-Null
-		$base = "$gitlab/api/v4/projects/$project/packages/generic/moodlemcp/$version"
 		# Windows PowerShell 5.1 may not offer TLS 1.2 by default.
 		[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 		Add-Type -AssemblyName System.Net.Http
-		# Redirects are followed by hand: https only, at most 5, and a
-		# token never follows one.
-		function Get-File($file, $out) {
+		# Get-Url follows redirects by hand: https only, at most 5. With
+		# -WithToken the first request goes to the GitHub API with the token;
+		# a redirect (GitHub's signed download address) is followed without it.
+		function Get-Url($url, $out, $accept, [switch]$WithToken) {
 			$handler = New-Object System.Net.Http.HttpClientHandler
 			$handler.AllowAutoRedirect = $false
 			$client = New-Object System.Net.Http.HttpClient($handler)
 			$client.Timeout = [TimeSpan]::FromMinutes(5)
+			$send = $WithToken -and $token
 			try {
-				$uri = [Uri]"$base/$file"
+				$uri = [Uri]$url
 				for ($hop = 0; $hop -le 5; $hop++) {
 					$req = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Get, $uri)
-					if ($token) { [void]$req.Headers.TryAddWithoutValidation('PRIVATE-TOKEN', $token) }
+					if ($send) {
+						[void]$req.Headers.TryAddWithoutValidation('Authorization', "Bearer $token")
+						[void]$req.Headers.TryAddWithoutValidation('Accept', $accept)
+						[void]$req.Headers.TryAddWithoutValidation('X-GitHub-Api-Version', '2022-11-28')
+					}
 					$resp = $client.SendAsync($req).GetAwaiter().GetResult()
 					try {
 						$code = [int]$resp.StatusCode
 						if ($code -ge 300 -and $code -lt 400) {
-							if ($token) { throw 'a redirect with a token' }
+							$send = $false
 							$next = $resp.Headers.Location
 							if (-not $next) { throw 'a redirect without a location' }
 							if (-not $next.IsAbsoluteUri) { $next = New-Object Uri($uri, $next) }
@@ -141,6 +155,17 @@ if ($version -and $version -ne 'source') {
 				throw 'too many redirects'
 			} finally { $client.Dispose() }
 		}
+		# A private fork's files are its release's assets, by id.
+		$assets = $null
+		function Get-File($file, $out) {
+			if ($token) {
+				$id = ($assets | Where-Object { $_.name -ceq $file } | Select-Object -First 1).id
+				if (-not ("$id" -match '^[0-9]+$')) { throw "no asset $file" }
+				Get-Url "$api/repos/$repo/releases/assets/$id" $out 'application/octet-stream' -WithToken
+			} else {
+				Get-Url "$web/$repo/releases/download/v$version/$file" $out
+			}
+		}
 		# Every run downloads into its own new directory; only checked
 		# files are moved out of it, and it is removed on every way out.
 		$tmp = Join-Path $dir ('download.' + [Guid]::NewGuid().ToString('N'))
@@ -151,11 +176,15 @@ if ($version -and $version -ne 'source') {
 		try {
 			$ok = $false
 			try {
+				if ($token) {
+					Get-Url "$api/repos/$repo/releases/tags/v$version" (Join-Path $tmp 'release.json') 'application/vnd.github+json' -WithToken
+					$assets = (Get-Content -Raw (Join-Path $tmp 'release.json') | ConvertFrom-Json).assets
+				}
 				Get-File 'SHA256SUMS' $sums
 				Get-File $name $part
 				if ($hasKey) { Get-File 'SHA256SUMS.minisig' "$sums.minisig" }
 				$ok = $true
-			} catch { Say "could not download $name $version from GitLab; building from source instead (Go 1.27.4 or later; MOODLEMCP_VERSION names another release)" }
+			} catch { Say "could not download $name $version from GitHub; building from source instead (Go 1.27.4 or later; MOODLEMCP_VERSION names another release)" }
 			if ($ok) {
 				if ($hasKey) {
 					# The trusted comment is signed too: it must name this

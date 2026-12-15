@@ -19,24 +19,30 @@
 #      (the "version" of .claude-plugin/plugin.json). Cached under
 #      CLAUDE_PLUGIN_DATA (else the user cache dir) with the digest it was
 #      checked against, and checked again before every start. Downloaded
-#      from the project's GitLab package registry and checked against the
-#      SHA256SUMS of that release; when the plugin holds a signing key
+#      from the project's GitHub Releases (tag v<version>, https only, also
+#      across the redirect to GitHub's download host) and checked against
+#      the SHA256SUMS of that release; when the plugin holds a signing key
 #      (scripts/minisign.pub), SHA256SUMS must also carry a valid minisign
 #      signature (SHA256SUMS.minisig) whose trusted comment names this
-#      release ("moodlemcp <version> SHA256SUMS"). The project is public, so no token is
-#      needed; MOODLEMCP_GITLAB_TOKEN is sent only to another GitLab
-#      (MOODLEMCP_GITLAB_URL, for a private fork), and never across a
-#      redirect. MOODLEMCP_VERSION=source skips the download. Only
-#      X.Y.Z versions are published: a pre-release version (1.2.0-rc1)
-#      finds no download and builds from source.
+#      release ("moodlemcp <version> SHA256SUMS"). The project is public,
+#      so no token is needed. A fork sets MOODLEMCP_GITHUB_REPO=owner/name;
+#      a private fork also MOODLEMCP_GITHUB_TOKEN, which goes only to the
+#      GitHub API (MOODLEMCP_GITHUB_API_URL) for that repository, never
+#      for the project's own, and never across a redirect: the request a
+#      redirect points to goes without it. GitHub Enterprise sets
+#      MOODLEMCP_GITHUB_URL and MOODLEMCP_GITHUB_API_URL. The generic
+#      GITHUB_TOKEN is never used. MOODLEMCP_VERSION=source skips the
+#      download. Only X.Y.Z versions are published: a pre-release version
+#      (1.2.0-rc1) finds no download and builds from source.
 #   4. A build from the plugin's own source with a local Go toolchain
 #      (Go 1.27.4 or later), cached under a digest of the source.
 set -eu
 
 root=${CLAUDE_PLUGIN_ROOT:-$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)}
-default_gitlab=https://gitlab.com
-gitlab=${MOODLEMCP_GITLAB_URL:-$default_gitlab}
-project=${MOODLEMCP_GITLAB_PROJECT:-isg0%2Fmoodlemcp}
+default_repo=isg0/moodlemcp
+repo=${MOODLEMCP_GITHUB_REPO:-$default_repo}
+web=${MOODLEMCP_GITHUB_URL:-https://github.com}
+api=${MOODLEMCP_GITHUB_API_URL:-https://api.github.com}
 gohint="install Go 1.27.4 or later (https://go.dev/dl/), set MOODLEMCP_VERSION to a released version, or set MOODLEMCP_BIN"
 
 say() { printf 'moodlemcp launcher: %s\n' "$*" >&2; }
@@ -44,7 +50,7 @@ die() { say "$*"; exit 1; }
 
 # bare runs a helper (curl, minisign, a version check) without the token
 # variables: only the server this script hands over to gets them.
-bare() { (unset MOODLE_TOKEN MOODLEMCP_HTTP_TOKEN MOODLEMCP_GITLAB_TOKEN && exec "$@"); }
+bare() { (unset MOODLE_TOKEN MOODLEMCP_HTTP_TOKEN MOODLEMCP_GITHUB_TOKEN && exec "$@"); }
 
 # cleanup removes this run's download directory, if any. A removal that
 # fails (a sandbox that forbids it) is harmless: the directory is private
@@ -99,6 +105,41 @@ sha256_stdin() {
 # listed SUMS: the digest SUMS lists for $name.
 listed() {
 	awk -v n="$name" '{f=$2; sub(/^\*/, "", f)} f == n {print $1; exit}' "$1"
+}
+
+# assetids: "name<TAB>id" of each asset in a GitHub release (JSON on
+# stdin); ids nested deeper (an uploader's) and outside "assets" are not
+# asset ids.
+assetids() {
+	awk '{ s = s $0 "\n" }
+	function scalar(v) { if (d == 3 && curkey[3] == "id") id = v; else if (d == 3 && curkey[3] == "name") nm = v }
+	END {
+		n = length(s); i = 1; d = 0
+		while (i <= n) {
+			c = substr(s, i, 1)
+			if (c == "\"") {
+				j = i + 1
+				while (j <= n && (c = substr(s, j, 1)) != "\"") j += (c == "\\") ? 2 : 1
+				t = substr(s, i + 1, j - i - 1); i = j + 1
+				if (d > 0 && type[d] == "{" && wantkey[d]) { curkey[d] = t; wantkey[d] = 0 } else scalar(t)
+			} else if (c == "{" || c == "[") {
+				d++; type[d] = c; wantkey[d] = (c == "{"); curkey[d] = ""
+				if (d == 3) { id = ""; nm = "" }
+				i++
+			} else if (c == "}" || c == "]") {
+				if (d == 3 && type[1] == "{" && curkey[1] == "assets" && type[2] == "[" && type[3] == "{" && id ~ /^[0-9]+$/ && nm != "")
+					printf "%s\t%s\n", nm, id
+				d--; i++
+			} else if (c == ",") {
+				if (d > 0 && type[d] == "{") wantkey[d] = 1
+				i++
+			} else if (c ~ /[-0-9a-z]/) {
+				j = i
+				while (j <= n && substr(s, j, 1) ~ /[-+.0-9a-zA-Z]/) j++
+				scalar(substr(s, i, j - i)); i = j
+			} else i++
+		}
+	}'
 }
 
 # verify FILE SUMS: the file's digest must be the one SUMS lists for $name.
@@ -161,16 +202,27 @@ if [ -n "$version" ] && [ "$version" != source ]; then
 	fi
 	sigkey=$root/scripts/minisign.pub
 	token=
-	if [ -n "${MOODLEMCP_GITLAB_TOKEN:-}" ]; then
-		if [ "$gitlab" = "$default_gitlab" ]; then
-			say "MOODLEMCP_GITLAB_TOKEN is only sent to the GitLab in MOODLEMCP_GITLAB_URL; downloading without it"
+	if [ -n "${MOODLEMCP_GITHUB_TOKEN:-}" ]; then
+		if [ "$repo" = "$default_repo" ]; then
+			say "MOODLEMCP_GITHUB_TOKEN is only sent for a fork in MOODLEMCP_GITHUB_REPO; downloading without it"
 		else
-			token=$MOODLEMCP_GITLAB_TOKEN
+			token=$MOODLEMCP_GITHUB_TOKEN
 		fi
 	fi
-	case $gitlab in
+	case $web in
 	https://*) ;;
-	*) die "MOODLEMCP_GITLAB_URL must start with https://" ;;
+	*) die "MOODLEMCP_GITHUB_URL must start with https://" ;;
+	esac
+	case $api in
+	https://*) ;;
+	*) die "MOODLEMCP_GITHUB_API_URL must start with https://" ;;
+	esac
+	# owner/name of letters, digits, - _ and ., neither part . or ..: never
+	# a longer path.
+	case $repo in
+	*/*/* | .*/* | */. | */.. | */ | /*) die "MOODLEMCP_GITHUB_REPO must be owner/name" ;;
+	*/*) printf '%s\n' "$repo" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || die "MOODLEMCP_GITHUB_REPO must be owner/name" ;;
+	*) die "MOODLEMCP_GITHUB_REPO must be owner/name" ;;
 	esac
 	if ! command -v curl >/dev/null 2>&1; then
 		say "curl is missing, so release $version cannot be downloaded; building from source instead"
@@ -187,18 +239,43 @@ if [ -n "$version" ] && [ "$version" != source ]; then
 		# the trap, so the run calls cleanup itself before it.
 		trap cleanup EXIT
 		trap 'exit 1' HUP INT TERM
-		base=$gitlab/api/v4/projects/$project/packages/generic/moodlemcp/$version
-		# A token goes to curl on stdin, never on its command line, and
-		# never follows a redirect.
+		# public URL OUT: a download without a token; it may follow up to 5
+		# redirects (GitHub sends release files to another host), https only.
+		public() {
+			bare curl -fsSL --proto =https --proto-redir =https --max-redirs 5 -o "$2" "$1"
+		}
+		# private URL OUT ACCEPT: a request to the GitHub API with the token,
+		# which goes to curl on stdin, never on its command line. curl
+		# follows no redirect; the address a redirect names (GitHub's
+		# signed download address) is fetched without the token.
+		private() {
+			hop=$(printf 'header = "Authorization: Bearer %s"\n' "$token" |
+				bare curl -fsS --proto =https --max-redirs 0 -K - -H "Accept: $3" -H "X-GitHub-Api-Version: 2022-11-28" \
+					-o "$2" -w '%{http_code} %{redirect_url}' "$1") || return 1
+			case $hop in
+			200\ *) ;;
+			30[1278]\ https://*) public "${hop#* }" "$2" ;;
+			*) return 1 ;;
+			esac
+		}
+		# A private fork's files are its release's assets, by id.
+		assets=
+		release() {
+			private "$api/repos/$repo/releases/tags/v$version" "$tmp/release.json" application/vnd.github+json || return 1
+			assets=$(assetids <"$tmp/release.json")
+		}
+		# get FILE OUT: one file of release $version.
 		get() {
 			if [ -n "$token" ]; then
-				printf 'header = "PRIVATE-TOKEN: %s"\n' "$token" | bare curl -fsSL --proto =https --max-redirs 0 -K - -o "$2" "$base/$1"
+				id=$(printf '%s\n' "$assets" | awk -F '\t' -v n="$1" '$1 == n {print $2; exit}')
+				[ -n "$id" ] || return 1
+				private "$api/repos/$repo/releases/assets/$id" "$2" application/octet-stream
 			else
-				bare curl -fsSL --proto =https --proto-redir =https --max-redirs 5 -o "$2" "$base/$1"
+				public "$web/$repo/releases/download/v$version/$1" "$2"
 			fi
 		}
 		sums=$tmp/SHA256SUMS
-		if get SHA256SUMS "$sums" && get "$name" "$tmp/$name" && { [ ! -f "$sigkey" ] || get SHA256SUMS.minisig "$sums.minisig"; }; then
+		if { [ -z "$token" ] || release; } && get SHA256SUMS "$sums" && get "$name" "$tmp/$name" && { [ ! -f "$sigkey" ] || get SHA256SUMS.minisig "$sums.minisig"; }; then
 			if [ -f "$sigkey" ]; then
 				# The trusted comment is signed too: it must name this
 				# release, so an older signed SHA256SUMS cannot stand in
@@ -227,7 +304,7 @@ if [ -n "$version" ] && [ "$version" != source ]; then
 			fi
 			say "the download of $name $version does not match its SHA256SUMS; not using it"
 		else
-			say "could not download $name $version from GitLab; building from source instead (Go 1.27.4 or later; MOODLEMCP_VERSION names another release)"
+			say "could not download $name $version from GitHub; building from source instead (Go 1.27.4 or later; MOODLEMCP_VERSION names another release)"
 		fi
 		cleanup
 	fi
@@ -244,7 +321,7 @@ if [ ! -x "$bin" ]; then
 	mkdir -p "$cache/src-$key"
 	# Each run builds under a name of its own, then renames it into place:
 	# two starts at once never write or move the other's file.
-	if ! (cd "$root" && unset MOODLE_TOKEN MOODLEMCP_HTTP_TOKEN MOODLEMCP_GITLAB_TOKEN && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=src-$key" -o "$bin.$$" ./cmd/moodlemcp) >&2; then
+	if ! (cd "$root" && unset MOODLE_TOKEN MOODLEMCP_HTTP_TOKEN MOODLEMCP_GITHUB_TOKEN && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=src-$key" -o "$bin.$$" ./cmd/moodlemcp) >&2; then
 		rm -f -- "$bin.$$" 2>/dev/null || :
 		die "the build failed (it needs Go 1.27.4 or later; or $gohint)"
 	fi

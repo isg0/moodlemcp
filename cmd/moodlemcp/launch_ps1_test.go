@@ -133,11 +133,11 @@ func launchPS(t *testing.T, root string, env []string, args ...string) (string, 
 	}
 }
 
-// psEnv is a launch.ps1 environment that downloads from this registry;
+// psEnv is a launch.ps1 environment that downloads from this GitHub;
 // .NET on Linux trusts the certificates in SSL_CERT_FILE.
 func (r *release) psEnv(root, data string, extra ...string) []string {
-	return cleanEnv(append([]string{"CLAUDE_PLUGIN_ROOT=" + root, "CLAUDE_PLUGIN_DATA=" + data,
-		"MOODLEMCP_GITLAB_URL=" + r.srv.URL, "SSL_CERT_FILE=" + r.ca}, extra...)...)
+	return cleanEnv(append(append([]string{"CLAUDE_PLUGIN_ROOT=" + root, "CLAUDE_PLUGIN_DATA=" + data,
+		"SSL_CERT_FILE=" + r.ca}, githubAt(r.srv.URL)...), extra...)...)
 }
 
 func writeExec(t *testing.T, path, body string) {
@@ -288,45 +288,45 @@ func releaseFiles(t *testing.T, data, version string) []string {
 func TestLaunchPS1Download(t *testing.T) {
 	t.Parallel()
 	name := psName()
-	const gitlabToken = "glpat-test-0123456789"
-	rel := newRelease(t, "1.2.3", gitlabToken)
+	const ghToken = "ghp_test0123456789"
+	rel := newRelease(t, "1.2.3", ghToken) // a private fork
 	rel.set("SHA256SUMS", sumsFor(name, fakeBinary))
 	rel.set(name, fakeBinary)
 
 	root := psRoot(t) // no source: a failed download cannot fall back to a build
 	data := t.TempDir()
-	base := rel.psEnv(root, data, "MOODLEMCP_VERSION=1.2.3")
+	base := rel.psEnv(root, data, "MOODLEMCP_VERSION=1.2.3", "MOODLEMCP_GITHUB_REPO="+forkRepo)
 
-	// A private project refuses a download without a token; the generic
-	// GITLAB_TOKEN is never sent.
-	if _, errs, err := launchPS(t, root, append(base, "GITLAB_TOKEN="+gitlabToken), "x"); err == nil || !strings.Contains(errs, "could not download") {
+	// A private fork refuses a download without a token; the generic
+	// GITHUB_TOKEN is never sent.
+	if _, errs, err := launchPS(t, root, append(base, "GITHUB_TOKEN="+ghToken), "x"); err == nil || !strings.Contains(errs, "could not download") {
 		t.Errorf("without a token: %v %s", err, errs)
 	}
-	_, tokens := rel.seen()
-	if len(tokens) == 0 {
-		t.Fatal("no request reached the registry")
+	_, auths := rel.seen()
+	if len(auths) == 0 {
+		t.Fatal("no request reached the release server")
 	}
-	for _, tok := range tokens {
-		if tok != "" {
-			t.Errorf("GITLAB_TOKEN was sent")
+	for _, a := range auths {
+		if a != "" {
+			t.Errorf("GITHUB_TOKEN was sent")
 		}
 	}
 	if got := releaseFiles(t, data, "1.2.3"); len(got) != 0 {
 		t.Errorf("a failed download left %v", got)
 	}
 	rel.set(name, "#!/bin/sh\necho tampered\n")
-	_, errs, err := launchPS(t, root, append(base, "MOODLEMCP_GITLAB_TOKEN="+gitlabToken), "x")
+	_, errs, err := launchPS(t, root, append(base, "MOODLEMCP_GITHUB_TOKEN="+ghToken), "x")
 	if err == nil || !strings.Contains(errs, "does not match") {
 		t.Errorf("a tampered download: %v %s", err, errs)
 	}
-	if strings.Contains(errs, gitlabToken) {
-		t.Error("the launcher printed the GitLab token")
+	if strings.Contains(errs, ghToken) {
+		t.Error("the launcher printed the GitHub token")
 	}
 	if got := releaseFiles(t, data, "1.2.3"); len(got) != 0 {
 		t.Errorf("a refused download left %v", got)
 	}
 	rel.set(name, fakeBinary)
-	out, errs, err := launchPS(t, root, append(base, "MOODLEMCP_GITLAB_TOKEN="+gitlabToken), "serve")
+	out, errs, err := launchPS(t, root, append(base, "MOODLEMCP_GITHUB_TOKEN="+ghToken), "serve")
 	if err != nil || out != "prebuilt serve\n" {
 		t.Fatalf("download: %v %q %s", err, out, errs)
 	}
@@ -336,17 +336,28 @@ func TestLaunchPS1Download(t *testing.T) {
 	if got := strings.Join(releaseFiles(t, data, "1.2.3"), " "); got != name+" "+name+".sha256" {
 		t.Errorf("release directory after a download: %s", got)
 	}
+	// The token went only to the fork's API; the redirected downloads
+	// reached the second host without it.
+	rel.checkTokenPlaces(t, ghToken)
+	if paths, _ := rel.seen(); !slices.Contains(paths, "/cdn/"+name) {
+		t.Errorf("the asset redirect was not followed: %v", paths)
+	}
 	// Now cached: no token needed, no request made.
 	n := rel.requests()
 	if out, _, err := launchPS(t, root, base, "again"); err != nil || out != "prebuilt again\n" || rel.requests() != n {
 		t.Errorf("cached release: %v %q", err, out)
 	}
-	// A public project's registry needs no token.
+	// The public repository needs no token; its downloads redirect to
+	// another host.
 	pub := newRelease(t, "1.2.3", "")
 	pub.set("SHA256SUMS", sumsFor(name, fakeBinary))
 	pub.set(name, fakeBinary)
 	if out, errs, err := launchPS(t, root, pub.psEnv(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3"), "public"); err != nil || out != "prebuilt public\n" {
 		t.Errorf("public download without a token: %v %q %s", err, out, errs)
+	}
+	paths, _ := pub.seen()
+	if want := "/isg0/moodlemcp/releases/download/v1.2.3/" + name; !slices.Contains(paths, want) || !slices.Contains(paths, "/cdn/"+name) {
+		t.Errorf("public download paths %v, want %s and its redirect", paths, want)
 	}
 }
 
@@ -362,7 +373,7 @@ func TestLaunchPS1DefaultsToThePluginVersion(t *testing.T) {
 	writeExec(t, filepath.Join(root, ".claude-plugin", "plugin.json"), plugin)
 	out, errs, err := launchPS(t, root, rel.psEnv(root, t.TempDir()), "serve")
 	paths, _ := rel.seen()
-	if err != nil || out != "prebuilt serve\n" || !strings.Contains(strings.Join(paths, " "), "/moodlemcp/4.5.6/") {
+	if err != nil || out != "prebuilt serve\n" || !strings.Contains(strings.Join(paths, " "), "/releases/download/v4.5.6/") {
 		t.Fatalf("plugin version: %v %q %s %v", err, out, errs, paths)
 	}
 	// MOODLEMCP_VERSION=source skips the download (here: no source).
@@ -379,80 +390,76 @@ func TestLaunchPS1DefaultsToThePluginVersion(t *testing.T) {
 	}
 }
 
-// A token never follows a redirect; a public download may. A GitLab
-// without https is refused before any request.
+// A token never crosses a redirect: the request a redirect points to goes
+// without it. A public download follows its redirect to another host.
+// Bad GitHub settings are refused before any request.
 func TestLaunchPS1Redirects(t *testing.T) {
 	t.Parallel()
 	name := psName()
-	const tok = "glpat-redirect-0123456789"
+	const tok = "ghp_redirect0123456789"
 	rel := newRelease(t, "1.2.3", tok)
 	rel.set("SHA256SUMS", sumsFor(name, fakeBinary))
 	rel.set(name, fakeBinary)
 	rel.setRedirect()
 	root := psRoot(t)
-	_, errs, err := launchPS(t, root, rel.psEnv(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3", "MOODLEMCP_GITLAB_TOKEN="+tok), "x")
+	_, errs, err := launchPS(t, root, rel.psEnv(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3", "MOODLEMCP_GITHUB_REPO="+forkRepo,
+		"MOODLEMCP_GITHUB_TOKEN="+tok), "x")
 	if err == nil || !strings.Contains(errs, "could not download") {
 		t.Errorf("redirect with a token: %v %s", err, errs)
 	}
-	paths, _ := rel.seen()
-	for _, p := range paths {
-		if strings.HasPrefix(p, "/moved/") {
+	paths, auths := rel.seen()
+	for i, p := range paths {
+		if strings.HasPrefix(p, "/repos/moved/") && auths[i] != "" {
 			t.Error("the token followed a redirect")
 		}
 	}
+	rel.checkTokenPlaces(t, tok)
 	pub := newRelease(t, "1.2.3", "")
 	pub.set("SHA256SUMS", sumsFor(name, fakeBinary))
 	pub.set(name, fakeBinary)
-	pub.setRedirect()
 	if out, errs, err := launchPS(t, root, pub.psEnv(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3"), "p"); err != nil || out != "prebuilt p\n" {
 		t.Errorf("public redirect: %v %q %s", err, out, errs)
 	}
-	plain := "MOODLEMCP_GITLAB_URL=http" + strings.TrimPrefix(pub.srv.URL, "https")
+	plain := "http" + strings.TrimPrefix(pub.srv.URL, "https")
 	n := pub.requests()
-	if _, errs, err := launchPS(t, root, append(pub.psEnv(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3"), plain), "x"); err == nil ||
-		!strings.Contains(errs, "must start with https://") || pub.requests() != n {
-		t.Errorf("a GitLab without https: %v %s", err, errs)
+	for _, tc := range []struct{ kv, want string }{
+		{"MOODLEMCP_GITHUB_URL=" + plain, "MOODLEMCP_GITHUB_URL must start with https://"},
+		{"MOODLEMCP_GITHUB_API_URL=" + plain, "MOODLEMCP_GITHUB_API_URL must start with https://"},
+		{"MOODLEMCP_GITHUB_REPO=a/..", "MOODLEMCP_GITHUB_REPO must be owner/name"},
+		{"MOODLEMCP_GITHUB_REPO=../../x", "MOODLEMCP_GITHUB_REPO must be owner/name"},
+	} {
+		if _, errs, err := launchPS(t, root, append(pub.psEnv(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3"), tc.kv), "x"); err == nil ||
+			!strings.Contains(errs, tc.want) || pub.requests() != n {
+			t.Errorf("%s: %v %s", tc.kv, err, errs)
+		}
 	}
 }
 
-// MOODLEMCP_GITLAB_TOKEN goes only to another GitLab, never to the
-// default one (pointed at the local registry here).
-func TestLaunchPS1KeepsTheTokenFromTheDefaultGitLab(t *testing.T) {
+// MOODLEMCP_GITHUB_TOKEN goes only to the API of a fork named in
+// MOODLEMCP_GITHUB_REPO, never with the project's own repository.
+func TestLaunchPS1KeepsTheTokenFromTheDefaultRepository(t *testing.T) {
 	t.Parallel()
 	name := psName()
-	const tok = "glpat-default-0123456789"
+	const tok = "ghp_default0123456789"
 	rel := newRelease(t, "1.2.3", "")
 	rel.set("SHA256SUMS", sumsFor(name, fakeBinary))
 	rel.set(name, fakeBinary)
 	root := psRoot(t)
-	script := filepath.Join(root, "scripts", "launch.ps1")
-	b, err := os.ReadFile(script) //nolint:gosec // test: the launcher copy of this test
-	if err != nil {
-		t.Fatal(err)
-	}
-	const line = "$defaultGitlab = 'https://gitlab.com'\n"
-	if !strings.Contains(string(b), line) {
-		t.Fatalf("launch.ps1 no longer sets %q", line)
-	}
-	b = []byte(strings.Replace(string(b), line, "$defaultGitlab = '"+rel.srv.URL+"'\n", 1))
-	if err := os.WriteFile(script, b, 0o600); err != nil { //nolint:gosec // test: a copy in the test's own temp dir
-		t.Fatal(err)
-	}
-	env := rel.psEnv(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3", "MOODLEMCP_GITLAB_URL=", "MOODLEMCP_GITLAB_TOKEN="+tok)
+	env := rel.psEnv(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3", "MOODLEMCP_GITHUB_REPO=", "MOODLEMCP_GITHUB_TOKEN="+tok)
 	out, errs, err := launchPS(t, root, env, "p")
 	if err != nil || out != "prebuilt p\n" {
-		t.Fatalf("download from the default GitLab: %v %q %s", err, out, errs)
+		t.Fatalf("download from the default repository: %v %q %s", err, out, errs)
 	}
-	if !strings.Contains(errs, "MOODLEMCP_GITLAB_TOKEN is only sent to the GitLab in MOODLEMCP_GITLAB_URL") {
+	if !strings.Contains(errs, "MOODLEMCP_GITHUB_TOKEN is only sent for a fork in MOODLEMCP_GITHUB_REPO") {
 		t.Errorf("no notice: %s", errs)
 	}
-	_, tokens := rel.seen()
-	if len(tokens) == 0 {
-		t.Fatal("no request reached the registry")
+	_, auths := rel.seen()
+	if len(auths) == 0 {
+		t.Fatal("no request reached the release server")
 	}
-	for _, h := range tokens {
+	for _, h := range auths {
 		if h != "" {
-			t.Fatalf("the default GitLab got a PRIVATE-TOKEN header")
+			t.Fatalf("the default repository got an Authorization header")
 		}
 	}
 }

@@ -156,7 +156,7 @@ func childEnv() []string {
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
 		switch strings.ToUpper(k) {
-		case "MOODLE_TOKEN", "MOODLEMCP_HTTP_TOKEN", "MOODLEMCP_GITLAB_TOKEN":
+		case "MOODLE_TOKEN", "MOODLEMCP_HTTP_TOKEN", "MOODLEMCP_GITHUB_TOKEN":
 			continue
 		}
 		out = append(out, kv)

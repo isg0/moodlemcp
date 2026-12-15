@@ -197,19 +197,6 @@ func TestLauncherDownloadLeavesOnlyTheCheckedBinary(t *testing.T) {
 	}
 }
 
-// A GitLab address without https is refused with a fixed text, before
-// anything is downloaded or built.
-func TestLauncherRefusesAGitLabWithoutHTTPS(t *testing.T) {
-	t.Parallel()
-	launcherOS(t)
-	root := fakeRoot(t)
-	env := cleanEnv("CLAUDE_PLUGIN_ROOT="+root, "CLAUDE_PLUGIN_DATA="+t.TempDir(),
-		"MOODLEMCP_VERSION=1.2.3", "MOODLEMCP_GITLAB_URL=http://127.0.0.1:9")
-	if _, errs, err := launch(t, root, env, "x"); err == nil || !strings.Contains(errs, "MOODLEMCP_GITLAB_URL must start with https://") {
-		t.Errorf("plain http: %v %s", err, errs)
-	}
-}
-
 func TestSignScript(t *testing.T) {
 	t.Parallel()
 	launcherOS(t)
