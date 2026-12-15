@@ -486,6 +486,12 @@ development state on `main`.
 
 ### Fixed
 
+- `moodle_download` tells a file's kind by ordered rules, the most
+  specific first: code, notebooks and archives by their extension are
+  `other` ("aufgabe3.py" is no sheet), "Übungsklausur" and "Probeklausur"
+  are exam practice, not sheets, "Übung Orga" is slides, "Klausurinfo"
+  reading, and "slide" counts only as a word ("Landslide" is no slide).
+
 - `moodlemcp login` and `login --browser` ask the site for its public
   configuration first (`tool_mobile_get_public_config`, no token): the
   browser link is also accepted when Moodle signs it with its own
