@@ -103,8 +103,9 @@ scripts/check.sh doctor     # which programs the steps need, and which are missi
 scripts/check.sh mutation   # mutation testing (slow, not a default step); MUTATION_PACKAGES=tools for one package
 ```
 
-It has to pass. CI runs the same script, step by step, on the project's
-GitLab mirror (`.gitlab-ci.yml`); GitHub runs no CI, so run it yourself. What it needs is in
+It has to pass. CI runs the same script, step by step, on GitHub
+(`.github/workflows/ci.yml`) and on the GitLab mirror (`.gitlab-ci.yml`),
+with the same pinned images; run it yourself before you push. What it needs is in
 [Development setup](#development-setup); a step whose tool is missing fails
 and says so, so leave such a step out by naming the others, for example
 `scripts/check.sh fmt lint test vuln licenses age`. New

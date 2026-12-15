@@ -335,12 +335,13 @@ Get a binary in one of these ways:
 
 - **With Go:** `go install github.com/isg0/moodlemcp/cmd/moodlemcp@latest`
   (or `@v1.2.3` for a release).
-- **Prebuilt:** CI runs on the project's GitLab mirror
+- **Prebuilt:** CI runs on GitHub and on the GitLab mirror
   (`gitlab.com/isg0/moodlemcp`). Every pipeline on `main` builds Linux,
-  macOS and Windows binaries for amd64 and arm64 plus `SHA256SUMS` as job
-  artifacts (`release:build` job). Tagged versions go to the mirror's
-  Package Registry as package `moodlemcp`; the first release is not out
-  yet. Check the digest with
+  macOS and Windows binaries for amd64 and arm64 plus `SHA256SUMS` as
+  artifacts. Tagged versions go to
+  [GitHub Releases](https://github.com/isg0/moodlemcp/releases) and to the
+  mirror's Package Registry as package `moodlemcp` (the plugin's launcher
+  downloads from there); the first release is not out yet. Check the digest with
   `sha256sum -c SHA256SUMS --ignore-missing`, and a signed release's
   `SHA256SUMS.minisig` with
   `minisign -V -p minisign.pub -m SHA256SUMS -x SHA256SUMS.minisig`.
