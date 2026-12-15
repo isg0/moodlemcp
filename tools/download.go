@@ -654,11 +654,8 @@ func readManifest(dl *datadir.Dir) (*manifest, string) {
 // writeManifest writes the manifest in place (a temporary file, then a
 // rename).
 func writeManifest(dl *datadir.Dir, m *manifest) error {
-	b, err := json.MarshalIndent(m, "", "  ")
-	if err != nil {
-		return err
-	}
-	_, err = dl.Write(datadir.ManifestName, strings.NewReader(string(b)), maxManifestBytes, datadir.Replace)
+	b, _ := json.MarshalIndent(m, "", "  ") // strings and numbers only: it cannot fail
+	_, err := dl.Write(datadir.ManifestName, strings.NewReader(string(b)), maxManifestBytes, datadir.Replace)
 	return err
 }
 

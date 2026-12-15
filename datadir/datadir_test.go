@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -38,6 +39,7 @@ func TestCleanNameTable(t *testing.T) {
 		{"tab\there\x00\x1f.md", "tabhere.md"},
 		{"bad\xffutf8.txt", "bad_utf8.txt"},
 		{".moodlemcp-download.json", "_.moodlemcp-download.json"},
+		{strings.Repeat(".", 200) + ".pdf", "_.pdf"},
 	} {
 		if got := datadir.CleanName(tc.in); got != tc.want {
 			t.Errorf("CleanName(%q) = %q, want %q", tc.in, got, tc.want)
@@ -297,5 +299,60 @@ func TestJoinCapsPathLength(t *testing.T) {
 	}
 	if _, ok := datadir.Join(many...); ok {
 		t.Error("a path that cannot be shortened enough must be refused")
+	}
+}
+
+func TestMissingFilesAndBadNames(t *testing.T) {
+	t.Parallel()
+	d, _ := open(t)
+	for _, bad := range []string{"a/b", "..", "", "x:y"} {
+		if _, err := d.Sub(bad); !errors.Is(err, datadir.ErrPath) {
+			t.Errorf("Sub(%q): %v", bad, err)
+		}
+	}
+	if _, _, err := d.Hash("none.txt"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Hash of a missing file: %v", err)
+	}
+	if _, err := d.ReadFile("none.txt", 10); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("ReadFile of a missing file: %v", err)
+	}
+	if err := d.Remove("none.txt"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Remove of a missing file: %v", err)
+	}
+	if err := d.Remove("../x"); !errors.Is(err, datadir.ErrPath) {
+		t.Errorf("Remove outside: %v", err)
+	}
+	if _, err := d.Write("f.txt", strings.NewReader("x"), 10, datadir.Create); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Write("f.txt/g.txt", strings.NewReader("x"), 10, datadir.Create); !errors.Is(err, datadir.ErrPath) {
+		t.Errorf("a file where a folder belongs: %v", err)
+	}
+	if _, err := d.Sub("f.txt"); !errors.Is(err, datadir.ErrPath) {
+		t.Errorf("Sub of a file: %v", err)
+	}
+	if _, err := d.Write("sub", strings.NewReader("x"), 10, datadir.Create); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMoreEdges(t *testing.T) {
+	t.Parallel()
+	d, _ := open(t)
+	if _, _, err := d.Hash("../x"); !errors.Is(err, datadir.ErrPath) {
+		t.Errorf("Hash outside: %v", err)
+	}
+	if _, err := d.ReadFile("../x", 1); !errors.Is(err, datadir.ErrPath) {
+		t.Errorf("ReadFile outside: %v", err)
+	}
+	if p, ok := datadir.Join(strings.Repeat("f", 300) + ".pdf"); !ok || utf8.RuneCountInString(p) > datadir.MaxPathRunes || !strings.HasSuffix(p, ".pdf") {
+		t.Errorf("one long part: %q %v", p, ok)
+	}
+	dots := make([]string, 7)
+	for i := range dots {
+		dots[i] = strings.Repeat(".", 40)
+	}
+	if p, ok := datadir.Join(append(dots, "f.pdf")...); !ok || !strings.HasPrefix(p, "_/") {
+		t.Errorf("dot folders: %q %v", p, ok)
 	}
 }

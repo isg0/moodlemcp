@@ -144,3 +144,64 @@ func TestToolsListsTheLocalGroup(t *testing.T) {
 		t.Errorf("tools:\n%s", b.String())
 	}
 }
+
+func TestPrintDownload(t *testing.T) {
+	t.Parallel()
+	raw := []byte(`{"folder":"downloads","planOnly":true,"totals":{"kept-local-edit":1,"failed":1},"bytes":{"planned":10,"written":0},
+		"files":[{"path":"downloads/A/a.pdf","status":"kept-local-edit","savedAs":"downloads/A/a (moodle 2026-12-01).pdf","reason":"changed here"},
+		{"path":"downloads/A/b.pdf","status":"failed","reason":"too long"}],"links":[{"name":"Video","url":"https://video.example/x"}],
+		"errors":["A contents: refused"],"note":"Over the limits."}`)
+	var out, errs strings.Builder
+	if code := printDownload(&out, &errs, raw, "/data"); code != 1 {
+		t.Errorf("a failed file exits with %d", code)
+	}
+	for _, want := range []string{"-> downloads/A/a (moodle 2026-12-01).pdf (changed here)", "(too long)", "link             Video https://video.example/x",
+		"1 kept-local-edit, 1 failed (nothing fetched) in " + filepath.Join("/data", "downloads"), "Over the limits."} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output lacks %q:\n%s", want, out.String())
+		}
+	}
+	if !strings.Contains(errs.String(), "A contents: refused") {
+		t.Errorf("errors: %s", errs.String())
+	}
+	if code := printDownload(&out, &errs, []byte("not json"), "/data"); code != 1 {
+		t.Error("a broken answer")
+	}
+	out.Reset()
+	if code := printDownload(&out, &errs, []byte(`{"folder":".","totals":{}}`), "/data"); code != 0 || !strings.Contains(out.String(), "nothing to save (0.0 MB written)") {
+		t.Errorf("empty: %d %s", code, out.String())
+	}
+}
+
+func TestDownloadFlagsToArguments(t *testing.T) {
+	t.Parallel()
+	d := downloadFlags{term: "all", termFrom: "2026-10-01", termTo: "2027-03-31", semester: "WS26", teacher: "Prof", subject: "logic",
+		kinds: "sheet,,solution", sections: " 1 , week 2", due: "week", since: "2026-12-01", into: "x", course: 12, dryRun: true, full: true}
+	want := `{"courseId":12,"detail":"full","dryRun":true,"due":"week","into":"x","kinds":["sheet","solution"],"sections":["1","week 2"],` +
+		`"semester":"WS26","since":"2026-12-01","subject":"logic","teacher":"Prof","term":"all","termFrom":"2026-10-01","termTo":"2027-03-31"}`
+	if got := string(d.args()); got != want {
+		t.Errorf("args\n%s\nwant\n%s", got, want)
+	}
+}
+
+//nolint:paralleltest // isolate sets environment variables (t.Setenv)
+func TestDownloadCommandErrors(t *testing.T) {
+	dir := isolate(t)
+	f := testmoodle.New(t)
+	e := map[string]string{"MOODLE_URL": f.URL(), "MOODLE_TOKEN": testmoodle.Token}
+	if code, out, _ := runCmd(t, []string{"download", "--help"}, e, ""); code != 0 || !strings.Contains(out, "download") {
+		t.Errorf("help: %d", code)
+	}
+	if code, _, errs := runCmd(t, []string{"download", "--bogus"}, e, ""); code != 2 || !strings.Contains(errs, "moodlemcp help") {
+		t.Errorf("a bad flag: %d %s", code, errs)
+	}
+	if code, _, errs := runCmd(t, []string{"download", "--allow-private-site", "--to", filepath.Join(dir, "none")}, e, ""); code != 2 || !strings.Contains(errs, "does not exist") {
+		t.Errorf("a missing folder: %d %s", code, errs)
+	}
+	if code, _, errs := runCmd(t, []string{"download", "--allow-private-site", "--to", dir, "--deny-tools", "local"}, e, ""); code != 2 || !strings.Contains(errs, "not offered") {
+		t.Errorf("denied: %d %s", code, errs)
+	}
+	if code, _, errs := runCmd(t, []string{"download", "--to", dir}, map[string]string{}, ""); code != 2 || errs == "" {
+		t.Errorf("no site: %d %s", code, errs)
+	}
+}

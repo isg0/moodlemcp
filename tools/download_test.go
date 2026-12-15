@@ -500,3 +500,70 @@ func TestListFunctionsNamesTheDownloads(t *testing.T) {
 		t.Errorf("setup %v", v["setup"])
 	}
 }
+
+func TestDownloadEdges(t *testing.T) {
+	t.Parallel()
+	e, root := dlEnv(t, tools.Options{})
+	for args, want := range map[string]string{
+		`{"courseId":13,"subject":"x y"}`:      "subject: one or more words",
+		`{"courseId":13,"since":"2026-13-45"}`: "since: YYYY-MM-DD",
+	} {
+		if a := e.call(tools.ToolDownload, args, tools.Confirm{}); !strings.Contains(a.Err, want) {
+			t.Errorf("%s: %q", args, a.Err)
+		}
+	}
+	// Files of another site are links, never fetched.
+	if a := e.call(tools.ToolDownload, `{"courseId":12,"dryRun":true}`, tools.Confirm{}); !strings.Contains(string(a.Value), "moodle.invalid") {
+		t.Errorf("links %s %s", a.Value, a.Err)
+	}
+	// A broken manifest: existing files are the user's, new versions go
+	// beside them; a name for the new version that is taken fails.
+	download(t, e, `,"sections":["0","2"]`)
+	if err := os.WriteFile(filepath.Join(root, "downloads", ".moodlemcp-download.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "downloads", "DB", "02 Week 2", "blatt2 (moodle 2026-12-04).pdf"), []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(pSyllabus)), []byte("edited"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	v := download(t, e, `,"sections":["0","2"]`)
+	st := statuses(v)
+	if !strings.Contains(v["note"].(string), "manifest could not be read") || st[pSheet2] != "failed" || st[pSyllabus] != "kept-local-edit" {
+		t.Errorf("broken manifest: %v %v", v["note"], v["files"])
+	}
+	// Contents Moodle does not answer are an error of the answer.
+	e.f.Offer("core_course_get_contents", false)
+	if v = download(t, e, `,"dryRun":true`); v["incomplete"] != true {
+		t.Errorf("no contents: %v", v)
+	}
+}
+
+func TestDownloadMoreEdges(t *testing.T) {
+	t.Parallel()
+	e, root := dlEnv(t, tools.Options{})
+	if a := e.call(tools.ToolDownload, `{"courseId":999}`, tools.Confirm{}); a.Err == "" {
+		t.Error("a course the user is not in")
+	}
+	into := strings.TrimSuffix(strings.Repeat(strings.Repeat("i", 32)+"/", 6), "/")
+	e.f.Lock(func() { e.f.Contents[dlCourse][0]["name"] = strings.Repeat("g", 100) })
+	v := download(t, e, `,"dryRun":true,"sections":["0"],"into":"`+into+`"`)
+	e.f.Lock(func() { e.f.Contents[dlCourse][0]["name"] = "General" })
+	if !strings.Contains(string(mustJSON(t, v["files"])), "the path would be too long") {
+		t.Errorf("a long path: %v", v["files"])
+	}
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		return
+	}
+	download(t, e, `,"sections":["0"]`)
+	p := filepath.Join(root, filepath.FromSlash(pSyllabus))
+	if err := os.Chmod(p, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(p, 0o600) })
+	setFile(e, dlFile{ctx: 801, path: "/", name: "syllabus.pdf"}.filePath(), "syllabus v2", testmoodle.Now-3600)
+	if st := statuses(download(t, e, `,"sections":["0"]`)); st[pSyllabus] != "failed" {
+		t.Errorf("an unreadable file: %v", st)
+	}
+}

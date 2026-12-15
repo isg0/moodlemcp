@@ -82,13 +82,6 @@ const (
 	Replace
 )
 
-func (m Mode) String() string {
-	if m == Replace {
-		return "replace"
-	}
-	return "create"
-}
-
 // Dir is an opened folder. It holds an open handle: Close it.
 type Dir struct{ root *os.Root }
 
@@ -375,14 +368,10 @@ func CleanName(s string) string {
 	return stem + ext
 }
 
-// trimName drops spaces at both ends and dots and spaces at the end; a
-// dot name is empty.
+// trimName drops spaces at both ends and dots and spaces at the end (so
+// a dot name is empty).
 func trimName(s string) string {
-	s = strings.TrimRightFunc(strings.TrimSpace(s), func(r rune) bool { return r == '.' || unicode.IsSpace(r) })
-	if s == "." || s == ".." {
-		return ""
-	}
-	return s
+	return strings.TrimRightFunc(strings.TrimSpace(s), func(r rune) bool { return r == '.' || unicode.IsSpace(r) })
 }
 
 // splitExt splits a name into its stem and a short extension (".pdf"; at
@@ -395,11 +384,8 @@ func splitExt(s string) (string, string) {
 	return s[:i], s[i:]
 }
 
-// cutBytes cuts s to at most n bytes on a rune boundary.
+// cutBytes cuts s to at most n bytes (n >= 0) on a rune boundary.
 func cutBytes(s string, n int) string {
-	if n <= 0 {
-		return ""
-	}
 	if len(s) <= n {
 		return s
 	}
@@ -409,11 +395,8 @@ func cutBytes(s string, n int) string {
 	return s[:n]
 }
 
-// cutRunes cuts s to at most n runes.
+// cutRunes cuts s, which is longer, to n runes.
 func cutRunes(s string, n int) string {
-	if utf8.RuneCountInString(s) <= n {
-		return s
-	}
 	i := 0
 	for j := range s {
 		if i == n {
