@@ -15,11 +15,11 @@ import (
 
 // toolGroups are the group names --tools and --deny-tools take besides
 // tool names.
-var toolGroups = []tools.Group{tools.GroupRead, tools.GroupDiscovery, tools.GroupTeach, tools.GroupWrite}
+var toolGroups = []tools.Group{tools.GroupRead, tools.GroupDiscovery, tools.GroupTeach, tools.GroupWrite, tools.GroupLocal}
 
 // errToolNames is the hint of a --tools or --deny-tools list that names
 // no tool or group.
-var errToolNames = errors.New("names a tool or group that does not exist; the groups are read, discovery, teach and write, and \"moodlemcp tools\" lists the tools")
+var errToolNames = errors.New("names a tool or group that does not exist; the groups are read, discovery, teach, write and local, and \"moodlemcp tools\" lists the tools")
 
 // errToolListEmpty is a --tools or --deny-tools list without a name.
 var errToolListEmpty = errors.New("is empty: name tools or groups, such as moodle_due,discovery (\"moodlemcp tools\" lists them), or leave it out for every tool")
@@ -93,6 +93,8 @@ func (f toolFilter) check(reg *tools.Registry, sources []toolSource, plugin bool
 	for _, t := range reg.Tools() {
 		known[t.Name] = true
 	}
+	// Registered only with a data folder, and deniable without one.
+	known[tools.ToolDownload] = true
 	for _, l := range sources {
 		for _, n := range l.names {
 			if !known[n] {
@@ -121,7 +123,8 @@ func (p *filteredPolicy) ToolAllowed(t *tools.Tool) bool {
 
 // listTools prints every tool with its group ("moodlemcp tools").
 func listTools(w io.Writer) int {
-	reg, err := tools.New(nil, tools.Options{})
+	// A data folder lists moodle_download too; listing never touches it.
+	reg, err := tools.New(nil, tools.Options{DataDir: "."})
 	if err != nil {
 		_, _ = fmt.Fprintln(w, "moodlemcp:", err)
 		return 1

@@ -112,13 +112,14 @@ func writesText(on bool) string {
 // tools the caller is offered and the token's source when the host names
 // it.
 func (k *kit) setup(c *call) map[string]any {
-	offered, writes := 0, false
+	offered, writes, local := 0, false, false
 	for _, t := range k.reg.AllowedContext(c.ctx, c.p) {
 		offered++
 		writes = writes || t.Group == GroupWrite
+		local = local || t.Name == ToolDownload
 	}
 	loc := c.location()
-	out := map[string]any{"timezone": c.zone.name, "writes": writesText(writes), "tools": offered}
+	out := map[string]any{"timezone": c.zone.name, "writes": writesText(writes), "tools": offered, "downloads": downloadsText(local)}
 	if c.zone.name == "" {
 		out["timezone"] = loc.String()
 	}
@@ -131,6 +132,14 @@ func (k *kit) setup(c *call) map[string]any {
 		}
 	}
 	return out
+}
+
+// downloadsText says whether moodle_download is offered.
+func downloadsText(on bool) string {
+	if on {
+		return "on: moodle_download saves course files into the data folder the user allowed"
+	}
+	return "off (the user allows a data folder with --data-dir, over stdio only)"
 }
 
 type listFunctionsIn struct {

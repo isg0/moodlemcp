@@ -489,3 +489,14 @@ func TestDownloadAnswersMatchTheSchema(t *testing.T) {
 		}
 	}
 }
+
+func TestListFunctionsNamesTheDownloads(t *testing.T) {
+	t.Parallel()
+	e, _ := dlEnv(t, tools.Options{})
+	if v := e.ok(tools.ToolListFunctions, `{"filter":"core_course"}`); !strings.Contains(string(mustJSON(t, v)), `"downloads":"on`) {
+		t.Errorf("setup %v", v["setup"])
+	}
+	if v := newEnv(t).ok(tools.ToolListFunctions, `{"filter":"core_course"}`); !strings.Contains(string(mustJSON(t, v)), `"downloads":"off`) {
+		t.Errorf("setup %v", v["setup"])
+	}
+}

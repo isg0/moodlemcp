@@ -76,7 +76,7 @@ func readConfigFile(path string, c *config) error {
 
 // configKeys are the config file's keys, in the help's order.
 var configKeys = []string{"site", "tokenFile", "allowWrite", "courses", "http", "allowRemote", "ratePerMinute",
-	"allowPrivateSite", "logLevel", "tools", "denyTools"}
+	"allowPrivateSite", "logLevel", "tools", "denyTools", "dataDir"}
 
 // configKeyText is the fixed text of a config value of the wrong type,
 // by lower-case key.
@@ -92,6 +92,7 @@ var configKeyText = map[string]string{
 	"loglevel":         `"logLevel" must be a text: debug, info, warn or error`,
 	"tools":            `"tools" must be a list of tool or group names, such as ["moodle_due", "discovery"]`,
 	"denytools":        `"denyTools" must be a list of tool or group names, such as ["write"]`,
+	"datadir":          `"dataDir" must be a text, the path of the folder moodlemcp may write to`,
 }
 
 // errConfigRead is a config file that exists but cannot be read.
