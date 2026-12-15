@@ -5,7 +5,9 @@
 # Starts moodlemcp for the Claude Code plugin (and anyone else who wants
 # it), then hands over with exec. stdout is the MCP channel: this script
 # writes nothing there; its messages go to stderr. It never reads or
-# prints the Moodle token; the binary takes it from the environment.
+# prints the Moodle token; the binary takes it from the environment, and
+# only the binary: the helpers it runs (curl, minisign, go) get none of
+# the token variables.
 #
 # Where the binary comes from, first match wins:
 #   1. MOODLEMCP_BIN: a binary you name yourself.
@@ -39,6 +41,10 @@ gohint="install Go 1.27.4 or later (https://go.dev/dl/), set MOODLEMCP_VERSION t
 
 say() { printf 'moodlemcp launcher: %s\n' "$*" >&2; }
 die() { say "$*"; exit 1; }
+
+# bare runs a helper (curl, minisign, a version check) without the token
+# variables: only the server this script hands over to gets them.
+bare() { (unset MOODLE_TOKEN MOODLEMCP_HTTP_TOKEN MOODLEMCP_GITLAB_TOKEN && exec "$@"); }
 
 # cleanup removes this run's download directory, if any. A removal that
 # fails (a sandbox that forbids it) is harmless: the directory is private
@@ -123,7 +129,7 @@ if [ -f "$root/dist/$name" ]; then
 	if [ -z "$version" ] || [ "$version" = source ]; then
 		say "dist/$name: no release version is named (MOODLEMCP_VERSION=source, or no plugin version); not using it"
 	else
-		have=$("$root/dist/$name" version </dev/null 2>/dev/null | tr -d '\r') || have=
+		have=$(bare "$root/dist/$name" version </dev/null 2>/dev/null | tr -d '\r') || have=
 		if [ "$have" = "moodlemcp $version" ] || [ "$have" = "moodlemcp v$version" ]; then
 			exec "$root/dist/$name" "$@"
 		fi
@@ -186,9 +192,9 @@ if [ -n "$version" ] && [ "$version" != source ]; then
 		# never follows a redirect.
 		get() {
 			if [ -n "$token" ]; then
-				printf 'header = "PRIVATE-TOKEN: %s"\n' "$token" | curl -fsSL --proto =https --max-redirs 0 -K - -o "$2" "$base/$1"
+				printf 'header = "PRIVATE-TOKEN: %s"\n' "$token" | bare curl -fsSL --proto =https --max-redirs 0 -K - -o "$2" "$base/$1"
 			else
-				curl -fsSL --proto =https --proto-redir =https --max-redirs 5 -o "$2" "$base/$1"
+				bare curl -fsSL --proto =https --proto-redir =https --max-redirs 5 -o "$2" "$base/$1"
 			fi
 		}
 		sums=$tmp/SHA256SUMS
@@ -197,7 +203,7 @@ if [ -n "$version" ] && [ "$version" != source ]; then
 				# The trusted comment is signed too: it must name this
 				# release, so an older signed SHA256SUMS cannot stand in
 				# for a newer one (scripts/sign.sh writes exactly this).
-				checked=$(minisign -V -p "$sigkey" -m "$sums" -x "$sums.minisig" 2>/dev/null) ||
+				checked=$(bare minisign -V -p "$sigkey" -m "$sums" -x "$sums.minisig" 2>/dev/null) ||
 					die "the SHA256SUMS of release $version has no valid signature from the plugin's key; refusing it"
 				trusted=$(printf '%s\n' "$checked" | tr -d '\r' | sed -n 's/^Trusted comment: //p' | head -n 1)
 				[ "$trusted" = "moodlemcp $version SHA256SUMS" ] ||
@@ -238,7 +244,7 @@ if [ ! -x "$bin" ]; then
 	mkdir -p "$cache/src-$key"
 	# Each run builds under a name of its own, then renames it into place:
 	# two starts at once never write or move the other's file.
-	if ! (cd "$root" && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=src-$key" -o "$bin.$$" ./cmd/moodlemcp) >&2; then
+	if ! (cd "$root" && unset MOODLE_TOKEN MOODLEMCP_HTTP_TOKEN MOODLEMCP_GITLAB_TOKEN && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=src-$key" -o "$bin.$$" ./cmd/moodlemcp) >&2; then
 		rm -f -- "$bin.$$" 2>/dev/null || :
 		die "the build failed (it needs Go 1.27.4 or later; or $gohint)"
 	fi

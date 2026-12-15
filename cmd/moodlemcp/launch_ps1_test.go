@@ -6,6 +6,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -24,6 +26,35 @@ import (
 // The stand-in binaries are sh scripts under the launcher's Windows file
 // name, so these tests cover the launcher's logic, not Windows itself
 // (Windows paths, the execution policy, Windows PowerShell 5.1).
+
+// pwshCases lets one launch.ps1 test run at a time: pwsh is large, and
+// under the full race run on a small machine it has died by a signal when
+// several started at once. A test may still run pwsh several times at
+// once itself (TestLaunchPS1ConcurrentBuilds).
+var pwshCases = struct {
+	sync.Mutex // one test at a time
+	mu         sync.Mutex
+	held       map[*testing.T]bool
+}{held: map[*testing.T]bool{}}
+
+// holdPwsh makes t the one test that runs pwsh, until it ends.
+func holdPwsh(t *testing.T) {
+	t.Helper()
+	pwshCases.mu.Lock()
+	if pwshCases.held[t] {
+		pwshCases.mu.Unlock()
+		return
+	}
+	pwshCases.held[t] = true
+	pwshCases.mu.Unlock()
+	pwshCases.Lock()
+	t.Cleanup(func() {
+		pwshCases.mu.Lock()
+		delete(pwshCases.held, t)
+		pwshCases.mu.Unlock()
+		pwshCases.Unlock()
+	})
+}
 
 // pwshPath returns pwsh, or skips the test when it is not installed.
 func pwshPath(t *testing.T) string {
@@ -38,6 +69,7 @@ func pwshPath(t *testing.T) string {
 	if err != nil {
 		t.Skip("pwsh (PowerShell 7) is not installed: launch.ps1 is not run here (CONTRIBUTING.md, Development setup)")
 	}
+	holdPwsh(t)
 	return p
 }
 
@@ -75,13 +107,30 @@ func psCommand(t *testing.T, root string, env []string, args ...string) *exec.Cm
 	return cmd
 }
 
+// launchPS runs launch.ps1. pwsh that dies by a signal has not refused
+// anything: the run is tried once more, and a second death fails the
+// test with the signal.
 func launchPS(t *testing.T, root string, env []string, args ...string) (string, string, error) {
 	t.Helper()
-	cmd := psCommand(t, root, env, args...)
-	var out, errb bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errb
-	err := cmd.Run()
-	return out.String(), errb.String(), err
+	for try := 1; ; try++ {
+		cmd := psCommand(t, root, env, args...)
+		var out, errb bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &errb
+		err := cmd.Run()
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			if ws, ok := exit.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+				if try < 2 {
+					t.Logf("pwsh died by %v; running it once more", ws.Signal())
+					continue
+				}
+				// Errorf, not Fatalf: launchPS also runs in a test's own
+				// goroutines.
+				t.Errorf("pwsh died by %v twice: a crash, not a refusal (stderr %s)", ws.Signal(), errb.String())
+			}
+		}
+		return out.String(), errb.String(), err
+	}
 }
 
 // psEnv is a launch.ps1 environment that downloads from this registry;

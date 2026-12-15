@@ -12,9 +12,24 @@
 # GitLab in MOODLEMCP_GITLAB_URL and never across a redirect;
 # MOODLEMCP_VERSION=source skips it), else a build
 # from source with Go 1.27.4 or later. Writes nothing to stdout, never
-# prints a token.
+# prints a token; only the server gets the token variables, never a
+# helper it runs (minisign, go).
 $ErrorActionPreference = 'Stop'
 function Say($m) { [Console]::Error.WriteLine("moodlemcp launcher: $m") }
+
+# Invoke-Bare runs a helper (a version check, minisign, go) without the
+# token variables: only the server this script hands over to gets them.
+$tokenVars = 'MOODLE_TOKEN', 'MOODLEMCP_HTTP_TOKEN', 'MOODLEMCP_GITLAB_TOKEN'
+function Invoke-Bare([scriptblock]$Block) {
+	$saved = @{}
+	foreach ($n in $tokenVars) {
+		$saved[$n] = [Environment]::GetEnvironmentVariable($n)
+		[Environment]::SetEnvironmentVariable($n, $null)
+	}
+	try { & $Block } finally {
+		foreach ($n in $tokenVars) { [Environment]::SetEnvironmentVariable($n, $saved[$n]) }
+	}
+}
 
 if ($env:MOODLEMCP_BIN) { & $env:MOODLEMCP_BIN @args; exit $LASTEXITCODE }
 
@@ -50,7 +65,7 @@ if (Test-Path $dist) {
 		Say "dist\$name`: no release version is named (MOODLEMCP_VERSION=source, or no plugin version); not using it"
 	} else {
 		$ErrorActionPreference = 'Continue'
-		$have = "$(& $dist version 2> $null)".Trim()
+		$have = "$(Invoke-Bare { & $dist version 2> $null })".Trim()
 		$ErrorActionPreference = 'Stop'
 		if ($have -ceq "moodlemcp $version" -or $have -ceq "moodlemcp v$version") { & $dist @args; exit $LASTEXITCODE }
 		Say "dist\$name is not version $version (a leftover build?); not using it"
@@ -149,7 +164,7 @@ if ($version -and $version -ne 'source') {
 					# Windows PowerShell 5.1 turns a native tool's stderr into
 					# errors, which 'Stop' would throw.
 					$ErrorActionPreference = 'Continue'
-					$checked = & minisign -V -p $sigKey -m $sums -x "$sums.minisig" 2> $null
+					$checked = Invoke-Bare { & minisign -V -p $sigKey -m $sums -x "$sums.minisig" 2> $null }
 					$code = $LASTEXITCODE
 					$ErrorActionPreference = 'Stop'
 					if ($code -ne 0) { Say "the SHA256SUMS of release $version has no valid signature from the plugin's key; refusing it"; exit 1 }
@@ -198,7 +213,7 @@ if (-not (Test-Path $bin)) {
 	$ErrorActionPreference = 'Continue'
 	Push-Location $root
 	try {
-		& go build -trimpath -ldflags "-s -w -X main.version=src-$key" -o $part ./cmd/moodlemcp 2>&1 | ForEach-Object { [Console]::Error.WriteLine("$_") }
+		Invoke-Bare { & go build -trimpath -ldflags "-s -w -X main.version=src-$key" -o $part ./cmd/moodlemcp 2>&1 | ForEach-Object { [Console]::Error.WriteLine("$_") } }
 		$code = $LASTEXITCODE
 	} finally { Pop-Location; $ErrorActionPreference = 'Stop' }
 	if ($code -ne 0 -or -not (Test-Path $part)) {
