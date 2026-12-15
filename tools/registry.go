@@ -232,7 +232,9 @@ type Result struct {
 
 // Attachment is binary content of an answer: an image (MIME image/...)
 // or a file. Its bytes are sent as they are (redaction never touches
-// them); its name is redacted.
+// them); its name is redacted. MIME is the type Moodle sent or the reader
+// found, a hint only: a host decides by the bytes what to send as an
+// image (mcpserver sends only PNG, JPEG, GIF and WebP as images).
 type Attachment struct {
 	MIME string
 	Data []byte

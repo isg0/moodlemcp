@@ -518,6 +518,10 @@ development state on `main`.
 - `moodle_read_file` accepts a file linked from a course's contents only
   when the link stays in that course: one of its activities or one of its
   own sections. A link into another course's context is refused.
+- A file sent with `as: original` is image content only when its bytes are
+  a PNG, JPEG, GIF or WebP; an SVG, an HTML page and every other file go
+  as an embedded resource of type `application/octet-stream` (a PDF as
+  `application/pdf`), whatever type Moodle named.
 - `moodle_call_readonly` gives the grade report functions your own user id
   when none is given and refuses 0, empty and null ones, which Moodle reads
   as every user a teacher may see.
