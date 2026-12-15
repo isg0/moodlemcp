@@ -483,6 +483,8 @@ development state on `main`.
   lines to stdout when it downloads a release, which broke the MCP stream
   before the server's first answer. It is saved as UTF-8 with a BOM, so
   Windows PowerShell 5.1 reads its header correctly.
+- `moodle_read_file`: the continue value of a cell range names its sheet
+  (`cells 2!A7:A50`), so reading on from sheet 2 no longer reads sheet 1.
 
 ### Security
 
@@ -513,6 +515,17 @@ development state on `main`.
 - netguard blocks IPv4-translated (`::ffff:0:0:0/96`), benchmarking
   (`2001:2::/48`) and documentation (`3fff::/20`) IPv6 ranges.
 - The release tag pattern in CI is anchored.
+- `moodle_read_file` accepts a file linked from a course's contents only
+  when the link stays in that course: one of its activities or one of its
+  own sections. A link into another course's context is refused.
+- A file sent with `as: original` is image content only when its bytes are
+  a PNG, JPEG, GIF or WebP; an SVG, an HTML page and every other file go
+  as an embedded resource of type `application/octet-stream` (a PDF as
+  `application/pdf`), whatever type Moodle named.
+- File reads share a memory budget per registry (`Options.FileReadBytes`,
+  64 MB by default): a read reserves 10 MB before it downloads, and one
+  that finds the budget taken waits within its time budget, then says so
+  without downloading.
 - `moodle_call_readonly` gives the grade report functions your own user id
   when none is given and refuses 0, empty and null ones, which Moodle reads
   as every user a teacher may see.
