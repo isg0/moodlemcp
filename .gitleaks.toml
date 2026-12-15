@@ -1,0 +1,15 @@
+# gitleaks: the default rules, plus the fake tokens the tests use on
+# purpose. Listed by value, not by commit fingerprint, so a rewritten
+# history keeps them allowed.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "fake tokens in tests"
+regexTarget = "secret"
+regexes = [
+  '''^ghp_test0123456789$''',
+  '''^glpat-test-0123456789$''',
+  '''^(0123456789abcdef){2}$''',
+  '''^tok-MARKED-0123456789$''',
+]

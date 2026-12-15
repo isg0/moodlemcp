@@ -119,9 +119,9 @@ run_vuln() {
 		--lockfile devtools/mutation/go.mod
 }
 
-# secrets: gitleaks over every commit (known fakes are listed by
-# fingerprint in .gitleaksignore) and trivy over the working tree. CI runs
-# GitLab's secret detection and a trivy job instead of this step.
+# secrets: gitleaks over every commit (the tests' fake tokens are allowed
+# by value in .gitleaks.toml) and trivy over the working tree. CI runs
+# gitleaks and trivy as jobs of their own instead of this step.
 run_secrets() {
 	step "security: gitleaks, trivy"
 	for t in gitleaks trivy; do

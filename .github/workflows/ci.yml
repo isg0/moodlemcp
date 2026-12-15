@@ -140,7 +140,7 @@ jobs:
 
   # GitLab's Secret Detection template is gitleaks; here the same tool from
   # a pinned image over the whole history, with the repository's
-  # .gitleaksignore for the known test fakes.
+  # .gitleaks.toml, which allows the tests' fake tokens.
   secret-detection:
     runs-on: ubuntu-24.04
     steps:
