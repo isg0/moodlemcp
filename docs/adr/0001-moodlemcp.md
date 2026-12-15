@@ -746,3 +746,76 @@ token commands. What was decided:
   with the cases of `launch.sh`, and `scripts/check.sh scripts` lints it
   with PSScriptAnalyzer 1.25.0. It is still untested on Windows itself,
   and CI has no PowerShell yet, so those tests skip there.
+
+## Addendum 2026-12-15: LaTeX safety, read budgets, token sites and search
+
+Decisions on the file reader, search, the course
+filters, the prompts and the token commands. What was decided:
+
+- **LaTeX is guarded by a check, not by a TeX setting.** TeX reads any
+  file the user's account can read. One proposal was
+  `openin_any=p`; since TeX Live 2026 that setting is a no-op (its
+  `texmf.cnf` says so), and before that absolute paths often passed it
+  anyway, so no setting keeps the token file or a key out of a PDF. The
+  prompts therefore make the client run a read check before every LaTeX
+  compile (`templates.LaTeXReadCheck` with `grep -nE`, or
+  `Select-String`), which must find nothing, and compare the package
+  lines with the template's own (`templates.LaTeXPackageCheck`). A canary
+  test compiles a document that reads a file outside its folder and
+  shows that the check finds it. Moodle text goes into a document
+  escaped.
+- **Typst is the default document format.** Typst reads files only below
+  its root, the document's folder by default, and the prompts never pass
+  `--root`. LaTeX stays available on request, behind the check above.
+- **Executed checks run only the model's own code**, in an empty folder,
+  without network or installs; code, build files and notebooks from
+  Moodle are never run, and a command the material suggests needs the
+  user's yes. "Verified" means an executed check or a proof checked by
+  Lean; a complete written proof is "verified by hand (not
+  machine-checked)".
+- **One text budget, and a linear PDF scan.** The reader keeps at most
+  32 MB of text (`Limits.MaxText`), lines and sheet cells together,
+  and charges a repeated OpenDocument row or cell and an xlsx shared
+  string each time it appears, so a small file cannot multiply into
+  gigabytes. Every PDF filter's output counts toward the stream and
+  total limits, and a stream names at most 8 filters. The PDF object
+  scan ends each object at the next `endobj` and skips a failed one up to
+  it, which makes the scan linear in the file's size. The trade-off: a
+  string inside an object that holds "endobj" ends the object there, so
+  that rare file reads as damaged from that point. Linear time on every
+  input was worth more than that file.
+- **File reads have a budget per registry**, not per process: each
+  `tools.Registry` holds a weighted semaphore of 64 MB by default
+  (`Options.FileReadBytes`), so a host with several registries decides
+  for each, and there is no global state. A `moodle_read_file` call
+  reserves the largest file it may fetch (10 MB) before it downloads;
+  waiters are served in order, within their time limit.
+- **The default token file is bound to its site.** It holds the token
+  and, on a second line, the site it was stored for; its token goes to
+  that site only. Before, a token stored for one site went to any site
+  the configuration named. A file written before the change has no site
+  line and is skipped, with the reason in `token status`; the user
+  stores the token once more (`token set --store file`). A file the user
+  names may carry the line and is refused for another site.
+- **Deny lists add up.** `denyTools` in the config file,
+  `MOODLEMCP_DENY_TOOLS` and `--deny-tools` are joined instead of the
+  later one replacing the earlier, so a plugin setting or a flag cannot
+  bring back a tool the config file denies. The allow list (`--tools`)
+  still takes the last one set.
+- **Filters pick tools, not data.** `--tools`, `--deny-tools` and a
+  `ToolFilterPolicy` decide which tools are offered; the generic call and
+  the search can reach the same Moodle data as a denied tool. Data is
+  limited by courses (`--courses`, a course policy). The one exception
+  follows the tool: `moodle_search` reads inside files only when the
+  caller may use `moodle_read_file`.
+- **Search matches words.** A word matches at the start of a word with
+  at most a short ending; a word of six letters or more also inside a
+  compound after at least three letters, and a shorter one at the start
+  of a compound, both at half weight. This keeps German compounds
+  ("Abschlussklausur" for `Klausur`) and drops matches inside other
+  words (`exam` in "Example", `Termin` in "determine", `Test` in
+  "contest"). Hits inside files follow the same rules.
+- **Semester windows are half open, in the user's zone.** October 1 and
+  April 1 start a semester; a course that starts on that day belongs to
+  one semester only. A teacher name matches word by word from the start
+  of a word, without titles.
