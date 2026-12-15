@@ -94,7 +94,7 @@ func newStandIn(t *testing.T, name, script string) *standIn {
 	}
 	head := "#!/bin/sh\nARGV='" + s.argv + "'\nENVLOG='" + s.env + "'\nSTORE='" + s.store + "'\nexport PATH=/usr/bin:/bin\n"
 	body := strings.TrimPrefix(script, "#!/bin/sh\n")
-	if err := writeExecutable(filepath.Join(s.dir, name), []byte(head+body), 0o700); err != nil { //nolint:gosec // a test's own executable stand-in
+	if err := writeExecutable(filepath.Join(s.dir, name), []byte(head+body), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	return s
@@ -254,7 +254,7 @@ func TestTokenSetRefusesBadInput(t *testing.T) {
 	if err := os.MkdirAll(broken, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeExecutable(filepath.Join(broken, "secret-tool"), []byte("#!/bin/sh\necho 'SECRET-LEAK' >&2\necho 'SECRET-LEAK'\nexit 3\n"), 0o700); err != nil { //nolint:gosec // a test's own stand-in
+	if err := writeExecutable(filepath.Join(broken, "secret-tool"), []byte("#!/bin/sh\necho 'SECRET-LEAK' >&2\necho 'SECRET-LEAK'\nexit 3\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	be := map[string]string{"MOODLE_URL": "https://moodle.example.org", "PATH": broken}

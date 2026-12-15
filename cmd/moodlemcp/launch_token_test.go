@@ -33,7 +33,7 @@ func TestLauncherKeepsTheTokenFromTheDefaultGitLab(t *testing.T) {
 		t.Fatalf("the launcher no longer sets %q", line)
 	}
 	b = []byte(strings.Replace(string(b), line, "default_gitlab="+rel.srv.URL+"\n", 1))
-	if err := writeExecutable(script, b, 0o755); err != nil { //nolint:gosec // executable script
+	if err := writeExecutable(script, b, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	env := rel.env(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3", "MOODLEMCP_GITLAB_URL=", "MOODLEMCP_GITLAB_TOKEN="+tok)

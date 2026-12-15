@@ -20,7 +20,7 @@ func standIns(t *testing.T, scripts map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
 	for name, body := range scripts {
-		if err := writeExecutable(filepath.Join(dir, name), []byte(body), 0o755); err != nil { //nolint:gosec // executable stand-in
+		if err := writeExecutable(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -41,7 +41,7 @@ func latexRoot(t *testing.T) string {
 // test. Call it with latexOne held.
 func latexDir(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp(latexRoot(t), "run-")
+	dir, err := os.MkdirTemp(latexRoot(t), "run-") //nolint:usetesting // t.TempDir lies under the system temp dir, which LaTeX must stay out of
 	if err != nil {
 		t.Fatal(err)
 	}

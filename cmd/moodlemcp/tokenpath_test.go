@@ -15,8 +15,6 @@ import (
 // Without a user config directory (no HOME, no XDG_CONFIG_HOME) the help
 // names the default token file in words, and storing in the default file
 // asks for --token-file instead of writing somewhere else.
-//
-//nolint:paralleltest // t.Setenv
 func TestNoUserConfigDir(t *testing.T) {
 	t.Setenv("HOME", "")
 	t.Setenv("XDG_CONFIG_HOME", "")
