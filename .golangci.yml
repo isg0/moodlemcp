@@ -41,7 +41,8 @@ linters:
     depguard:
       rules:
         # Shipped code may import only the standard library, the MCP SDK,
-        # jsonschema-go and this module (no new module dependencies).
+        # jsonschema-go, the pure-Go SQLite driver (the course graph, ADR
+        # 0001) and this module (no new module dependencies).
         shipped:
           list-mode: strict
           files:
@@ -50,6 +51,7 @@ linters:
             - $gostd
             - github.com/modelcontextprotocol/go-sdk
             - github.com/google/jsonschema-go
+            - modernc.org/sqlite
             - github.com/isg0/moodlemcp
     forbidigo:
       # Output goes through the writers and loggers handed in, never straight

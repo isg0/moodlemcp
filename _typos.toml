@@ -1,7 +1,8 @@
 # typos checks the docs; code spelling is golangci-lint's misspell, and
-# code and templates carry German course data on purpose.
+# code, templates and the graph's alias list (German and English topic
+# names) carry German course data on purpose.
 [files]
-extend-exclude = ["*.go", "*.tex", "*.typ", "*.ps1", "*.sh", "*.psd1", "testdata/"]
+extend-exclude = ["*.go", "*.tex", "*.typ", "*.ps1", "*.sh", "*.psd1", "testdata/", "graph/aliases.txt"]
 
 [default.extend-words]
 # TeX's own setting name (texmf.cnf).

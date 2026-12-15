@@ -55,6 +55,22 @@ development state on `main`.
   nothing is stored. The folder must exist, have no symbolic link on its
   path, and not be the root, the home folder or above it, or a system
   folder.
+- A course knowledge graph in the data folder (`graph/moodle.db`, SQLite
+  through the pure-Go `modernc.org/sqlite` v1.64.0, so builds stay
+  without cgo), group `graph`, stdio only. `moodle_graph_sync` reads
+  courses, sections, activities, files with their headings, deadlines and
+  exam-rule sentences when asked; what Moodle no longer has turns stale,
+  never deleted. Topics come from section names and headings, folded as
+  `moodle_search` folds names, with a German and English alias list that
+  ships with the server. `moodle_graph_query` answers a course's topics,
+  material per topic, topics shared by courses, what to practice for an
+  exam, a node's links and a full-text search (recursive CTEs, FTS5).
+  `moodle_graph_write` lets the agent add topics, links (covers,
+  prerequisite_of, same_topic_as) and aliases to the file.
+  `moodle_graph_export` writes an Obsidian vault, GraphML, Cytoscape.js
+  JSON and Markdown with one Mermaid diagram per course, never
+  overwriting a file the user changed. `moodlemcp graph sync` and
+  `moodlemcp graph export` run them from the command line.
 - An MCP server for Moodle, over stdio and HTTP, using the Moodle mobile
   web service with your own token.
 - Read tools for courses, contents, assignments and submission status,

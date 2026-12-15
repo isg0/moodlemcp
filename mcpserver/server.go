@@ -108,7 +108,8 @@ const DefaultInstructions = "Live access to the user's own Moodle through the Mo
 	"moodle_grading_queue and moodle_assignment_submissions. " +
 	"The overview shows the user's role per course; use the teacher tools for courses where the user is a tutor or teacher, " +
 	"not where the role is student; with unknown, try them. " +
-	"Every tool reads live from Moodle and stores nothing; only the write tools change anything. " +
+	"Every tool reads live from Moodle and stores nothing (the download and graph tools write only into the user's data folder); " +
+	"only the write tools change anything in Moodle. " +
 	"Times are in the user's Moodle time zone (`timezone` in the answer, offset in each time); use them as they are. " +
 	"Term: \"current\" (the default) means courses that have started and not ended, and that started at most 210 days ago " +
 	"unless the teacher set an end date of their own (Moodle's default end date, a year after the start, does not count); " +

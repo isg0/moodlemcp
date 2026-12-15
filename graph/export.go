@@ -1,0 +1,311 @@
+// Copyright 2026 Alexander Butenschön
+// SPDX-License-Identifier: Apache-2.0
+
+package graph
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/xml"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/isg0/moodlemcp/datadir"
+)
+
+// Exports turn a snapshot into files for the user's own tools: GraphML
+// (Gephi, yEd, Cytoscape, NetworkX), Cytoscape.js JSON, Markdown with
+// Mermaid diagrams, and an Obsidian vault. moodlemcp draws nothing
+// itself.
+
+// Mermaid's defaults are 500 edges and 50,000 characters a diagram, and
+// Obsidian does not let a user raise them: a diagram stays well below.
+const (
+	MermaidMaxEdges = 300
+	MermaidMaxChars = 40_000
+)
+
+// due is a node's due time, 0 when it has none.
+func due(n Node) int64 {
+	switch v := n.Props["due"].(type) {
+	case float64:
+		return int64(v)
+	case int64:
+		return v
+	}
+	return 0
+}
+
+func xmlText(s string) string {
+	var b bytes.Buffer
+	_ = xml.EscapeText(&b, []byte(s)) // a bytes.Buffer does not fail
+	return b.String()
+}
+
+// AsGraphML is the snapshot as GraphML (directed; node data label, kind,
+// course, source, stale, url, due; edge data kind, source, confidence,
+// stale).
+func AsGraphML(nodes []Node, edges []Edge) []byte {
+	var b strings.Builder
+	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>
+<graphml xmlns="http://graphml.graphdrawing.org/xmlns" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" ` +
+		`xsi:schemaLocation="http://graphml.graphdrawing.org/xmlns http://graphml.graphdrawing.org/xmlns/1.0/graphml.xsd">
+  <key id="label" for="node" attr.name="label" attr.type="string"/>
+  <key id="kind" for="node" attr.name="kind" attr.type="string"/>
+  <key id="course" for="node" attr.name="course" attr.type="long"/>
+  <key id="source" for="node" attr.name="source" attr.type="string"/>
+  <key id="stale" for="node" attr.name="stale" attr.type="boolean"/>
+  <key id="url" for="node" attr.name="url" attr.type="string"/>
+  <key id="due" for="node" attr.name="due" attr.type="string"/>
+  <key id="ekind" for="edge" attr.name="kind" attr.type="string"/>
+  <key id="esource" for="edge" attr.name="source" attr.type="string"/>
+  <key id="confidence" for="edge" attr.name="confidence" attr.type="double"/>
+  <key id="estale" for="edge" attr.name="stale" attr.type="boolean"/>
+  <graph id="moodle" edgedefault="directed">
+`)
+	for _, n := range nodes {
+		fmt.Fprintf(&b, "    <node id=\"%s\">\n", xmlText(n.ID))
+		data := func(k, v string) { fmt.Fprintf(&b, "      <data key=\"%s\">%s</data>\n", k, xmlText(v)) }
+		data("label", n.Label)
+		data("kind", n.Kind)
+		if n.CourseID > 0 {
+			data("course", strconv.FormatInt(n.CourseID, 10))
+		}
+		data("source", n.Source)
+		data("stale", strconv.FormatBool(n.Stale))
+		if n.URL != "" {
+			data("url", n.URL)
+		}
+		if d := due(n); d > 0 {
+			data("due", time.Unix(d, 0).UTC().Format(time.RFC3339))
+		}
+		b.WriteString("    </node>\n")
+	}
+	for i, e := range edges {
+		fmt.Fprintf(&b, "    <edge id=\"e%d\" source=\"%s\" target=\"%s\">\n", i+1, xmlText(e.Src), xmlText(e.Dst))
+		fmt.Fprintf(&b, "      <data key=\"ekind\">%s</data>\n      <data key=\"esource\">%s</data>\n", xmlText(e.Kind), xmlText(e.Source))
+		fmt.Fprintf(&b, "      <data key=\"confidence\">%s</data>\n      <data key=\"estale\">%t</data>\n    </edge>\n",
+			strconv.FormatFloat(e.Confidence, 'f', -1, 64), e.Stale)
+	}
+	b.WriteString("  </graph>\n</graphml>\n")
+	return []byte(b.String())
+}
+
+// AsCytoscape is the snapshot as Cytoscape.js elements JSON
+// ({"elements": {"nodes": [{"data": ...}], "edges": [...]}}), which
+// Cytoscape desktop imports too.
+func AsCytoscape(nodes []Node, edges []Edge) []byte {
+	type el struct {
+		Data map[string]any `json:"data"`
+	}
+	out := struct {
+		Format   string `json:"format_version"`
+		By       string `json:"generated_by"`
+		Elements struct {
+			Nodes []el `json:"nodes"`
+			Edges []el `json:"edges"`
+		} `json:"elements"`
+	}{Format: "1.0", By: "moodlemcp"}
+	out.Elements.Nodes, out.Elements.Edges = []el{}, []el{}
+	for _, n := range nodes {
+		d := map[string]any{"id": n.ID, "label": n.Label, "kind": n.Kind, "source": n.Source, "stale": n.Stale}
+		if n.CourseID > 0 {
+			d["course"] = n.CourseID
+		}
+		if n.URL != "" {
+			d["url"] = n.URL
+		}
+		if v := due(n); v > 0 {
+			d["due"] = time.Unix(v, 0).UTC().Format(time.RFC3339)
+		}
+		out.Elements.Nodes = append(out.Elements.Nodes, el{d})
+	}
+	for i, e := range edges {
+		out.Elements.Edges = append(out.Elements.Edges, el{map[string]any{"id": "e" + strconv.Itoa(i+1), "source": e.Src, "target": e.Dst,
+			"kind": e.Kind, "edgeSource": e.Source, "confidence": e.Confidence, "stale": e.Stale}})
+	}
+	b, _ := json.MarshalIndent(out, "", " ") // maps of strings, numbers and booleans
+	return b
+}
+
+// mermaidLabel is a label inside a Mermaid node's quotes.
+func mermaidLabel(s string) string {
+	r := strings.NewReplacer(`"`, "#quot;", "\n", " ", "`", "'", "<", "#lt;", ">", "#gt;")
+	return r.Replace(clipRunes(s, 60))
+}
+
+// AsMermaid is Markdown with one flowchart per course: the course, its
+// sections, activities, deadlines and exam rules, and the topics they
+// cover (files and headings count as their activity). A diagram stops
+// below MermaidMaxEdges and MermaidMaxChars and says what it left out.
+func AsMermaid(nodes []Node, edges []Edge) []byte {
+	byID := map[string]Node{}
+	parent := map[string]string{}
+	for _, n := range nodes {
+		byID[n.ID] = n
+	}
+	for _, e := range edges {
+		if e.Kind == EdgeContains {
+			parent[e.Dst] = e.Src
+		}
+	}
+	// lift maps a file or heading to its activity.
+	lift := func(id string) string {
+		for range 4 {
+			k := byID[id].Kind
+			if k != KindFile && k != KindHeading || parent[id] == "" {
+				return id
+			}
+			id = parent[id]
+		}
+		return id
+	}
+	var b strings.Builder
+	b.WriteString("# Course graph\n\nOne diagram per course (moodlemcp). Files and headings are drawn as their activity.\n")
+	for _, c := range nodes {
+		if c.Kind != KindCourse {
+			continue
+		}
+		fmt.Fprintf(&b, "\n## %s\n\n", c.Label)
+		ids := map[string]string{}
+		var decl, links []string
+		size := 0
+		name := func(id string) string {
+			if v, ok := ids[id]; ok {
+				return v
+			}
+			v := "n" + strconv.Itoa(len(ids)+1)
+			ids[id] = v
+			n := byID[id]
+			d := v + `["` + mermaidLabel(n.Label) + `"]`
+			if n.Kind == KindTopic {
+				d = v + `(["` + mermaidLabel(n.Label) + `"])`
+			}
+			decl = append(decl, "  "+d)
+			size += len(d) + 3
+			return v
+		}
+		seen := map[string]bool{}
+		left := 0
+		for _, kind := range []string{EdgeContains, EdgeDeadline, EdgeCovers} {
+			for _, e := range edges {
+				src, dst := lift(e.Src), lift(e.Dst)
+				if e.Kind != kind || src == dst || byID[src].CourseID != c.CourseID || seen[src+">"+dst] {
+					continue
+				}
+				seen[src+">"+dst] = true
+				// A link adds at most two declarations of a clipped label
+				// (about 160 bytes each) and its own line.
+				if len(links) >= MermaidMaxEdges || size+400 > MermaidMaxChars {
+					left++
+					continue
+				}
+				line := "  " + name(src) + " -->|" + strings.ReplaceAll(kind, "_", " ") + "| " + name(dst)
+				links = append(links, line)
+				size += len(line) + 1
+			}
+		}
+		b.WriteString("```mermaid\nflowchart LR\n")
+		b.WriteString(strings.Join(decl, "\n") + "\n")
+		b.WriteString(strings.Join(links, "\n") + "\n```\n")
+		if left > 0 {
+			fmt.Fprintf(&b, "\n%d more links left out to stay within Mermaid's limits; the Obsidian notes and GraphML have them all.\n", left)
+		}
+	}
+	return []byte(b.String())
+}
+
+// Note is one file of an export.
+type Note struct {
+	// Path is relative to the vault (folders by kind).
+	Path string
+	Data []byte
+}
+
+// noteHeads name the body sections of a note: a link's kind and
+// direction.
+var noteHeads = []struct{ kind, dir, head string }{
+	{EdgeContains, "in", "Part of"},
+	{EdgeContains, "out", "Contains"},
+	{EdgeCovers, "out", "Covers"},
+	{EdgeCovers, "in", "Covered by"},
+	{EdgePrereq, "in", "Prerequisites"},
+	{EdgePrereq, "out", "Prerequisite of"},
+	{EdgeSame, "out", "Same topic as"},
+	{EdgeSame, "in", "Same topic as (marked from there)"},
+	{EdgeDeadline, "out", "Deadline"},
+	{EdgeDeadline, "in", "Deadline of"},
+}
+
+// yamlString is a YAML string (JSON's form is valid YAML).
+func yamlString(s string) string {
+	b, _ := json.Marshal(s) // a string
+	return string(b)
+}
+
+// AsObsidian is the snapshot as an Obsidian vault: one note per node in a
+// folder per kind, frontmatter (id, kind, course, source, stale, the
+// Moodle link, due, tags) and the links as [[wikilinks]] in the body,
+// where graph view and backlinks see them.
+func AsObsidian(nodes []Node, edges []Edge) []Note {
+	names := datadir.NewNamer()
+	path := map[string]string{}
+	courses := map[int64]string{}
+	labels := map[string]string{}
+	for _, n := range nodes {
+		labels[n.ID] = n.Label
+		h := sha256.Sum256([]byte(n.ID))
+		name := names.Name(n.Kind, datadir.CleanName(strings.ReplaceAll(n.Label, "#", "")), hex.EncodeToString(h[:4]))
+		path[n.ID] = n.Kind + "/" + strings.TrimSuffix(name, ".md")
+		if n.Kind == KindCourse {
+			courses[n.CourseID] = n.Label
+		}
+	}
+	type link struct{ kind, dir, other string }
+	links := map[string][]link{}
+	for _, e := range edges {
+		links[e.Src] = append(links[e.Src], link{e.Kind, "out", e.Dst})
+		links[e.Dst] = append(links[e.Dst], link{e.Kind, "in", e.Src})
+	}
+	wiki := func(id string) string {
+		label := strings.NewReplacer("|", "-", "[", "(", "]", ")").Replace(clipRunes(labels[id], 120))
+		return "[[" + path[id] + "|" + label + "]]"
+	}
+	out := make([]Note, 0, len(nodes))
+	for _, n := range nodes {
+		var b strings.Builder
+		b.WriteString("---\n")
+		fmt.Fprintf(&b, "id: %s\nkind: %s\n", yamlString(n.ID), n.Kind)
+		if n.CourseID > 0 {
+			fmt.Fprintf(&b, "course: %s\ncourseId: %d\n", yamlString(courses[n.CourseID]), n.CourseID)
+		}
+		fmt.Fprintf(&b, "source: %s\nstale: %t\n", n.Source, n.Stale)
+		if n.URL != "" {
+			fmt.Fprintf(&b, "moodle: %s\n", yamlString(n.URL))
+		}
+		if d := due(n); d > 0 {
+			fmt.Fprintf(&b, "due: %s\n", time.Unix(d, 0).UTC().Format(time.RFC3339))
+		}
+		fmt.Fprintf(&b, "tags: [moodlemcp/%s]\n---\n\n# %s\n", n.Kind, n.Label)
+		if n.Stale {
+			b.WriteString("\nNo longer in Moodle (stale).\n")
+		}
+		for _, h := range noteHeads {
+			var lines []string
+			for _, l := range links[n.ID] {
+				if l.kind == h.kind && l.dir == h.dir {
+					lines = append(lines, "- "+wiki(l.other))
+				}
+			}
+			if len(lines) > 0 {
+				fmt.Fprintf(&b, "\n## %s\n\n%s\n", h.head, strings.Join(lines, "\n"))
+			}
+		}
+		out = append(out, Note{Path: path[n.ID] + ".md", Data: []byte(b.String())})
+	}
+	return out
+}

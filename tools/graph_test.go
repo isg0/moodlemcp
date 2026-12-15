@@ -1,0 +1,505 @@
+// Copyright 2026 Alexander Butenschön
+// SPDX-License-Identifier: Apache-2.0
+
+package tools_test
+
+import (
+	"encoding/json"
+	"net/netip"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/isg0/moodlemcp/internal/testmoodle"
+	"github.com/isg0/moodlemcp/moodle"
+	"github.com/isg0/moodlemcp/netguard"
+	"github.com/isg0/moodlemcp/tools"
+)
+
+// graphEnv is a registry with a data folder on a fake of the given
+// line, its course DB seeded for the graph.
+func graphEnv(t *testing.T, line testmoodle.Line) (*env, string) {
+	t.Helper()
+	f := testmoodle.NewLine(t, line)
+	site, err := moodle.ParseSite(f.URL(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(t.TempDir(), "data")
+	if err := os.Mkdir(root, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	mc := moodle.New(netguard.New(netguard.Options{AllowHTTP: true, AllowAddr: func(netip.Addr) bool { return true }}))
+	reg, err := tools.New(mc, tools.Options{DataDir: root, Now: func() time.Time { return time.Unix(testmoodle.Now, 0) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &env{t: t, f: f, reg: reg, sess: &tools.StaticSession{SiteURL: site, TokenValue: testmoodle.Token}, pol: &recPolicy{}}
+	seedGraph(f, true)
+	return e, root
+}
+
+// graphFile is a Markdown file of a resource in the graph course.
+func graphFile(f *testmoodle.Fake, ctx int64, name, data string, modified int64) map[string]any {
+	p := "/" + itoa(ctx) + "/mod_resource/content/1/" + name
+	f.Files[p] = testmoodle.File{MIME: "text/markdown", Data: []byte(data)}
+	return map[string]any{"type": "file", "filename": name, "filepath": "/", "filesize": len(data),
+		"fileurl":  f.URL() + testmoodle.FileScript + (&url.URL{Path: p}).EscapedPath() + "?forcedownload=1",
+		"mimetype": "text/markdown", "timemodified": modified}
+}
+
+// seedGraph fills course DB: a section on relational algebra with slides
+// (headings), an exercise sheet, an assignment due soon and a sentence
+// about the exam; with sheet false the sheet is gone from Moodle.
+func seedGraph(f *testmoodle.Fake, sheet bool) {
+	f.Lock(func() {
+		if f.Files == nil {
+			f.Files = map[string]testmoodle.File{}
+		}
+		mods := []map[string]any{
+			{"id": 901, "name": "Folien Relationale Algebra", "instance": 901, "modname": "resource", "contextid": 911,
+				"url":      f.URL() + "/mod/resource/view.php?id=901",
+				"contents": []map[string]any{graphFile(f, 911, "folien.md", "# Relationale Algebra\n\ntext\n\n## Selektion\n\nmore\n\n## Verbund\n\nend\n", testmoodle.LastWeek)}},
+			{"id": 601, "name": "DB sheet", "instance": 63, "modname": "assign", "contextid": 807},
+			{"id": 903, "name": "Hinweis", "instance": 903, "modname": "label", "description": "<p>Hilfsmittel in der Klausur: ein handbeschriebenes Blatt.</p>"},
+		}
+		if sheet {
+			mods = append(mods, map[string]any{"id": 902, "name": "Übungsblatt 1", "instance": 902, "modname": "resource", "contextid": 912,
+				"contents": []map[string]any{graphFile(f, 912, "blatt1.md", "# Aufgabe 1: Selektion\n\nx\n\n# Aufgabe 2: Normalformen\n\ny\n", testmoodle.LastWeek)}})
+		}
+		f.Contents[testmoodle.CourseDB] = []map[string]any{
+			{"id": 40, "name": "General", "section": 0, "summary": "<p>Die Klausur dauert 90 Minuten. Zulassung: 50 % der Übungspunkte.</p>",
+				"modules": []map[string]any{}},
+			{"id": 41, "name": "Woche 1: Relationale Algebra", "section": 1, "modules": mods},
+			{"id": 42, "name": "Woche 2: Datenbanken", "section": 2, "modules": []map[string]any{}},
+		}
+		f.Assignments[testmoodle.CourseDB][0]["duedate"] = testmoodle.DueSoon
+	})
+}
+
+// graphCall runs a graph tool and decodes its answer.
+func graphCall(t *testing.T, e *env, name, args string) map[string]any {
+	t.Helper()
+	a := e.call(name, args, tools.Confirm{})
+	if a.Err != "" {
+		t.Fatalf("%s %s: %s", name, args, a.Err)
+	}
+	var v map[string]any
+	if err := json.Unmarshal(a.Value, &v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func TestGraphToolsOnlyWithDataFolder(t *testing.T) {
+	t.Parallel()
+	for _, tl := range newEnv(t).reg.Tools() {
+		if tl.Group == tools.GroupGraph {
+			t.Errorf("%s without a data folder", tl.Name)
+		}
+	}
+	e, _ := graphEnv(t, testmoodle.DefaultLine())
+	var names []string
+	for _, tl := range e.reg.Tools() {
+		if tl.Group != tools.GroupGraph {
+			continue
+		}
+		names = append(names, tl.Name)
+		if tl.Annotations.Destructive {
+			t.Errorf("%s is marked destructive", tl.Name)
+		}
+		if (tl.Name == tools.ToolGraphQuery) != tl.Annotations.ReadOnly {
+			t.Errorf("%s read-only %v", tl.Name, tl.Annotations.ReadOnly)
+		}
+	}
+	slices.Sort(names)
+	want := []string{tools.ToolGraphExport, tools.ToolGraphQuery, tools.ToolGraphSync, tools.ToolGraphWrite}
+	slices.Sort(want)
+	if !slices.Equal(names, want) {
+		t.Errorf("graph tools %v, want %v", names, want)
+	}
+}
+
+// The graph tools' share of the tool list (they are not in the default
+// list, which has no data folder). Measured 2026-12-15: 4 259 bytes; the
+// cap is 2% above.
+func TestGraphToolListSize(t *testing.T) {
+	t.Parallel()
+	e, _ := graphEnv(t, testmoodle.DefaultLine())
+	n := 0
+	for _, tl := range e.reg.Allowed(&tools.StaticPolicy{}) {
+		if tl.Group == tools.GroupGraph {
+			raw, _ := json.Marshal(map[string]any{"name": tl.Name, "description": tl.Description, "inputSchema": tl.InputSchema})
+			n += len(raw)
+		}
+	}
+	const graphCap = 4_259 * 102 / 100
+	if n > graphCap {
+		t.Errorf("graph tools: %d bytes, cap %d", n, graphCap)
+	}
+	t.Logf("graph tools %d bytes", n)
+}
+
+func TestGraphSyncQueryBothLines(t *testing.T) {
+	t.Parallel()
+	for _, line := range testmoodle.Lines() {
+		t.Run(line.Name, func(t *testing.T) {
+			t.Parallel()
+			e, root := graphEnv(t, line)
+			v := graphCall(t, e, tools.ToolGraphSync, `{"courseId":13}`)
+			if v["file"] != "graph/moodle.db" || obj(v["counts"])["added"].(float64) == 0 {
+				t.Fatalf("sync: %v", v)
+			}
+			if o := obj(v["outlines"]); o["read"].(float64) != 2 {
+				t.Errorf("outlines: %v", o)
+			}
+			st, err := os.Stat(filepath.Join(root, "graph", "moodle.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
+				t.Errorf("graph file mode %v", st.Mode().Perm())
+			}
+			// Topics of the course: from the section names and headings.
+			q := graphCall(t, e, tools.ToolGraphQuery, `{"ask":"topics","courseId":13}`)
+			var ids []string
+			for _, it := range list(q["topics"]) {
+				ids = append(ids, obj(it)["id"].(string))
+			}
+			for _, want := range []string{"topic:relationale algebra", "topic:selektion", "topic:datenbanken", "topic:normalformen"} {
+				if !slices.Contains(ids, want) {
+					t.Errorf("topics %v lack %s", ids, want)
+				}
+			}
+			// Material per topic, by an English name (the alias list).
+			q = graphCall(t, e, tools.ToolGraphQuery, `{"ask":"material","topic":"Normalization"}`)
+			if obj(obj(q["material"])["topic"])["id"] != "topic:normalformen" || len(list(obj(q["material"])["material"])) == 0 {
+				t.Errorf("material: %v", q)
+			}
+			// What to practice: the exam rules, the deadline, the sheet's topics.
+			q = graphCall(t, e, tools.ToolGraphQuery, `{"ask":"practice","courseId":13}`)
+			p := obj(q["practice"])
+			if len(list(p["rules"])) < 2 || len(list(p["deadlines"])) != 1 || len(list(p["topics"])) == 0 {
+				t.Errorf("practice: %v", p)
+			}
+			for _, r := range list(p["rules"]) {
+				if l := obj(r)["label"].(string); len([]rune(l)) > 240 {
+					t.Errorf("a rule of %d runes", len([]rune(l)))
+				}
+			}
+			q = graphCall(t, e, tools.ToolGraphQuery, `{"ask":"search","text":"verbund"}`)
+			if len(list(q["hits"])) == 0 {
+				t.Errorf("search: %v", q)
+			}
+			q = graphCall(t, e, tools.ToolGraphQuery, `{"ask":"stats"}`)
+			if obj(obj(q["stats"])["nodes"])["course"].(float64) != 1 {
+				t.Errorf("stats: %v", q)
+			}
+			// No file text in the graph file: only names and headings.
+			raw, _ := os.ReadFile(filepath.Join(root, "graph", "moodle.db")) //nolint:gosec // the test's own temporary folder
+			if strings.Contains(string(raw), "more\n") || strings.Contains(string(raw), "handbeschriebenes Blatt.</p>") {
+				t.Error("the graph file holds a file's text or HTML")
+			}
+		})
+	}
+}
+
+func TestGraphSyncMarksStaleAndKeepsAgentLinks(t *testing.T) {
+	t.Parallel()
+	e, _ := graphEnv(t, testmoodle.DefaultLine())
+	graphCall(t, e, tools.ToolGraphSync, `{"courseId":13}`)
+	w := graphCall(t, e, tools.ToolGraphWrite, `{"changes":[
+		{"op":"topic","label":"Relationenmodell"},
+		{"op":"link","from":"topic:relationenmodell","to":"topic:relationale algebra","kind":"prerequisite_of","confidence":0.9,"reason":"slides 3"},
+		{"op":"link","from":"cm:902","to":"topic:relationenmodell","kind":"covers"},
+		{"op":"link","from":"topic:selektion","to":"topic:selektion","kind":"same_topic_as"},
+		{"op":"alias","term":"relational model","topic":"topic:relationenmodell","lang":"en"}]}`)
+	res := list(w["results"])
+	if len(res) != 5 || obj(res[0])["ok"] != true || obj(res[1])["ok"] != true || obj(res[3])["ok"] != false || obj(res[3])["error"] == "" {
+		t.Fatalf("write: %v", w)
+	}
+	// The sheet is gone from Moodle.
+	seedGraph(e.f, false)
+	v := graphCall(t, e, tools.ToolGraphSync, `{"courseId":13}`)
+	if obj(v["counts"])["stale"].(float64) == 0 {
+		t.Fatalf("second sync marked nothing stale: %v", v)
+	}
+	n := graphCall(t, e, tools.ToolGraphQuery, `{"ask":"node","id":"cm:902"}`)
+	if obj(n["node"])["stale"] != true {
+		t.Errorf("the gone sheet: %v", n)
+	}
+	m := graphCall(t, e, tools.ToolGraphQuery, `{"ask":"material","topic":"relational model"}`)
+	mat := obj(m["material"])
+	if len(list(mat["prerequisites"])) != 0 || obj(mat["topic"])["source"] != "agent" {
+		t.Errorf("the agent's topic: %v", m)
+	}
+	m = graphCall(t, e, tools.ToolGraphQuery, `{"ask":"material","topic":"topic:relationale algebra"}`)
+	if pre := list(obj(m["material"])["prerequisites"]); len(pre) != 1 {
+		t.Errorf("the agent's prerequisite did not survive: %v", m)
+	}
+	e.fails(tools.ToolGraphQuery, `{"ask":"material","topic":"nichts dergleichen"}`, "no topic")
+	e.fails(tools.ToolGraphQuery, `{"ask":"topics"}`, "courseId")
+	e.fails(tools.ToolGraphQuery, `{"ask":"node"}`, "id")
+	e.fails(tools.ToolGraphQuery, `{"ask":"search"}`, "text")
+	e.fails(tools.ToolGraphQuery, `{"ask":"node","id":"nope"}`, "no node")
+}
+
+func TestGraphOverlapAcrossCourses(t *testing.T) {
+	t.Parallel()
+	e, _ := graphEnv(t, testmoodle.DefaultLine())
+	e.f.Lock(func() {
+		e.f.Contents[testmoodle.CourseAlgo] = []map[string]any{
+			{"id": 50, "name": "Lecture 2: Relational Algebra", "section": 1, "modules": []map[string]any{}},
+		}
+	})
+	graphCall(t, e, tools.ToolGraphSync, `{"term":"all"}`)
+	q := graphCall(t, e, tools.ToolGraphQuery, `{"ask":"overlap"}`)
+	over := list(q["overlap"])
+	if len(over) == 0 || obj(obj(over[0])["topic"])["id"] != "topic:relationale algebra" {
+		t.Fatalf("overlap: %v", q)
+	}
+	// A policy limited to one course sees no overlap with another.
+	e.pol.Courses = []int64{testmoodle.CourseDB}
+	q = graphCall(t, e, tools.ToolGraphQuery, `{"ask":"overlap"}`)
+	if len(list(q["overlap"])) != 0 {
+		t.Errorf("overlap beyond the policy's courses: %v", q)
+	}
+	e.fails(tools.ToolGraphQuery, `{"ask":"topics","courseId":`+itoa(testmoodle.CourseAlgo)+`}`, "")
+}
+
+func TestGraphExport(t *testing.T) {
+	t.Parallel()
+	e, root := graphEnv(t, testmoodle.DefaultLine())
+	graphCall(t, e, tools.ToolGraphSync, `{"courseId":13}`)
+	v := graphCall(t, e, tools.ToolGraphExport, `{}`)
+	if v["folder"] != "graph/export" {
+		t.Fatalf("export: %v", v)
+	}
+	dir := filepath.Join(root, "graph", "export")
+	for _, f := range []string{"moodle.graphml", "moodle.cytoscape.json", "moodle-mermaid.md", "obsidian/course/Databases.md"} {
+		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(f))); err != nil {
+			t.Errorf("%s: %v", f, err)
+		}
+	}
+	// A note the user edited stays; the next export says so.
+	note := filepath.Join(dir, "obsidian", "course", "Databases.md")
+	if err := os.WriteFile(note, []byte("my own notes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	v = graphCall(t, e, tools.ToolGraphExport, `{"formats":["obsidian"]}`)
+	if kept := list(v["kept"]); len(kept) != 1 || !strings.HasSuffix(kept[0].(string), "course/Databases.md") {
+		t.Errorf("kept: %v", v)
+	}
+	if b, _ := os.ReadFile(note); string(b) != "my own notes" { //nolint:gosec // the test's own temporary folder
+		t.Error("the export overwrote the user's note")
+	}
+	// A node that went stale: its note goes on the next export (it was
+	// moodlemcp's own and unchanged).
+	seedGraph(e.f, false)
+	graphCall(t, e, tools.ToolGraphSync, `{"courseId":13}`)
+	v = graphCall(t, e, tools.ToolGraphExport, `{"formats":["obsidian"]}`)
+	if v["removed"].(float64) == 0 {
+		t.Errorf("no note removed: %v", v)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "obsidian", "activity", "Übungsblatt 1.md")); err == nil {
+		t.Error("the stale sheet's note stayed")
+	}
+	v = graphCall(t, e, tools.ToolGraphExport, `{"formats":["graphml"],"courseId":13,"includeStale":true}`)
+	if v["nodes"].(float64) == 0 {
+		t.Errorf("course export: %v", v)
+	}
+}
+
+func TestGraphRefusesSymlinkedFile(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("symbolic links need rights on Windows")
+	}
+	e, root := graphEnv(t, testmoodle.DefaultLine())
+	if err := os.Mkdir(filepath.Join(root, "graph"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(t.TempDir(), "elsewhere.db"), filepath.Join(root, "graph", "moodle.db")); err != nil {
+		t.Fatal(err)
+	}
+	e.fails(tools.ToolGraphQuery, `{"ask":"stats"}`, "symbolic link")
+}
+
+func TestGraphSyncGoneAndFailedReads(t *testing.T) {
+	t.Parallel()
+	e, _ := graphEnv(t, testmoodle.DefaultLine())
+	graphCall(t, e, tools.ToolGraphSync, `{"term":"all","outlines":false}`)
+	// The quizzes cannot be read: the deadlines stay as they were.
+	e.f.Lock(func() { e.f.Missing[moodle.FnQuizzes] = true })
+	v := graphCall(t, e, tools.ToolGraphSync, `{"courseId":13}`)
+	if len(list(v["errors"])) == 0 {
+		t.Errorf("a failed read is not named: %v", v)
+	}
+	n := graphCall(t, e, tools.ToolGraphQuery, `{"ask":"node","id":"deadline:assign:601"}`)
+	if obj(n["node"])["stale"] == true {
+		t.Errorf("a deadline went stale when the dates could not be read: %v", n)
+	}
+	e.f.Lock(func() { delete(e.f.Missing, moodle.FnQuizzes) })
+	// The user left course DB: a sync of every course marks it gone.
+	e.f.Lock(func() {
+		e.f.Courses = slices.DeleteFunc(e.f.Courses, func(c map[string]any) bool { return c["id"] == testmoodle.CourseDB })
+	})
+	v = graphCall(t, e, tools.ToolGraphSync, `{"term":"all","outlines":false}`)
+	gone := false
+	for _, c := range list(v["courses"]) {
+		gone = gone || obj(c)["gone"] == true && obj(c)["courseId"].(float64) == testmoodle.CourseDB
+	}
+	if !gone {
+		t.Fatalf("the left course is not gone: %v", v)
+	}
+	n = graphCall(t, e, tools.ToolGraphQuery, `{"ask":"node","id":"course:13"}`)
+	if obj(n["node"])["stale"] != true {
+		t.Errorf("the left course: %v", n)
+	}
+}
+
+func TestGraphNoDataFolderAndBadFile(t *testing.T) {
+	t.Parallel()
+	e, root := graphEnv(t, testmoodle.DefaultLine())
+	if err := os.Mkdir(filepath.Join(root, "graph"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "graph", "moodle.db"), []byte("this is not a database, but long enough to look like one....."+
+		strings.Repeat("x", 200)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.fails(tools.ToolGraphQuery, `{"ask":"stats"}`, "could not be opened")
+	e2, root2 := graphEnv(t, testmoodle.DefaultLine())
+	if err := os.Rename(root2, root2+".gone"); err != nil {
+		t.Fatal(err)
+	}
+	e2.fails(tools.ToolGraphQuery, `{"ask":"stats"}`, "data folder")
+	e2.fails(tools.ToolGraphSync, `{"courseId":13}`, "data folder")
+}
+
+// seedGraphEdges fills course Algo with what a sync must take apart: a
+// hidden section, a URL activity, and files it cannot read (of another
+// site, too large, missing, broken) next to one with a deep heading.
+func seedGraphEdges(f *testmoodle.Fake) {
+	f.Lock(func() {
+		ok := graphFile(f, 921, "notes.md", "# Graphen\n\n### Tiefe Ebene\n\nx\n", testmoodle.LastWeek)
+		broken := graphFile(f, 922, "broken.docx", "not a docx at all", testmoodle.LastWeek)
+		missing := graphFile(f, 923, "missing.md", "# Weg", testmoodle.LastWeek)
+		delete(f.Files, "/923/mod_resource/content/1/missing.md")
+		large := graphFile(f, 924, "large.md", "# Gross", testmoodle.LastWeek)
+		large["filesize"] = 50 << 20
+		other := graphFile(f, 925, "other.md", "# Anders", testmoodle.LastWeek)
+		other["fileurl"] = "https://elsewhere.example/webservice/pluginfile.php/925/x/other.md"
+		hidden := false
+		f.Contents[testmoodle.CourseAlgo] = []map[string]any{
+			{"id": 60, "name": "Kapitel 1: Graphen", "section": 1, "modules": []map[string]any{
+				{"id": 931, "name": "Material", "instance": 931, "modname": "folder", "contextid": 921,
+					"contents": []map[string]any{ok, broken, missing, large, other}},
+				{"id": 932, "name": "Video", "instance": 932, "modname": "url", "contents": []map[string]any{{"type": "url",
+					"filename": "Video", "filepath": "", "filesize": 0, "fileurl": "https://video.example/watch?v=1"}}},
+			}},
+			{"id": 61, "name": "Verborgen", "section": 2, "uservisible": hidden, "modules": []map[string]any{}},
+		}
+	})
+}
+
+func TestGraphSyncSkipsWhatItCannotRead(t *testing.T) {
+	t.Parallel()
+	e, _ := graphEnv(t, testmoodle.DefaultLine())
+	seedGraphEdges(e.f)
+	v := graphCall(t, e, tools.ToolGraphSync, `{"courseId":`+itoa(testmoodle.CourseAlgo)+`}`)
+	o := obj(v["outlines"])
+	if o["read"].(float64) != 1 || o["failed"].(float64) != 3 {
+		t.Errorf("outlines: %v", o)
+	}
+	if len(list(v["errors"])) != 2 {
+		t.Errorf("errors: %v", v["errors"])
+	}
+	q := graphCall(t, e, tools.ToolGraphQuery, `{"ask":"search","text":"Verborgen"}`)
+	if len(list(q["hits"])) != 0 {
+		t.Errorf("a hidden section: %v", q)
+	}
+	q = graphCall(t, e, tools.ToolGraphQuery, `{"ask":"search","text":"Tiefe Ebene"}`)
+	if len(list(q["hits"])) != 0 {
+		t.Errorf("a level-3 heading: %v", q)
+	}
+	q = graphCall(t, e, tools.ToolGraphQuery, `{"ask":"node","id":"cm:932"}`)
+	if obj(q["node"])["kind"] != "activity" || len(list(q["links"])) != 1 {
+		t.Errorf("a URL activity: %v", q)
+	}
+	// A course the user is not in; contents Moodle does not answer.
+	e.fails(tools.ToolGraphSync, `{"courseId":999}`, "")
+	e.f.Lock(func() { e.f.Missing[moodle.FnContents] = true })
+	v = graphCall(t, e, tools.ToolGraphSync, `{"courseId":13}`)
+	if len(list(v["errors"])) == 0 || len(list(v["courses"])) != 0 {
+		t.Errorf("contents not read: %v", v)
+	}
+}
+
+func TestGraphQueryAndWriteEdges(t *testing.T) {
+	t.Parallel()
+	e, _ := graphEnv(t, testmoodle.DefaultLine())
+	graphCall(t, e, tools.ToolGraphSync, `{"courseId":13}`)
+	e.fails(tools.ToolGraphQuery, `{"ask":"material","topic":"topic:none"}`, "no topic")
+	e.fails(tools.ToolGraphQuery, `{"ask":"material"}`, "needs topic")
+	e.pol.Courses = []int64{testmoodle.CourseAlgo}
+	w := graphCall(t, e, tools.ToolGraphWrite, `{"changes":[{"op":"topic","label":"Spektralsatz"},
+		{"op":"link","from":"cm:902","to":"topic:spektralsatz","kind":"covers"},
+		{"op":"unlink","from":"topic:spektralsatz","to":"nope","kind":"covers"}]}`)
+	res := list(w["results"])
+	if obj(res[1])["ok"] != false || !strings.Contains(obj(res[1])["error"].(string), "no node") || obj(res[2])["ok"] != false {
+		t.Errorf("a link into a course out of scope: %v", w)
+	}
+	e.fails(tools.ToolGraphExport, `{"courseId":13}`, "")
+	n := e.call(tools.ToolGraphQuery, `{"ask":"node","id":"cm:902"}`, tools.Confirm{})
+	if !strings.Contains(n.Err, "no node") {
+		t.Errorf("a node out of scope: %v", n.Err)
+	}
+}
+
+func TestGraphExportKeepsWhatItCannotWrite(t *testing.T) {
+	t.Parallel()
+	e, root := graphEnv(t, testmoodle.DefaultLine())
+	graphCall(t, e, tools.ToolGraphSync, `{"courseId":13}`)
+	dir := filepath.Join(root, "graph", "export")
+	if err := os.MkdirAll(filepath.Join(dir, "moodle.graphml"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".moodlemcp-export.json"), []byte("{broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	v := graphCall(t, e, tools.ToolGraphExport, `{"formats":["graphml","cytoscape"]}`)
+	if kept := list(v["kept"]); len(kept) != 1 || kept[0] != "moodle.graphml" || v["note"] == nil || v["written"].(float64) != 1 {
+		t.Errorf("export: %v", v)
+	}
+}
+
+func TestGraphFolderProblems(t *testing.T) {
+	t.Parallel()
+	e, root := graphEnv(t, testmoodle.DefaultLine())
+	if err := os.WriteFile(filepath.Join(root, "graph"), []byte("a file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.fails(tools.ToolGraphQuery, `{"ask":"stats"}`, "symbolic link or not a plain file")
+	if runtime.GOOS == "windows" {
+		return
+	}
+	f := testmoodle.New(t)
+	odd := filepath.Join(t.TempDir(), "da?ta")
+	if err := os.Mkdir(odd, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	site, _ := moodle.ParseSite(f.URL(), true)
+	reg, err := tools.New(moodle.New(netguard.New(netguard.Options{AllowHTTP: true, AllowAddr: func(netip.Addr) bool { return true }})),
+		tools.Options{DataDir: odd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e2 := &env{t: t, f: f, reg: reg, sess: &tools.StaticSession{SiteURL: site, TokenValue: testmoodle.Token}, pol: &recPolicy{}}
+	e2.fails(tools.ToolGraphQuery, `{"ask":"stats"}`, "SQLite")
+}
