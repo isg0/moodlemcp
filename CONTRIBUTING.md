@@ -55,8 +55,9 @@ Modes make the site fail as real ones do:
 ## Development setup
 
 `scripts/check.sh` needs a few programs on your machine. The Go tools it
-uses (golangci-lint, govulncheck, osv-scanner, go-licenses) are pinned in
-`devtools/go.mod` and `devtools/golangci/go.mod` and run through `go tool`:
+uses (golangci-lint, govulncheck, osv-scanner, go-licenses, gremlins) are
+pinned in `devtools/go.mod`, `devtools/golangci/go.mod` and
+`devtools/mutation/go.mod` and run through `go tool`:
 Go downloads and builds them on first use, so you do not install them
 yourself.
 
@@ -97,6 +98,7 @@ minutes and about 1 GB in Go's caches. When the disk gets low,
 scripts/check.sh            # formatting and shell syntax, lint, tests with the race detector and the coverage floor, script linters, vulnerabilities, secrets, licenses, release age
 scripts/check.sh fmt lint test scripts   # the offline steps only
 scripts/check.sh doctor     # which programs the steps need, and which are missing
+scripts/check.sh mutation   # mutation testing (slow, not a default step); MUTATION_PACKAGES=tools for one package
 ```
 
 It has to pass; CI runs the same script, step by step. What it needs is in
