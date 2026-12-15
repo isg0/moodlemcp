@@ -49,7 +49,7 @@ func seedSecondCourse(f *testmoodle.Fake) {
 }
 
 // lexical answers a batch in the order of its keys sorted as text
-// ("requests[10]" before "requests[2]"), the mistake the host app made.
+// ("requests[10]" before "requests[2]"), a mistake a client once made.
 func lexical(r []map[string]any) []map[string]any {
 	idx := make([]string, len(r))
 	for i := range r {

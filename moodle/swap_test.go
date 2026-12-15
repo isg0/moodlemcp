@@ -46,7 +46,7 @@ func status(t *testing.T, r moodle.Res) string {
 	return ""
 }
 
-// The Serie 4 case of the host app: the submission status of one assignment
+// The Serie 4 case: the submission status of one assignment
 // must never show up under another, whatever order Moodle answers in.
 func TestSwappedStatusesLandOnTheirAssignment(t *testing.T) {
 	t.Parallel()

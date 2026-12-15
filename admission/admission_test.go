@@ -154,8 +154,8 @@ func TestComputePerSheetAndGroups(t *testing.T) {
 	}
 }
 
-// Ported from the host app c64b397: numbered sheets are sheets with points,
-// a sheet with a bonus task is no bonus sheet.
+// Numbered sheets are sheets with points; a sheet with a bonus task is
+// no bonus sheet.
 func TestIsTrackerAndBonus(t *testing.T) {
 	t.Parallel()
 	for title, want := range map[string]bool{
@@ -193,7 +193,7 @@ func TestIsTrackerAndBonus(t *testing.T) {
 	}
 }
 
-// Honest states while sheets can still come (the host app c64b397).
+// Honest states while sheets can still come.
 func TestComputeWhileSheetsCanCome(t *testing.T) {
 	t.Parallel()
 	graded := []Sheet{{ID: 1, Title: "Blatt 1", Max: f(20), Achieved: f(15)}, {ID: 2, Title: "Blatt 2", Max: f(20), Achieved: f(5)},
@@ -227,7 +227,7 @@ func TestComputeWhileSheetsCanCome(t *testing.T) {
 	}
 }
 
-// The grade-item name rules of the host app's web/src/lib/moodle/module.ts.
+// The grade-item name rules.
 func TestGradeItemRole(t *testing.T) {
 	t.Parallel()
 	for name, want := range map[string]string{

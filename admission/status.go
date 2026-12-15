@@ -1,7 +1,6 @@
 // Copyright 2026 Alexander Butenschön
 // SPDX-License-Identifier: Apache-2.0
-// Ported from the host app (the host app, the host app's code),
-// without tasks: Moodle grades a sheet (an assignment) as a whole.
+// Moodle grades a sheet (an assignment) as a whole, so a status has no tasks.
 
 package admission
 
@@ -167,7 +166,7 @@ func IsTracker(title string) bool {
 // IsBonus tells a bonus sheet: its points count, its maximum does not.
 func IsBonus(title string) bool { return reBonus.MatchString(title) && !reWithBonus.MatchString(title) }
 
-// The grade-item name rules of the host app (web/src/lib/moodle/module.ts).
+// The grade-item name rules.
 var (
 	// "Example sheet" is no exam, nor is "Homework 3: Exam questions".
 	reExam    = regexp.MustCompile(`(?i)klausur|prüfung|pruefung|\bexam(?:s|en)?\b`)

@@ -1,6 +1,5 @@
 // Copyright 2026 Alexander Butenschön
 // SPDX-License-Identifier: Apache-2.0
-// Ported from the host app (the host app, the host app's code).
 
 // Package admission computes where a student stands toward the admission
 // to a module exam from exercise points: a rule (a combined minimum, a
@@ -10,9 +9,9 @@
 //
 // The package never invents a rule. A rule comes from the caller (the
 // user said it) or from a host that stored the user's confirmed rule; the
-// JSON form is the same as the host app's, so a host can pass its stored rule
-// through unchanged. Without a rule, Compute returns the points only
-// (state no_rule).
+// JSON form is stable, so a host can store it and pass it through
+// unchanged. Without a rule, Compute returns the points only (state
+// no_rule).
 package admission
 
 import (
@@ -160,7 +159,7 @@ func (r Rule) Normalize() (Rule, error) {
 	return out, nil
 }
 
-// Parse reads a stored rule (the host app's JSON form); a broken one reads as
+// Parse reads a stored rule in its JSON form; a broken one reads as
 // an error.
 func Parse(raw []byte) (Rule, error) {
 	var r Rule

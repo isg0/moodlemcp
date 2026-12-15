@@ -9,7 +9,7 @@ import (
 	"net/url"
 )
 
-// Write requests (ADR 0001 of moodlemcp; designed in the host app's ADR 0029).
+// Write requests (ADR 0001).
 // Each builds the call of one function of the write allowlist; the write
 // tools send them only after a confirmation, through WS.Write.
 
