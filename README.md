@@ -4,8 +4,9 @@ moodlemcp is an [MCP](https://modelcontextprotocol.io) server that gives an
 AI assistant live access to **your own Moodle** through the Moodle web
 service: courses and their contents, assignments with your submission
 status, grades, deadlines, forums, notifications, quizzes and the course
-files as text, plus a search across your courses. It reads live, stores
-nothing, and writes to Moodle only when you turn writes on.
+files as text, plus a search across your courses. It reads live, saves
+files only into a folder you approve, and writes to Moodle only when you
+turn writes on.
 
 > **Work in progress.** Open source under the Apache License 2.0.
 > Interfaces and tool names may still change before 1.0.
