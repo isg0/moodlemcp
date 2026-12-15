@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/isg0/moodlemcp/moodle"
 )
@@ -22,8 +24,15 @@ import (
 //     starts on the user's enrolment, which the answer cannot tell);
 //   - else dates in the section's name: "12.11.2026", "12.11." (day or
 //     month with two digits, so "1.2. Sorting" is no date), "2026-11-12",
-//     "12 November", "12. November 2026", "November 12": one date is that
-//     day, two or more a range from the first to the last.
+//     "12 November", "12. November 2026", "November 12", or a calendar
+//     week "KW 45" (ISO week, Monday to Sunday): one date is that day, two
+//     or more a range from the first to the last. A dotted date without a
+//     year right after a chapter word ("Kapitel 2.10.") is a chapter.
+//
+// A delegated section (a subsection, component mod_subsection in
+// core_course_get_contents of 4.5 and 5.3) is no week of the weekly
+// format: its number counts after the course's weeks, so it gets dates
+// from its name only.
 
 // Where a section's dates come from.
 const (
@@ -56,14 +65,37 @@ const monthAlt = `(januar|january|jan|februar|february|feb|märz|maerz|mär|marc
 	`august|aug|september|sept|sep|oktober|october|okt|oct|november|nov|dezember|december|dez|dec)`
 
 // The date patterns, in the order they are tried; a later one never
-// takes a part of the name an earlier one read.
+// takes a part of the name an earlier one read. The character before a
+// date is checked apart (nameDatePattern.before): Go's regexp has no
+// look-behind, and a pattern that took that character would eat the
+// separator the next date needs ("12.11.-18.11.").
 var (
-	isoDate      = regexp.MustCompile(`(?:^|[^\d])(\d{4})-(\d{2})-(\d{2})(?:$|[^\d])`)
-	dottedDate   = regexp.MustCompile(`(?:^|[^\d.])(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2})?(?:$|[^\d])`)
-	dayMonth     = regexp.MustCompile(`(?i)(?:^|[^\d\p{L}])(\d{1,2})\.?\s+` + monthAlt + `\.?(?:\s+(\d{4}))?(?:$|[^\d\p{L}])`)
-	monthDay     = regexp.MustCompile(`(?i)(?:^|[^\d\p{L}])` + monthAlt + `\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?(?:$|[^\d\p{L}])`)
-	datePatterns = []*regexp.Regexp{isoDate, dottedDate, dayMonth, monthDay}
+	isoDate      = regexp.MustCompile(`(\d{4})-(\d{2})-(\d{2})(?:$|[^\d])`)
+	dottedDate   = regexp.MustCompile(`(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2})?(?:$|[^\d])`)
+	dayMonth     = regexp.MustCompile(`(?i)(\d{1,2})\.?\s+` + monthAlt + `\.?(?:\s+(\d{4}))?(?:$|[^\d\p{L}])`)
+	monthDay     = regexp.MustCompile(`(?i)` + monthAlt + `\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?(?:$|[^\d\p{L}])`)
+	calWeek      = regexp.MustCompile(`(?i)(?:kw|kalenderwoche)\.?\s*(\d{1,2})(?:\s*/\s*(\d{4}))?(?:$|[^\d\p{L}])`)
+	datePatterns = []nameDatePattern{
+		{isoDate, notDigit}, {dottedDate, func(r rune) bool { return notDigit(r) && r != '.' }},
+		{dayMonth, notWord}, {monthDay, notWord}, {calWeek, notWord},
+	}
 )
+
+// nameDatePattern is a date pattern and the characters it may follow.
+type nameDatePattern struct {
+	re     *regexp.Regexp
+	before func(rune) bool
+}
+
+func notDigit(r rune) bool { return !unicode.IsDigit(r) }
+
+func notWord(r rune) bool { return !unicode.IsDigit(r) && !unicode.IsLetter(r) }
+
+// chapterWord ends in a word that numbers chapters or sections: a dotted
+// date without a year after it is a number. Exercise words (Übung, Blatt)
+// are left out: "Übung 12.11." is a session on that day.
+var chapterWord = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:kapitel|kap|chapter|ch|abschnitt|section|sektion|teil|part|unit|einheit|` +
+	`lektion|lesson|nr|no|§)\.?\s*$`)
 
 // nameDate is a date read in a name: its place, and the year when the
 // name gives one (0 otherwise).
@@ -72,6 +104,9 @@ type nameDate struct {
 	year, day int
 	month     time.Month
 	hasYear   bool
+	// week is a calendar week (ISO 8601, 1 to 53); day and month are
+	// then unused.
+	week int
 }
 
 // datesInName reads the dates of a section name in their order.
@@ -80,8 +115,13 @@ func datesInName(name string) []nameDate {
 	taken := func(a, b int) bool {
 		return slices.ContainsFunc(found, func(d nameDate) bool { return a < d.end && d.at < b })
 	}
-	for i, re := range datePatterns {
-		for _, m := range re.FindAllStringSubmatchIndex(name, -1) {
+	for i, p := range datePatterns {
+		for _, m := range p.re.FindAllStringSubmatchIndex(name, -1) {
+			if m[0] > 0 {
+				if r, _ := utf8.DecodeLastRuneInString(name[:m[0]]); !p.before(r) {
+					continue
+				}
+			}
 			group := func(k int) string {
 				if m[2*k] < 0 {
 					return ""
@@ -94,14 +134,16 @@ func datesInName(name string) []nameDate {
 			case 0:
 				d, ok = numericDate(group(1), group(2), group(3), false)
 			case 1:
-				if len(group(1)) < 2 && len(group(2)) < 2 && group(3) == "" {
-					continue // "1.2." is a chapter, not a date
+				if group(3) == "" && (len(group(1)) < 2 && len(group(2)) < 2 || chapterWord.MatchString(name[:m[0]])) {
+					continue // "1.2." and "Kapitel 2.10." are chapters, not dates
 				}
 				d, ok = numericDate(group(3), group(2), group(1), true)
 			case 2:
 				d, ok = wordDate(group(3), group(2), group(1))
 			case 3:
 				d, ok = wordDate(group(3), group(1), group(2))
+			case 4:
+				d, ok = weekDate(group(2), group(1))
 			}
 			if !ok || taken(m[0], m[1]) {
 				continue
@@ -144,6 +186,30 @@ func wordDate(y, month, d string) (nameDate, bool) {
 	return out, valid(out)
 }
 
+// weekDate is a calendar week, with or without its year.
+func weekDate(y, w string) (nameDate, bool) {
+	week, _ := strconv.Atoi(w)
+	out := nameDate{week: week}
+	if y != "" {
+		out.year, _ = strconv.Atoi(y)
+		out.hasYear = true
+		if out.year < 2000 || out.year > 2099 {
+			return out, false
+		}
+		_, last := weekMonday(out.year, week).AddDate(0, 0, 3).ISOWeek()
+		return out, week >= 1 && last == week
+	}
+	return out, week >= 1 && week <= 53
+}
+
+// weekMonday is the Monday of ISO week w of year y (UTC date); week 1
+// holds January 4. Week 53 of a year with 52 weeks is week 1 of the next.
+func weekMonday(y, w int) time.Time {
+	jan4 := time.Date(y, time.January, 4, 0, 0, 0, 0, time.UTC)
+	back := (int(jan4.Weekday()) + 6) % 7
+	return jan4.AddDate(0, 0, 7*(w-1)-back)
+}
+
 // valid tells whether the day exists (in a leap year for 29 February
 // without a year).
 func valid(d nameDate) bool {
@@ -167,17 +233,26 @@ func nameRange(name string, ref time.Time, loc *time.Location) (sectionDates, bo
 	if len(ds) == 0 {
 		return sectionDates{}, false
 	}
+	at := func(d nameDate, y int) time.Time {
+		if d.week > 0 {
+			return weekMonday(y, d.week)
+		}
+		return time.Date(y, d.month, d.day, 0, 0, 0, 0, time.UTC)
+	}
 	day := func(d nameDate) time.Time {
 		y := d.year
 		if !d.hasYear {
 			y = ref.Year()
-			if time.Date(y, d.month, d.day, 0, 0, 0, 0, time.UTC).Before(ref.AddDate(0, -2, 0)) {
+			if at(d, y).Before(ref.AddDate(0, -2, 0)) {
 				y++
 			}
 		}
-		return time.Date(y, d.month, d.day, 0, 0, 0, 0, time.UTC)
+		return at(d, y)
 	}
 	first, last := day(ds[0]), day(ds[len(ds)-1])
+	if ds[len(ds)-1].week > 0 {
+		last = last.AddDate(0, 0, 6) // a week ends on its Sunday
+	}
 	if last.Before(first) {
 		last = last.AddDate(1, 0, 0)
 	}
@@ -197,10 +272,11 @@ func weekRange(start int64, n int, loc *time.Location) (sectionDates, bool) {
 	return sectionDates{from: from, to: from.AddDate(0, 0, 7).Add(-time.Minute), source: datesWeeks}, true
 }
 
-// datesOf are a section's dates: by the weekly format, else by its name;
+// datesOf are a section's dates: by the weekly format (not for a
+// delegated section), else by its name;
 // ref is the course start or, unknown, half a year before now.
 func datesOf(s moodle.Section, info *moodle.CourseInfo, now time.Time, loc *time.Location) (sectionDates, bool) {
-	if info != nil && info.Format == "weeks" {
+	if info != nil && info.Format == "weeks" && s.Component == "" {
 		return weekRange(info.StartDate, s.Section, loc)
 	}
 	ref := now.AddDate(0, -6, 0)

@@ -22,7 +22,7 @@ func TestNameRange(t *testing.T) {
 		"Exam February 2nd, 2027":       "2027-02-02 2027-02-02",
 		"Ferien 21.12. - 6.01.":         "2026-12-21 2027-01-06",
 		"31.02.2027":                    "",
-		"KW 45":                         "",
+		"KW 45":                         "2026-11-02 2026-11-08",
 		"Kapitel 1.2. und 3.4.":         "",
 		"Markov chains 3":               "",
 		"Version 2.10.3":                "",
