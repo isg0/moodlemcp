@@ -58,7 +58,7 @@ run_test() {
 	# The one coverpkg list (CI runs this step too).
 	[ -z "$race" ] || export CGO_ENABLED=1
 	go test $race -count=1 \
-		-coverpkg=./admission/...,./cmd/...,./doctext/...,./mcpserver/...,./moodle/...,./netguard/...,./tools/... \
+		-coverpkg=./admission/...,./cmd/...,./datadir/...,./doctext/...,./mcpserver/...,./moodle/...,./netguard/...,./tools/... \
 		-coverprofile="$cov/go.out" ./...
 	total=$(go tool cover -func="$cov/go.out" | awk '/^total:/ {sub("%", "", $3); print $3}')
 	echo "Go coverage: ${total}%"
