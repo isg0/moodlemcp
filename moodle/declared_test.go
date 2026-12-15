@@ -36,7 +36,7 @@ var declared = map[string][]string{
 		"courses.assignments.course", "courses.assignments.name", "courses.assignments.duedate", "courses.assignments.grade",
 		"courses.assignments.allowsubmissionsfromdate", "courses.assignments.cutoffdate", "courses.assignments.gradingduedate",
 		"courses.assignments.intro", "courses.assignments.submissiondrafts", "courses.assignments.requiresubmissionstatement",
-		"courses.assignments.submissionstatement"},
+		"courses.assignments.submissionstatement", "courses.assignments.timemodified"},
 	FnSubmissionStatus: {"lastattempt", "lastattempt.submission", "lastattempt.submission.status",
 		"lastattempt.submission.timemodified", "lastattempt.submission.assignment", "lastattempt.submission.userid",
 		"lastattempt.teamsubmission", "lastattempt.teamsubmission.status", "lastattempt.teamsubmission.timemodified",
@@ -183,6 +183,14 @@ func TestDecodedFieldsAreDeclared(t *testing.T) {
 		for _, field := range decodedFields(reflect.TypeOf(c.v), c.prefix) {
 			if !slices.Contains(declared[c.fn], field) {
 				t.Errorf("%s: the code decodes %q, which Moodle does not declare", c.fn, field)
+			}
+		}
+	}
+	// Decoders with an answer struct of their own (AssignmentTimes).
+	for fn, fields := range map[string][]string{FnAssignments: {"courses.assignments.cmid", "courses.assignments.timemodified"}} {
+		for _, field := range fields {
+			if !slices.Contains(declared[fn], field) {
+				t.Errorf("%s: the code decodes %q, which Moodle does not declare", fn, field)
 			}
 		}
 	}
