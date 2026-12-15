@@ -260,3 +260,22 @@ func TestAnswerBelowTheCapIsWhole(t *testing.T) {
 		t.Errorf("an answer of 90 %% of the cap: truncated %v, %d events", v["truncated"], len(list(v["events"])))
 	}
 }
+
+// A function the site does not offer is described as not offered,
+// without a version; one no tool uses has no usedBy.
+func TestDescribeFunctionNotOffered(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.f.Offer(moodle.FnPosts, false)
+	v := e.ok(tools.ToolDescribe, `{"function":"`+moodle.FnPosts+`"}`)
+	if v["offered"] != false || v["version"] != nil {
+		t.Errorf("not offered: %v", v)
+	}
+	v = e.ok(tools.ToolDescribe, `{"function":"local_custom_report"}`)
+	if _, ok := v["usedBy"]; ok || v["offered"] != false {
+		t.Errorf("unused function: %v", v)
+	}
+	if v = e.ok(tools.ToolDescribe, `{"function":"`+moodle.FnCalendarEvents+`"}`); v["offered"] != true || v["version"] == nil {
+		t.Errorf("offered: %v", v)
+	}
+}
