@@ -37,6 +37,8 @@ type call struct {
 	// (zone.go); zone is that zone once read.
 	wantZone bool
 	zone     zoneState
+	// req is the call's request (confirmation and roots).
+	req Request
 }
 
 // partialTools answer what they read before the tool budget ran out:

@@ -76,9 +76,10 @@ const (
 	// user the teacher's capabilities, and they show other people's names
 	// live, never stored.
 	GroupTeach Group = "teach"
-	// GroupLocal: tools that write to the user's own disk, into the data
-	// folder only (Options.DataDir). Registered only when a host sets
-	// one; they change nothing in Moodle.
+	// GroupLocal: tools that write to the user's own disk: into the data
+	// folder (Options.DataDir), or into a folder the user approved in the
+	// client (Options.FolderApproval). Registered only when a host sets
+	// either; they change nothing in Moodle.
 	GroupLocal Group = "local"
 )
 
@@ -198,6 +199,8 @@ type Request struct {
 	// tool and kit let OpenCall open the call's Moodle session.
 	tool *Tool
 	kit  *kit
+	// roots are the client's root folders (Confirm.Roots).
+	roots func(context.Context) ([]string, error)
 }
 
 // Matches tells a confirmed write handler whether the preview it just
@@ -288,7 +291,17 @@ type Tool struct {
 	// zoned: the tool's answers carry times in the user's zone; it reads
 	// the zone with its first requests (zone.go, builtins).
 	zoned bool
+	// asks: a tool outside GroupWrite that may need the user's approval
+	// (moodle_download into a folder): it takes the confirm argument, and
+	// a Result.Preview of an unconfirmed call waits for the user as a
+	// write's does.
+	asks bool
 }
+
+// AsksUser tells whether a call of the tool may wait for the user's
+// confirmation (a Pending answer): every write tool, and a local tool
+// that writes into a folder only after the user approved it.
+func (t *Tool) AsksUser() bool { return t.Group == GroupWrite || t.asks }
 
 // Options configure a Registry.
 type Options struct {
@@ -328,6 +341,15 @@ type Options struct {
 	// of group local. A host that serves other people (HTTP) leaves it
 	// empty: the folder is the local user's.
 	DataDir string
+	// FolderApproval lets moodle_download write into a folder the user
+	// names (its to argument, or the client's first root) once the user
+	// approved that folder in the client: through an elicitation where
+	// the client offers one, else through the preview and confirm token
+	// of the write tools. An approval holds for that folder, session and
+	// token while the registry lives (nothing is stored on disk). It
+	// registers moodle_download also without a DataDir. Only a host whose
+	// one user sits at the client sets it (stdio), never an HTTP host.
+	FolderApproval bool
 	// DownloadFolder is the folder inside DataDir that moodle_download
 	// writes to (default DefaultDownloadFolder; "." is DataDir itself).
 	DownloadFolder string
@@ -361,6 +383,10 @@ type Registry struct {
 	decodes *fileGate
 	// transfers are the downloads to disk running at once.
 	transfers *fileGate
+	// approved are the folders the user approved (keyed hashes of the
+	// folder, session and token), for the registry's life.
+	approvedMu sync.Mutex
+	approved   map[string]bool
 }
 
 // Defaults of Options.
@@ -405,7 +431,7 @@ func New(client *moodle.Client, opts Options) (*Registry, error) {
 	k := &kit{client: client, now: opts.Now, reg: r}
 	r.kit = k
 	ts := builtins(k)
-	if opts.DataDir != "" {
+	if opts.DataDir != "" || opts.FolderApproval {
 		ts = append(ts, k.downloadTool())
 	}
 	for _, t := range ts {
@@ -429,7 +455,7 @@ func (r *Registry) Add(t *Tool) error {
 	// The registry keeps its own copy: schema maps shared between tools
 	// or registries, or changed by the caller later, never change it.
 	t = t.clone()
-	if t.Group == GroupWrite {
+	if t.AsksUser() {
 		t.InputSchema = withConfirmProperty(t.InputSchema)
 	}
 	args, err := compileArgs(t.InputSchema)
@@ -566,6 +592,10 @@ type Confirm struct {
 	// confirmed.
 	Answered bool
 	Accepted bool
+	// Roots, when the client offers MCP roots, lists its root folders
+	// (absolute paths): moodle_download proposes the first usable one
+	// when no folder is named. nil: none.
+	Roots func(context.Context) ([]string, error)
 }
 
 // Answer is the outcome of Registry.Call.
@@ -697,9 +727,9 @@ func (cr *callRun) do(ctx context.Context, args json.RawMessage, c Confirm) (a *
 		}
 		return cr.fail(errNoToken, 0)
 	}
-	req := Request{Args: args, tool: cr.t, kit: cr.r.kit}
+	req := Request{Args: args, tool: cr.t, kit: cr.r.kit, roots: c.Roots}
 	var bind string
-	if cr.t.Group == GroupWrite {
+	if cr.t.AsksUser() {
 		var done *Answer
 		req, bind, done, err = cr.confirmWrite(ctx, args, token, c)
 		if err != nil {
@@ -722,7 +752,7 @@ func (cr *callRun) confirmWrite(ctx context.Context, args json.RawMessage, token
 	if err != nil {
 		return Request{}, "", nil, err
 	}
-	req := Request{Args: clean, tool: cr.t, kit: cr.r.kit}
+	req := Request{Args: clean, tool: cr.t, kit: cr.r.kit, roots: c.Roots}
 	bind := cr.r.confirm.binding(cr.t.Name, clean, cr.s.ID(), token)
 	switch {
 	case c.Mode == ModeToken && confirmToken != "":
@@ -740,6 +770,9 @@ func (cr *callRun) confirmWrite(ctx context.Context, args json.RawMessage, token
 			cr.ev.Preview = pv
 			v, _ := json.Marshal(map[string]any{"sent": false, "status": "declined",
 				"message": "Nothing was sent to Moodle: the user did not confirm."})
+			if cr.t.Group != GroupWrite {
+				v, _ = json.Marshal(map[string]any{"saved": false, "status": "declined", "message": FolderNotApproved})
+			}
 			return req, bind, &Answer{Value: v}, nil
 		}
 		req.Confirmed, req.preview = true, pv
@@ -773,7 +806,7 @@ func (cr *callRun) answer(ctx context.Context, res *Result, err error, req Reque
 	if res == nil {
 		return cr.fail(errInternal, requests)
 	}
-	if cr.t.Group == GroupWrite && !req.Confirmed {
+	if !req.Confirmed && (cr.t.Group == GroupWrite || cr.t.asks && res.Preview != nil) {
 		return cr.pending(ctx, res, bind, token, c)
 	}
 	clean, err := cr.r.answer(res.Value, token, partial)

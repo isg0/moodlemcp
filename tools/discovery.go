@@ -137,9 +137,9 @@ func (k *kit) setup(c *call) map[string]any {
 // downloadsText says whether moodle_download is offered.
 func downloadsText(on bool) string {
 	if on {
-		return "on: moodle_download saves course files into the data folder the user allowed"
+		return "on: moodle_download saves course files into the data folder the user allowed, or into a folder the user approves"
 	}
-	return "off (the user allows a data folder with --data-dir, over stdio only)"
+	return "off (over stdio only: the user approves a folder, or allows a data folder with --data-dir)"
 }
 
 type listFunctionsIn struct {
