@@ -41,6 +41,10 @@ is the `doctext` package; it works in memory and writes nothing to disk.
   `includeFiles` takes from the same budget, besides its own (8 files,
   40 MB per call), but does not wait: when the budget is taken it skips
   the files and names the reason in `errors`.
+- Scaling a picture down (`as: "image"`) may take up to 200 MB decoded,
+  more than the whole budget, so one server scales one picture at a
+  time. A second one waits within its time limit, then answers the same
+  "other file reads use this server's budget" text.
 
 ## The general rule: small whole, large in parts
 
@@ -106,8 +110,15 @@ compression bombs:
 - PDF filters: the output of every filter (Flate, LZW, RunLength,
   ASCII85, ASCIIHex) counts toward the stream and total limits, and a
   stream names at most 8 filters;
+- a picture scaled down takes at most 200 MB decoded
+  (`doctext.MaxDecodedBytes`) and 50 million pixels; a larger one is
+  refused as too large before it is decoded;
 - the tool's time limit, which the PDF object scan and the image
   downscaling check as they go.
+
+Sheets past the sheet limit, and an xlsx sheet past the archive limits
+above, are left out with the note that only the first part of the file
+was read; the sheets after a sheet that is too large are still read.
 
 The PDF object scan runs in linear time: each object ends at the next
 `endobj`, and an object that fails to parse is skipped up to it. The
@@ -168,7 +179,7 @@ The answers are fixed texts; none quotes Moodle's message or your input.
 | `mode find needs a query` / `pages must look like 3, 3-10 or 3-` | Fix the argument |
 | `only images can be sent as an image; …` / `an SVG drawing is never sent as an image; …` / `as "source" works for SVG drawings and spreadsheets (formulas)` | `as` does not fit the file's type |
 | `this image format cannot be downscaled; only PNG, JPEG and GIF images can` | A BMP or WebP image with `as: "image"`; use `as: "original"` |
-| `other file reads use this server's budget for files at the moment; try again in a minute` | Other reads of the same server hold the file budget; try again shortly |
+| `other file reads use this server's budget for files at the moment; try again in a minute` | Other reads of the same server hold the file budget, or another picture is being scaled down; try again shortly |
 
 ## Not offered
 

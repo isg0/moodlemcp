@@ -745,6 +745,10 @@ development state on `main`.
   a picture is refused as too large before decoding when it would take
   more than 200 MB decoded (`doctext.MaxDecodedBytes`; a 390 KB PNG of
   16-bit pixels decoded to 752 MB).
+- File reading: one registry scales one picture down at a time. A decode
+  may take up to 200 MB, more than the whole file budget, which the 10 MB
+  a read reserves did not cover; a second picture waits within its time
+  limit, then gets the files-busy text.
 - The default token file names the site it was stored for, and its token
   goes to that site only: a file of another site, or one written before
   this change, is skipped, and `token status` says why (run `moodlemcp

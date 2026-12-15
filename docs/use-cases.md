@@ -54,7 +54,11 @@ only with `all` while it runs. A course that Moodle hides from students
 `term` can also be `past`, `future` or `all`. `termFrom`/`termTo` picks the
 courses that start between two dates, for an exact semester; a date counts
 in every time zone, because a course starts at midnight of the course's
-zone, which need not be the user's. Naming a
+zone, which need not be the user's. For the same reason a `semester`
+matched by start dates begins at the earliest moment of October 1 or
+April 1 anywhere (midnight at UTC+14), not in the user's zone, and ends
+where the next semester begins, so a course start lies in one semester
+only. Naming a
 course ignores the term. Every tool that takes `courseId` also takes
 `course`, the course's short name (`"ALGO"`, any case), matched among the
 user's own courses for one request more; a short name that several
@@ -459,12 +463,19 @@ runs no program.
 Text from Moodle goes into the document escaped, never as markup. Typst
 compiles in the document's folder and never with `--root`, so it reads
 nothing outside it. TeX reads any file your account can read, and no TeX
-setting stops it (since TeX Live 2026 `openin_any` is a no-op), so
-before every LaTeX compile the model runs a read check
+setting stops it: `openin_any` does not stop absolute reads (since TeX
+Live 2026 it is a no-op). So before every LaTeX compile the model runs
+two checks, and each must print nothing. The read check
 (`grep -nE '<templates.LaTeXReadCheck>' solution.tex`, in PowerShell
-`Select-String -CaseSensitive -Pattern ...`), which must print nothing,
-and checks that the package lines (`templates.LaTeXPackageCheck`) are
-exactly the template's own. The prompt gives both patterns in full.
+`Select-String -CaseSensitive -Pattern ...`) finds the common reads. The
+name check (`templates.LaTeXNameCheck`) lists every command and
+environment the document uses and keeps those not on the allowlist
+(`templates.LaTeXAllowed`: the template's own and common math and text
+ones), so a read whose name is built some other way is refused too. A
+document that needs a refused name (a backslash in a code listing) is
+written in Typst instead. The model also checks that the package lines
+(`templates.LaTeXPackageCheck`) are exactly the template's own. The
+prompt gives every pattern in full.
 
 ### Create exercises: `exercise_create`
 

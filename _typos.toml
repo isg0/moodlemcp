@@ -10,3 +10,5 @@ openin = "openin"
 Flate = "Flate"
 # The TeX font encoding OT1.
 OT = "OT"
+# German for "dates" (search examples: Termin, Termine).
+Termine = "Termine"
