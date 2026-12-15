@@ -199,7 +199,7 @@ func (c *call) readFile(gate *fileGate, in readFileIn) (any, error) {
 	kind := doctext.Detect(f.Name, f.MIME, f.Data)
 	switch {
 	case kind == "image":
-		return imageAnswer(out, f, in.As)
+		return imageAnswer(c.ctx, out, f, in.As)
 	case in.As == "original":
 		return c.originalAnswer(out, f, kind)
 	case in.As == "image" && kind == doctext.KindSVG:
@@ -346,7 +346,8 @@ func walkStrings(raw []byte, fn func(string)) {
 // docError turns a reader's error into a public one (its texts are
 // fixed).
 func docError(err error) error {
-	for _, known := range []error{doctext.ErrUnsupported, doctext.ErrBroken, doctext.ErrTooLarge, doctext.ErrEncrypted,
+	// ErrImageFormat first: it is an ErrUnsupported too, with a more precise text.
+	for _, known := range []error{doctext.ErrImageFormat, doctext.ErrUnsupported, doctext.ErrBroken, doctext.ErrTooLarge, doctext.ErrEncrypted,
 		doctext.ErrImage, doctext.ErrNoEntry, doctext.ErrNoSection, doctext.ErrRange, doctext.ErrCursor, doctext.ErrNoSheet,
 		doctext.ErrCells} {
 		if errors.Is(err, known) {
@@ -359,7 +360,7 @@ func docError(err error) error {
 // imageAnswer describes an image: format, size and the token estimate of
 // sending it (downscaled to 1024 pixels on the long side); with as image
 // it sends it so, with as original as it is.
-func imageAnswer(out readFileOut, f moodle.FileData, as string) (any, error) {
+func imageAnswer(ctx context.Context, out readFileOut, f moodle.FileData, as string) (any, error) {
 	if as == "source" {
 		return nil, errAsSource
 	}
@@ -382,7 +383,7 @@ func imageAnswer(out readFileOut, f moodle.FileData, as string) (any, error) {
 		out.Mode = "original"
 		return fileAnswer{out: out, attachments: []Attachment{{MIME: cmp.Or(f.MIME, "image/"+info.Format), Data: f.Data, Name: f.Name}}}, nil
 	case "image":
-		data, mime, _, _, err := doctext.Downscale(f.Data, 1024)
+		data, mime, _, _, err := doctext.DownscaleContext(ctx, f.Data, 1024)
 		if err != nil {
 			return nil, docError(err)
 		}
