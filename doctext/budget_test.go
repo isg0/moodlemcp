@@ -15,17 +15,23 @@ import (
 	"time"
 )
 
-// Budgets of a hostile file: it must be answered within this time and
-// these allocated bytes, however its content multiplies.
+// Budgets of a hostile file: it must be answered within this CPU time and
+// these allocated bytes, however its content multiplies. The readers
+// without their protections took 39 seconds to forever on these files.
 const (
-	budgetTime  = 2 * time.Second
+	budgetTime  = 4 * time.Second
 	budgetAlloc = 200 << 20
 )
 
-// within runs fn and fails the test when it takes longer than budgetTime
-// (raceSlowdown times that under the race detector) or allocates more than
-// budgetAlloc (raceAlloc times). The tests calling it do not run in
-// parallel, so the allocation counter is theirs.
+// within runs fn and fails the test when it uses more than budgetTime of
+// CPU (raceSlowdown times that under the race detector) or allocates more
+// than budgetAlloc (raceAlloc times). CPU time, not wall-clock time: a
+// machine busy with other work slows the test but does not make it use
+// more CPU, while a reader that loses its bound burns CPU until the
+// 60-second context stops it. The tests calling it do not run in
+// parallel, so the counters are theirs (the garbage collector's own CPU
+// included, which only adds). Where CPU time cannot be read, wall-clock
+// time is checked.
 func within(t *testing.T, fn func(ctx context.Context)) {
 	t.Helper()
 	runtime.GC()
@@ -34,12 +40,17 @@ func within(t *testing.T, fn func(ctx context.Context)) {
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	start := time.Now()
+	cpu0, haveCPU := cpuTime()
 	fn(ctx)
-	took := time.Since(start)
+	cpu1, _ := cpuTime()
+	took, used := time.Since(start), cpu1-cpu0
 	runtime.ReadMemStats(&after)
-	t.Logf("took %v, allocated %d MB", took, (after.TotalAlloc-before.TotalAlloc)>>20)
-	if limit := budgetTime * raceSlowdown; took > limit {
-		t.Errorf("took %v, want at most %v", took, limit)
+	t.Logf("took %v (CPU %v), allocated %d MB", took, used, (after.TotalAlloc-before.TotalAlloc)>>20)
+	if !haveCPU {
+		used = took
+	}
+	if limit := budgetTime * raceSlowdown; used > limit {
+		t.Errorf("used %v of CPU (wall %v), want at most %v", used, took, limit)
 	}
 	if alloc, limit := after.TotalAlloc-before.TotalAlloc, uint64(budgetAlloc*raceAlloc); alloc > limit {
 		t.Errorf("allocated %d MB, want at most %d MB", alloc>>20, limit>>20)
