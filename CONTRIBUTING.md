@@ -70,10 +70,22 @@ yourself.
 | [minisign](https://jedisct1.github.io/minisign/) | signing releases only (`scripts/sign.sh`, maintainers) | Arch: `pacman -S minisign`; Debian/Ubuntu: `apt install minisign`; macOS: `brew install minisign`; Windows: `winget install jedisct1.minisign`. |
 | [ShellCheck](https://www.shellcheck.net) | `scripts` (lints `scripts/*.sh`; skipped with a line without it) | Arch: `pacman -S shellcheck`; Debian/Ubuntu: `apt install shellcheck`; macOS: `brew install shellcheck`; Windows: `winget install koalaman.shellcheck`. |
 | [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell) (`pwsh`) | `scripts` (parse check of `scripts/launch.ps1`) and `test` (the `launch.ps1` tests); both skip it with a line without it | macOS: `brew install powershell`; Windows: `winget install Microsoft.PowerShell`; Linux: the packages on Microsoft's install page (Arch: `powershell-bin` from the AUR). |
+| [Typst](https://typst.app) and a TeX distribution with `latexmk` (TeX Live or MiKTeX) | `test` (the `templates` tests compile the solution and sheet templates, and a canary test compiles a LaTeX document that reads a file from outside its folder); each test skips with a line without its program | Typst: your package manager (Arch: `pacman -S typst`; macOS: `brew install typst`) or its release page. TeX: TeX Live with `latexmk` and the packages the templates load (German babel among them), or MiKTeX. |
 | [PSScriptAnalyzer](https://github.com/PowerShell/PSScriptAnalyzer) 1.25.0 (exactly; `PSSA_VERSION` in `scripts/check.sh`) | `scripts` (lints `launch.ps1` with `scripts/PSScriptAnalyzerSettings.psd1`; skipped with a line without it) | `pwsh -Command 'Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser'` |
 
-`scripts/check.sh doctor` lists each of these programs: found or missing,
-its version, the step that needs it and how to install it. It never fails.
+The LaTeX tests run `latexmk` one at a time, in `.cache/latex-test` of
+the repository (ignored by git), not in the system's temp directory: TeX
+finds its working directory by reading every parent directory, and fails
+when an entry there vanishes in between, which happens all the time in a
+temp directory during a test run. The `launch.ps1` tests also run one at
+a time, since several `pwsh` processes at once have died by a signal on a
+small machine; a `pwsh` that dies by a signal is run once more, and a
+second death fails the test as a crash, not as a refusal. So the
+`cmd/moodlemcp` tests take noticeably longer with `pwsh` installed.
+
+`scripts/check.sh doctor` lists each of these programs except Typst and
+`latexmk`: found or missing, its version, the step that needs it and how
+to install it. It never fails.
 
 The first full run downloads and builds the pinned tools, which takes a few
 minutes and about 1 GB in Go's caches. When the disk gets low,
@@ -140,9 +152,11 @@ A `dist/` directory in a checkout is used only when its binary reports the
 wanted version (`moodlemcp version`), so a leftover build of another
 version is passed over with a note.
 
-Some checks run only in CI: the GitLab SAST and Secret Detection
-templates and `trivy` (secrets and misconfigurations). The fmt step runs
-`sh -n` on the POSIX scripts. CI has no PowerShell: there the `scripts`
+Some checks run only in CI: the GitLab SAST and Secret Detection templates
+and `trivy` (secrets and misconfigurations). The fmt step runs `sh -n` on
+the POSIX scripts. The `scripts` step runs in a digest-pinned shellcheck
+image (`SHELLCHECK_IMAGE` in `.gitlab-ci.yml`), which follows the same
+14-day rule as the Go modules. CI has no PowerShell: there the `scripts`
 step runs shellcheck only and skips the `launch.ps1` parse check and
 PSScriptAnalyzer, and the `launch.ps1` tests skip; they run on a machine
 with `pwsh`. `launch.ps1` is saved as UTF-8 with a BOM, which Windows

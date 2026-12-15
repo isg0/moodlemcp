@@ -157,6 +157,13 @@ under `public/`); the fake Moodle declares each with these parameters.
 - `mod_forum_get_forum_discussions`: `numunread` (0 when the forum is not
   tracked for the user) and `starred`; Moodle lists pinned, then starred
   discussions first.
+- Read tracking counts only posts newer than `$CFG->forum_oldpostdays`
+  days: `forum_tp_count_forum_unread_posts` takes posts older than that
+  cutoff as read (`mod/forum/lib.php`, line 4524 in 4.5.17, 4521 in
+  5.3.2). So `unread` never lists an older post, and
+  `moodle_forum_discussions` with `unread` says so in a `note`. The
+  default of 14 days is Moodle's admin setting, which is not in the
+  source extracts this was checked against (unverified there).
 - `message_popup_get_popup_notifications` with `useridto` (always the
   user's own id), `newestfirst` 1, `limit` and `offset`: `notifications`
   with `useridto`, `subject`, `text` (`message_format_message_text`),
@@ -175,6 +182,10 @@ under `public/`); the fake Moodle declares each with these parameters.
   dates for a section: in the weekly format section n is the n-th week
   from the course start (`course/format/weeks/lib.php`,
   `get_section_dates`); other sections get dates only from their names.
+  A delegated section (a subsection) has `component` (`mod_subsection`)
+  and `itemid` set (`course/externallib.php`, 4.5.17 and 5.3.2); it is
+  no week of the weekly format, so moodlemcp gives it no week dates, only
+  dates from its name.
   A course with relative dates starts at the user's enrolment, which the
   answer cannot tell.
 - The `*_by_courses` functions of pages, resources, folders, links and
@@ -209,6 +220,18 @@ have one), the opening and closing times of
 (`mimetype`) of forum post attachments.
 
 ## What was not checked
+
+- These checks used extracts of the two lines' source that
+  do not hold every file. Not checked there: whether `pluginfile.php`
+  refuses a section file whose context is another course's
+  (`lib/filelib.php`; `moodle_read_file` itself accepts a section file
+  only for a section id of the named course); whether the files of a page
+  module's `contents` (its `index.html` and the files it embeds) are only
+  the page itself (`moodle_search` reads the page's content field and
+  takes none of a page module's files as a course file); the
+  error codes of `login/token.php` (`lib/externallib.php`): moodlemcp
+  maps the codes listed above and answers any other with a general text
+  that points to the token page.
 
 - The PHP that fills an answer: the declarations bound what Moodle
   sends, but not which declared optional fields a site fills.

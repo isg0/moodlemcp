@@ -15,7 +15,10 @@ is the `doctext` package; it works in memory and writes nothing to disk.
   scripts (`webservice/pluginfile.php`, `pluginfile.php`,
   `tokenpluginfile.php`). A link relative to the site works too. The file
   belongs to the course when its context is one of the course's
-  activities, or when the course's contents link it.
+  activities, or when it is a section file (a section summary's file) of
+  one of the course's own sections and the course's contents link it. A
+  link into another course's context is refused like a file that is not
+  linked at all.
 - The file is fetched from `webservice/pluginfile.php`. The token travels
   in the POST body, never in the address. Moodle 4.5 and 5.3 read the token
   with `required_param`, which takes POST before GET. A token or key in the
@@ -28,6 +31,14 @@ is the `doctext` package; it works in memory and writes nothing to disk.
   without one, so a course's own JSON file that looks like an error answer
   is still read as a file.
 - Nothing is cached. Each call fetches the file again.
+- The reads of one server share a memory budget (64 MB by default): a
+  read reserves 10 MB, the largest file it may fetch, before it
+  downloads, and keeps it until its answer is made. A read that finds the
+  budget taken waits within its time limit, then answers "other file
+  reads use this server's budget for files at the moment; try again in a
+  minute" without downloading. A host that embeds the tools sets the
+  budget with `tools.Options.FileReadBytes`. `moodle_search` with
+  `includeFiles` has its own budget (8 files, 40 MB per call).
 
 ## The general rule: small whole, large in parts
 
@@ -63,7 +74,7 @@ is the `doctext` package; it works in memory and writes nothing to disk.
 | Slides (pptx, odp) | Per slide: the title, the text, the **speaker notes** (`Notes:`, often the explanation of the slide) and the alt texts of images. Slides keep the order of the presentation. Date, footer and slide number placeholders are left out. |
 | Documents (docx, odt) | Heading styles make the outline (localized style names too, such as "Überschrift 1"). Paragraphs as lines, tables as compact Markdown rows, image alt texts, and footnotes at the end. |
 | RTF | The text of the document; font, color, style and list tables, document information, pictures, headers and footers and field instructions are left out (a field's result stays). Numbered headings and exercises make the outline, as in plain text. |
-| Spreadsheets (xlsx, ods) | Each sheet is a unit. Its heading gives its size and range ("Punkte (120 rows × 6 columns, A1:F121)"), and each row is a line `R12: a \| b \| c`. The outline adds a sample of the first rows of each sheet. Read cells with `cells` ("B2:D40", "2!A:C", "5:9"). The default never returns a whole large sheet. The cells hold their computed values; with `as: "source"`, `cells` gives the formulas instead. |
+| Spreadsheets (xlsx, ods) | Each sheet is a unit. Its heading gives its size and range ("Punkte (120 rows × 6 columns, A1:F121)"), and each row is a line `R12: a \| b \| c`. The outline adds a sample of the first rows of each sheet. Read cells with `cells` ("B2:D40", "2!A:C", "5:9"; without `2!` the first sheet). The default never returns a whole large sheet. The cells hold their computed values; with `as: "source"`, `cells` gives the formulas instead. A cut range ends with a `continue` value that names its sheet (`cells 2!A7:A50`, or `formulas 2!A7:A50` for formulas), so reading on stays on that sheet. A row has at most 16,384 columns (column XFD, as in Excel); a cell past a gap of more than 1,000 empty columns keeps its column. |
 | CSV, TSV | Lines, like a text file. |
 | Text, Markdown, HTML | Markdown `#` and underlined headings (outside code blocks), HTML `h1`-`h6`, and numbered headings in plain text ("2.3 Graphs") make the outline. HTML loses its tags, scripts and styles. A text without headings is cut into blocks of 200 lines. |
 | Exercise sheets (any text type) | "Aufgabe 3", "Exercise 2", "Task", "Problem" and similar headings, with their subtasks "a)", "(b)", "Teil c)", become their own outline entries. One exercise can then be read whole, subtasks included. |
@@ -72,8 +83,8 @@ is the `doctext` package; it works in memory and writes nothing to disk.
 | Jupyter notebooks (.ipynb) | Markdown cells (with their headings) and code cells, fenced with the language. Outputs are dropped, except short text and errors. Output images are only named. |
 | JSON, YAML | Top-level keys make the outline. Packed JSON is indented first. |
 | SVG | Only the words: title, description, text and labels. The drawing data is left out. `as: "source"` gives the markup without the drawing data. |
-| Archives (zip, tar, tar.gz) | The answer lists the entries with their size and type. Give `entry` to read one entry through the same readers. Archives inside archives are not opened. |
-| Images (png, jpeg, gif, webp) | The format, the size in pixels and an estimate of the tokens the image would cost (width × height / 750, after scaling down to at most 1,024 pixels on the long side). |
+| Archives (zip, tar, tar.gz) | The answer lists the entries with their size and type. Give `entry` to read one entry through the same readers. A single gzip file (`notes.txt.gz`) is an archive of the one file it packs. Archives inside archives are not opened. |
+| Images (png, jpeg, gif, webp, bmp) | The format, the size in pixels and an estimate of the tokens the image would cost (width × height / 750, after scaling down to at most 1,024 pixels on the long side). Only PNG, JPEG and GIF can be scaled down (`as: "image"`). |
 | Audio, video, other binaries | Not read. Recordings are listed by `moodle_recordings`. |
 
 ## Limits
@@ -85,22 +96,43 @@ compression bombs:
   stream (32 MB), compression ratio of an entry (200:1 above 1 MB);
 - PDF objects (300,000), pages, slides or sheets (3,000), operators per
   page, nesting of forms;
-- lines kept (200,000), and the tool's time limit.
+- lines kept (200,000), and the text kept (32 MB, `Limits.MaxText`): one
+  budget for the lines and the cells of the sheets (the cells take at
+  most half of it), counting a repeated OpenDocument row or cell and an
+  xlsx shared string each time it appears; copies of a repeated
+  OpenDocument row or column that hold something (1,000);
+- PDF filters: the output of every filter (Flate, LZW, RunLength,
+  ASCII85, ASCIIHex) counts toward the stream and total limits, and a
+  stream names at most 8 filters;
+- the tool's time limit, which the PDF object scan and the image
+  downscaling check as they go.
 
-The PDF and archive readers are tested with fuzz tests (`FuzzPDF`,
-`FuzzZip`). XML is read with Go's `encoding/xml`, which never loads
-external entities.
+The PDF object scan runs in linear time: each object ends at the next
+`endobj`, and an object that fails to parse is skipped up to it. The
+price is that a string inside an object that holds the word "endobj"
+ends the object there, so such a rare file is read as damaged from that
+point. HTML with many script and style elements is read in linear time
+too.
+
+The PDF, archive, RTF, OpenDocument spreadsheet and SVG readers are tested
+with fuzz tests (`FuzzPDF`, `FuzzZip`, `FuzzRTFODSSVG`), each input with a
+time bound; each known attack file is a regression test that
+must finish within 2 seconds and 200 MB. XML is read with Go's
+`encoding/xml`, which never loads external entities.
 
 ## More than text: `as`
 
 Text stays the default. `as` asks for more, and the text part of the
 answer comes first and states what the rest costs:
 
-- `as: "original"` sends the file itself: a PDF as an embedded resource
-  (`application/pdf`), an image as image content, any other file as an
-  embedded resource with its type. For a PDF the answer counts its pages
-  and estimates the cost (about 2,500 to 4,600 tokens per page as text and
-  images), so the model can ask you first.
+- `as: "original"` sends the file itself: a PNG, JPEG, GIF or WebP image
+  (told by its bytes, not by the type Moodle named) as image content, a
+  PDF as an embedded resource (`application/pdf`), and every other file,
+  an SVG, an HTML page and a BMP image included, as an embedded resource
+  of type `application/octet-stream`, never as a type a client would
+  render. For a PDF
+  the answer counts its pages and estimates the cost (about 2,500 to 4,600
+  tokens per page as text and images), so the model can ask you first.
 - `as: "image"` sends an image scaled down to at most 1,024 pixels on the
   long side (a box filter, in memory), after the estimate of its cost. Only
   images: an SVG drawing is never turned into pixels, and other files are
@@ -133,6 +165,8 @@ The answers are fixed texts; none quotes Moodle's message or your input.
 | `the archive has no entry of this name; ask for the outline to see its entries` / `entry works only for zip and tar archives` | `entry` takes a name from the archive's list |
 | `mode find needs a query` / `pages must look like 3, 3-10 or 3-` | Fix the argument |
 | `only images can be sent as an image; …` / `an SVG drawing is never sent as an image; …` / `as "source" works for SVG drawings and spreadsheets (formulas)` | `as` does not fit the file's type |
+| `this image format cannot be downscaled; only PNG, JPEG and GIF images can` | A BMP or WebP image with `as: "image"`; use `as: "original"` |
+| `other file reads use this server's budget for files at the moment; try again in a minute` | Other reads of the same server hold the file budget; try again shortly |
 
 ## Not offered
 
