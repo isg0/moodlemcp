@@ -180,7 +180,7 @@ func TestBrowserLoginStoresTheToken(t *testing.T) {
 		!strings.Contains(out, `Run "moodlemcp check"`) {
 		t.Fatalf("login --browser: %d %s %s", code, out, errs)
 	}
-	for _, want := range []string{siteURL + "/admin/tool/mobile/launch.php?service=moodle_mobile_app&passport=", "Copy link address", "(not shown"} {
+	for _, want := range []string{siteURL + "/admin/tool/mobile/launch.php?service=moodle_mobile_app&passport=", "Copy link address", "Link (hidden)"} {
 		if !strings.Contains(errs, want) {
 			t.Errorf("the steps miss %q: %s", want, errs)
 		}

@@ -114,7 +114,7 @@ func TestBrowserLoginWhileAnotherWaits(t *testing.T) {
 	code, _, errs := runBrowserLogin(t, []string{"--store", "file", "--no-open"}, e, func(p string) string {
 		return appLink("moodlemcp", siteURL, p, browserToken, "") + "\n"
 	})
-	if code != 0 || !strings.Contains(errs, "another moodlemcp login is waiting for a click already") || !strings.Contains(errs, "4. Paste it below") {
+	if code != 0 || !strings.Contains(errs, "another moodlemcp login is waiting for a click already") || !strings.Contains(errs, "It holds your token") {
 		t.Errorf("second login: %d %s", code, errs)
 	}
 }

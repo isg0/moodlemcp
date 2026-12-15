@@ -275,13 +275,13 @@ func TestBrowserLoginTakesTheClickedLink(t *testing.T) {
 	var pass string
 	waitFor(t, "the prompt", func() bool {
 		m := passportRE.FindStringSubmatch(errs.String())
-		if m != nil && strings.Contains(errs.String(), "Link address") {
+		if m != nil && strings.Contains(errs.String(), "Link (hidden)") {
 			pass = m[1]
 			return true
 		}
 		return false
 	})
-	for _, want := range []string{"Registered moodlemcp:// links", "comes back to this login by itself", "Copy link address"} {
+	for _, want := range []string{"Registered moodlemcp:// links", "comes back here by itself", "Copy link address"} {
 		if !strings.Contains(errs.String(), want) {
 			t.Errorf("the steps miss %q: %s", want, errs.String())
 		}
@@ -348,7 +348,7 @@ func TestBrowserLoginPasteWinsOverTheClick(t *testing.T) {
 	code, out, errs := runBrowserLogin(t, []string{"--store", "file", "--no-open"}, e, func(p string) string {
 		return appLink("moodlemcp", siteURL, p, browserToken, "") + "\n"
 	})
-	if code != 0 || !strings.Contains(out, "Logged in") || !strings.Contains(errs, "comes back to this login by itself") {
+	if code != 0 || !strings.Contains(out, "Logged in") || !strings.Contains(errs, "comes back here by itself") {
 		t.Fatalf("paste: %d %s %s", code, out, errs)
 	}
 	if _, err := os.Stat(filepath.Join(run, "moodlemcp", "login.sock")); !os.IsNotExist(err) {
@@ -366,7 +366,7 @@ func TestBrowserLoginPasteWinsOverTheClick(t *testing.T) {
 	code, _, errs = runBrowserLogin(t, []string{"--store", "file", "--no-open"}, e, func(p string) string {
 		return appLink("moodlemcp", siteURL, p, browserToken, "") + "\n"
 	})
-	if code != 0 || !strings.Contains(errs, "could not register moodlemcp:// links") || strings.Contains(errs, "comes back to this login by itself") {
+	if code != 0 || !strings.Contains(errs, "Could not register moodlemcp:// links") || strings.Contains(errs, "comes back here by itself") {
 		t.Errorf("no xdg-mime: %d %s", code, errs)
 	}
 }

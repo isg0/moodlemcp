@@ -578,7 +578,7 @@ Prompts and resources:
 | `the link is from another Moodle site or another login attempt: …` | Run `moodlemcp login --browser` again and copy the link from the page of that run; use the site address Moodle itself uses (the one the browser shows) |
 | `the link from Moodle's page is needed` | Paste the link at the prompt |
 | `--username does not go with --browser: …` | `login --browser` signs in on Moodle's page; leave out `--username` |
-| `moodlemcp could not register moodlemcp:// links with your desktop (…); copy the link as below.` | The login goes on with the paste prompt. On Linux install xdg-utils (`xdg-mime`) and run it in a desktop session; the reason in parentheses names what was missing |
+| `Could not register moodlemcp:// links (…): paste the link instead.` | The login goes on with the paste prompt. On Linux install xdg-utils (`xdg-mime`) and run it in a desktop session; the reason in parentheses names what was missing |
 | `The link cannot come back by itself this time (another moodlemcp login is waiting for a click already); …` | Finish or cancel the other `login --browser` first, or paste the link |
 | `moodlemcp refused a link from the browser (…); still waiting for the link of this run.` | A click handed over a link of an earlier run or another site; open the address this run printed, sign in, and click its link (or paste it) |
 | `no moodlemcp login is waiting for this link: …` | Shown by the link handler when you click a `moodlemcp://` link with no `login --browser` waiting; run `moodlemcp login --browser` and use the address it opens |

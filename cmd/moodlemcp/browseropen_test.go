@@ -124,7 +124,7 @@ func TestBrowserLoginOpensTheAddress(t *testing.T) {
 
 	delete(e, "DISPLAY")
 	code, _, errs = runBrowserLogin(t, []string{"--store", "file"}, e, good)
-	if code != 0 || argsOf(t, bin) != before || !strings.Contains(errs, "open the address above in your browser yourself") {
+	if code != 0 || argsOf(t, bin) != before || !strings.Contains(errs, "open the address yourself") {
 		t.Errorf("no graphical session: %d %s", code, errs)
 	}
 }

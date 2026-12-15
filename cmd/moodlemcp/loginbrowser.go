@@ -55,30 +55,20 @@ var (
 
 // browserSteps is what the user does; %[1]s is the site, %[2]s the
 // address, %[3]s pasteSteps or clickSteps.
-const browserSteps = `Sign in to %[1]s in your browser the way the Moodle app does:
-  1. moodlemcp opens this address in your browser (else open it yourself);
-     sign in there as usual (single sign-on works):
-     %[2]s
-%[3]sThe address is good for this run only. If Moodle shows an error instead (web
-services or the app service off, an account that may not have a token), only
-the site's Moodle administrators can change that. If Moodle says the mobile app
-plugin is not enabled or configured, sign out of Moodle and open the address again.
+const browserSteps = `Sign in to %[1]s in your browser (single sign-on works):
+  %[2]s
+%[3]sIf Moodle says the app plugin is not enabled, sign out of Moodle and run this again.
+Other Moodle errors only the site's administrators can fix.
 `
 
 // pasteSteps: the link is copied and pasted.
-const pasteSteps = `  2. Moodle then shows a page with a link that launches the app. If the browser
-     offers to open an app, cancel that.
-  3. Right-click that link and choose "Copy link address" (or "Copy link").
-  4. Paste it below. It holds your token: it is not shown, and do not share it.
+const pasteSteps = `Then copy the "open the app" link on Moodle's page ("Copy link address") and paste
+it here. It holds your token: do not share it.
 `
 
 // clickSteps: the link comes back through the link handler, or is pasted.
-const clickSteps = `  2. Moodle then opens a link that launches the app. When the browser asks
-     whether to open it (with moodlemcp or xdg-open), allow it:
-     the link comes back to this login by itself.
-  3. If nothing comes back (the site may send the link to its own app), right-click
-     the link on Moodle's page, choose "Copy link address" (or "Copy link") and
-     paste it below. It holds your token: it is not shown, and do not share it.
+const clickSteps = `Then allow the browser to open the moodlemcp link: it comes back here by itself.
+If not, copy that link on Moodle's page ("Copy link address") and paste it here.
 `
 
 // newPassport is a random passport for launch.php.
@@ -140,7 +130,7 @@ func decodeAppLink(site *url.URL, passport, link string) (string, error) {
 // Lines about opening the browser.
 const (
 	browserOpened    = "Opened the address in your browser."
-	browserNotOpened = "Could not open a browser here: open the address above in your browser yourself."
+	browserNotOpened = "Could not open a browser: open the address yourself."
 )
 
 // browserOptions are login --browser's settings beyond the config.
@@ -205,11 +195,10 @@ func listenForClick(ctx context.Context, desk desktop, stderr io.Writer) net.Lis
 	case errors.Is(err, errLinkUnsupported):
 		return nil
 	case err != nil:
-		_, _ = fmt.Fprintf(stderr, "moodlemcp could not register moodlemcp:// links with your desktop (%v); copy the link as below.\n", err)
+		_, _ = fmt.Fprintf(stderr, "Could not register moodlemcp:// links (%v): paste the link instead.\n", err)
 		return nil
 	case changed:
-		_, _ = fmt.Fprintln(stderr, "Registered moodlemcp:// links with your desktop, so the link on Moodle's page comes back here by itself "+
-			"(\"moodlemcp login --unregister\" undoes that).")
+		_, _ = fmt.Fprintln(stderr, "Registered moodlemcp:// links (undo: moodlemcp login --unregister).")
 	}
 	ln, err := listenHandoff(ctx, desk.runDir)
 	if err != nil {
@@ -235,7 +224,7 @@ func awaitLink(ctx context.Context, ln net.Listener, check func(string) (string,
 	defer cancel()
 	pasted := make(chan linkResult, 1)
 	go func() {
-		link, err := readSecret(pctx, bufio.NewReader(stdin), stdin, "Link address (not shown, never stored): ", stderr)
+		link, err := readSecret(pctx, bufio.NewReader(stdin), stdin, "Link (hidden): ", stderr)
 		if err != nil {
 			pasted <- linkResult{err: err}
 			return
