@@ -48,15 +48,22 @@ func twoDigits(n int) string {
 	return strconv.Itoa(n)
 }
 
-// window is the semester in loc, half open: from its first instant (the
-// start of October 1 or April 1) up to, not including, the first instant
-// of the next semester. Adjacent semesters share no instant, so a course
-// start lies in one of them only.
-func (s semester) window(loc *time.Location) (from, end time.Time) {
+// window is the semester, half open: from the earliest instant of its
+// first day anywhere (October 1 or April 1 at UTC+14, dayFrom) up to, not
+// including, the next semester's first instant. Moodle keeps a course's
+// start at midnight of the course's own zone, which need not be the
+// user's: October 1 in Berlin is still September 30 in New York, so a
+// window in the user's zone would file the course in the summer
+// semester. Adjacent semesters share no instant, so a course start lies
+// in one of them only; a start at midnight of the first day in any zone
+// lies in the semester, one at midnight of the day before in a zone at
+// less than 10 hours behind UTC does not.
+func (s semester) window() (from, end time.Time) {
+	first := func(y int, m time.Month) time.Time { return dayFrom(time.Date(y, m, 1, 0, 0, 0, 0, time.UTC)) }
 	if s.winter {
-		return dayStart(s.year, time.October, 1, loc), dayStart(s.year+1, time.April, 1, loc)
+		return first(s.year, time.October), first(s.year+1, time.April)
 	}
-	return dayStart(s.year, time.April, 1, loc), dayStart(s.year, time.October, 1, loc)
+	return first(s.year, time.April), first(s.year, time.October)
 }
 
 // semesterWords are the season words and whether they name the winter
@@ -68,14 +75,15 @@ var semesterWords = map[string]bool{
 }
 
 // semesterPattern finds a season word and a year (2026, 26, 2026/27,
-// 26/27, 2026-27) not followed by another digit. That the season word
+// 26/27, 2026-27) not followed by another digit; spaces, hyphens and
+// underscores may join them ("WS-2025", "SS_26", "WiSe-25/26"). That the season word
 // starts no inside of a word or number is checked apart (semesterMatches):
 // Go's regexp has no look-behind, and a pattern that took the character
 // before the word would eat the separator another semester needs
 // ("WS25/SS26").
 var semesterPattern = regexp.MustCompile(`(?i)` +
 	`(wintersemester|sommersemester|wise|sose|winter|sommer|summer|spring|autumn|fall|ws|ss)` +
-	`\s*(?:semester\s*)?(\d{4}|\d{2})(?:\s*[/-]\s*(\d{4}|\d{2}))?(?:$|[^\d])`)
+	`[\s_-]*(?:semester[\s_-]*)?(\d{4}|\d{2})(?:\s*[/-]\s*(\d{4}|\d{2}))?(?:$|[^\d])`)
 
 // semesterMatches are the matches of semesterPattern in text whose
 // season word starts a word (the text's start or after a character that
@@ -169,11 +177,11 @@ const (
 
 // semesterDatesNote says what a match by dates means.
 const semesterDatesNote = "Courses whose names and category name no semester were matched by their start date " +
-	"(winter semester October 1 to March 31, summer semester April 1 to September 30, in the user's time zone): an approximation."
+	"(winter semester October 1 to March 31, summer semester April 1 to September 30, a start on the first day in any time zone counting): an approximation."
 
 // teacherFold makes names comparable: lower case, dots and extra spaces
-// gone; translit writes umlauts and ß out (ü: ue), else they lose their
-// marks (ü: u).
+// gone, accents gone (é: e, ł: l, ø: o); translit writes umlauts and ß
+// out (ü: ue), else they lose their marks (ü: u).
 func teacherFold(s string, translit bool) string {
 	return strings.Join(teacherWords(s, translit), " ")
 }
@@ -191,12 +199,54 @@ var teacherTitles = map[string]bool{
 // split at every character that is no letter or digit (dots, commas,
 // hyphens), titles left out.
 func teacherWords(s string, translit bool) []string {
-	r := strings.NewReplacer("ä", "a", "ö", "o", "ü", "u", "ß", "ss", "é", "e", "è", "e", "á", "a", "à", "a", "ó", "o", "í", "i", "ç", "c")
-	if translit {
-		r = strings.NewReplacer("ä", "ae", "ö", "oe", "ü", "ue", "ß", "ss", "é", "e", "è", "e", "á", "a", "à", "a", "ó", "o", "í", "i", "ç", "c")
-	}
-	words := strings.FieldsFunc(r.Replace(strings.ToLower(s)), func(c rune) bool { return !unicode.IsLetter(c) && !unicode.IsDigit(c) })
+	words := strings.FieldsFunc(foldAccents(strings.ToLower(s), translit), func(c rune) bool { return !unicode.IsLetter(c) && !unicode.IsDigit(c) })
 	return slices.DeleteFunc(words, func(w string) bool { return teacherTitles[w] })
+}
+
+// accentBase is the base letter of a lower-case letter with an accent or
+// stroke, for the Latin letters of European names. Letters not here keep
+// their form.
+var accentBase = func() map[rune]string {
+	m := map[rune]string{'ß': "ss", 'æ': "ae", 'œ': "oe", 'ø': "o", 'ł': "l", 'đ': "d", 'ð': "d", 'þ': "th", 'ı': "i", 'ħ': "h"}
+	for base, letters := range map[string]string{
+		"a": "àáâãäåāăą", "c": "çćĉċč", "d": "ď", "e": "èéêëēĕėęě", "g": "ĝğġģ", "h": "ĥ", "i": "ìíîïĩīĭį",
+		"j": "ĵ", "k": "ķ", "l": "ĺļľŀ", "n": "ñńņňŉ", "o": "òóôõöōŏő", "r": "ŕŗř", "s": "śŝşšș", "t": "ţťț",
+		"u": "ùúûüũūŭůűų", "w": "ŵ", "y": "ýÿŷ", "z": "źżž",
+	} {
+		for _, r := range letters {
+			m[r] = base
+		}
+	}
+	return m
+}()
+
+// combiningDiaeresis is the mark of a decomposed (NFD) umlaut: "u"
+// followed by U+0308 is "ü".
+const combiningDiaeresis = '\u0308'
+
+// foldAccents takes the accents off a lower-case text, precomposed (é)
+// or decomposed (e and U+0301: every nonspacing mark goes); translit
+// writes ä, ö and ü out as ae, oe and ue, in either form.
+func foldAccents(s string, translit bool) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	prev := rune(0)
+	for _, r := range s {
+		switch {
+		case translit && (r == 'ä' || r == 'ö' || r == 'ü'):
+			b.WriteString(accentBase[r] + "e")
+		case translit && r == combiningDiaeresis && (prev == 'a' || prev == 'o' || prev == 'u'):
+			b.WriteByte('e')
+		case unicode.Is(unicode.Mn, r):
+			// A nonspacing mark (the accent of a decomposed letter) goes.
+		case accentBase[r] != "":
+			b.WriteString(accentBase[r])
+		default:
+			b.WriteRune(r)
+		}
+		prev = r
+	}
+	return b.String()
 }
 
 // teacherMatches tells whether any name holds the query: every word of
@@ -341,7 +391,7 @@ func (c *call) narrow(cs []moodle.Course, f courseFilter, view *termView) (kept 
 				ok = slices.Contains(sems, *f.sem)
 				byName = byName || ok
 			default:
-				ok = startsIn(co, *f.sem, c.location())
+				ok = startsIn(co, *f.sem)
 				byDates = byDates || ok
 			}
 		}
@@ -375,15 +425,15 @@ func (c *call) narrow(cs []moodle.Course, f courseFilter, view *termView) (kept 
 	return kept, infos, nil
 }
 
-// startsIn tells whether a course starts within the semester's window in
-// the user's zone loc. The window is half open, so a course start lies in
-// one semester only (a window that covered its days in every zone, as
-// termFrom and termTo do, would overlap the next semester by two days).
-func startsIn(co moodle.Course, s semester, loc *time.Location) bool {
+// startsIn tells whether a course starts within the semester's window.
+// The window is half open, so a course start lies in one semester only (a
+// window that covered its days in every zone, as termFrom and termTo do,
+// would overlap the next semester by almost two days).
+func startsIn(co moodle.Course, s semester) bool {
 	if co.StartDate <= 0 {
 		return false
 	}
-	from, end := s.window(loc)
+	from, end := s.window()
 	return co.StartDate >= from.Unix() && co.StartDate < end.Unix()
 }
 

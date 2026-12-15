@@ -72,8 +72,8 @@ const monthAlt = `(januar|january|jan|februar|february|feb|märz|maerz|mär|marc
 var (
 	isoDate      = regexp.MustCompile(`(\d{4})-(\d{2})-(\d{2})(?:$|[^\d])`)
 	dottedDate   = regexp.MustCompile(`(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2})?(?:$|[^\d])`)
-	dayMonth     = regexp.MustCompile(`(?i)(\d{1,2})\.?\s+` + monthAlt + `\.?(?:\s+(\d{4}))?(?:$|[^\d\p{L}])`)
-	monthDay     = regexp.MustCompile(`(?i)` + monthAlt + `\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?(?:$|[^\d\p{L}])`)
+	dayMonth     = regexp.MustCompile(`(?i)(\d{1,2})\.?\s+` + monthAlt + `(\.)?(?:\s+(\d{4}))?(?:$|[^\d\p{L}'’])`)
+	monthDay     = regexp.MustCompile(`(?i)` + monthAlt + `(\.)?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?(?:$|[^\d\p{L}'’])`)
 	calWeek      = regexp.MustCompile(`(?i)(?:kw|kalenderwoche)\.?\s*(\d{1,2})(?:\s*/\s*(\d{4}))?(?:$|[^\d\p{L}])`)
 	datePatterns = []nameDatePattern{
 		{isoDate, notDigit}, {dottedDate, func(r rune) bool { return notDigit(r) && r != '.' }},
@@ -139,9 +139,9 @@ func datesInName(name string) []nameDate {
 				}
 				d, ok = numericDate(group(3), group(2), group(1), true)
 			case 2:
-				d, ok = wordDate(group(3), group(2), group(1))
+				d, ok = wordDate(group(4), group(2), group(1), group(3) != "")
 			case 3:
-				d, ok = wordDate(group(3), group(1), group(2))
+				d, ok = wordDate(group(4), group(1), group(3), group(2) != "")
 			case 4:
 				d, ok = weekDate(group(2), group(1))
 			}
@@ -171,10 +171,25 @@ func numericDate(y, m, d string, shortYear bool) (nameDate, bool) {
 	return out, valid(out)
 }
 
-// wordDate is a date with the month's name.
-func wordDate(y, month, d string) (nameDate, bool) {
-	mo, ok := monthWords[strings.ToLower(month)]
+// englishMonths are the month words that are English (alone or also
+// German): words such as "may", "march" or "jan" are also ordinary words
+// or names in English text ("week 3 may be canceled").
+var englishMonths = map[string]bool{
+	"jan": true, "january": true, "feb": true, "february": true, "mar": true, "march": true, "apr": true, "april": true,
+	"may": true, "jun": true, "june": true, "jul": true, "july": true, "aug": true, "august": true, "sep": true,
+	"sept": true, "september": true, "oct": true, "october": true, "nov": true, "november": true, "dec": true, "december": true,
+}
+
+// wordDate is a date with the month's name; dotted tells that a period
+// follows the month word. An English month word in lower case is a month
+// only with a period or a year after it.
+func wordDate(y, month, d string, dotted bool) (nameDate, bool) {
+	lower := strings.ToLower(month)
+	mo, ok := monthWords[lower]
 	if !ok {
+		return nameDate{}, false
+	}
+	if englishMonths[lower] && month == lower && !dotted && y == "" {
 		return nameDate{}, false
 	}
 	day, _ := strconv.Atoi(d)

@@ -66,13 +66,13 @@ func TestSemestersInNames(t *testing.T) {
 func TestSemesterWindow(t *testing.T) {
 	t.Parallel()
 	s, _ := parseSemester("WS26")
-	from, to := s.window(time.UTC)
-	if from.Format(time.DateOnly) != "2026-10-01" || to.Format(time.DateOnly) != "2027-04-01" {
+	from, to := s.window()
+	if from.Add(14*time.Hour).Format(time.DateOnly) != "2026-10-01" || to.Add(14*time.Hour).Format(time.DateOnly) != "2027-04-01" {
 		t.Errorf("winter: %s to %s", from, to)
 	}
 	s, _ = parseSemester("SS27")
-	from, to = s.window(time.UTC)
-	if from.Format(time.DateOnly) != "2027-04-01" || to.Format(time.DateOnly) != "2027-10-01" {
+	from, to = s.window()
+	if from.Add(14*time.Hour).Format(time.DateOnly) != "2027-04-01" || to.Add(14*time.Hour).Format(time.DateOnly) != "2027-10-01" {
 		t.Errorf("summer: %s to %s", from, to)
 	}
 }

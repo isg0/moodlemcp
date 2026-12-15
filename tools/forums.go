@@ -169,6 +169,14 @@ func (c *call) discussionFilterOf(in discussionsIn, now time.Time) (discussionFi
 	return filter, nil
 }
 
+// sinceListNote says that the forum list ignored since: Moodle's forum
+// list (mod_forum_get_forums_by_courses, Moodle 4.5 and 5.3) has no date of a
+// last post (its timemodified is the forum's settings), and
+// reading every forum's discussions to find one would cost a request per
+// forum. A note keeps the list useful where a refusal would not.
+const sinceListNote = "since filters a forum's discussions only: this list of forums is not filtered by it " +
+	"(give forumId, or forum announcements, with since)."
+
 // forums answers moodle_forum_discussions: the course's forums, or a
 // page of one forum's discussions (forumId, or the course's
 // announcements forum).
@@ -221,6 +229,9 @@ func (c *call) forums(in discussionsIn, filter discussionFilter) (any, error) {
 		}
 		if in.Unread {
 			out.Note = joinNote(out.Note, oldPostsNote)
+		}
+		if filter.since != nil {
+			out.Note = joinNote(out.Note, sinceListNote)
 		}
 		return out, nil
 	}

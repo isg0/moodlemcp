@@ -275,7 +275,11 @@ func (c *call) termCourses(courseID int64, t termIn, now time.Time, def string, 
 		view.Teachers = slices.DeleteFunc(view.Teachers, func(ct courseTeachers) bool {
 			return !slices.ContainsFunc(out, func(o moodle.Course) bool { return o.ID == ct.CourseID })
 		})
-		view.Note = joinNote(capNote(view.Omitted), view.Note)
+		capText := capNote(view.Omitted)
+		if view.Name == "semester" {
+			capText = semesterCapNote(view.Omitted)
+		}
+		view.Note = joinNote(capText, view.Note)
 	}
 	return out, view, nil
 }
@@ -291,6 +295,13 @@ func groupsCapNote(omitted int) string {
 func capNote(omitted int) string {
 	return "Only the " + strconv.Itoa(maxCourseFanout) + " courses that started last were read; " + strconv.Itoa(omitted) +
 		" that started earlier were left out (give a courseId, or a term or termFrom and termTo that match fewer courses)."
+}
+
+// semesterCapNote is capNote for a semester, which takes no term and no
+// termFrom and termTo.
+func semesterCapNote(omitted int) string {
+	return "Only the " + strconv.Itoa(maxCourseFanout) + " courses that started last were read; " + strconv.Itoa(omitted) +
+		" that started earlier were left out (give a courseId, or a teacher as well as the semester)."
 }
 
 // capCourses keeps the maxCourseFanout courses that started last, in
