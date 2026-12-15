@@ -268,21 +268,23 @@ func TestFitAnswerEdges(t *testing.T) {
 	for i := range small {
 		small[i] = entry
 	}
-	ans := map[string]any{"big": big, "small": small, "omitted": json.Number("0")}
+	// The larger list has the later name, so only its size puts it first;
+	// an excess of exactly four entries drops five in one pass.
+	ans := map[string]any{"zbig": big, "asmall": small, "omitted": json.Number("0")}
 	whole, _ := json.Marshal(ans)
-	out, ok = fitAnswer(ans, len(whole)-500)
+	out, ok = fitAnswer(ans, len(whole)-404)
 	if !ok {
 		t.Fatal("did not fit")
 	}
 	var got map[string]any
 	_ = json.Unmarshal(out, &got)
-	if n := len(got["small"].([]any)); n != 10 {
+	if n := len(got["asmall"].([]any)); n != 10 {
 		t.Errorf("the smaller list lost %d entries", 10-n)
 	}
-	if n := len(got["big"].([]any)); n < 33 || n > 35 {
-		t.Errorf("the larger list kept %d of 40 entries", n)
+	if n := len(got["zbig"].([]any)); n != 35 {
+		t.Errorf("the larger list kept %d of 40 entries, want 35", n)
 	}
-	if got["truncated"] != true || got["omitted"] != float64(40-len(got["big"].([]any))) {
+	if got["truncated"] != true || got["omitted"] != float64(5) {
 		t.Errorf("truncated %v, omitted %v", got["truncated"], got["omitted"])
 	}
 }
@@ -540,5 +542,18 @@ func TestRateLimitWaitText(t *testing.T) {
 	err := p.BeforeCall(t.Context(), nil)
 	if err == nil || !strings.Contains(err.Error(), "try again in 45 seconds") {
 		t.Errorf("third call: %v", err)
+	}
+}
+
+// since reaches back exactly 90 days, not a second more.
+func TestSinceNinetyDays(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, time.December, 11, 12, 0, 0, 0, time.UTC)
+	edge := now.Add(-90 * 24 * time.Hour)
+	if _, _, err := sinceOf(edge.Format(time.RFC3339), 0, now); err != nil {
+		t.Errorf("exactly 90 days: %v", err)
+	}
+	if _, _, err := sinceOf(edge.Add(-time.Second).Format(time.RFC3339), 0, now); err == nil {
+		t.Error("90 days and a second accepted")
 	}
 }
