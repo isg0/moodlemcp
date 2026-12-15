@@ -221,7 +221,10 @@ func (k *keyring) get(ctx context.Context, site string) (string, bool, error) {
 		r, err = k.run(ctx, "", "lookup", "service", keyringService, "site", site)
 		// secret-tool lookup exits 1 and prints nothing when no entry
 		// matches. A keyring it cannot read (locked, no service) exits 1
-		// too, but with a message on stderr: that is not "no entry".
+		// too, but with a message on stderr: that is not "no entry". A
+		// closed unlock prompt may end the same silent way, which nothing
+		// here can tell apart: the "no token" error names the keyring and
+		// says to unlock it (tokenWithSource).
 		if err == nil && r.code == 1 && len(bytes.TrimSpace(r.out)) == 0 {
 			if r.stderr {
 				return "", false, errKeyringLocked

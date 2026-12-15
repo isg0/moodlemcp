@@ -151,14 +151,21 @@ func (c *config) tokenWithSource(ctx context.Context) (string, string, error) {
 		}
 		return t, c.tokenFileFrom, nil
 	}
+	// krErr is why the keyring could not be read, or, when it was read
+	// and had nothing, a note that names it: a keyring whose unlock
+	// prompt was closed may answer like one without an entry.
 	var krErr error
+	hint := ""
 	if site := c.siteKey(); site != "" {
 		if kr, err := c.keyring(); err == nil {
 			t, found, err := c.keyringToken(ctx, kr)
 			switch {
 			case err != nil:
 				krErr = err
-			case found:
+			case !found:
+				krErr = fmt.Errorf("%s has no token for %s; if it asked to be unlocked and the prompt was closed, run again and unlock it", kr, site)
+				hint = c.hint(true, pluginToken)
+			default:
 				t, err := checkToken(t)
 				if err != nil {
 					return "", "", fmt.Errorf("%s: %w", srcKeyring, err)
@@ -183,9 +190,9 @@ func (c *config) tokenWithSource(ctx context.Context) (string, string, error) {
 	}
 	switch {
 	case krErr != nil && skipped != nil:
-		return "", "", fmt.Errorf("%w (%w; %w)", errNoToken, krErr, skipped)
+		return "", "", withHint(fmt.Errorf("%w (%w; %w)", errNoToken, krErr, skipped), hint)
 	case krErr != nil:
-		return "", "", fmt.Errorf("%w (%w)", errNoToken, krErr)
+		return "", "", withHint(fmt.Errorf("%w (%w)", errNoToken, krErr), hint)
 	case skipped != nil:
 		return "", "", fmt.Errorf("%w (%w)", errNoToken, skipped)
 	}
