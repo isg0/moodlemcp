@@ -274,8 +274,15 @@ func bmpSize(b []byte) (w, h int, ok bool) {
 // Downscale decodes a PNG, JPEG or GIF image and shrinks it with a box
 // filter so its long side is at most maxSide pixels (never enlarged). It
 // returns PNG for PNG and GIF, JPEG for JPEG; ErrImageFormat for WebP and
-// BMP.
+// BMP. It runs without a time limit; DownscaleContext stops when its
+// context ends.
 func Downscale(data []byte, maxSide int) (out []byte, mime string, w, h int, err error) {
+	return DownscaleContext(context.Background(), data, maxSide)
+}
+
+// DownscaleContext is Downscale bounded by a context: it stops with the
+// context's error between decoding and each row of the shrinking.
+func DownscaleContext(ctx context.Context, data []byte, maxSide int) (out []byte, mime string, w, h int, err error) {
 	info, err := ImageInfo(data)
 	switch {
 	case err != nil:
@@ -286,11 +293,17 @@ func Downscale(data []byte, maxSide int) (out []byte, mime string, w, h int, err
 	if info.Width*info.Height > maxPixels || info.Width <= 0 || info.Height <= 0 {
 		return nil, "", 0, 0, ErrTooLarge
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, "", 0, 0, err
+	}
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, "", 0, 0, ErrBroken
 	}
-	img := boxScale(src, maxSide)
+	img, err := boxScale(ctx, src, maxSide)
+	if err != nil {
+		return nil, "", 0, 0, err
+	}
 	var buf bytes.Buffer
 	if info.Format == "jpeg" {
 		err, mime = jpeg.Encode(&buf, img, &jpeg.Options{Quality: 85}), "image/jpeg"
@@ -305,17 +318,20 @@ func Downscale(data []byte, maxSide int) (out []byte, mime string, w, h int, err
 }
 
 // boxScale shrinks an image by averaging the source pixels under each
-// target pixel.
-func boxScale(src image.Image, maxSide int) image.Image {
+// target pixel; it checks the context before each row.
+func boxScale(ctx context.Context, src image.Image, maxSide int) (image.Image, error) {
 	sb := src.Bounds()
 	sw, sh := sb.Dx(), sb.Dy()
 	long := max(sw, sh)
 	if long <= maxSide || maxSide <= 0 {
-		return src
+		return src, nil
 	}
 	dw, dh := max(1, sw*maxSide/long), max(1, sh*maxSide/long)
 	dst := image.NewNRGBA(image.Rect(0, 0, dw, dh))
 	for y := range dh {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		y0, y1 := sb.Min.Y+y*sh/dh, sb.Min.Y+max((y+1)*sh/dh, y*sh/dh+1)
 		for x := range dw {
 			x0, x1 := sb.Min.X+x*sw/dw, sb.Min.X+max((x+1)*sw/dw, x*sw/dw+1)
@@ -333,7 +349,7 @@ func boxScale(src image.Image, maxSide int) image.Image {
 			dst.SetNRGBA(x, y, color.NRGBA{R: uint8(r / n), G: uint8(g / n), B: uint8(b / n), A: uint8(a / n)}) //nolint:gosec // G115: averages of 8-bit values stay below 256.
 		}
 	}
-	return dst
+	return dst, nil
 }
 
 // gif decoding is registered by importing it.
