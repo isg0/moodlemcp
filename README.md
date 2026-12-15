@@ -112,8 +112,10 @@ never sees your Moodle token as an argument. It uses the first of:
    `vX.Y.Z` form of a tag build). A leftover build of another version is
    passed over with a note on stderr, and so is every `dist/` binary when
    `MOODLEMCP_VERSION=source` or no version is named;
-3. a released binary from the Package Registry of the project's GitLab
-   mirror (`gitlab.com/isg0/moodlemcp`), where CI builds the releases. The
+3. a released binary from the project's
+   [GitHub Releases](https://github.com/isg0/moodlemcp/releases)
+   (`https://github.com/isg0/moodlemcp/releases/download/v<version>/<file>`,
+   https only, also across GitHub's redirect to its download host). The
    version is `MOODLEMCP_VERSION` if set, else the plugin's own version
    (`version` in `.claude-plugin/plugin.json`, now `0.2.0`), so the plugin
    needs no Go. The download is checked against the release's `SHA256SUMS`
@@ -132,8 +134,9 @@ Download details:
 | Setting | Meaning |
 | --- | --- |
 | `MOODLEMCP_VERSION` | A release such as `1.2.3` (digits and dots, an optional `-suffix`), or `source`. Anything else is refused |
-| `MOODLEMCP_GITLAB_URL`, `MOODLEMCP_GITLAB_PROJECT` | Another GitLab and project to download from, for a private fork (default `https://gitlab.com`, `isg0%2Fmoodlemcp`). The URL must start with `https://` |
-| `MOODLEMCP_GITLAB_TOKEN` | Sent only to the GitLab in `MOODLEMCP_GITLAB_URL`, never to the default one and never across a redirect. A generic `GITLAB_TOKEN` is not used |
+| `MOODLEMCP_GITHUB_REPO` | A fork to download from, as `owner/name` (default `isg0/moodlemcp`). Anything else is refused |
+| `MOODLEMCP_GITHUB_TOKEN` | For a private fork: sent only for the fork in `MOODLEMCP_GITHUB_REPO`, never for the default repository, only to the GitHub API (`MOODLEMCP_GITHUB_API_URL`, its release and asset endpoints with `Accept: application/octet-stream`) and never across a redirect: the signed download address GitHub redirects to is fetched without it. A generic `GITHUB_TOKEN` is not used |
+| `MOODLEMCP_GITHUB_URL`, `MOODLEMCP_GITHUB_API_URL` | GitHub's web and API addresses, for GitHub Enterprise (default `https://github.com`, `https://api.github.com`). Both must start with `https://` |
 
 **Signed releases (optional).** When the plugin holds a public key in
 `scripts/minisign.pub`, the launcher also downloads `SHA256SUMS.minisig`
@@ -339,9 +342,9 @@ Get a binary in one of these ways:
   (`gitlab.com/isg0/moodlemcp`). Every pipeline on `main` builds Linux,
   macOS and Windows binaries for amd64 and arm64 plus `SHA256SUMS` as
   artifacts. Tagged versions go to
-  [GitHub Releases](https://github.com/isg0/moodlemcp/releases) and to the
-  mirror's Package Registry as package `moodlemcp` (the plugin's launcher
-  downloads from there); the first release is not out yet. Check the digest with
+  [GitHub Releases](https://github.com/isg0/moodlemcp/releases), where the
+  plugin's launcher downloads from, and to the mirror's Package Registry
+  as package `moodlemcp`; the first release is not out yet. Check the digest with
   `sha256sum -c SHA256SUMS --ignore-missing`, and a signed release's
   `SHA256SUMS.minisig` with
   `minisign -V -p minisign.pub -m SHA256SUMS -x SHA256SUMS.minisig`.
@@ -687,7 +690,7 @@ The plugin launcher (its messages start with `moodlemcp launcher:`):
 
 | Message | Fix |
 | --- | --- |
-| `could not download … from GitLab; building from source instead …` | No network, or the version is not released yet; it builds from source if Go is there |
+| `could not download … from GitHub; building from source instead …` | No network, or the version is not released yet; it builds from source if Go is there |
 | `no prebuilt binary for … and no Go toolchain to build one: …` | Install Go 1.27.4 or later, set `MOODLEMCP_VERSION` to a released version, or set `MOODLEMCP_BIN` |
 | `MOODLEMCP_VERSION (or the plugin version) must be a release such as 1.2.3, or "source"` | Fix `MOODLEMCP_VERSION` |
 | `the download of … does not match its SHA256SUMS; not using it` / `dist/… does not match dist/SHA256SUMS; refusing to run it` | A broken or changed download; try again, and report it if it stays |
@@ -695,7 +698,9 @@ The plugin launcher (its messages start with `moodlemcp launcher:`):
 | `the signed SHA256SUMS is not the one of release …; refusing it` | The signature belongs to another release (an old one replayed); do not use it, and report it |
 | `the plugin has a signing key but minisign is missing, so release … cannot be checked; building from source instead` | Install `minisign` to use the release, or let it build |
 | `curl is missing, so release … cannot be downloaded; building from source instead` | Install `curl`, or let it build |
-| `MOODLEMCP_GITLAB_URL must start with https://` | Use an `https://` address |
+| `MOODLEMCP_GITHUB_URL must start with https://` / `MOODLEMCP_GITHUB_API_URL must start with https://` | Use an `https://` address |
+| `MOODLEMCP_GITHUB_REPO must be owner/name` | Name the fork as `owner/name` |
+| `MOODLEMCP_GITHUB_TOKEN is only sent for a fork in MOODLEMCP_GITHUB_REPO; downloading without it` | Only a note: the project's own releases are public. Unset the token, or set `MOODLEMCP_GITHUB_REPO` to your fork |
 | `dist/… is not version …; not using it` / `dist/…: no release version is named …; not using it` | Only a note: a leftover build in `dist/` is skipped. Remove it, or ignore the note |
 | `the build failed (it needs Go 1.27.4 or later; …)` | Update Go, or set `MOODLEMCP_VERSION` to a released version or `MOODLEMCP_BIN` |
 | `unsupported system …` / `unsupported CPU …` | No build for your platform; build it yourself and set `MOODLEMCP_BIN` |
@@ -1157,7 +1162,7 @@ without it is "verified by hand (not machine-checked)"; anything else is
   the source, never the value. The plugin launchers run their helpers
   (curl, minisign, the Go build, the version check of a bundled binary)
   without `MOODLE_TOKEN`, `MOODLEMCP_HTTP_TOKEN` and
-  `MOODLEMCP_GITLAB_TOKEN`; only the server gets them. `stty`, which hides
+  `MOODLEMCP_GITHUB_TOKEN`; only the server gets them. `stty`, which hides
   your typing, comes from `/bin` or `/usr/bin` only and runs without them
   too.
 - **Read-only by default.** The write tools exist only when you allow

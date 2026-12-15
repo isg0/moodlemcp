@@ -125,19 +125,20 @@ it anyway and the reason.
 ## Releases
 
 A release is a tag `vX.Y.Z` on `main`, pushed to GitHub and to the GitLab
-mirror: GitHub's workflow publishes a GitHub release (its secrets
-`MINISIGN_SECRET_KEY`, the key file's content, and `MINISIGN_PASSWORD` live
-in the environment `release`), and the mirror's pipeline fills the Package
-Registry the launcher downloads from. Both run the same checks and sign the
-same way. Before you tag:
+mirror: GitHub's workflow publishes the GitHub release the plugin's
+launcher downloads from (its secrets `MINISIGN_SECRET_KEY`, the key file's
+content, and `MINISIGN_PASSWORD` live in the environment `release`), and
+the mirror's pipeline puts a copy into its Package Registry. Both run the
+same checks and sign the same way. Before you tag:
 
 1. Set `"version": "X.Y.Z"` in `.claude-plugin/plugin.json`. The launcher
    downloads the plugin's own version, so the tag and this field must agree.
 2. Give the release its date in `CHANGELOG.md`: `## [X.Y.Z] - YYYY-MM-DD`
    (not `Unreleased`).
 
-The tag pipeline builds the binaries (`release:build`, `scripts/release.sh`)
-and then `release:publish`:
+Each tag pipeline builds the binaries (`release-build`, `release:build`:
+`scripts/release.sh`) and then publishes them (`release-publish`,
+`release:publish`):
 
 - `scripts/release-check.sh vX.Y.Z` fails unless the tag is `vX.Y.Z`, the
   plugin version is `X.Y.Z`, `CHANGELOG.md` has the dated heading and
@@ -148,8 +149,10 @@ and then `release:publish`:
   `moodlemcp X.Y.Z SHA256SUMS`. On a tag it fails without the key. When
   `scripts/minisign.pub` is in the repository, the new signature must
   verify with it.
-- Only then is `dist/` uploaded to the GitLab mirror's Generic Package
-  Registry.
+- Only then does `dist/` become the GitHub release `vX.Y.Z` (its files
+  are what the launcher fetches from
+  `https://github.com/isg0/moodlemcp/releases/download/vX.Y.Z/`), and on
+  the mirror the files go into its Generic Package Registry.
 
 The launcher checks the signature when the plugin holds
 `scripts/minisign.pub`, and accepts it only when the trusted comment names
@@ -176,8 +179,17 @@ PowerShell 5.1 needs for the non-ASCII letter in its header.
 
 ### Project settings (once, by a maintainer)
 
-These are settings of the GitLab mirror. CI cannot set them; the release
-relies on them:
+CI cannot set these; the release relies on them. On GitHub:
+
+- **Protected tags:** a tag ruleset for `v*` that only maintainers may
+  create, update or delete.
+- **The signing key:** the secrets `MINISIGN_SECRET_KEY` and
+  `MINISIGN_PASSWORD` in the environment `release`, which only the
+  `release-publish` job uses; limit the environment to `v*` tags.
+- **No replaced files:** turn on immutable releases (Settings, General,
+  Releases), so a published release's files can never be swapped.
+
+On the GitLab mirror:
 
 - **Protected tags:** Settings, Repository, Protected tags: protect `v*`,
   allowed to create: Maintainers. Only a protected tag gets protected

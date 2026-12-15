@@ -148,7 +148,8 @@ The server command is `scripts/launch.sh`. In order, it uses:
 2. a prebuilt binary in `dist/`, checked against `SHA256SUMS`;
 3. a checked download from the GitLab Package Registry
    (`MOODLEMCP_VERSION`, else the plugin's own version; see the addendum
-   of 2026-12-14);
+   of 2026-12-14; since the addendum "releases from GitHub" of 2026-12-15
+   from GitHub Releases);
 4. a build from the plugin's own source, cached under a digest of the
    source.
 
@@ -1182,3 +1183,49 @@ and a rule of only a quiz condition failed. What was decided:
   maximum stays open, it passes once its points reach the per-sheet
   minimum and fails only when the open tasks can no longer reach it.
   `moodle_due` keeps listing each task: each is a hand-in of its own.
+
+## Addendum 2026-12-15: releases from GitHub
+
+The project's home is GitHub, and CI publishes a tag `vX.Y.Z` as a GitHub
+release (`dist/*`: the binaries, `SHA256SUMS`, `SHA256SUMS.minisig`). The
+launchers (`scripts/launch.sh`, `scripts/launch.ps1`) now download from
+there, and GitLab is gone from them:
+
+- **The address.** A release file is
+  `https://github.com/isg0/moodlemcp/releases/download/v<version>/<file>`.
+  GitHub redirects it to its download host
+  (`release-assets.githubusercontent.com` or
+  `objects.githubusercontent.com`); a download without a token follows
+  up to 5 redirects, https only.
+- **Forks.** `MOODLEMCP_GITHUB_REPO=owner/name` names a fork (default
+  `isg0/moodlemcp`; anything but `owner/name` is refused, and neither part
+  may be `.` or `..`). `MOODLEMCP_GITHUB_URL` and
+  `MOODLEMCP_GITHUB_API_URL` (default `https://github.com`,
+  `https://api.github.com`) serve GitHub Enterprise and the tests; both
+  must start with `https://`.
+- **The token.** `MOODLEMCP_GITHUB_TOKEN` is for a private fork. It is
+  used only when `MOODLEMCP_GITHUB_REPO` names a repository other than the
+  default (otherwise a note says it is not sent), and only for the API:
+  the release by tag (`/repos/<repo>/releases/tags/v<version>`) gives the
+  asset ids, and each asset comes from `/repos/<repo>/releases/assets/<id>`
+  with `Accept: application/octet-stream`. The token is never on a command
+  line (curl reads it from stdin) and never crosses a redirect: curl and
+  the PowerShell client follow none with it, and the address a redirect
+  names (GitHub's signed download address) is fetched without it. The
+  generic `GITHUB_TOKEN` is never used, as `GITLAB_TOKEN` was not; the
+  helpers the launchers run, and the keyring tool, do not get
+  `MOODLEMCP_GITHUB_TOKEN`.
+- **Kept as they were:** the version rule, the `SHA256SUMS` check, the
+  minisign check with the trusted comment naming the version when the
+  plugin holds `scripts/minisign.pub`, the digest check of the cache
+  before every start, the build-from-source fallback, and the fixed error
+  texts (`MOODLEMCP_GITHUB_URL must start with https://`,
+  `MOODLEMCP_GITHUB_API_URL must start with https://`,
+  `MOODLEMCP_GITHUB_REPO must be owner/name`).
+- **The mirror.** `.gitlab-ci.yml` still publishes each release to the
+  GitLab mirror's Package Registry; no launcher reads it.
+  `MOODLEMCP_GITLAB_URL`, `MOODLEMCP_GITLAB_PROJECT` and
+  `MOODLEMCP_GITLAB_TOKEN` are gone.
+- **Tests.** The fake release server serves GitHub's web and API paths and
+  redirects every download to a second host, which must never see an
+  `Authorization` header.

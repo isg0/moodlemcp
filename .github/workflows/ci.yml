@@ -16,7 +16,7 @@
 # Differences from GitLab: SAST is CodeQL (GitLab's SAST template), secret
 # detection is gitleaks from a pinned image (GitLab's Secret Detection
 # template), and a release goes to GitHub Releases, not to a package
-# registry. The plugin launcher still downloads from GitLab's registry.
+# registry. The plugin launcher downloads from these GitHub releases.
 
 name: ci
 

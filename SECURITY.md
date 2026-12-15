@@ -44,8 +44,9 @@ security fixes.
 - the function allowlists, the generic call's own-user-id check and the
   write confirmation (including a shared `ConfirmStore`);
 - HTTP mode (bearer token, loopback bind, `Host` header check);
-- the plugin launcher and its release checks (digests and the optional
-  minisign signature);
+- the plugin launcher and its release checks (downloads from GitHub
+  Releases over https only, digests, the optional minisign signature, and
+  a private fork's `MOODLEMCP_GITHUB_TOKEN` going only to the GitHub API);
 - the file reader (`moodle_read_file`, the `doctext` package): fetching
   only the course's own files, and its limits against damaged files and
   compression bombs;

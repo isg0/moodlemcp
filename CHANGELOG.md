@@ -110,7 +110,7 @@ development state on `main`.
 - An SSRF-safe HTTP client (`netguard`), and redaction of tokens in every
   answer and log.
 - A Claude Code plugin and marketplace, with a launcher that runs a
-  checked prebuilt binary, a checked GitLab release, or a build from
+  checked prebuilt binary, a checked GitHub release, or a build from
   source.
 - Cross-compiled release binaries with `SHA256SUMS` (`scripts/release.sh`).
 - Documentation: responsible use, security policy, contributing guide and
@@ -401,8 +401,17 @@ development state on `main`.
 
 - The project's home is GitHub (`github.com/isg0/moodlemcp`): clone URL,
   plugin marketplace, issues and private vulnerability reports. Install
-  with `go install github.com/isg0/moodlemcp/cmd/moodlemcp@latest`. CI and
-  the release binaries stay on the GitLab mirror's Package Registry.
+  with `go install github.com/isg0/moodlemcp/cmd/moodlemcp@latest`. CI
+  runs on GitHub and on the GitLab mirror.
+- The plugin launchers download a release from GitHub Releases
+  (`github.com/isg0/moodlemcp/releases/download/v<version>/<file>`), no
+  longer from the GitLab mirror's Package Registry, and follow GitHub's
+  redirect to its download host (https only). A fork is
+  `MOODLEMCP_GITHUB_REPO=owner/name`; a private fork's
+  `MOODLEMCP_GITHUB_TOKEN` goes only to the GitHub API for that fork and
+  never across a redirect. GitHub Enterprise sets `MOODLEMCP_GITHUB_URL`
+  and `MOODLEMCP_GITHUB_API_URL`. `MOODLEMCP_GITLAB_URL`,
+  `MOODLEMCP_GITLAB_PROJECT` and `MOODLEMCP_GITLAB_TOKEN` are gone.
 - Docs: the README lists every tool with its arguments, the ten prompts and
   the template resources, and has troubleshooting rows for the messages of
   the file reader, search, forum and notification tools, the prompts and
@@ -862,9 +871,9 @@ development state on `main`.
 - HTTP mode binds loopback only unless `--allow-remote`, and checks the
   `Host` header against DNS rebinding.
 - On Unix the token file must belong to the current user.
-- The launcher validates `MOODLEMCP_VERSION`, sends only
-  `MOODLEMCP_GITLAB_TOKEN` and only to a non-default GitLab, never across a
-  redirect, and checks a cached binary's digest before every start.
+- The launcher validates `MOODLEMCP_VERSION` and `MOODLEMCP_GITHUB_REPO`,
+  sends only `MOODLEMCP_GITHUB_TOKEN`, only for a fork and only to the
+  GitHub API, never across a redirect, and checks a cached binary's digest before every start.
 - netguard blocks IPv4-translated (`::ffff:0:0:0/96`), benchmarking
   (`2001:2::/48`) and documentation (`3fff::/20`) IPv6 ranges.
 - The release tag pattern in CI is anchored.
@@ -907,8 +916,9 @@ development state on `main`.
 - The launchers accept a signed `SHA256SUMS` only when its trusted comment
   names the release they download, so an old signature cannot be
   replayed; they download into a new private directory per run and refuse
-  a `MOODLEMCP_GITLAB_URL` without `https://`. `launch.ps1` follows
-  redirects over https only, at most 5, and never with a token.
+  a `MOODLEMCP_GITHUB_URL` or `MOODLEMCP_GITHUB_API_URL` without
+  `https://`. `launch.ps1` follows redirects over https only, at most 5,
+  and never with a token.
 - A tagged release fails unless the tag, the plugin version and a dated
   CHANGELOG heading agree, and unless it is signed and the repository
   holds `scripts/minisign.pub`. Only `vX.Y.Z` tags are published; a
@@ -961,7 +971,7 @@ development state on `main`.
   without the token variables.
 - The launchers run their helpers (the version check of a bundled
   binary, curl, minisign, the Go build) without `MOODLE_TOKEN`,
-  `MOODLEMCP_HTTP_TOKEN` and `MOODLEMCP_GITLAB_TOKEN`; only the server
+  `MOODLEMCP_HTTP_TOKEN` and `MOODLEMCP_GITHUB_TOKEN`; only the server
   gets them.
 - On Windows, `login --browser` and `handle-url` check the access list of
   the handoff directory (`%LocalAppData%\moodlemcp`): one that lets
