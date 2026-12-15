@@ -124,8 +124,12 @@ it anyway and the reason.
 
 ## Releases
 
-A release is a tag `vX.Y.Z` on `main`, pushed to the GitLab mirror, where
-the release pipeline runs. Before you tag:
+A release is a tag `vX.Y.Z` on `main`, pushed to GitHub and to the GitLab
+mirror: GitHub's workflow publishes a GitHub release (its secrets
+`MINISIGN_SECRET_KEY`, the key file's content, and `MINISIGN_PASSWORD` live
+in the environment `release`), and the mirror's pipeline fills the Package
+Registry the launcher downloads from. Both run the same checks and sign the
+same way. Before you tag:
 
 1. Set `"version": "X.Y.Z"` in `.claude-plugin/plugin.json`. The launcher
    downloads the plugin's own version, so the tag and this field must agree.
