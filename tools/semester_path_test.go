@@ -33,3 +33,24 @@ func TestSemesterFromTheCategoryPath(t *testing.T) {
 		t.Errorf("winter: %v", got)
 	}
 }
+
+// A category at the top has no parents to read, and a site that refuses
+// the categories leaves the dates to decide: the summer finds no course
+// by name either way.
+func TestSemesterCategoryPathFallsBack(t *testing.T) {
+	t.Parallel()
+	for name, set := range map[string]func(e *env){
+		"no parents": func(e *env) { e.f.Filter.CategoryParents = map[int64]int64{} },
+		"refused":    func(e *env) { e.f.Missing["core_course_get_categories"] = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t)
+			e.f.Lock(func() { set(e) })
+			v := e.ok(tools.ToolMyCourses, `{"semester":"SoSe 2026"}`)
+			if v["semesterMatch"] == "name" {
+				t.Errorf("matched by name: %v", v)
+			}
+		})
+	}
+}

@@ -158,14 +158,14 @@ func TestGroupWithoutSheetsNote(t *testing.T) {
 func TestExerciseTypeOf(t *testing.T) {
 	t.Parallel()
 	for text, want := range map[string]string{
-		"Theoretische Aufgaben":                   TypeTheory,
-		"Theory exercises":                        TypeTheory,
-		"Praktische Übungen":                      TypePractical,
-		"Programming assignments":                 TypePractical,
-		"Praktikum":                               TypeLab,
-		"Lab":                                     TypeLab,
-		"Week 2":                                  "",
-		"Labyrinth":                               "",
+		"Theoretische Aufgaben":   TypeTheory,
+		"Theory exercises":        TypeTheory,
+		"Praktische Übungen":      TypePractical,
+		"Programming assignments": TypePractical,
+		"Praktikum":               TypeLab,
+		"Lab":                     TypeLab,
+		"Week 2":                  "",
+		"Labyrinth":               "",
 		"Theoretische Aufgaben und das Praktikum": "",
 	} {
 		if got := ExerciseTypeOf(text); got != want {

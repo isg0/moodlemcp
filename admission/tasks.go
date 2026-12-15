@@ -45,11 +45,12 @@ func labelOf(rest string) string {
 	if m == nil {
 		return ""
 	}
-	label := strconv.Itoa(atoi(m[1]))
+	var label strings.Builder
+	label.WriteString(strconv.Itoa(atoi(m[1])))
 	for _, l := range reTaskLetter.FindAllStringSubmatch(rest, 8) {
-		label += strings.ToLower(l[1])
+		label.WriteString(strings.ToLower(l[1]))
 	}
-	return label
+	return label.String()
 }
 
 func atoi(s string) int {

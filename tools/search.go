@@ -731,17 +731,9 @@ func (c *call) searchIndex(cs []moodle.Course, q searchQuery, files bool, probs 
 	}
 	var asked [][]int64
 	if q.want(kindCourse) {
-		if c.ws.Has(moodle.FnCoursesByField) {
-			for chunk := range slices.Chunk(ids, maxInfoIDs) {
-				reqs = append(reqs, moodle.CoursesByIDsReq(chunk))
-				asked = append(asked, chunk)
-			}
-		}
-		if c.ws.Has(moodle.FnCourseBlocks) {
-			for _, id := range ids {
-				reqs = append(reqs, moodle.CourseBlocksReq(id))
-			}
-		}
+		var more []moodle.Req
+		more, asked = c.courseTextReqs(ids)
+		reqs = append(reqs, more...)
 	}
 	res, err := c.batch(reqs)
 	if err != nil {
@@ -762,12 +754,8 @@ func (c *call) searchIndex(cs []moodle.Course, q searchQuery, files bool, probs 
 		case moodle.FnCourseBlocks:
 			blocks = append(blocks, r)
 		case moodle.FnCoursesByField:
-			m, err := moodle.CourseInfos(r, asked[0])
+			addCourseFields(fields, r, asked[0], probs)
 			asked = asked[1:]
-			if err != nil {
-				probs.add("course fields", err)
-			}
-			maps.Copy(fields, m)
 		case moodle.FnAssignments:
 			m, err := moodle.AssignmentsByCourse(r)
 			if err != nil {
@@ -808,18 +796,53 @@ func (c *call) searchIndex(cs []moodle.Course, q searchQuery, files bool, probs 
 		c.indexContents(idx, cs[i], r, intros, q, probs)
 	}
 	if q.want(kindCourse) {
-		for i, co := range cs {
-			var bs []moodle.Block
-			if i < len(blocks) {
-				var err error
-				if bs, err = moodle.Blocks(blocks[i]); err != nil && !moodle.Refused(err) {
-					probs.add(cmp.Or(co.ShortName, co.FullName)+" blocks", err)
-				}
-			}
-			c.indexCourse(idx, co, fields[co.ID], bs, q)
-		}
+		c.indexCourses(idx, cs, fields, blocks, q, probs)
 	}
 	return idx, nil
+}
+
+// courseTextReqs are the requests of the courses' own texts: their
+// fields (summary, custom fields) by ids in chunks (asked), and their
+// blocks, each where the site offers the function.
+func (c *call) courseTextReqs(ids []int64) (reqs []moodle.Req, asked [][]int64) {
+	if c.ws.Has(moodle.FnCoursesByField) {
+		for chunk := range slices.Chunk(ids, maxInfoIDs) {
+			reqs = append(reqs, moodle.CoursesByIDsReq(chunk))
+			asked = append(asked, chunk)
+		}
+	}
+	if c.ws.Has(moodle.FnCourseBlocks) {
+		for _, id := range ids {
+			reqs = append(reqs, moodle.CourseBlocksReq(id))
+		}
+	}
+	return reqs, asked
+}
+
+// addCourseFields adds the courses of one fields answer to fields.
+func addCourseFields(fields map[int64]moodle.CourseInfo, r moodle.Res, asked []int64, probs *problems) {
+	m, err := moodle.CourseInfos(r, asked)
+	if err != nil {
+		probs.add("course fields", err)
+	}
+	maps.Copy(fields, m)
+}
+
+// indexCourses adds the hits of the courses' own texts; blocks are the
+// blocks answers in the courses' order.
+func (c *call) indexCourses(idx *searchIndex, cs []moodle.Course, fields map[int64]moodle.CourseInfo, blocks []moodle.Res,
+	q searchQuery, probs *problems,
+) {
+	for i, co := range cs {
+		var bs []moodle.Block
+		if i < len(blocks) {
+			var err error
+			if bs, err = moodle.Blocks(blocks[i]); err != nil && !moodle.Refused(err) {
+				probs.add(cmp.Or(co.ShortName, co.FullName)+" blocks", err)
+			}
+		}
+		c.indexCourse(idx, co, fields[co.ID], bs, q)
+	}
 }
 
 // indexCourse adds the hits of a course's own texts: its summary, its

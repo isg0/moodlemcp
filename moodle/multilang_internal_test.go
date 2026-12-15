@@ -56,3 +56,22 @@ func TestLangRaw(t *testing.T) {
 		t.Errorf("plain answer changed: %s", got)
 	}
 }
+
+// Mixed markup is read in the order it stands, a block inside another
+// one is left out, and an answer that does not decode stays as it is.
+func TestPickLanguageMixed(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ in, lang, want string }{
+		{`{mlang en}A{mlang}<span lang="de" class="multilang">B</span>`, "en", "A"},
+		{`{mlang en}A{mlang}<span lang="de" class="multilang">B</span>`, "de", "B"},
+		{`<span lang="en" class="multilang">x {mlang de}y{mlang}</span>`, "en", "x {mlang de}y{mlang}"},
+	} {
+		if got := pickLanguage(c.in, c.lang); got != c.want {
+			t.Errorf("%q in %q: %q, want %q", c.in, c.lang, got, c.want)
+		}
+	}
+	bad := json.RawMessage(`{"a":"{mlang en}A{mlang}"`)
+	if got := langRaw(bad, "en"); string(got) != string(bad) {
+		t.Errorf("broken answer changed: %s", got)
+	}
+}
