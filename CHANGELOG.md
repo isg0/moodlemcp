@@ -428,6 +428,12 @@ development state on `main`.
 
 ### Fixed
 
+- Found by mutation testing: the network guard followed one redirect
+  fewer than `MaxRedirects` (two instead of the default three; login still
+  refuses every redirect); `moodle_read_file` with `as: "source"` on an SVG
+  keeps the markup it read when its time runs out instead of returning
+  nothing; reading several units stays within the requested character
+  limit (the blank line between units counts).
 - A failed sub-request no longer looks like "nothing there" in
   `moodle_due`, `moodle_overview`, `moodle_grade_summary`,
   `moodle_admission_progress`, `moodle_whats_new`, `moodle_my_courses`,
