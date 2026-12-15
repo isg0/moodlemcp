@@ -310,8 +310,10 @@ type Options struct {
 	// read and parse at once, in bytes (default 64 MB). A file read
 	// reserves the largest file it may download (10 MB) before it
 	// starts and keeps it until its answer is made; a read that finds
-	// the budget taken waits within its time budget, then fails as a
-	// timeout without downloading anything. Each read's parsing is
+	// the budget taken waits within its time budget, then fails with a
+	// fixed "budget for files" text without downloading anything.
+	// moodle_search's includeFiles takes from the same budget but does
+	// not wait: it skips the files and says why. Each read's parsing is
 	// bounded on its own by the reader's limits.
 	FileReadBytes int64
 	// Now is the clock (tests).

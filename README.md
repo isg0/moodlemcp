@@ -485,7 +485,7 @@ for the file reader's own texts):
 | `Moodle did not find this file, or it is hidden from you` / `Moodle refused to send this file to you` | The file is gone or not visible to you in Moodle |
 | `this Moodle site does not allow file downloads through the mobile app service` | Only the site's administrators can turn file downloads on |
 | `the file is larger than 10 MB, the most this server reads` / `the file is larger than 5 MB, the most sent as a file or image; read its text instead` | Read the text (the default) instead of `as: "original"` or `"image"`; a file above 10 MB cannot be read |
-| `other file reads use this server's budget for files at the moment; try again in a minute` | Other `moodle_read_file` calls of the same server hold its file budget (64 MB by default, 10 MB per read); try again shortly |
+| `other file reads use this server's budget for files at the moment; try again in a minute` | Other file reads of the same server hold its file budget (64 MB by default, 10 MB per read); try again shortly |
 | `this image format cannot be downscaled; only PNG, JPEG and GIF images can` | A BMP or WebP image with `as: "image"`; use `as: "original"`, or read its size without `as` |
 | `query: one or more words of at least 2 letters` | `moodle_search` needs a word of two letters or more |
 | `semester: a label such as WiSe 2026/27, SoSe 2026, WS26, SS26, Wintersemester 2026 or Fall 2026` / `give semester or term or termFrom and termTo, not several` | Use one semester label, or `term`, or `termFrom`/`termTo` |
@@ -927,9 +927,10 @@ without it is "verified by hand (not machine-checked)"; anything else is
   contents must stay in the course: one of its activities or one of its
   own sections. Files are read in memory with bounded readers (archive,
   PDF and decompression limits, one text budget, fuzz-tested) and never
-  written to disk or cached; the `moodle_read_file` calls of one server
-  share a memory budget (64 MB by default, `tools.Options.FileReadBytes`
-  for a host). A file sent as it is goes as image content only when its
+  written to disk or cached; the file reads of one server
+  (`moodle_read_file` and `moodle_search` with `includeFiles`) share a
+  memory budget (64 MB by default, `tools.Options.FileReadBytes` for a
+  host). A file sent as it is goes as image content only when its
   bytes are a PNG, JPEG, GIF or WebP image; an SVG, an HTML page and
   every other file go as an embedded resource of type
   `application/octet-stream` (a PDF as `application/pdf`), whatever type

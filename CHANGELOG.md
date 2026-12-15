@@ -623,9 +623,10 @@ development state on `main`.
 - `moodle_read_file` calls share a memory budget per registry
   (`Options.FileReadBytes`, 64 MB by default): a read reserves 10 MB
   before it downloads, and one that finds the budget taken waits within
-  its time budget, then says so without downloading. (`moodle_search`
-  with `includeFiles` keeps its own budget of 8 files and 40 MB per call
-  and does not take from this one.)
+  its time budget, then says so without downloading. `moodle_search` with
+  `includeFiles` takes from the same budget (besides its own 8 files and
+  40 MB per call) but does not wait: when the budget is taken it skips the
+  files and names the reason in `errors`.
 - `moodle_call_readonly` gives the grade report functions your own user id
   when none is given and refuses 0, empty and null ones, which Moodle reads
   as every user a teacher may see.

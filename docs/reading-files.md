@@ -38,7 +38,9 @@ is the `doctext` package; it works in memory and writes nothing to disk.
   reads use this server's budget for files at the moment; try again in a
   minute" without downloading. A host that embeds the tools sets the
   budget with `tools.Options.FileReadBytes`. `moodle_search` with
-  `includeFiles` has its own budget (8 files, 40 MB per call).
+  `includeFiles` takes from the same budget, besides its own (8 files,
+  40 MB per call), but does not wait: when the budget is taken it skips
+  the files and names the reason in `errors`.
 
 ## The general rule: small whole, large in parts
 

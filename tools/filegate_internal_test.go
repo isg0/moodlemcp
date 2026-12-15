@@ -114,3 +114,46 @@ func waitFor(t *testing.T, cond func() bool) {
 		time.Sleep(time.Millisecond)
 	}
 }
+
+// moodle_search's includeFiles takes its downloads from the same budget:
+// with the budget taken, it downloads nothing and says why.
+func TestSearchFilesShareTheBudget(t *testing.T) {
+	t.Parallel()
+	f := testmoodle.New(t)
+	f.SeedSearch()
+	f.AddFile(testmoodle.CourseAlgo, 961, "Skript.txt", "text/plain", []byte("Kapitel 1\nDas Master-Theorem.\n"))
+	site, err := moodle.ParseSite(f.URL(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mc := moodle.New(netguard.New(netguard.Options{AllowHTTP: true, AllowAddr: func(netip.Addr) bool { return true }}))
+	reg, err := New(mc, Options{Timeout: 2 * time.Second, FileReadBytes: maxFileBytes,
+		Now: func() time.Time { return time.Unix(testmoodle.Now, 0) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess := &StaticSession{SiteURL: site, TokenValue: testmoodle.Token}
+	args := json.RawMessage(`{"query":"Master-Theorem","includeFiles":true}`)
+	search := func() string {
+		t.Helper()
+		a, err := reg.Call(t.Context(), sess, &StaticPolicy{}, ToolSearch, args, Confirm{})
+		if err != nil || a.Err != "" {
+			t.Fatalf("search: %v %q", err, a.Err)
+		}
+		return string(a.Value)
+	}
+	if err := reg.files.acquire(t.Context(), maxFileBytes); err != nil {
+		t.Fatal(err)
+	}
+	if v := search(); f.FileReads != 0 || !strings.Contains(v, "budget for files") {
+		t.Fatalf("searched files past a taken budget: %d file reads, %s", f.FileReads, v)
+	}
+	reg.files.release(maxFileBytes)
+	if v := search(); f.FileReads != 1 || !strings.Contains(v, "Skript.txt") {
+		t.Fatalf("with a free budget: %d file reads, %s", f.FileReads, v)
+	}
+	if !reg.files.tryAcquire(maxFileBytes) {
+		t.Fatal("a finished search kept its share of the budget")
+	}
+	reg.files.release(maxFileBytes)
+}

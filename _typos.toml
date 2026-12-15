@@ -1,0 +1,12 @@
+# typos checks the docs; code spelling is golangci-lint's misspell, and
+# code and templates carry German course data on purpose.
+[files]
+extend-exclude = ["*.go", "*.tex", "*.typ", "*.ps1", "*.sh", "*.psd1", "testdata/"]
+
+[default.extend-words]
+# TeX's own setting name (texmf.cnf).
+openin = "openin"
+# The PDF filter FlateDecode.
+Flate = "Flate"
+# The TeX font encoding OT1.
+OT = "OT"

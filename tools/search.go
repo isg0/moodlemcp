@@ -568,7 +568,7 @@ func (c *call) search(k *kit, in searchIn) (any, error) {
 		out.Truncated = omitted > 0
 	}
 	if withFiles {
-		more, files := c.searchInFiles(idx, q, &probs)
+		more, files := c.searchInFiles(k, idx, q, &probs)
 		hits = append(hits, more...)
 		out.Files = files
 		if files.Skipped > 0 {
@@ -862,7 +862,11 @@ func (c *call) searchDiscussions(idx *searchIndex, q searchQuery, probs *problem
 // matches their outline titles and text. The files that name a word of
 // the query or look like scripts, slides, tutorials, solutions or sheets
 // come first, then the newest.
-func (c *call) searchInFiles(idx *searchIndex, q searchQuery, probs *problems) ([]searchHit, *searchFiles) {
+func (c *call) searchInFiles(k *kit, idx *searchIndex, q searchQuery, probs *problems) ([]searchHit, *searchFiles) {
+	var gate *fileGate
+	if k.reg != nil {
+		gate = k.reg.files
+	}
 	var cands []searchFile
 	for _, f := range idx.files {
 		kind := doctext.Detect(f.file.FileName, f.file.MimeType, nil)
@@ -893,9 +897,17 @@ func (c *call) searchInFiles(idx *searchIndex, q searchQuery, probs *problems) (
 		if err != nil {
 			continue // not a file of this site
 		}
+		// The registry's budget of file reads (as moodle_read_file): the
+		// text inside files is an extra, so a search does not wait for it.
+		if !gate.tryAcquire(maxFileBytes) {
+			probs.add(moodle.Clip(f.file.FileName, 200), errFilesBusy)
+			files.Skipped++
+			continue
+		}
 		tried++
 		data, err := c.ws.File(c.ctx, path, maxFileBytes)
 		if err != nil {
+			gate.release(maxFileBytes)
 			probs.add(moodle.Clip(f.file.FileName, 200), err)
 			continue
 		}
@@ -903,6 +915,7 @@ func (c *call) searchInFiles(idx *searchIndex, q searchQuery, probs *problems) (
 		files.Read++
 		files.Names = append(files.Names, f.file.FileName)
 		d, err := doctext.Extract(c.ctx, data.Data, f.file.FileName, data.MIME, doctext.DefaultLimits())
+		gate.release(maxFileBytes)
 		if err != nil {
 			probs.add(moodle.Clip(f.file.FileName, 200), docError(err))
 			continue
