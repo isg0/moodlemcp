@@ -26,7 +26,15 @@ type CourseInfo struct {
 	FullName     string `json:"fullname"`
 	CategoryName string `json:"categoryname"`
 	CategoryID   int64  `json:"categoryid"`
-	Contacts     []struct {
+	// Summary is the course summary (HTML); CustomFields the course's
+	// custom fields the user may see (export_instance_data).
+	Summary      string `json:"summary"`
+	CustomFields []struct {
+		Name  string `json:"name"`
+		Type  string `json:"type"`
+		Value string `json:"value"`
+	} `json:"customfields"`
+	Contacts []struct {
 		FullName string `json:"fullname"`
 	} `json:"contacts"`
 	Format    string `json:"format"`
@@ -128,6 +136,36 @@ func Categories(r Res, asked []int64) (map[int64]Category, error) {
 		}
 	}
 	return m, nil
+}
+
+// FnCourseBlocks reads a course's blocks (blocks/classes/external.php,
+// get_course_blocks, the same in 4.5 and 5.3): the blocks of the course
+// page the user sees, with their contents when asked.
+const FnCourseBlocks = "core_block_get_course_blocks"
+
+// CourseBlocksReq reads the blocks of a course with their contents.
+func CourseBlocksReq(courseID int64) Req {
+	return Req{Function: FnCourseBlocks, Params: url.Values{"courseid": {itoa(courseID)}, "returncontents": {"1"}}}
+}
+
+// Block is one block of a course page: its type (Name, "html" for a
+// text block) and its contents as the page shows them.
+type Block struct {
+	Name     string `json:"name"`
+	Contents struct {
+		Title   string `json:"title"`
+		Content string `json:"content"`
+		Footer  string `json:"footer"`
+	} `json:"contents"`
+}
+
+// Blocks decodes the blocks of a CourseBlocksReq.
+func Blocks(r Res) ([]Block, error) {
+	var out struct {
+		Blocks []Block `json:"blocks"`
+	}
+	err := Decode(r, &out)
+	return out.Blocks, err
 }
 
 // TrackedForum is a forum of mod_forum_get_forums_by_courses with the

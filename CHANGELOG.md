@@ -31,6 +31,11 @@ development state on `main`.
 
 ### Added
 
+- `moodle_search` also searches each course's summary, its text blocks
+  (`core_block_get_course_blocks`; only blocks of type `html`, never the
+  lists Moodle makes of events or people) and its custom fields, as hits
+  of the new kind `course`.
+
 - Admission rules read a host's newer group fields: a group takes the
   sheets of given Moodle courses (`courses`, `part`) or of the sections
   that name an exercise type (`exerciseType`: theory, practical, lab;

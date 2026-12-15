@@ -1079,3 +1079,10 @@ and a rule of only a quiz condition failed. What was decided:
   subcategories; 4.5 and 5.3 alike) for its path and then the parents'
   names, two requests at most and only then. Moodle answers only the
   categories the user may see; a failure leaves the dates to decide.
+- **Course texts in the search.** `moodle_search` gains the kind
+  `course`: the course summary, the custom fields Moodle exports to the
+  user (`customfields` of `core_course_get_courses_by_field`) and the
+  course's text blocks (`core_block_get_course_blocks` with
+  `returncontents`). Only blocks of type `html` are read: other blocks
+  are lists Moodle makes (events, people online, links), and a person's
+  name must not become a search hit of its own.

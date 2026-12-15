@@ -108,7 +108,11 @@ type Fake struct {
 	// Functions are listed by the site info (AllFunctions by default);
 	// Missing answer as unknown to the site even when listed.
 	Functions []string
-	Missing   map[string]bool
+	// Blocks are each course's blocks for core_block_get_course_blocks
+	// (instanceid, name, region, positionid, collapsible, dockable and
+	// contents: title, content, contentformat, footer, files).
+	Blocks  map[int64][]map[string]any
+	Missing map[string]bool
 	// Calls counts every function (inside batches too); Requests counts
 	// HTTP requests to the web service (a batch is one); Writes records
 	// the write calls; BatchOrders keeps the function order of each batch

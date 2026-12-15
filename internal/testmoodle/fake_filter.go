@@ -22,6 +22,7 @@ const (
 	fnCoursesByField = "core_course_get_courses_by_field"
 	fnNotifications  = "message_popup_get_popup_notifications"
 	fnCategories     = "core_course_get_categories"
+	fnCourseBlocks   = "core_block_get_course_blocks"
 )
 
 // FilterData is the data of these functions.
@@ -33,6 +34,10 @@ type FilterData struct {
 	// gives a category's parent (none: a top category).
 	CategoryNames   map[int64]string
 	CategoryParents map[int64]int64
+	// CustomFields are each course's custom fields as
+	// export_instance_data gives them (name, shortname, type, valueraw,
+	// value), by course id.
+	CustomFields map[int64][]map[string]any
 	// Notifications are the user's popup notifications (id, subject,
 	// smallmessage, fullmessage, fullmessagehtml, contexturl,
 	// contexturlname, timecreated, timeread, component, eventtype,
@@ -48,6 +53,8 @@ func init() {
 	signatures[fnCategories] = []string{"criteria[][key]:alpha!", "criteria[][value]!", "addsubcategories:bool"}
 	laneAnswers[fnCoursesByField] = (*Fake).coursesByField
 	laneAnswers[fnCategories] = (*Fake).categories
+	signatures[fnCourseBlocks] = []string{"courseid:int!", "returncontents:bool"}
+	laneAnswers[fnCourseBlocks] = (*Fake).courseBlocks
 	laneAnswers[fnNotifications] = (*Fake).popupNotifications
 	laneSeeds = append(laneSeeds, (*Fake).seedFilter)
 }
@@ -112,6 +119,9 @@ func (f *Fake) coursesByField(form url.Values) any {
 			"lang": "", "theme": "", "marker": cmp.Or(c["marker"], any(0)), "filters": []any{},
 			"courseformatoptions": []any{map[string]any{"name": "hiddensections", "value": 1}},
 		}
+		if cf := f.Filter.CustomFields[id]; cf != nil {
+			course["customfields"] = cf
+		}
 		for _, k := range []string{"startdate", "enddate"} {
 			if course[k] == nil {
 				course[k] = 0
@@ -170,6 +180,27 @@ func (f *Fake) categories(form url.Values) any {
 	}
 	slices.SortStableFunc(out, func(a, b map[string]any) int { return cmp.Compare(a["path"].(string), b["path"].(string)) })
 	return out
+}
+
+// courseBlocks answers core_block_get_course_blocks
+// (blocks/classes/external.php, 4.5 and 5.3 alike): the course's blocks
+// (Blocks), their contents only with returncontents; a course the user
+// is not in is refused as validate_context refuses it.
+func (f *Fake) courseBlocks(form url.Values) any {
+	id, _ := strconv.ParseInt(form.Get("courseid"), 10, 64)
+	if !slices.ContainsFunc(f.Courses, func(c map[string]any) bool { return toInt(c["id"]) == id }) {
+		return map[string]any{"exception": "require_login_exception", "errorcode": "requireloginerror",
+			"message": "Course or activity not accessible. (Not enrolled)"}
+	}
+	blocks := []map[string]any{}
+	for _, b := range f.Blocks[id] {
+		b = maps.Clone(b)
+		if form.Get("returncontents") != "1" {
+			delete(b, "contents")
+		}
+		blocks = append(blocks, b)
+	}
+	return map[string]any{"blocks": blocks, "warnings": []any{}}
 }
 
 // popupNotifications answers message_popup_get_popup_notifications as
