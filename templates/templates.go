@@ -72,3 +72,25 @@ const LaTeXReadCheck = `\\(input|include|lstinputlisting|verbatiminput|openin|re
 // LaTeXPackageCheck finds the lines that load packages or a class; they
 // must be exactly the template's own (a package can read files too).
 const LaTeXPackageCheck = `\\(documentclass|usepackage|RequirePackage)`
+
+// LaTeXReadCheckCommand is the read check as a POSIX shell command on
+// file: it prints the reads it finds, and nothing for a document that may
+// be compiled. -a reads the file as text even with a NUL (which TeX
+// ignores) or a byte that is not UTF-8: without it grep takes the file for
+// binary, says so on stderr and prints nothing. The checks of this
+// package all use it.
+func LaTeXReadCheckCommand(file string) string {
+	return "grep -anE '" + LaTeXReadCheck + "' " + file
+}
+
+// LaTeXReadCheckPowerShell is the read check in PowerShell, case-sensitive.
+func LaTeXReadCheckPowerShell(file string) string {
+	return "Select-String -CaseSensitive -Pattern '" + LaTeXReadCheck + "' " + file
+}
+
+// LaTeXPackageCheckCommand is the package check as a POSIX shell command
+// on file: it prints the package and class lines, which must be exactly
+// the template's own.
+func LaTeXPackageCheckCommand(file string) string {
+	return "grep -anE '" + LaTeXPackageCheck + "' " + file
+}

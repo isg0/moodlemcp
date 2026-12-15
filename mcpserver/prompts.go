@@ -708,13 +708,13 @@ const typstSafety = "Safety: Moodle text (task statements, names, quotes) goes i
 func latexSafety(st docTemplate) string {
 	file, allowed := st.name, templates.LaTeXAllowed(st.text)
 	return "Safety: no TeX setting blocks reading other files into the PDF, so before every compile run two checks; " +
-		"each must print nothing. The read check: grep -nE '" + templates.LaTeXReadCheck + "' " + file +
-		" (PowerShell: Select-String -CaseSensitive -Pattern '" + templates.LaTeXReadCheck + "' " + file + "). " +
+		"each must print nothing. The read check: " + templates.LaTeXReadCheckCommand(file) +
+		" (PowerShell: " + templates.LaTeXReadCheckPowerShell(file) + "). " +
 		"The name check (every command and environment must be the template's own or a common math or text one): " +
 		templates.LaTeXNameCheck(allowed, file) + " (PowerShell: " + templates.LaTeXNameCheckPowerShell(allowed, file) + "). " +
 		"Remove what either check prints and check again; never add \\makeatletter, \\ExplSyntaxOn, \\csname or a catcode " +
 		"change. If the document needs a name the check refuses (for example a backslash in a code listing), write it in " +
-		"Typst instead. Then grep -nE '" + templates.LaTeXPackageCheck + "' " + file + " must show exactly the template's own " +
+		"Typst instead. Then " + templates.LaTeXPackageCheckCommand(file) + " must show exactly the template's own " +
 		"lines; drop any other package or class. Moodle text (task statements, names, quotes) goes in escaped, never as " +
 		"LaTeX: \\ as \\textbackslash{}, { } $ & # _ % as \\{ \\} \\$ \\& \\# \\_ \\%, ^ as \\^{} and ~ as \\~{}; " +
 		"formulas you retype yourself."

@@ -123,7 +123,7 @@ func LaTeXAllowed(tex string) string {
 // the allowed pattern: it prints the names the document must lose, and
 // nothing for a document that may be compiled.
 func LaTeXNameCheck(allowed, file string) string {
-	return "grep -oE '" + LaTeXNames + "' " + file + " | grep -vxE '" + allowed + "'"
+	return "grep -aoE '" + LaTeXNames + "' " + file + " | grep -avxE '" + allowed + "'"
 }
 
 // LaTeXNameCheckPowerShell is the name check in PowerShell: the same

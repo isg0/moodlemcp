@@ -796,3 +796,8 @@ development state on `main`.
   binary, curl, minisign, the Go build) without `MOODLE_TOKEN`,
   `MOODLEMCP_HTTP_TOKEN` and `MOODLEMCP_GITLAB_TOKEN`; only the server
   gets them.
+- LaTeX checks: the read, name and package checks the
+  prompts give run grep with `-a`, so one NUL byte (TeX ignores it) or a
+  byte that is not UTF-8 no longer makes grep take the document for
+  binary and print nothing while the read reaches the PDF. PowerShell's
+  `Select-String` already read such a file as text; a test runs both.

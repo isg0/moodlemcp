@@ -32,9 +32,9 @@ func TestLaTeXOutputRunsTheReadCheck(t *testing.T) {
 	for _, c := range []struct{ name, file string }{{"exercise_solve", "solution.tex"}, {"exercise_create", "sheet.tex"}} {
 		text := promptText(t, fx.getPrompt(c.name, map[string]any{"course": "Analysis I", "sheet": "Blatt 3", "format": "latex"}))
 		for _, want := range []string{
-			"grep -nE '" + templates.LaTeXReadCheck + "' " + c.file,
-			"Select-String -CaseSensitive -Pattern '" + templates.LaTeXReadCheck + "' " + c.file,
-			"grep -nE '" + templates.LaTeXPackageCheck + "' " + c.file,
+			templates.LaTeXReadCheckCommand(c.file),
+			templates.LaTeXReadCheckPowerShell(c.file),
+			templates.LaTeXPackageCheckCommand(c.file),
 			"must print nothing",
 			"exactly the template's",
 			"no TeX setting blocks",
@@ -51,7 +51,7 @@ func TestLaTeXOutputRunsTheReadCheck(t *testing.T) {
 				t.Errorf("%s typst lacks %q", c.name, want)
 			}
 		}
-		if strings.Contains(typst, "grep -nE") {
+		if strings.Contains(typst, "grep -") {
 			t.Errorf("%s typst asks for the LaTeX check", c.name)
 		}
 	}
