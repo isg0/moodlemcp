@@ -264,3 +264,28 @@ func TestDueArguments(t *testing.T) {
 	}
 	e.fails(tools.ToolDue, `{"only":"foo"}`, "one of: open, all")
 }
+
+// An assignment or quiz without points shows no maximum.
+func TestDueZeroPointsHaveNoMaximum(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	addAssignment(e, map[string]any{"id": 96, "cmid": 596, "name": "No points", "duedate": testmoodle.Now + 3600, "grade": 0})
+	e.f.Lock(func() {
+		e.f.Status[96] = notSubmitted()
+		e.f.ByCourses["mod_quiz_get_quizzes_by_courses"] = append(e.f.ByCourses["mod_quiz_get_quizzes_by_courses"],
+			map[string]any{"id": 74, "coursemodule": 511, "course": testmoodle.CourseAlgo, "name": "Survey quiz",
+				"timeopen": testmoodle.Now - 86400, "timeclose": testmoodle.Now + 3600, "grade": 0})
+	})
+	seen := 0
+	for _, it := range items(e.ok(tools.ToolDue, `{}`), "items") {
+		if it["name"] == "No points" || it["name"] == "Survey quiz" {
+			seen++
+			if _, ok := it["maxPoints"]; ok {
+				t.Errorf("%v has a maximum", it)
+			}
+		}
+	}
+	if seen != 2 {
+		t.Errorf("%d of 2 items listed", seen)
+	}
+}
