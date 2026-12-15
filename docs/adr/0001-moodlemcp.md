@@ -5,12 +5,11 @@
 
 ## Context
 
-the host app syncs a student's own Moodle data through the Moodle mobile web
-service and already had a small read-only MCP endpoint. The user wants an
-assistant to have live access to the whole of their Moodle, including
-forums and other people's posts that the host app must never store, and later
-to act in Moodle for them. That access should work on a laptop without the
-app, and inside the app with its grants.
+A student wants an assistant to have live access to the whole of their
+Moodle through the Moodle mobile web service, including forums and other
+people's posts that must never be stored, and later to act in Moodle for
+them. That access should work on a laptop as a standalone server, and
+inside an app that embeds the Go packages, with that app's grants.
 
 ## Decision
 
@@ -25,9 +24,8 @@ state:
   every batch answer checked against its request (the function's shape,
   the assignment, course, cmid, quiz or discussion it names, and a canary
   that must come back last; an answer out of step is asked again on its
-  own and dropped if it still names another entity), lenient decoding, the read and write allowlists, redaction), ported from
-  the host app.
-- `netguard`: the SSRF-safe HTTP client from the host app.
+  own and dropped if it still names another entity), lenient decoding, the read and write allowlists, redaction).
+- `netguard`: the SSRF-safe HTTP client.
 - `tools`: the registry. A `Tool` has a name, description, JSON schema,
   annotations and a `Handler(ctx, Session, Policy, Request)`.
   - `Session` gives the site URL and a token source.
@@ -169,12 +167,12 @@ domain serves a `go-import` meta tag.
 
 ### Supply chain
 
-Every Go module must be at least 14 days old (the host app's policy;
-`scripts/check-go-release-age.ts`). Other checks:
+Every Go module must be at least 14 days old
+(`scripts/check-go-release-age.ts`). Other checks:
 
 - `govulncheck` and `osv-scanner`;
-- `go-licenses` with the same allowlist as the host app;
-- golangci-lint with the host app's config.
+- `go-licenses` with a license allowlist;
+- golangci-lint with the config in `.golangci.yml`.
 
 Dev tools live in `devtools/` so the shipped module only depends on the
 SDK.
@@ -188,7 +186,7 @@ for what was built and what changed. The original design:
   and password on the terminal. It posts them to `login/token.php` with
   `service=moodle_mobile_app` and stores the token. This only works on
   sites that allow it.
-- **SSO launch flow, as the host app's server-side sign-in does it:**
+- **SSO launch flow, as the Moodle app's sign-in does it:**
   1. Open `admin/tool/mobile/launch.php?service=moodle_mobile_app&passport=<random>&urlscheme=moodlemobile`
      in the browser.
   2. Catch the `moodlemobile://token=<base64>` redirect through a local
@@ -278,13 +276,13 @@ overview above 20 courses in the term).
 
 ### Exam admission: the rule is never invented
 
-The `admission` package ports the host app's `internal/admission` rule and
-status computation (ADR 0030 there), without per-task points: Moodle
-grades a sheet as a whole. The rule's JSON is identical to the host app's:
+The `admission` package holds the rule and status computation, without
+per-task points: Moodle grades a sheet as a whole. The rule's JSON is
+stable, so a host can store it and pass it through unchanged:
 
 - `combined`, `perSheet`, `allowedFails`, `expectedSheets`, `groups`;
 - the states `reached`, `reachable`, `missed`, `unknown`, `no_rule`;
-- trackers left out, bonus sheets counted as in the host app.
+- trackers left out, bonus sheets counted.
 
 The rule comes from the call's `rule` argument (what the user said) or
 from the host. Without either, the tool reports the points with
@@ -331,10 +329,10 @@ stored. Ids and e-mail addresses are not decoded.
 - **Launchers.** The project is public, so the release download no longer
   needs a GitLab token. A token is sent only when one is set.
 
-### What the host app has to do to supply its rule
+### What a host has to do to supply its rule
 
 1. Implement `tools.AdmissionRules` on the Policy (or Session) it passes
-   for `/mcp/moodle`. Map the Moodle course id to the user's module,
+   to its MCP endpoint. Map the Moodle course id to the user's module,
    load the module's admission row with state `rule`, and return its
    rule. It can call `admission.Parse` on the stored JSON or convert its
    own `admission.Rule`; the field names are the same. Return nil for
@@ -923,7 +921,7 @@ into my folder"). What was decided:
   `--allow-write`: that one is about Moodle, this one about the disk.
 - **Stdio only.** The folder is the local user's. HTTP mode never offers
   the tool (the binary does not pass the folder there and logs why), and
-  a host such as the host app never sets `DataDir`. The new group `local`
+  a host that embeds the packages never sets `DataDir`. The new group `local`
   holds it, so `--deny-tools local` takes it away.
 - **"Nothing stored" holds.** The server keeps no state or cache: the
   folder and its manifest are output the user asked for. The manifest

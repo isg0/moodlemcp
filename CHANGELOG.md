@@ -53,7 +53,7 @@ development state on `main`.
   call: deadlines this week, admission progress, term overview.
 - Writes only through an allowlist, and only after an explicit
   confirmation.
-- Admission and grade-item rules, ported from the host app.
+- Admission and grade-item rules.
 - Every batched Moodle answer is checked against the request it answers:
   ids, the shape of the answer, and a check request at the end of each
   batch. An answer that doesn't match is asked for again on its own, and

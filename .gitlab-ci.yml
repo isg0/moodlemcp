@@ -1,6 +1,6 @@
 # CI for moodlemcp (work in progress). The images of this file's own jobs
-# are pinned by digest, the same images as the host app's Go jobs; the
-# included GitLab templates (SAST, Secret Detection) bring their own images,
+# are pinned by digest; the included GitLab templates (SAST, Secret
+# Detection) bring their own images,
 # which float with GitLab. Main pipelines also build the release binaries
 # as job artifacts; tag pipelines vX.Y.Z publish them to the project's
 # Generic Package Registry (no release page, no announcements). Other tags

@@ -16,10 +16,9 @@ import (
 
 // AdmissionRules is an optional extension of a Policy or a Session: a
 // host that keeps the exam admission rule the user confirmed for a course
-// (the host app's module admission rule) hands it to
-// moodle_admission_progress. A nil rule means none is known. moodlemcp
-// never makes a rule up: without one from the call or from the host the
-// tool counts the points only and says that the rule is unknown.
+// hands it to moodle_admission_progress. A nil rule means none is known.
+// moodlemcp never makes a rule up: without one from the call or from the
+// host the tool counts the points only and says that the rule is unknown.
 type AdmissionRules interface {
 	AdmissionRule(ctx context.Context, courseID int64) (*admission.Rule, error)
 }

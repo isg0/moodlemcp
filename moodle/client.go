@@ -1,6 +1,5 @@
 // Copyright 2026 Alexander Butenschön
 // SPDX-License-Identifier: Apache-2.0
-// Ported from the host app (the host app, the host app's code).
 
 // Package moodle talks to a Moodle site through its mobile web service
 // (moodle_mobile_app) with one user's token: single calls, batches through

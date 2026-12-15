@@ -14,7 +14,7 @@ import (
 	"github.com/isg0/moodlemcp/tools"
 )
 
-// hostPolicy is a host's policy as the host app writes one: every tool, a
+// hostPolicy is a host's policy as an embedding app writes one: every tool, a
 // course limit, and no opt-in to unscoped reads.
 type hostPolicy struct{ courses []int64 }
 

@@ -162,7 +162,7 @@ Moodle does not know a course's admission rule. It lives in the course
 description, in a PDF or in the lecture. moodlemcp never invents one. The
 rule comes from one of two places:
 
-- **the call:** `rule` with `courseId`, in the host app's JSON form:
+- **the call:** `rule` with `courseId`, in this JSON form:
   - `combined`: a minimum over all sheets, `{value, unit: percent|points}`;
   - `perSheet`: a minimum on every sheet, in the same form;
   - `allowedFails`: how many sheets may miss the per-sheet minimum;
@@ -588,7 +588,7 @@ what to reconsider but does not write the text to hand in.
   notifications are read by `moodle_notifications`, which marks nothing
   read.
 - **Tasks within a sheet.** Moodle grades an assignment as a whole. Per-task
-  points exist only in an app such as the host app, which reads them from the
-  sheet's PDF and feedback.
+  points exist only in an app that reads them from the sheet's PDF and
+  feedback.
 - **Exam registration dates** (Prüfungsanmeldung). These are usually in the
   university's exam system, not in Moodle.

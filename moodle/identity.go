@@ -15,7 +15,7 @@ import (
 
 // A batch answers by position: the n-th answer belongs to the n-th
 // request only while Moodle reads the requests in the order they were
-// sent. the host app once sent them out of order, and the submission status
+// sent. A client once sent them out of order, and the submission status
 // of one assignment showed up under another. So every answer is checked
 // against the request it is taken for: its shape must be the function's,
 // and where it names the entity (an assignment, course, course module,

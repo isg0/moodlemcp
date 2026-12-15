@@ -1,7 +1,5 @@
 // Copyright 2026 Alexander Butenschön
 // SPDX-License-Identifier: Apache-2.0
-// Ported from the host app (the host app, the host app's code),
-// reduced to the web service functions of moodlemcp.
 
 // Package testmoodle is a fake Moodle site on httptest for tests: the
 // mobile web service functions the tools call, in the answer shapes of
