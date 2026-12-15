@@ -280,15 +280,19 @@ type Submission struct {
 	TimeModified int64  `json:"timemodified"`
 }
 
-// Own is the user's submission, else the group's, or nil.
+// Own is the submission that counts for the user: the group's when the
+// assignment takes group submissions, else the user's, or nil. With
+// group submission on, Moodle answers both records, and the individual
+// one is often an empty record it created on grading (status new or
+// draft, no files): the group's record holds what was handed in.
 func (s *SubmissionStatus) Own() *Submission {
 	if s == nil || s.LastAttempt == nil {
 		return nil
 	}
-	if s.LastAttempt.Submission != nil {
-		return s.LastAttempt.Submission
+	if s.LastAttempt.TeamSubmission != nil {
+		return s.LastAttempt.TeamSubmission
 	}
-	return s.LastAttempt.TeamSubmission
+	return s.LastAttempt.Submission
 }
 
 // Grades

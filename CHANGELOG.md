@@ -34,6 +34,13 @@ The first public release.
   Releases and checks it, plus release binaries for Linux, macOS and
   Windows with `SHA256SUMS`.
 
+### Fixed
+
+- Group submissions: when an assignment takes group submissions, the
+  group's record decides in `moodle_assignments`, `moodle_due` and the
+  write checks, as in `moodle_admission_progress`; the empty individual
+  record Moodle creates on grading no longer shows as a draft.
+
 ### Upgrading from a development build
 
 - A default token file now names its site on a second line, and its token
