@@ -195,18 +195,28 @@ func docxBody(b *builder, data []byte, styles map[string]int, prefix string) err
 	var cur strings.Builder
 	var row []string
 	var cell strings.Builder
-	level, inText, depth, rows := 0, false, 0, 0
+	// depth counts the open tables, cells the open cells: only the
+	// outermost table makes rows and only its cells are cells; a table
+	// or a cell inside a cell (even one opened inside itself) adds its
+	// text to that cell, once.
+	level, inText, depth, cells, rows := 0, false, 0, 0, 0
 	return xmlWalk(data, b.stop, func(t xml.Token) {
 		switch e := t.(type) {
 		case xml.StartElement:
 			switch e.Name.Local {
 			case "tbl":
 				depth++
-				rows = 0
+				if depth == 1 {
+					rows = 0
+				}
 			case "tr":
-				row = row[:0]
+				if depth == 1 && cells == 0 {
+					row = row[:0]
+				}
 			case "tc":
-				cell.Reset()
+				if cells++; cells == 1 {
+					cell.Reset()
+				}
 			case "p":
 				cur.Reset()
 				level = 0
@@ -251,9 +261,16 @@ func docxBody(b *builder, data []byte, styles map[string]int, prefix string) err
 				}
 				cur.Reset()
 			case "tc":
-				row = append(row, strings.ReplaceAll(cell.String(), "|", "\\|"))
+				if cells--; cells != 0 {
+					break
+				}
+				// Each cell is charged to the text budget as it is kept:
+				// the row is joined only within it.
+				if text := strings.ReplaceAll(cell.String(), "|", "\\|"); b.cells(len(text) + slotCost) {
+					row = append(row, text)
+				}
 			case "tr":
-				if depth == 1 {
+				if depth == 1 && cells == 0 {
 					b.add("| "+strings.Join(row, " | ")+" |", 0, 0)
 					if rows == 0 {
 						b.add("|"+strings.Repeat(" --- |", len(row)), 0, 0)
