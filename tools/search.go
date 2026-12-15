@@ -117,7 +117,11 @@ type searchHit struct {
 	// Activity is the activity a file belongs to.
 	Activity string `json:"activity,omitempty"`
 	CMID     int64  `json:"cmid,omitempty"`
-	Link     string `json:"link,omitempty"`
+	// DiscussionID and ForumID name a discussion hit's discussion and
+	// forum.
+	DiscussionID int64  `json:"discussionId,omitempty"`
+	ForumID      int64  `json:"forumId,omitempty"`
+	Link         string `json:"link,omitempty"`
 	// FileURL is the file's link for moodle_read_file.
 	FileURL string    `json:"fileUrl,omitempty"`
 	Part    *filePart `json:"part,omitempty"`
@@ -188,6 +192,31 @@ func (k *kit) searchTool() *Tool {
 
 // Errors of moodle_search (fixed texts).
 var errSearchQuery = inputError("query: one or more words of at least 2 letters")
+
+// noFilesNote answers includeFiles for a caller who may not read files.
+const noFilesNote = "includeFiles was ignored: this connection may not read course files."
+
+// searchCapNote is capNote for moodle_search, which takes no termFrom
+// and termTo.
+func searchCapNote(omitted int) string {
+	return "Only the " + strconv.Itoa(maxCourseFanout) + " courses that started last were read; " + strconv.Itoa(omitted) +
+		" that started earlier were left out (give a courseId, or a term or semester that matches fewer courses)."
+}
+
+// readFileAllowed tells whether the caller may use moodle_read_file:
+// includeFiles reads the same text, so it follows that tool's access
+// (a host's deny list, its ToolFilterPolicy).
+func (k *kit) readFileAllowed(c *call) (bool, error) {
+	t, ok := k.reg.lookup(ToolReadFile)
+	if !ok {
+		return false, nil
+	}
+	allowed, err := toolAllowedCtx(c.ctx, c.p, t.clone())
+	if err != nil {
+		return false, errToolCheck
+	}
+	return allowed, nil
+}
 
 // searchTerm is one word or quoted phrase of a query, folded both ways
 // (umlauts without marks and written out).
@@ -493,19 +522,38 @@ func (c *call) search(k *kit, in searchIn) (any, error) {
 		q.kinds[kd] = true
 	}
 	limit := cmp.Or(in.Limit, defaultSearchHits)
+	// A timeout keeps the hits read before it (partialTools, set here so
+	// the search's own file stays the place to read it).
+	c.partial = true
+	// Files are read only for the file kind, and only for a caller who
+	// may read them with moodle_read_file.
+	withFiles, filesOff := in.IncludeFiles && q.want(kindFile), false
+	if withFiles {
+		ok, err := k.readFileAllowed(c)
+		if err != nil {
+			return nil, err
+		}
+		withFiles, filesOff = ok, !ok
+	}
 	cs, view, err := c.termCourses(in.CourseID, in.termIn, k.now().UTC(), termCurrent, q.full)
 	if err != nil {
 		return nil, err
+	}
+	if view.Truncated {
+		view.Note = strings.Replace(view.Note, capNote(view.Omitted), searchCapNote(view.Omitted), 1)
 	}
 	out := searchOut{Query: in.Query, Sort: cmp.Or(in.Sort, sortRelevance), Term: view, Hits: []searchHit{}}
 	for _, t := range q.terms {
 		out.Words = append(out.Words, t.raw)
 	}
+	if filesOff {
+		out.Note = noFilesNote
+	}
 	if len(cs) == 0 {
 		return out, nil
 	}
 	var probs problems
-	idx, err := c.searchIndex(cs, q, in.IncludeFiles, &probs)
+	idx, err := c.searchIndex(cs, q, withFiles, &probs)
 	if err != nil {
 		return nil, err
 	}
@@ -519,7 +567,7 @@ func (c *call) search(k *kit, in searchIn) (any, error) {
 		out.DiscussionsOmitted = omitted
 		out.Truncated = omitted > 0
 	}
-	if in.IncludeFiles {
+	if withFiles {
 		more, files := c.searchInFiles(idx, q, &probs)
 		hits = append(hits, more...)
 		out.Files = files
@@ -625,9 +673,10 @@ func (c *call) searchIndex(cs []moodle.Course, q searchQuery, files bool, probs 
 			if err != nil {
 				probs.add("assignment descriptions", err)
 			}
+			changed := moodle.AssignmentTimes(r)
 			for _, as := range m {
 				for _, a := range as {
-					intros[a.CMID] = moodle.Intro{CMID: a.CMID, Course: a.Course, Intro: a.Intro}
+					intros[a.CMID] = moodle.Intro{CMID: a.CMID, Course: a.Course, Intro: a.Intro, Modified: changed[a.CMID]}
 				}
 			}
 		case moodle.FnForums:
@@ -690,6 +739,11 @@ func (c *call) indexContents(idx *searchIndex, co moodle.Course, r moodle.Res, i
 				mod.URL = secLink
 			}
 			c.indexModule(idx, co, secName, mod, t, intros[mod.ID], q)
+			if mod.ModName == "page" {
+				// A page's own files (its content as index.html) are
+				// the page, searched above from mod_page's content.
+				continue
+			}
 			for _, f := range mod.Contents {
 				if f.Type != "file" || f.FileURL == "" {
 					continue
@@ -794,7 +848,7 @@ func (c *call) searchDiscussions(idx *searchIndex, q searchQuery, probs *problem
 				continue
 			}
 			h := searchHit{CourseID: f.course.ID, Course: cmp.Or(f.course.ShortName, f.course.FullName), Section: moodle.Clip(f.name, 200),
-				Kind: kindDiscussion, Name: moodle.Clip(subject, 200),
+				Kind: kindDiscussion, Name: moodle.Clip(subject, 200), DiscussionID: d.DiscussionID(), ForumID: f.id,
 				Link: site + "/mod/forum/discuss.php?d=" + strconv.FormatInt(d.DiscussionID(), 10), Snippet: m.snippet,
 				Type: "forum", Matched: m.matched, Score: m.score}
 			c.dated(&h, d.Created, d.TimeModified)
@@ -825,9 +879,13 @@ func (c *call) searchInFiles(idx *searchIndex, q searchQuery, probs *problems) (
 	files := &searchFiles{}
 	var hits []searchHit
 	used := int64(0)
+	// tried counts the downloads, failed ones too: a failed download
+	// takes its place in the budget, so broken links cannot make the
+	// search download without end.
+	tried := 0
 	for _, f := range cands {
 		size := f.file.FileSize
-		if files.Read == maxSearchFiles || size > maxFileBytes || used+max(size, 0) > maxSearchBytes || c.ctx.Err() != nil {
+		if tried == maxSearchFiles || size > maxFileBytes || used+max(size, 0) > maxSearchBytes || c.ctx.Err() != nil {
 			files.Skipped++
 			continue
 		}
@@ -835,9 +893,10 @@ func (c *call) searchInFiles(idx *searchIndex, q searchQuery, probs *problems) (
 		if err != nil {
 			continue // not a file of this site
 		}
+		tried++
 		data, err := c.ws.File(c.ctx, path, maxFileBytes)
 		if err != nil {
-			probs.add(f.file.FileName, err)
+			probs.add(moodle.Clip(f.file.FileName, 200), err)
 			continue
 		}
 		used += int64(len(data.Data))
@@ -845,7 +904,7 @@ func (c *call) searchInFiles(idx *searchIndex, q searchQuery, probs *problems) (
 		files.Names = append(files.Names, f.file.FileName)
 		d, err := doctext.Extract(c.ctx, data.Data, f.file.FileName, data.MIME, doctext.DefaultLimits())
 		if err != nil {
-			probs.add(f.file.FileName, docError(err))
+			probs.add(moodle.Clip(f.file.FileName, 200), docError(err))
 			continue
 		}
 		hits = append(hits, c.fileHits(f, d, q)...)
@@ -875,8 +934,28 @@ func filePreference(f searchFile, terms []searchTerm) int {
 	return p
 }
 
+// maxFileFinds caps the places doctext.Find returns per form of a word;
+// those where the word does not match as a word are dropped (fileHits).
+const maxFileFinds = 8 * maxFileHits
+
+// findForms are the forms of a term doctext.Find looks for: Find folds
+// umlauts to their base letters only (ü: u), so a term is also looked
+// for written out (Prüfung: pruefung) and, typed written out, with the
+// base letter (Pruefung: prufung).
+func (t searchTerm) findForms() []string {
+	forms := []string{t.raw}
+	if t.trans != t.plain {
+		forms = append(forms, t.trans)
+	}
+	r := strings.NewReplacer("ae", "a", "oe", "o", "ue", "u")
+	if base := r.Replace(t.plain); base != t.plain {
+		forms = append(forms, base)
+	}
+	return forms
+}
+
 // fileHits are the best hits of one file: outline entries whose titles
-// hold a word, then places in the text (doctext.Find per word).
+// hold a word, then places in the text (doctext.Find per word and form).
 func (c *call) fileHits(f searchFile, d *doctext.Doc, q searchQuery) []searchHit {
 	base := searchHit{CourseID: f.course.ID, Course: cmp.Or(f.course.ShortName, f.course.FullName), Section: f.section, Kind: kindFile,
 		Name: f.file.FileName, Activity: f.activity, CMID: f.cmid, FileURL: moodle.RedactURL(f.file.FileURL), Type: d.Kind}
@@ -897,19 +976,27 @@ func (c *call) fileHits(f searchFile, d *doctext.Doc, q searchQuery) []searchHit
 		hits = append(hits, h)
 	}
 	for _, t := range q.terms {
-		found, _ := d.Find(t.raw, maxFileHits)
-		for _, fh := range found {
-			key := [2]int{fh.Section, fh.Unit}
-			if seen[key] || seen[[2]int{fh.Section, 0}] && fh.Section > 0 {
-				continue
+		for _, form := range t.findForms() {
+			found, _ := d.Find(form, maxFileFinds)
+			for _, fh := range found {
+				key := [2]int{fh.Section, fh.Unit}
+				if seen[key] || seen[[2]int{fh.Section, 0}] && fh.Section > 0 {
+					continue
+				}
+				// Find matches letters (and a phrase's words anywhere
+				// on a line): the hit counts only where the term
+				// matches as everywhere else in the search.
+				if match([]searchTerm{t}, fh.Title, fh.Snippet, 0).score == 0 {
+					continue
+				}
+				seen[key] = true
+				m := match(q.terms, fh.Title, fh.Snippet, q.snippet)
+				h := base
+				h.Part = &filePart{Section: fh.Section, Title: fh.Title, Unit: d.Unit, From: fh.Unit, To: fh.Unit}
+				h.Snippet, h.Matched, h.Score = fh.Snippet, m.matched, m.score
+				c.dated(&h, created, modified)
+				hits = append(hits, h)
 			}
-			seen[key] = true
-			m := match(q.terms, fh.Title, fh.Snippet, q.snippet)
-			h := base
-			h.Part = &filePart{Section: fh.Section, Title: fh.Title, Unit: d.Unit, From: fh.Unit, To: fh.Unit}
-			h.Snippet, h.Matched, h.Score = fh.Snippet, m.matched, max(m.score, weightText)
-			c.dated(&h, created, modified)
-			hits = append(hits, h)
 		}
 	}
 	slices.SortStableFunc(hits, func(a, b searchHit) int { return cmp.Compare(b.Score, a.Score) })

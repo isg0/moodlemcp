@@ -45,6 +45,13 @@ func (f *Fake) SeedSearch() {
 		f.ByCourses["mod_page_get_pages_by_courses"] = append(f.ByCourses["mod_page_get_pages_by_courses"], map[string]any{
 			"id": 82, "coursemodule": SearchPageCMID, "course": CourseAlgo, "name": "Hinweise", "intro": "",
 			"content": "<p>Erlaubte Hilfsmittel in der Klausur: ein handbeschriebenes Blatt.</p>", "revision": 1, "timemodified": Now - 2*day})
+		// Sheet 1's last change (mod_assign_get_assignments timemodified,
+		// PARAM_INT on both lines).
+		for _, a := range f.Assignments[CourseAlgo] {
+			if a["cmid"] == 504 {
+				a["timemodified"] = LastWeek + day
+			}
+		}
 		f.Discussions[31] = append(f.Discussions[31], map[string]any{"id": 1113, "discussion": SearchDiscussion, "name": "Klausurtermin",
 			"subject": "Klausurtermin", "message": "<p>Die Klausur ist am 3. Februar um 10 Uhr.</p>", "userfullname": "Dr. Tutor",
 			"created": Now - 3*day, "timemodified": Now - 3*day, "numreplies": 0})
