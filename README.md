@@ -547,13 +547,19 @@ Prompts and resources:
 
 | Message | Fix |
 | --- | --- |
-| `Moodle refused the user name or password. If your Moodle signs you in through another page (single sign-on …), a password login cannot work here: …` | Check the user name and password; with single sign-on (Shibboleth, SAML, Microsoft), take the key from Moodle's Security keys page and run `moodlemcp token set` |
+| `Moodle refused the user name or password. If your Moodle signs you in through another page (single sign-on …), a password login cannot work here: run "moodlemcp login --browser" …` | Check the user name and password; with single sign-on (Shibboleth, SAML, Microsoft), run `moodlemcp login --browser` ([In the browser](#get-a-moodle-token)), or take the key from Moodle's Security keys page and run `moodlemcp token set`; without a Security keys page, ask the site's Moodle administrators for a token |
 | `Moodle refused the login for a reason moodlemcp does not know: check the user name and password on the Moodle site; if they are right, create the token in Moodle (…) and run "moodlemcp token set"` | Check both on the Moodle site; if they are right, take the key from Moodle's Security keys page and run `moodlemcp token set` |
 | `this Moodle does not offer the Moodle app service (moodle_mobile_app); …` / `this Moodle has web services turned off; …` | The site has the app service or web services off; look for a key under Preferences, Security keys, or ask its administrators |
 | `the Moodle site is in maintenance mode; try again later` | Try again later |
+| `Moodle accepted the login, but this account may not create a token for the Moodle app service …` / `… lacks a permission the Moodle app service requires …` / `… the Moodle app service on this site is limited to certain users …` / `… this account's access to the Moodle app service has expired …` | Moodle checks the account before it hands out a token; only the site's Moodle administrators can change this. `login --browser` meets the same checks, but shows them on Moodle's page in the browser |
+| `Moodle accepted the login, but this account may use the Moodle app service only from certain network addresses; …` | Try again from the campus network or its VPN, or ask the site's Moodle administrators |
 | `the Moodle account is not confirmed yet; …` / `the password has expired; …` / `the account was restored and needs a new password; …` / `the guest account cannot have a token; …` | Do what it says on the Moodle site first |
 | `the address did not answer like a Moodle site; check the site address` / `the address redirects; open the site in a browser and use the address it ends on` / `the Moodle site could not be reached; check the address and your connection` | Use the address of the Moodle home page, as the browser shows it after loading |
 | `the user name and the password are needed` | Type both |
+| `this is not the app link from Moodle's page: …` | `login --browser` takes the address of the link on the page Moodle shows after you sign in: right-click the link that launches the app, choose **Copy link address**, paste it |
+| `the link is from another Moodle site or another login attempt: …` | Run `moodlemcp login --browser` again and copy the link from the page of that run; use the site address Moodle itself uses (the one the browser shows) |
+| `the link from Moodle's page is needed` | Paste the link at the prompt |
+| `--username does not go with --browser: …` | `login --browser` signs in on Moodle's page; leave out `--username` |
 | `--store takes keyring or file` / `--store takes keyring, file or all` | `all` is only for `token delete` |
 | `the keyring is not supported on Windows: use a token file (moodlemcp token set --store file) or MOODLE_TOKEN` | Use `--store file` |
 | `no keyring tool found: install secret-tool (…) or use a token file (--store file)` | Install `secret-tool` (Debian, Ubuntu: `libsecret-tools`), or use `--store file` |
