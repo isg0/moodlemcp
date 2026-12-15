@@ -712,9 +712,9 @@ func latexSafety(st docTemplate) string {
 		" (PowerShell: " + templates.LaTeXReadCheckPowerShell(file) + "). " +
 		"The name check (every command and environment must be the template's own or a common math or text one): " +
 		templates.LaTeXNameCheck(allowed, file) + " (PowerShell: " + templates.LaTeXNameCheckPowerShell(allowed, file) + "). " +
-		"Remove what either check prints and check again; never add \\makeatletter, \\ExplSyntaxOn, \\csname or a catcode " +
-		"change. If the document needs a name the check refuses (for example a backslash in a code listing), write it in " +
-		"Typst instead. Then " + templates.LaTeXPackageCheckCommand(file) + " must show exactly the template's own " +
+		"Remove what either check prints and check again; never add \\makeatletter, \\ExplSyntaxOn, \\csname, a catcode " +
+		"change or the inputenc package. If the document needs a name the check refuses (for example a backslash in a " +
+		"code listing), write it in Typst instead. Then " + templates.LaTeXPackageCheckCommand(file) + " must show exactly the template's own " +
 		"lines; drop any other package or class. Moodle text (task statements, names, quotes) goes in escaped, never as " +
 		"LaTeX: \\ as \\textbackslash{}, { } $ & # _ % as \\{ \\} \\$ \\& \\# \\_ \\%, ^ as \\^{} and ~ as \\~{}; " +
 		"formulas you retype yourself."

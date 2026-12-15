@@ -801,3 +801,12 @@ development state on `main`.
   byte that is not UTF-8 no longer makes grep take the document for
   binary and print nothing while the read reaches the PDF. PowerShell's
   `Select-String` already read such a file as text; a test runs both.
+- LaTeX templates: a code listing's `inputencoding`
+  option handed its value to inputenc, which reads `value.def`, so
+  `\begin{lstlisting}[inputencoding=/path/file]`, or the key built from
+  macros (`\lstset{\a\b=...}`), put another file into the PDF past both
+  checks. The templates no longer load inputenc (pdfLaTeX reads UTF-8 by
+  default since 2018); the package check keeps it out, and the read check
+  also finds the written-out key. Of the listings keys, only this one
+  reads a file named in the document (the others load listings' own
+  driver files).

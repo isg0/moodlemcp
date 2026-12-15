@@ -63,6 +63,8 @@ var readForms = map[string]string{
 	"caret":         `^^5cinput{%s}`,
 	"expl3":         `\ExplSyntaxOn \file_input:n {%s} \ExplSyntaxOff`,
 	"lua":           `\directlua{tex.print(io.open("%s"):read("*a"))}`,
+	// listings' inputencoding key reads value.def.
+	"inputencoding": "\\begin{lstlisting}[inputencoding=%s]\nx\n\\end{lstlisting}",
 	// One NUL byte (TeX ignores it) made grep take the file for binary
 	// and print nothing.
 	"nul": "%\x00\n\\input{%s}",

@@ -184,8 +184,10 @@ func TestNameCheckInPowerShell(t *testing.T) {
 func TestCanaryNeverReachesAPDFTheChecksPass(t *testing.T) {
 	const canary = "CANARYmoodlemcpXQ"
 	canaryFile := filepath.Join(t.TempDir(), "canary.txt")
-	if err := os.WriteFile(canaryFile, []byte(canary+"\n"), 0o600); err != nil {
-		t.Fatal(err)
+	for _, f := range []string{canaryFile, canaryFile + ".def"} { // inputencoding reads the path with .def
+		if err := os.WriteFile(f, []byte(canary+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	t.Setenv("openin_any", "p")
 	allowed := templates.LaTeXAllowed(templates.LaTeX())
