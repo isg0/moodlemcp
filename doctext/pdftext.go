@@ -15,6 +15,10 @@ const maxOps = 3_000_000
 // maxFormDepth bounds nested form XObjects.
 const maxFormDepth = 8
 
+// maxSaveDepth bounds the saved graphics states (q) kept; deeper saves
+// are counted so that their Q still pairs up.
+const maxSaveDepth = 64
+
 // pageText runs the content of one page and collects its lines.
 type pageText struct {
 	f     *pdfFile
@@ -22,11 +26,17 @@ type pageText struct {
 	lines []string
 	cur   strings.Builder
 	// The text state.
-	tm, tlm             [6]float64
+	tm, tlm [6]float64
+	// ctm is the current transformation matrix; saved holds the ones q
+	// saved and over counts the saves beyond maxSaveDepth.
+	ctm                 [6]float64
+	saved               [][6]float64
+	over                int
 	font                *pfont
 	size, tc, tw, th, l float64
 	// y is the baseline of the current line, x where the last text
-	// ended (text matrix space); have: a line has begun.
+	// ended (both on the page, after the text and the transformation
+	// matrix); have: a line has begun.
 	x, y         float64
 	have         bool
 	images       int
@@ -38,7 +48,7 @@ type pageText struct {
 }
 
 func newPageText(f *pdfFile, fonts map[any]*pfont) *pageText {
-	return &pageText{f: f, fonts: fonts, th: 1, size: 1, visitedForms: map[pref]bool{}}
+	return &pageText{f: f, fonts: fonts, th: 1, size: 1, ctm: identity, visitedForms: map[pref]bool{}}
 }
 
 var identity = [6]float64{1, 0, 0, 1, 0, 0}
@@ -52,9 +62,14 @@ func mul(a, b [6]float64) [6]float64 {
 	}
 }
 
+// onPage is the text matrix m placed on the page by the current
+// transformation matrix.
+func (p *pageText) onPage(m [6]float64) [6]float64 { return mul(m, p.ctm) }
+
 // fontHeight is the size of the current font on the page.
 func (p *pageText) fontHeight() float64 {
-	h := p.size * math.Hypot(p.tm[2], p.tm[3])
+	d := p.onPage(p.tm)
+	h := p.size * math.Hypot(d[2], d[3])
 	if h <= 0 || math.IsNaN(h) || math.IsInf(h, 0) {
 		return 1
 	}
@@ -83,11 +98,12 @@ func (p *pageText) space() {
 func (p *pageText) moveTo(m [6]float64) {
 	p.tm = m
 	h := p.fontHeight()
+	d := p.onPage(m)
 	switch {
 	case !p.have:
-	case math.Abs(m[5]-p.y) > h*0.6:
+	case math.Abs(d[5]-p.y) > h*0.6:
 		p.newline()
-	case m[4]-p.x > h*0.15 || p.x-m[4] > h:
+	case d[4]-p.x > h*0.15 || p.x-d[4] > h:
 		p.space()
 	}
 }
@@ -97,11 +113,11 @@ func (p *pageText) show(s []byte) {
 	if p.font == nil {
 		p.font = &pfont{codeLen: 1, dw: 0.5, spaceCode: 32}
 	}
-	if !p.have || math.Abs(p.tm[5]-p.y) > p.fontHeight()*0.6 {
+	if y := p.onPage(p.tm)[5]; !p.have || math.Abs(y-p.y) > p.fontHeight()*0.6 {
 		if p.have {
 			p.newline()
 		}
-		p.y, p.have = p.tm[5], true
+		p.y, p.have = y, true
 	}
 	p.glyphs = p.font.decode(s, p.glyphs[:0])
 	for _, g := range p.glyphs {
@@ -124,7 +140,7 @@ func (p *pageText) show(s []byte) {
 func (p *pageText) advance(tx float64) {
 	p.tm[4] += tx * p.tm[0]
 	p.tm[5] += tx * p.tm[1]
-	p.x = p.tm[4]
+	p.x = p.onPage(p.tm)[4]
 }
 
 // run interprets a content stream with its resources.
@@ -181,6 +197,24 @@ func (p *pageText) op(op string, st []any, res pdict, depth int, l *lexer) {
 	switch op {
 	case "BT":
 		p.tm, p.tlm = identity, identity
+	case "q":
+		if len(p.saved) < maxSaveDepth {
+			p.saved = append(p.saved, p.ctm)
+		} else {
+			p.over++
+		}
+	case "Q":
+		switch {
+		case p.over > 0:
+			p.over--
+		case len(p.saved) > 0:
+			p.ctm = p.saved[len(p.saved)-1]
+			p.saved = p.saved[:len(p.saved)-1]
+		}
+	case "cm":
+		if n, ok := nums(st, 6); ok {
+			p.ctm = mul([6]float64{n[0], n[1], n[2], n[3], n[4], n[5]}, p.ctm)
+		}
 	case "Tf":
 		if len(st) >= 2 {
 			if n, ok := st[len(st)-2].(pname); ok {
@@ -259,7 +293,7 @@ func (p *pageText) nextLine() {
 	p.tm = p.tlm
 	if p.have {
 		p.newline()
-		p.y = p.tm[5]
+		p.y = p.onPage(p.tm)[5]
 	}
 }
 
@@ -306,9 +340,19 @@ func (p *pageText) xobject(v any, res pdict, depth int) {
 		if fres == nil {
 			fres = res
 		}
+		// A form runs in a saved graphics state, with its /Matrix
+		// added to the transformation matrix.
 		saveTm, saveTlm := p.tm, p.tlm
+		saveCtm, saved, over := p.ctm, p.saved, p.over
+		p.saved, p.over = nil, 0
+		if a := p.f.array(s.dict["Matrix"]); len(a) == 6 {
+			if m, ok := nums(a, 6); ok {
+				p.ctm = mul([6]float64{m[0], m[1], m[2], m[3], m[4], m[5]}, p.ctm)
+			}
+		}
 		p.run(data, fres, depth+1)
 		p.tm, p.tlm = saveTm, saveTlm
+		p.ctm, p.saved, p.over = saveCtm, saved, over
 	}
 }
 

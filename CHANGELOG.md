@@ -658,6 +658,10 @@ development state on `main`.
   overrides as "set, but ... comes first" instead of "not set".
 - "No Moodle token" names the keyring it asked when that keyring had no
   token for the site, and says that a closed unlock prompt looks the same.
+- PDF text that a page places with the transformation matrix (`cm` inside
+  `q` ... `Q`, and a form's `/Matrix`) keeps its lines: such a slide was
+  one line before, which spoiled outline titles, headings and footer
+  removal.
 
 ### Security
 
