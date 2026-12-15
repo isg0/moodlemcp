@@ -193,8 +193,12 @@ func (k *kit) searchTool() *Tool {
 // Errors of moodle_search (fixed texts).
 var errSearchQuery = inputError("query: one or more words of at least 2 letters")
 
-// noFilesNote answers includeFiles for a caller who may not read files.
-const noFilesNote = "includeFiles was ignored: this connection may not read course files."
+// noFilesNote answers includeFiles for a caller who may not read files;
+// filesCheckNote when the host's check of that access failed.
+const (
+	noFilesNote    = "includeFiles was ignored: this connection may not read course files."
+	filesCheckNote = "includeFiles was ignored: the check whether this connection may read course files failed; try again later."
+)
 
 // searchCapNote is capNote for moodle_search, which takes no termFrom
 // and termTo.
@@ -205,17 +209,14 @@ func searchCapNote(omitted int) string {
 
 // readFileAllowed tells whether the caller may use moodle_read_file:
 // includeFiles reads the same text, so it follows that tool's access
-// (a host's deny list, its ToolFilterPolicy).
+// (a host's deny list, its ToolFilterPolicy). A failing check is the
+// error (the search then leaves the files out and says so).
 func (k *kit) readFileAllowed(c *call) (bool, error) {
 	t, ok := k.reg.lookup(ToolReadFile)
 	if !ok {
 		return false, nil
 	}
-	allowed, err := toolAllowedCtx(c.ctx, c.p, t.clone())
-	if err != nil {
-		return false, errToolCheck
-	}
-	return allowed, nil
+	return toolAllowedCtx(c.ctx, c.p, t.clone())
 }
 
 // searchTerm is one word or quoted phrase of a query, folded both ways
@@ -533,13 +534,15 @@ func (c *call) search(k *kit, in searchIn) (any, error) {
 	c.partial = true
 	// Files are read only for the file kind, and only for a caller who
 	// may read them with moodle_read_file.
-	withFiles, filesOff := in.IncludeFiles && q.want(kindFile), false
+	withFiles, filesOff := in.IncludeFiles && q.want(kindFile), ""
 	if withFiles {
 		ok, err := k.readFileAllowed(c)
-		if err != nil {
-			return nil, err
+		switch {
+		case err != nil:
+			withFiles, filesOff = false, filesCheckNote
+		case !ok:
+			withFiles, filesOff = false, noFilesNote
 		}
-		withFiles, filesOff = ok, !ok
 	}
 	cs, view, err := c.termCourses(in.CourseID, in.termIn, k.now().UTC(), termCurrent, q.full)
 	if err != nil {
@@ -552,9 +555,7 @@ func (c *call) search(k *kit, in searchIn) (any, error) {
 	for _, t := range q.terms {
 		out.Words = append(out.Words, t.raw)
 	}
-	if filesOff {
-		out.Note = noFilesNote
-	}
+	out.Note = filesOff
 	if len(cs) == 0 {
 		return out, nil
 	}
@@ -577,7 +578,11 @@ func (c *call) search(k *kit, in searchIn) (any, error) {
 		more, files := c.searchInFiles(k, idx, q, &probs)
 		hits = append(hits, more...)
 		out.Files = files
-		if files.Skipped > 0 {
+		switch {
+		case files.Skipped > 0 && c.late != nil:
+			out.Note = joinNote(out.Note, "Only "+strconv.Itoa(files.Read)+" files were searched inside before the time ran out; "+
+				strconv.Itoa(files.Skipped)+" more were not. Narrow the search with courseId, or read a file with "+ToolReadFile+".")
+		case files.Skipped > 0:
 			out.Note = joinNote(out.Note, "Only "+strconv.Itoa(files.Read)+" files were searched inside (the budget is "+
 				strconv.Itoa(maxSearchFiles)+" files and "+strconv.Itoa(maxSearchBytes>>20)+" MB, scripts, slides, tutorials, "+
 				"solutions and sheets first); "+strconv.Itoa(files.Skipped)+" more were not. Narrow the search with courseId "+
@@ -595,7 +600,7 @@ func (c *call) search(k *kit, in searchIn) (any, error) {
 			hits[i].Type, hits[i].Matched, hits[i].Score = "", nil, 0
 		}
 	}
-	out.Hits = hits
+	out.Hits = append(out.Hits, hits...)
 	out.failed(probs)
 	return out, nil
 }
@@ -914,6 +919,11 @@ func (c *call) searchInFiles(k *kit, idx *searchIndex, q searchQuery, probs *pro
 		data, err := c.ws.File(c.ctx, path, maxFileBytes)
 		if err != nil {
 			gate.release(maxFileBytes)
+			if isTimeout(err) {
+				// The deadline ends the search here: the hits read so
+				// far are answered, marked incomplete (c.late).
+				c.late = err
+			}
 			probs.add(moodle.Clip(f.file.FileName, 200), err)
 			continue
 		}
@@ -953,8 +963,9 @@ func filePreference(f searchFile, terms []searchTerm) int {
 	return p
 }
 
-// maxFileFinds caps the places doctext.Find returns per form of a word;
-// those where the word does not match as a word are dropped (fileHits).
+// maxFileFinds caps the places of a file kept per form of a word, counted
+// after the word check (fileHits): places where only the letters match
+// (Example for exam) do not use up the cap.
 const maxFileFinds = 8 * maxFileHits
 
 // findForms are the forms of a term doctext.Find looks for: Find folds
@@ -996,20 +1007,18 @@ func (c *call) fileHits(f searchFile, d *doctext.Doc, q searchQuery) []searchHit
 	}
 	for _, t := range q.terms {
 		for _, form := range t.findForms() {
-			found, _ := d.Find(form, maxFileFinds)
-			for _, fh := range found {
+			for _, fh := range t.findInFile(d, form) {
 				key := [2]int{fh.Section, fh.Unit}
 				if seen[key] || seen[[2]int{fh.Section, 0}] && fh.Section > 0 {
 					continue
 				}
-				// Find matches letters (and a phrase's words anywhere
-				// on a line): the hit counts only where the term
-				// matches as everywhere else in the search.
-				if match([]searchTerm{t}, fh.Title, fh.Snippet, 0).score == 0 {
-					continue
-				}
 				seen[key] = true
 				m := match(q.terms, fh.Title, fh.Snippet, q.snippet)
+				if !slices.Contains(m.matched, t.raw) {
+					// A phrase that goes on in the next line.
+					m.matched = append(m.matched, t.raw)
+					m.score += weightText + min(len(m.matched)-1, 1)*searchMoreWords
+				}
 				h := base
 				h.Part = &filePart{Section: fh.Section, Title: fh.Title, Unit: d.Unit, From: fh.Unit, To: fh.Unit}
 				h.Snippet, h.Matched, h.Score = fh.Snippet, m.matched, m.score
@@ -1020,4 +1029,55 @@ func (c *call) fileHits(f searchFile, d *doctext.Doc, q searchQuery) []searchHit
 	}
 	slices.SortStableFunc(hits, func(a, b searchHit) int { return cmp.Compare(b.Score, a.Score) })
 	return hits[:min(len(hits), maxFileHits)]
+}
+
+// findInFile are the places of a file where the term matches in one form
+// (doctext.Find), at most maxFileFinds. Find matches letters (and a
+// phrase's words anywhere on a line): a place counts only where the term
+// matches as everywhere else in the search, checked before the cap. Find
+// is asked for maxFileFinds places first and for all of them (one per
+// line of the file at most) only when too few of those passed.
+func (t searchTerm) findInFile(d *doctext.Doc, form string) []doctext.Hit {
+	found, total := d.Find(form, maxFileFinds)
+	var out []doctext.Hit
+	for pass := 0; pass < 2; pass++ {
+		out = out[:0]
+		for _, fh := range found {
+			if match([]searchTerm{t}, fh.Title, fh.Snippet, 0).score > 0 || t.endsLine(fh.Snippet) {
+				out = append(out, fh)
+				if len(out) == maxFileFinds {
+					return out
+				}
+			}
+		}
+		if total <= len(found) {
+			break
+		}
+		found, _ = d.Find(form, 0)
+	}
+	return out
+}
+
+// endsLine tells whether a line ends with the first words of a phrase
+// (Find found the rest at the start of the next line). A line that holds
+// every word of the phrase is one Find gave for its words apart: no.
+func (t searchTerm) endsLine(line string) bool {
+	plain, trans := strings.Fields(t.plain), strings.Fields(t.trans)
+	if len(plain) < 2 || len(trans) != len(plain) {
+		return false
+	}
+	lp := strings.Join(strings.Fields(foldSearch(line, false).s), " ")
+	lt := strings.Join(strings.Fields(foldSearch(line, true).s), " ")
+	holds := func(w string) bool { return strings.Contains(lp, w) || strings.Contains(lt, w) }
+	if !slices.ContainsFunc(plain, func(w string) bool { return !holds(w) }) {
+		return false
+	}
+	for k := len(plain) - 1; k >= 1; k-- {
+		for _, p := range [][2]string{{lp, strings.Join(plain[:k], " ")}, {lt, strings.Join(trans[:k], " ")}} {
+			if strings.HasSuffix(p[0], p[1]) && wordStart(p[0], len(p[0])-len(p[1])) {
+				return true
+			}
+		}
+	}
+	return false
 }
