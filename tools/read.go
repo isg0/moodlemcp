@@ -303,7 +303,7 @@ type contentsOut struct {
 
 func (k *kit) contentsTool() *Tool {
 	t := readTool(k, ToolCourseContents, "Course contents",
-		"The sections and activities of a course: each activity's course module id (cmid), type, name, link, description as text, dates, completion state, restriction and files (name and link without token; with detail full also path, size, type and change date, and section dates with the current and the highlighted section). With moduleId only that activity.",
+		"The sections and activities of a course: each activity's course module id (cmid), type, name, link, description as text, dates, completion state, restriction and files (name and link without token; with detail full also path, size, type and change date, and section dates with the current and the highlighted section). With moduleId only that activity in its section.",
 		obj(map[string]any{
 			"courseId":    courseIDProp,
 			"course":      courseNameProp,
@@ -356,6 +356,11 @@ func (k *kit) contentsTool() *Tool {
 				out.LeftOut = append(out.LeftOut, "course format, start and highlighted section (section dates only from names): "+PublicError(infoErr))
 			}
 			for _, s := range secs {
+				// With a cmid Moodle answers every section (4.5 and 5.3);
+				// only the module's own section belongs to the answer.
+				if in.ModuleID > 0 && !slices.ContainsFunc(s.Modules, func(m moodle.Module) bool { return m.ID == in.ModuleID }) {
+					continue
+				}
 				sec := contentSection{ID: s.ID, Number: s.Section, Name: s.Name, Activities: []contentActivity{}}
 				for _, m := range s.Modules {
 					a := contentActivity{CMID: m.ID, Name: m.Name, Type: m.ModName, URL: moodle.RedactURL(m.URL), Open: m.Open(),

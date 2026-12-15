@@ -1107,17 +1107,23 @@ func oldAttemptStates(rows []map[string]any) []map[string]any {
 
 // oneModule is get_contents with the cmid option.
 func oneModule(sections []map[string]any, cmid int64) []map[string]any {
+	// Moodle answers every section with its summary; only the module's
+	// own section keeps a module (core_course_get_contents, cmid option,
+	// 4.5 and 5.3).
+	out := make([]map[string]any, 0, len(sections))
 	for _, s := range sections {
+		one := maps.Clone(s)
+		kept := []map[string]any{}
 		mods, _ := s["modules"].([]map[string]any)
 		for _, m := range mods {
 			if toInt(m["id"]) == cmid {
-				one := maps.Clone(s)
-				one["modules"] = []map[string]any{m}
-				return []map[string]any{one}
+				kept = append(kept, m)
 			}
 		}
+		one["modules"] = kept
+		out = append(out, one)
 	}
-	return []map[string]any{}
+	return out
 }
 
 // withIDs copies rows and sets the ids Moodle names them by (key, value
