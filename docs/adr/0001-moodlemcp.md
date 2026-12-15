@@ -162,8 +162,11 @@ CI builds linux, darwin and windows binaries for amd64 and arm64
 - as artifacts on every main pipeline;
 - uploaded to the Generic Package Registry on `vX.Y.Z` tags.
 
-`go install github.com/isg0/moodlemcp/...` is not advertised until the vanity
-domain serves a `go-import` meta tag.
+The module path is `github.com/isg0/moodlemcp` (decided 2026-12-15): GitHub
+answers the Go tool's `go-import` request itself, and an organization name
+does not change when a personal account is renamed. `go install
+github.com/isg0/moodlemcp/cmd/moodlemcp@latest` works once the repository
+on GitHub holds the code.
 
 ### Supply chain
 
