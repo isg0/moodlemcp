@@ -563,6 +563,18 @@ development state on `main`.
   the search answers without the text inside files and says so instead
   of failing. A search without hits answers `"hits": []`, and a file
   download that runs into the deadline marks the answer incomplete.
+- `moodle_search`: forums are read course by course,
+  the newest course first and its news forum first, so with `term` `all`
+  the news forums of older courses no longer crowd out the current
+  course's discussion forum; when forums are left out, a note says how
+  many. A word found in part in a name and as a word in the text scores
+  what the name alone scores (the better place counts). A label hit is
+  named by its text with spaces between its paragraphs. The note about
+  the files budget advises `courseId` only when none was given and counts
+  one file in the singular. The same line on consecutive pages or slides
+  (a repeated slide header) is one hit with a range. A search without
+  hits says what to try: `term` `all`, other words or the course's
+  language, `includeFiles`.
 
 - Course filters: the semester date windows no longer overlap
   at October 1 and April 1 (half open, in the user's time zone); a name

@@ -50,9 +50,9 @@ const (
 	maxSearchHits     = 50
 	// maxSearchTerms caps the words of a query.
 	maxSearchTerms = 12
-	// maxSearchForums caps the forums whose discussions are read (news
-	// forums first), searchDiscussions the discussions of each (the
-	// newest).
+	// maxSearchForums caps the forums whose discussions are read (the
+	// newest courses' first, news forums first in each),
+	// searchDiscussions the discussions of each (the newest).
 	maxSearchForums   = 20
 	searchDiscussions = 25
 	// maxSearchFiles and maxSearchBytes are the budget of includeFiles;
@@ -62,6 +62,8 @@ const (
 	maxFileHits    = 3
 	// maxSearchText caps the text of one item that is searched.
 	maxSearchText = 200_000
+	// maxLabelName caps the name of a label hit (the start of its text).
+	maxLabelName = 80
 	// snippetRunes is the text around a hit (detail full: twice that).
 	snippetRunes = 160
 )
@@ -449,18 +451,13 @@ func match(terms []searchTerm, name, text string, snippetLen int) scored {
 	for _, t := range terms {
 		_, inName := t.find(n0, n1)
 		at, inText := t.find(t0, t1)
-		switch {
-		case inName == matchFull:
-			s.score += weightName
-		case inText == matchFull:
-			s.score += weightText
-		case inName == matchPart:
-			s.score += weightName / 2
-		case inText == matchPart:
-			s.score += weightText / 2
-		default:
+		// The better place counts: a word in part in the name (Abschluss-
+		// klausur) and as a word in the text scores what the name does.
+		w := max(placeWeight(inName, weightName), placeWeight(inText, weightText))
+		if w == 0 {
 			continue
 		}
+		s.score += w
 		s.matched = append(s.matched, t.raw)
 		if at >= 0 && (first < 0 || at < first) {
 			first = at
@@ -473,6 +470,18 @@ func match(terms []searchTerm, name, text string, snippetLen int) scored {
 		s.snippet = snippetAt(text, first, snippetLen)
 	}
 	return s
+}
+
+// placeWeight is the weight of a word found in a place with weight w:
+// all of it as a word, half of it in part.
+func placeWeight(q, w int) int {
+	switch q {
+	case matchFull:
+		return w
+	case matchPart:
+		return w / 2
+	}
+	return 0
 }
 
 // snippetAt is about n runes of text around rune at, cut at spaces.
@@ -573,24 +582,23 @@ func (c *call) search(k *kit, in searchIn) (any, error) {
 		hits = append(hits, more...)
 		out.DiscussionsOmitted = omitted
 		out.Truncated = omitted > 0
+		if omitted > 0 {
+			out.Note = joinNote(out.Note, forumsNote(omitted, in.CourseID > 0))
+		}
 	}
 	if withFiles {
 		more, files := c.searchInFiles(k, idx, q, &probs)
 		hits = append(hits, more...)
 		out.Files = files
-		switch {
-		case files.Skipped > 0 && c.late != nil:
-			out.Note = joinNote(out.Note, "Only "+strconv.Itoa(files.Read)+" files were searched inside before the time ran out; "+
-				strconv.Itoa(files.Skipped)+" more were not. Narrow the search with courseId, or read a file with "+ToolReadFile+".")
-		case files.Skipped > 0:
-			out.Note = joinNote(out.Note, "Only "+strconv.Itoa(files.Read)+" files were searched inside (the budget is "+
-				strconv.Itoa(maxSearchFiles)+" files and "+strconv.Itoa(maxSearchBytes>>20)+" MB, scripts, slides, tutorials, "+
-				"solutions and sheets first); "+strconv.Itoa(files.Skipped)+" more were not. Narrow the search with courseId "+
-				"or words that name the file, or read a file with "+ToolReadFile+".")
+		if files.Skipped > 0 {
+			out.Note = joinNote(out.Note, filesNote(files, c.late != nil, in.CourseID > 0))
 		}
 	}
 	sortHits(hits, out.Sort)
 	out.Found = len(hits)
+	if out.Found == 0 {
+		out.Note = joinNote(out.Note, nothingNote(in, q, view))
+	}
 	if len(hits) > limit {
 		hits = hits[:limit]
 		out.Truncated = true
@@ -603,6 +611,58 @@ func (c *call) search(k *kit, in searchIn) (any, error) {
 	out.Hits = append(out.Hits, hits...)
 	out.failed(probs)
 	return out, nil
+}
+
+// forumsNote says how many forums' discussions were not read, and how
+// to reach them.
+func forumsNote(omitted int, course bool) string {
+	n := strconv.Itoa(omitted) + " forums were"
+	if omitted == 1 {
+		n = "1 forum was"
+	}
+	how := " (give a courseId, or a term or semester that matches fewer courses)."
+	if course {
+		how = "."
+	}
+	return "The discussions of " + n + " not searched: at most " + strconv.Itoa(maxSearchForums) +
+		" forums are read, the newest courses' first, news forums first in each course" + how
+}
+
+// nothingNote is the hint of a search without hits: a wider term, other
+// words (the course's language), the text inside files.
+func nothingNote(in searchIn, q searchQuery, view termView) string {
+	var try []string
+	if in.CourseID == 0 && view.Name != termAll {
+		try = append(try, `term "all" for older courses`)
+	}
+	try = append(try, "other words or the course's language (Klausur, Prüfung for exam)")
+	if !in.IncludeFiles && q.want(kindFile) {
+		try = append(try, "includeFiles to search inside files")
+	}
+	return "Nothing found; try " + strings.Join(try, ", ") + "."
+}
+
+// filesNote says that includeFiles left files out: the time ran out
+// (late) or the budget was used. courseId is advised only when none was
+// given.
+func filesNote(files *searchFiles, late, course bool) string {
+	read := "Only " + strconv.Itoa(files.Read) + " files were searched inside"
+	if files.Read == 1 {
+		read = "Only 1 file was searched inside"
+	}
+	more := strconv.Itoa(files.Skipped) + " more were not."
+	if files.Skipped == 1 {
+		more = "1 more was not."
+	}
+	narrow := " Narrow the search with courseId or words that name the file, or read a file with " + ToolReadFile + "."
+	if course {
+		narrow = " Narrow the search with words that name the file, or read a file with " + ToolReadFile + "."
+	}
+	if late {
+		return read + " before the time ran out; " + more + narrow
+	}
+	return read + " (the budget is " + strconv.Itoa(maxSearchFiles) + " files and " + strconv.Itoa(maxSearchBytes>>20) +
+		" MB, scripts, slides, tutorials, solutions and sheets first); " + more + narrow
 }
 
 // sortHits orders hits by score (relevance) or by their latest date
@@ -805,8 +865,14 @@ func (c *call) indexModule(idx *searchIndex, co moodle.Course, secName string, m
 	if m.score == 0 {
 		return
 	}
+	hitName := mod.Name
+	if kind == kindLabel {
+		// Moodle names a label by its text with the paragraphs run
+		// together (KlausurAm 3. Februar): the text with spaces reads.
+		hitName = cmp.Or(moodle.Clip(strings.Join(strings.Fields(parts[0]), " "), maxLabelName), mod.Name)
+	}
 	h := searchHit{CourseID: co.ID, Course: cmp.Or(co.ShortName, co.FullName), Section: secName, Kind: kind,
-		Name: moodle.Clip(mod.Name, 200), CMID: mod.ID, Link: moodle.RedactURL(mod.URL), Snippet: m.snippet, Type: mod.ModName,
+		Name: moodle.Clip(hitName, 200), CMID: mod.ID, Link: moodle.RedactURL(mod.URL), Snippet: m.snippet, Type: mod.ModName,
 		Matched: m.matched, Score: m.score}
 	c.dated(&h, t.Added, max(t.Modified, it.Modified))
 	idx.hits = append(idx.hits, h)
@@ -819,18 +885,20 @@ func (c *call) dated(h *searchHit, added, modified int64) {
 }
 
 // searchDiscussions reads the newest discussions of the courses' forums
-// (news forums first, at most maxSearchForums) in one batch and matches
-// their subjects and first posts.
+// (the newest courses' first, news forums first in each course, at most
+// maxSearchForums) in one batch and matches their subjects and first
+// posts. Course by course: the news forums of many older courses must
+// not crowd out the current course's discussion forum.
 func (c *call) searchDiscussions(idx *searchIndex, q searchQuery, probs *problems) ([]searchHit, int, error) {
 	forums := slices.Clone(idx.forums)
 	slices.SortStableFunc(forums, func(a, b searchForum) int {
-		switch {
-		case a.news == b.news:
-			return 0
-		case a.news:
-			return -1
+		news := func(f searchForum) int {
+			if f.news {
+				return 0
+			}
+			return 1
 		}
-		return 1
+		return cmp.Or(cmp.Compare(b.course.StartDate, a.course.StartDate), cmp.Compare(a.course.ID, b.course.ID), cmp.Compare(news(a), news(b)))
 	})
 	omitted := 0
 	if len(forums) > maxSearchForums {
@@ -1005,6 +1073,10 @@ func (c *call) fileHits(f searchFile, d *doctext.Doc, q searchQuery) []searchHit
 		c.dated(&h, created, modified)
 		hits = append(hits, h)
 	}
+	// last is the hit of a text place by its snippet: the same line on
+	// the next unit (a slide header) widens that hit's range instead of
+	// taking another of the file's places.
+	last := map[string]int{}
 	for _, t := range q.terms {
 		for _, form := range t.findForms() {
 			for _, fh := range t.findInFile(d, form) {
@@ -1013,6 +1085,10 @@ func (c *call) fileHits(f searchFile, d *doctext.Doc, q searchQuery) []searchHit
 					continue
 				}
 				seen[key] = true
+				if i, ok := last[fh.Snippet]; ok && hits[i].Part.To == fh.Unit-1 {
+					hits[i].Part.To = fh.Unit
+					continue
+				}
 				m := match(q.terms, fh.Title, fh.Snippet, q.snippet)
 				if !slices.Contains(m.matched, t.raw) {
 					// A phrase that goes on in the next line.
@@ -1023,6 +1099,7 @@ func (c *call) fileHits(f searchFile, d *doctext.Doc, q searchQuery) []searchHit
 				h.Part = &filePart{Section: fh.Section, Title: fh.Title, Unit: d.Unit, From: fh.Unit, To: fh.Unit}
 				h.Snippet, h.Matched, h.Score = fh.Snippet, m.matched, m.score
 				c.dated(&h, created, modified)
+				last[fh.Snippet] = len(hits)
 				hits = append(hits, h)
 			}
 		}
