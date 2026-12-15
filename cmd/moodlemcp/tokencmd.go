@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 )
@@ -59,10 +60,12 @@ func exitCode(err error, stderr io.Writer) int {
 }
 
 // storeConfig reads the settings of a token command (the serve flags
-// plus --store, and login's --username).
+// plus --store and --force, and login's --username).
 func storeConfig(args []string, getenv env, store, username *string) (*config, error) {
+	var force bool
 	cfg, err := loadConfigWith(args, getenv, func(fs *flag.FlagSet) {
 		fs.StringVar(store, "store", "", "where the token goes: keyring or file (default: the keyring when this system has one, else the default token file)")
+		fs.BoolVar(&force, "force", false, "token set and login: replace a token file that holds the token of another Moodle site")
 		if username != nil {
 			fs.StringVar(username, "username", "", "your Moodle user name (default: asked)")
 		}
@@ -73,6 +76,7 @@ func storeConfig(args []string, getenv env, store, username *string) (*config, e
 		}
 		return nil, &commandError{code: 2, err: err}
 	}
+	cfg.force = force
 	return cfg, nil
 }
 
@@ -101,8 +105,9 @@ func tokenCommand(ctx context.Context, args []string, getenv env, stdin io.Reade
 }
 
 // target is where a token command writes: the keyring or a token file.
-// bind is the site the default token file is for ("" for a token file
-// the user names).
+// bind is the site a token file is for, written on its second line ("" on
+// a delete of a token file the user names, which is removed whatever
+// site it names).
 type target struct {
 	kr   *keyring
 	site string
@@ -129,6 +134,8 @@ func (t target) source(c *config) string {
 }
 
 // targets resolves --store: keyring, file, all (delete only) or "".
+// set and login never replace a token file of another site without
+// --force (keep).
 // set without --store: the keyring when it is there and can be read,
 // else the token file (the note says why). delete without --store, or
 // with all: the keyring and the default token file; a token file the
@@ -155,15 +162,38 @@ func targets(ctx context.Context, c *config, store string, forDelete bool) ([]ta
 		_, _, err := kr.get(ctx, site)
 		return err
 	}
+	// olderEntry is the entry an older moodlemcp stored under the site as
+	// typed (olderSiteKey), when there is one: delete removes it too.
+	olderEntry := func() []target {
+		if old := c.olderSiteKey(); old != "" && forDelete {
+			if _, found, err := kr.get(ctx, old); err == nil && found {
+				return []target{{kr: kr, site: old}}
+			}
+		}
+		return nil
+	}
+	// keep refuses to replace a token file that holds the token of
+	// another site, unless --force: that site would lose its token
+	// without a word.
+	keep := func(t target) ([]target, string, error) {
+		if !c.force && otherSite(c, t.file) {
+			return nil, "", fmt.Errorf("%s holds the token of another Moodle site; pass --force to replace it, or keep this site's token in a file of its own with --token-file", t)
+		}
+		return []target{t}, "", nil
+	}
 	switch store {
 	case storeKeyring:
 		if err := usable(); err != nil {
 			return nil, "", err
 		}
-		return []target{krT}, "", nil
+		return append([]target{krT}, olderEntry()...), "", nil
 	case storeFile:
 		if named != "" {
-			return []target{{file: named}}, "", nil
+			t := target{file: named}
+			if !forDelete {
+				t.bind = site
+			}
+			return keep(t)
 		}
 		if defaultTokenPath() == "" {
 			return nil, "", errors.New("no user config directory for the default token file: pass --token-file")
@@ -171,14 +201,17 @@ func targets(ctx context.Context, c *config, store string, forDelete bool) ([]ta
 		if def.file == "" {
 			return nil, "", errors.New("the default token file needs the Moodle site it is for: pass --site or set MOODLE_URL")
 		}
-		return []target{def}, "", nil
+		if forDelete {
+			return []target{def}, "", nil
+		}
+		return keep(def)
 	case "":
 		if forDelete {
 			break
 		}
 		fileT := def
 		if named != "" {
-			fileT = target{file: named}
+			fileT = target{file: named, bind: site}
 		}
 		err := usable()
 		switch {
@@ -189,9 +222,12 @@ func targets(ctx context.Context, c *config, store string, forDelete bool) ([]ta
 		case fileT.file == "":
 			return nil, "", err
 		case krErr == nil:
+			if _, _, kerr := keep(fileT); kerr != nil {
+				return nil, "", kerr
+			}
 			return []target{fileT}, "Note: " + err.Error() + "\nThe token goes to " + fileT.String() + " instead.", nil
 		}
-		return []target{fileT}, "", nil
+		return keep(fileT)
 	case storeAll:
 		if !forDelete {
 			return nil, "", usageErr("--store takes keyring or file")
@@ -206,6 +242,7 @@ func targets(ctx context.Context, c *config, store string, forDelete bool) ([]ta
 	var out []target
 	if krErr == nil {
 		out = append(out, krT)
+		out = append(out, olderEntry()...)
 	}
 	if def.file != "" {
 		out = append(out, def)
@@ -296,7 +333,7 @@ func tokenDelete(ctx context.Context, cfg *config, store string, stdout io.Write
 	if note != "" {
 		_, _ = fmt.Fprintln(stdout, note)
 	}
-	if cfg.tokenValue != "" {
+	if slices.Contains(cfg.tokenGiven, srcEnv) {
 		_, _ = fmt.Fprintln(stdout, "Note: MOODLE_TOKEN is still set in the environment; unset it yourself.")
 	}
 	return errors.Join(failed...)
@@ -306,7 +343,7 @@ func tokenDelete(ctx context.Context, cfg *config, store string, stdout io.Write
 // of another site, which a delete for this site leaves alone.
 func otherSite(cfg *config, p string) bool {
 	_, site, err := readTokenFile(p)
-	return err == nil && site != "" && site != cfg.siteKey()
+	return err == nil && site != "" && !sameSite(site, cfg.siteKey())
 }
 
 // tokenStatus lists every source and the one in use, never a token.
@@ -319,8 +356,13 @@ func tokenStatus(ctx context.Context, cfg *config, stdout io.Writer) error {
 	w := func(label, state string) { _, _ = fmt.Fprintf(stdout, "  %-30s %s\n", label, state) }
 	_, _ = fmt.Fprintf(stdout, "Site:      %s\nIn use:    %s\nSources, the first that holds a token wins:\n", cfg.siteKey(), inUse)
 	fileState := func(from string) string {
-		if cfg.TokenFile == "" || cfg.tokenFileFrom != from {
+		switch {
+		case !slices.Contains(cfg.tokenGiven, from):
 			return "not set"
+		case cfg.tokenFileFrom != from:
+			return "set, but " + cfg.tokenFileFrom + " comes first"
+		case cfg.tokenValue != "":
+			return "set, but " + srcEnv + " comes first"
 		}
 		p := expandHome(cfg.TokenFile)
 		if _, err := cfg.tokenFromFile(); err != nil {
@@ -330,8 +372,11 @@ func tokenStatus(ctx context.Context, cfg *config, stdout io.Writer) error {
 	}
 	w(srcFlagFile, fileState(srcFlagFile))
 	env := "not set"
-	if cfg.tokenValue != "" {
+	switch {
+	case cfg.tokenValue != "":
 		env = "set"
+	case slices.Contains(cfg.tokenGiven, srcEnv):
+		env = "set, but " + srcFlagFile + " comes first"
 	}
 	w(srcEnv, env)
 	w(srcEnvFile, fileState(srcEnvFile))
@@ -343,7 +388,7 @@ func tokenStatus(ctx context.Context, cfg *config, stdout io.Writer) error {
 	case site == "":
 		w(srcKeyring, "no valid site to look up")
 	default:
-		_, found, err := kr.get(ctx, site)
+		_, found, err := cfg.keyringToken(ctx, kr)
 		switch {
 		case err != nil:
 			w(srcKeyring, kr.String()+": "+err.Error())

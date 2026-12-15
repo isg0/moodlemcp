@@ -594,6 +594,19 @@ development state on `main`.
   image format cannot be downscaled; only PNG, JPEG and GIF images can"
   instead of "this file type cannot be read as text", and stops
   downscaling when the call is canceled or its time runs out.
+- `moodlemcp token set` and `moodlemcp login` no longer replace a token
+  file that holds another site's token: they stop and name `--force` (to
+  replace it) and `--token-file` (to keep each site's token in a file of
+  its own). A token file you name now gets the site line too.
+- The keyring key and a token file's site line ignore the host's case and
+  the scheme's default port (`https://Moodle.Example.org:443` and
+  `https://moodle.example.org` are one site). A keyring entry or site line
+  an older moodlemcp wrote with the site as typed is still found, and
+  `token delete` removes such an entry too.
+- `moodlemcp token status` shows a token setting that another one
+  overrides as "set, but ... comes first" instead of "not set".
+- "No Moodle token" names the keyring it asked when that keyring had no
+  token for the site, and says that a closed unlock prompt looks the same.
 
 ### Security
 

@@ -125,7 +125,7 @@ func (c *config) tokenFromFile() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if site != "" && site != c.siteKey() {
+	if site != "" && !sameSite(site, c.siteKey()) {
 		return "", fmt.Errorf("the token file %s names another Moodle site; its token is never sent to this one", path)
 	}
 	return tok, nil
