@@ -443,6 +443,12 @@ development state on `main`.
 - A function the site does not offer is a note, not an incomplete answer,
   unless the site's Moodle line has it in its mobile service (a quiz
   attempts function on 4.5 and 5.x).
+- `moodle_read_file`: an outline of one entry per page or slide gives
+  consecutive pages with the same title one entry over their range and
+  clips titles to 60 characters. A longer outline than 120 entries ends
+  with a continue value (`outline 121`) that lists the next entries, and
+  mode `outline` takes `pages` to list the entries of those pages; the
+  entries past the 120th could not be reached before.
 
 ### Fixed
 
@@ -696,6 +702,15 @@ development state on `main`.
   reads every grade item when the grade summary has `leftOut` (its points
   can then read 0 of 0) and bases gaps on the sheets' status. The LaTeX
   templates' descriptions quote the read and package check commands.
+- PDF text that a page places with the transformation matrix (`cm` inside
+  `q` ... `Q`, and a form's `/Matrix`) keeps its lines: such a slide was
+  one line before, which spoiled outline titles, headings and footer
+  removal.
+- Slides (pptx): alt text that a tool filled in by itself (`Google
+  Shape;56;p13`, `Picture 3`, `Grafik 2`, `Bild 1`, `Image 4`) is left
+  out instead of becoming `[image: ...]` lines and slide titles, and only
+  a picture's own alt text is shown (a shape after a picture showed its
+  alt text as a picture's).
 
 ### Security
 
@@ -857,3 +872,9 @@ development state on `main`.
   also finds the written-out key. Of the listings keys, only this one
   reads a file named in the document (the others load listings' own
   driver files).
+- File reading: a JPEG is refused before decoding when the decoder would
+  hold more than 200 MB, counting what the standard decoder keeps: the
+  coefficients of every block of a progressive JPEG (about 4 bytes per
+  pixel and color component on top of the picture; a 563 KB progressive
+  picture of 8000 × 6000 pixels took about 1 GB) and the extra planes of
+  a CMYK JPEG.

@@ -117,7 +117,7 @@ func (k *kit) readFileTool() *Tool {
 			"mode":     map[string]any{"type": "string", "enum": []string{"outline", "find", "read"}},
 			"query":    str("find these words"),
 			"section":  intProp("outline index", 1, 0),
-			"pages":    str("range, e.g. 3-10"),
+			"pages":    str("range, e.g. 3-10 (read, outline)"),
 			"cells":    str("sheet cells, e.g. 2!B2:D40"),
 			"entry":    str("zip entry"),
 			"continue": str("from the last answer"),
@@ -430,6 +430,8 @@ func docAnswer(out readFileOut, d *doctext.Doc, in readFileIn) (any, error) {
 		switch {
 		case in.Query != "":
 			mode = "find"
+		case strings.HasPrefix(in.Continue, cursorOutline):
+			mode = "outline"
 		case in.Section > 0 || in.Pages != "" || in.Cells != "" || in.Continue != "" || out.Cost <= wholeTokens:
 			mode = "read"
 		default:
@@ -439,7 +441,18 @@ func docAnswer(out readFileOut, d *doctext.Doc, in readFileIn) (any, error) {
 	out.Mode = mode
 	switch mode {
 	case "outline":
-		out.Outline, out.OutlineCut = d.Outline(maxOutline)
+		sel, err := outlineSelection(in)
+		if err != nil {
+			return nil, err
+		}
+		var next int
+		out.Outline, out.OutlineCut, next = d.OutlinePart(sel, maxOutline)
+		if next > 0 {
+			out.Continue = cursorOutline + strconv.Itoa(next)
+			if in.Pages != "" {
+				out.Continue += " pages " + strings.TrimSpace(in.Pages)
+			}
+		}
 		if !wantsFull(in.Detail) {
 			for i := range out.Outline {
 				out.Outline[i].Preview = ""
@@ -447,9 +460,9 @@ func docAnswer(out readFileOut, d *doctext.Doc, in readFileIn) (any, error) {
 		}
 		if d.Unit == doctext.UnitSheet {
 			out.Samples = map[string]string{}
-			for i := 1; i <= min(len(out.Outline), 5); i++ {
-				if c, err := d.Cells(i, "1:6", 1500); err == nil {
-					out.Samples[strconv.Itoa(i)] = c.Text
+			for _, sec := range out.Outline[:min(len(out.Outline), 5)] {
+				if c, err := d.Cells(sec.From, "1:6", 1500); err == nil {
+					out.Samples[strconv.Itoa(sec.From)] = c.Text
 				}
 			}
 		}
@@ -507,11 +520,40 @@ func readPart(out readFileOut, d *doctext.Doc, in readFileIn) (any, error) {
 }
 
 // Prefixes of the continue value of a cell range ("cells 2!A7:A50",
-// "formulas 2!A7:A50"; doctext's cursor syntax).
+// "formulas 2!A7:A50"; doctext's cursor syntax) and of an outline that
+// goes on ("outline 121", "outline 121 pages 40-90").
 const (
 	cursorCells    = "cells "
 	cursorFormulas = "formulas "
+	cursorOutline  = "outline "
 )
+
+// outlineSelection is the part of the outline asked for: pages, and the
+// entry an outline's continue value goes on from (with the pages it
+// carries).
+func outlineSelection(in readFileIn) (doctext.OutlineSelection, error) {
+	var sel doctext.OutlineSelection
+	pages := in.Pages
+	if in.Continue != "" {
+		rest, ok := strings.CutPrefix(in.Continue, cursorOutline)
+		first, p, hasPages := strings.Cut(rest, " pages ")
+		n, err := strconv.Atoi(first)
+		if !ok || err != nil || n < 1 {
+			return sel, docError(doctext.ErrCursor)
+		}
+		sel.First = n
+		if hasPages && pages == "" {
+			pages = p
+		}
+	}
+	if pages != "" {
+		var err error
+		if sel.From, sel.To, err = parsePages(pages); err != nil {
+			return sel, err
+		}
+	}
+	return sel, nil
+}
 
 // parseCellsCursor splits a cell range's continue value into its cells
 // ("2!A7:A50") and whether it reads formulas.

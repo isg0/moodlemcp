@@ -272,10 +272,16 @@ func numberedHeadings(ls []line) []heading {
 	return hs
 }
 
+// flatTitle is the length of a title in a flat outline (one entry per
+// page or block), where titles are first lines rather than headings.
+const flatTitle = 60
+
 // unitHeadings gives every page, slide or sheet an entry: its own title,
-// else its first line of text.
+// else its first line of text. Consecutive pages with the same title
+// share one entry, which reaches over all of them.
 func unitHeadings(d *Doc) []heading {
 	var hs []heading
+	var last string
 	seen := map[int]bool{}
 	for i, l := range d.lines {
 		if seen[l.unit] || strings.TrimSpace(l.text) == "" {
@@ -286,7 +292,11 @@ func unitHeadings(d *Doc) []heading {
 		if l.unit >= 1 && l.unit <= len(d.units) && d.units[l.unit-1].title != "" {
 			title = d.units[l.unit-1].title
 		}
-		hs = append(hs, heading{line: i, level: 1, title: clip(title, 100)})
+		if title == last {
+			continue
+		}
+		last = title
+		hs = append(hs, heading{line: i, level: 1, title: clip(title, flatTitle)})
 	}
 	return hs
 }
@@ -302,7 +312,7 @@ func blockHeadings(ls []line) []heading {
 		for j := i; j < min(i+blockLines, len(ls)) && title == ""; j++ {
 			title = strings.TrimSpace(ls[j].text)
 		}
-		hs = append(hs, heading{line: i, level: 1, title: clip(title, 80)})
+		hs = append(hs, heading{line: i, level: 1, title: clip(title, flatTitle)})
 	}
 	return hs
 }
@@ -412,17 +422,35 @@ func clip(s string, n int) string {
 // Outline returns the table of contents, at most limit entries (0: all):
 // a longer one keeps the upper levels whole and says so with cut.
 func (d *Doc) Outline(limit int) (secs []Section, cut bool) {
-	secs = d.secs
+	secs, cut, _ = d.OutlinePart(OutlineSelection{}, limit)
+	return secs, cut
+}
+
+// OutlineSelection picks a part of the outline: the entries from index
+// First on (0 or 1: from the first) whose range touches units From to To
+// (0: from the first, to the last).
+type OutlineSelection struct {
+	First, From, To int
+}
+
+// OutlinePart is Outline of the entries sel picks. When even the entries
+// of the first level are more than limit, it returns the first limit of
+// them all and next, the index of the first entry left out (else 0):
+// an OutlineSelection with First next goes on from there.
+func (d *Doc) OutlinePart(sel OutlineSelection, limit int) (secs []Section, cut bool, next int) {
+	secs = slices.DeleteFunc(slices.Clone(d.secs), func(s Section) bool {
+		return s.Index < sel.First || sel.From > 0 && s.To < sel.From || sel.To > 0 && s.From > sel.To
+	})
 	if limit <= 0 || len(secs) <= limit {
-		return slices.Clone(secs), false
+		return secs, false, 0
 	}
 	for lv := maxLevel(secs) - 1; lv >= 1; lv-- {
 		kept := slices.DeleteFunc(slices.Clone(secs), func(s Section) bool { return s.Level > lv })
 		if len(kept) <= limit {
-			return kept, true
+			return kept, true, 0
 		}
 	}
-	return slices.Clone(secs[:limit]), true
+	return secs[:limit], true, secs[limit].Index
 }
 
 func maxLevel(secs []Section) int {

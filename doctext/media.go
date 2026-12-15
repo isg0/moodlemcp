@@ -252,6 +252,106 @@ func decodedBytes(cfg image.Config) int64 {
 	return int64(cfg.Width) * int64(cfg.Height) * per
 }
 
+// jpegDecodedBytes is the memory the standard JPEG decoder holds a
+// picture in at its peak, from the frame header (SOF): the planes it
+// decodes into (gray; YCbCr; YCbCr and a black plane for four
+// components), the picture it converts them to (RGBA for an RGB JPEG,
+// CMYK for four components) and, for a progressive JPEG (SOF2), the
+// coefficients of every block it keeps between scans (256 bytes per
+// block of 8 × 8 pixels, about 4 bytes per pixel and component). A
+// frame header it cannot read counts as the largest case.
+func jpegDecodedBytes(data []byte, cfg image.Config) int64 {
+	w, h := int64(cfg.Width), int64(cfg.Height)
+	f, ok := jpegFrameOf(data)
+	if !ok {
+		return w * h * (8 + 4*4)
+	}
+	hmax, vmax := int64(1), int64(1)
+	for _, c := range f.comps {
+		hmax, vmax = max(hmax, int64(c.h)), max(vmax, int64(c.v))
+	}
+	if len(f.comps) == 1 {
+		hmax, vmax = 1, 1
+	}
+	mxx, myy := (w+8*hmax-1)/(8*hmax), (h+8*vmax-1)/(8*vmax)
+	padded := 64 * hmax * mxx * vmax * myy
+	var n int64
+	switch len(f.comps) {
+	case 1:
+		n = padded
+	case 3:
+		n = 3 * padded
+		if cfg.ColorModel == color.RGBAModel {
+			n += 4 * w * h
+		}
+	default:
+		n = 4*padded + 4*w*h
+	}
+	if f.progressive {
+		for _, c := range f.comps {
+			hi, vi := int64(c.h), int64(c.v)
+			if len(f.comps) == 1 {
+				hi, vi = 1, 1
+			}
+			n += 256 * mxx * myy * hi * vi
+		}
+	}
+	return n
+}
+
+// jpegFrame is what a JPEG's frame header says about its decoding.
+type jpegFrame struct {
+	progressive bool
+	comps       []struct{ h, v int }
+}
+
+// jpegFrameOf reads the first frame header (SOF0, SOF1 or SOF2, the
+// ones the standard decoder takes) of a JPEG.
+func jpegFrameOf(b []byte) (jpegFrame, bool) {
+	if len(b) < 2 || b[0] != 0xff || b[1] != 0xd8 {
+		return jpegFrame{}, false
+	}
+	for i := 2; i+4 <= len(b); {
+		if b[i] != 0xff {
+			return jpegFrame{}, false
+		}
+		m := b[i+1]
+		switch {
+		case m == 0xff:
+			i++ // fill byte
+			continue
+		case m == 0x01 || 0xd0 <= m && m <= 0xd7:
+			i += 2 // markers without a length
+			continue
+		}
+		n := int(b[i+2])<<8 | int(b[i+3])
+		if n < 2 || i+2+n > len(b) {
+			return jpegFrame{}, false
+		}
+		seg := b[i+4 : i+2+n]
+		if m == 0xc0 || m == 0xc1 || m == 0xc2 {
+			if len(seg) < 6 {
+				return jpegFrame{}, false
+			}
+			k := int(seg[5])
+			if k < 1 || k > 4 || len(seg) < 6+3*k {
+				return jpegFrame{}, false
+			}
+			f := jpegFrame{progressive: m == 0xc2}
+			for j := range k {
+				hv := seg[6+3*j+1]
+				f.comps = append(f.comps, struct{ h, v int }{max(1, int(hv>>4)), max(1, int(hv&0x0f))})
+			}
+			return f, true
+		}
+		if m == 0xda || m == 0xd9 {
+			return jpegFrame{}, false
+		}
+		i += 2 + n
+	}
+	return jpegFrame{}, false
+}
+
 // ImageInfo reads the format and size of a PNG, JPEG, GIF, WebP or BMP
 // image without decoding it.
 func ImageInfo(data []byte) (Image, error) {
@@ -331,7 +431,11 @@ func downscale(stop func() error, data []byte, maxSide int) (out []byte, mime st
 	case info.Format == "webp" || info.Format == "bmp":
 		return nil, "", 0, 0, ErrImageFormat
 	}
-	if info.Width*info.Height > maxPixels || info.Width <= 0 || info.Height <= 0 || decodedBytes(cfg) > MaxDecodedBytes {
+	need := decodedBytes(cfg)
+	if info.Format == "jpeg" {
+		need = jpegDecodedBytes(data, cfg)
+	}
+	if info.Width*info.Height > maxPixels || info.Width <= 0 || info.Height <= 0 || need > MaxDecodedBytes {
 		return nil, "", 0, 0, ErrTooLarge
 	}
 	if err := stop(); err != nil {
