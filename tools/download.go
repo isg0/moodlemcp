@@ -12,6 +12,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -141,6 +142,7 @@ type downloadIn struct {
 	Due      string   `json:"due,omitempty"`
 	Since    string   `json:"since,omitempty"`
 	Into     string   `json:"into,omitempty"`
+	To       string   `json:"to,omitempty"`
 	DryRun   bool     `json:"dryRun,omitempty"`
 	Detail   string   `json:"detail,omitempty"`
 }
@@ -186,7 +188,8 @@ type downloadBytes struct {
 type downloadOut struct {
 	answerMeta
 	readErrors
-	// Folder is where the files go, relative to the data folder.
+	// Folder is where the files go: relative to the data folder, or the
+	// absolute folder the user approved.
 	Folder string `json:"folder"`
 	DryRun bool   `json:"dryRun,omitempty"`
 	// PlanOnly: over the limits, nothing was fetched; Limits says which.
@@ -218,14 +221,22 @@ func (k *kit) downloadTool() *Tool {
 		"dryRun": boolProp("plan only, fetch nothing"),
 		"detail": detailProp(),
 	})
-	t := readTool(k, ToolDownload, "Download course files",
-		"Save course files into the user's download folder: course/NN section/activity/file. Fetches only new or changed files, "+
-			"never overwrites a file the user changed (the new version goes next to it). Over the limits (100 MB a file, 200 files, "+
-			"500 MB a call) it answers the plan and fetches nothing. Paths are relative to the data folder.",
+	desc := "Save course files into the user's download folder: course/NN section/activity/file. Fetches only new or changed files, " +
+		"never overwrites a file the user changed (the new version goes next to it). Over the limits (100 MB a file, 200 files, " +
+		"500 MB a call) it answers the plan and fetches nothing. Paths are relative to the data folder."
+	asks := k.reg != nil && k.reg.opts.FolderApproval
+	if asks {
+		props["to"] = strProp("absolute folder to save into (else the data folder, else the client's first root); the user approves it once", 2, 1000)
+		desc += " Any other folder (to) needs the user's approval once per session: the client asks, or the answer is a preview with a " +
+			"confirm token: show the user the folder, file count and size, and call again with the same arguments plus confirm only " +
+			"after the user agreed."
+	}
+	t := readTool(k, ToolDownload, "Download course files", desc,
 		obj(filterProps(props)),
 		[]string{moodle.FnUsersCourses, moodle.FnContents, moodle.FnAssignments, moodle.FnCoursesByField},
 		func(c *call, in downloadIn) (any, error) { return c.download(k, in) })
 	t.Group = GroupLocal
+	t.asks = asks
 	// It writes to disk (not to Moodle): not read-only, never destructive
 	// (it never overwrites a user's change), and a second call fetches
 	// nothing new.
@@ -241,7 +252,166 @@ var (
 	errSince       = inputError("since: YYYY-MM-DD or a date and time with a zone (2026-12-14T09:30+01:00)")
 	errNoDataDir   = inputError("the data folder is missing or is not a folder; check --data-dir")
 	errDataSymlink = inputError("the download folder is a symbolic link or not a folder; moodlemcp never follows one in the data folder")
+	errNoFolder    = inputError("no download folder: name one in to (an absolute folder, which the user approves) or start moodlemcp " +
+		"with --data-dir DIR (MOODLEMCP_DATA_DIR) to save into DIR/downloads without asking")
+	errPlanChanged = inputError("the files changed on Moodle since the user approved the folder; call again without confirm " +
+		"and ask the user again")
 )
+
+// FolderNotApproved is the answer when the user declined (or canceled)
+// the approval of a download folder.
+const FolderNotApproved = "Nothing was saved: the folder was not approved. Approve it when asked, name another folder in to, " +
+	"or start moodlemcp with --data-dir DIR (MOODLEMCP_DATA_DIR) to save into DIR/downloads without asking."
+
+// maxApprovals caps the folders a registry remembers as approved; past
+// it, the user is asked again.
+const maxApprovals = 1000
+
+// dlTarget is where a download goes: the data folder's download folder,
+// or a folder the user approves (abs).
+type dlTarget struct {
+	abs     string
+	approve bool
+}
+
+// downloadTarget resolves the folder: to, else the data folder, else the
+// client's first usable root.
+func (c *call) downloadTarget(k *kit, in downloadIn) (dlTarget, error) {
+	opts := k.reg.opts
+	if in.To != "" {
+		// to is in the schema only with FolderApproval.
+		p, err := datadir.Folder(in.To)
+		if err != nil {
+			return dlTarget{}, inputError(err.Error())
+		}
+		if opts.DataDir != "" && p == filepath.Clean(filepath.Join(opts.DataDir, opts.DownloadFolder)) {
+			return dlTarget{}, nil
+		}
+		return dlTarget{abs: p, approve: true}, nil
+	}
+	if opts.DataDir != "" {
+		return dlTarget{}, nil
+	}
+	if c.req.roots != nil {
+		if roots, err := c.req.roots(c.ctx); err == nil {
+			for _, r := range roots {
+				if p, err := datadir.Folder(r); err == nil {
+					return dlTarget{abs: p, approve: true}, nil
+				}
+			}
+		}
+	}
+	return dlTarget{}, errNoFolder
+}
+
+// approved checks the user's approval of the target folder: pv is the
+// question when it is not approved yet; a confirmed call records it.
+func (c *call) approved(k *kit, target dlTarget, pv *Preview) (*Preview, error) {
+	key, err := c.approvalKey(k, target.abs)
+	if err != nil {
+		return nil, errNoToken
+	}
+	switch {
+	case k.reg.isApproved(key):
+		return nil, nil
+	case !c.req.Confirmed:
+		return pv, nil
+	case !c.req.Matches(pv):
+		return nil, errPlanChanged
+	}
+	k.reg.approve(key)
+	return nil, nil
+}
+
+// openTarget opens the folder a download writes to and names it
+// (folder: the data folder's download folder, or "." for an approved
+// folder); closeAll closes what it opened.
+func openTarget(k *kit, target dlTarget) (dl *datadir.Dir, folder string, closeAll func(), err error) {
+	if target.approve {
+		if dl, err = datadir.OpenFolder(target.abs); err != nil {
+			return nil, "", nil, inputError(err.Error())
+		}
+		return dl, ".", func() { _ = dl.Close() }, nil
+	}
+	root, err := datadir.Open(k.reg.opts.DataDir)
+	if err != nil {
+		return nil, "", nil, errNoDataDir
+	}
+	folder = k.reg.opts.DownloadFolder
+	if folder == "." {
+		return root, folder, func() { _ = root.Close() }, nil
+	}
+	if dl, err = root.Sub(folder); err != nil {
+		_ = root.Close()
+		return nil, "", nil, errDataSymlink
+	}
+	return dl, folder, func() { _ = dl.Close(); _ = root.Close() }, nil
+}
+
+// approvalKey is the keyed hash of a folder approval: the folder, the
+// session and the user's token.
+func (c *call) approvalKey(k *kit, folder string) (string, error) {
+	token, err := c.s.Token(c.ctx)
+	if err != nil {
+		return "", err
+	}
+	return k.reg.confirm.binding("folder-approval", []byte(folder), c.s.ID(), token), nil
+}
+
+func (r *Registry) isApproved(key string) bool {
+	r.approvedMu.Lock()
+	defer r.approvedMu.Unlock()
+	return r.approved[key]
+}
+
+func (r *Registry) approve(key string) {
+	r.approvedMu.Lock()
+	defer r.approvedMu.Unlock()
+	if r.approved == nil {
+		r.approved = map[string]bool{}
+	}
+	if len(r.approved) < maxApprovals {
+		r.approved[key] = true
+	}
+}
+
+// approvalPreview is what the user approves: the exact folder, and the
+// files the selection would save there now (count and Moodle's sizes).
+func approvalPreview(folder string, items []*dlItem, courses []downloadCourse, into []string) *Preview {
+	files, bytes := 0, int64(0)
+	for _, it := range items {
+		if it.status == "" {
+			files++
+			bytes += it.size
+		}
+	}
+	names := make([]string, 0, len(courses))
+	for _, co := range courses {
+		names = append(names, co.Course)
+	}
+	sub := folder
+	if len(into) > 0 {
+		sub = filepath.Join(append([]string{folder}, into...)...)
+	}
+	return &Preview{
+		Summary: "Save " + plural(files, "file") + " (" + sizeText(bytes) + ") from Moodle into the folder " + folder +
+			"? The approval holds for this folder until moodlemcp stops.",
+		Details: map[string]any{"folder": folder, "savesInto": sub, "files": files, "bytes": bytes, "courses": names},
+		Warning: "moodlemcp creates files and folders only inside this folder, never follows a symbolic link there and never " +
+			"overwrites a file you changed.",
+	}
+}
+
+// sizeText is a byte count for people (KB, MB).
+func sizeText(n int64) string {
+	switch {
+	case n >= 1<<20:
+		return strconv.FormatFloat(float64(n)/(1<<20), 'f', 1, 64) + " MB"
+	case n >= 1<<10:
+		return strconv.FormatFloat(float64(n)/(1<<10), 'f', 1, 64) + " KB"
+	}
+	return strconv.FormatInt(n, 10) + " bytes"
+}
 
 // dlItem is one file of the plan.
 type dlItem struct {
@@ -280,8 +450,12 @@ type manifest struct {
 }
 
 func (c *call) download(k *kit, in downloadIn) (any, error) {
-	if k.reg == nil || k.reg.opts.DataDir == "" {
+	if k.reg == nil {
 		return nil, errNoDataDir
+	}
+	target, err := c.downloadTarget(k, in)
+	if err != nil {
+		return nil, err
 	}
 	into, err := intoParts(in.Into)
 	if err != nil {
@@ -318,19 +492,18 @@ func (c *call) download(k *kit, in downloadIn) (any, error) {
 			cs, subjectBy, terms = named, "course name", nil
 		}
 	}
-	root, err := datadir.Open(k.reg.opts.DataDir)
-	if err != nil {
-		return nil, errNoDataDir
-	}
-	defer func() { _ = root.Close() }()
-	folder := k.reg.opts.DownloadFolder
-	dl := root
-	if folder != "." {
-		if dl, err = root.Sub(folder); err != nil {
-			return nil, errDataSymlink
+	var probs problems
+	items, links := c.downloadPlan(cs, in, into, terms, since, now, &probs, &out)
+	if target.approve {
+		if pv, err := c.approved(k, target, approvalPreview(target.abs, items, out.Courses, into)); pv != nil || err != nil {
+			return pv, err
 		}
-		defer func() { _ = dl.Close() }()
 	}
+	dl, folder, closeAll, err := openTarget(k, target)
+	if err != nil {
+		return nil, err
+	}
+	defer closeAll()
 	shown := func(rel string) string {
 		if folder == "." {
 			return rel
@@ -341,8 +514,9 @@ func (c *call) download(k *kit, in downloadIn) (any, error) {
 	if len(into) == 0 {
 		out.Folder = cmp.Or(folder, ".")
 	}
-	var probs problems
-	items, links := c.downloadPlan(cs, in, into, terms, since, now, &probs, &out)
+	if target.approve {
+		out.Folder = filepath.Join(append([]string{target.abs}, into...)...)
+	}
 	for i := range out.Courses {
 		out.Courses[i].Subject = subjectBy
 		out.Courses[i].Folder = shown(out.Courses[i].Folder)
@@ -819,4 +993,12 @@ func diskReason(err error) string {
 		return "the file could not be read or written in the data folder (" + pe.Op + ")"
 	}
 	return "the data folder could not be read or written"
+}
+
+// plural is a count with its noun ("1 file", "3 files").
+func plural(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return strconv.Itoa(n) + " " + noun + "s"
 }

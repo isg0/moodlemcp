@@ -97,11 +97,16 @@ func readTool[In any](k *kit, name, title, desc string, schema map[string]any, f
 			return nil, err
 		}
 		c.partial = partialTools[name]
+		c.req = r
 		c.wantZone = t.zoned
 		if t.zoned {
 			c.hostZone()
 		}
 		v, err := fn(c, in)
+		if pv, ok := v.(*Preview); ok && err == nil {
+			// The call waits for the user's approval (a tool that asks).
+			return &Result{Preview: pv, Requests: c.ws.Requests}, nil
+		}
 		v = c.withZone(v)
 		if err != nil {
 			return &Result{Requests: c.ws.Requests}, err

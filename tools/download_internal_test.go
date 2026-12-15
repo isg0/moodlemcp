@@ -73,3 +73,15 @@ func TestDownloadReasons(t *testing.T) {
 		}
 	}
 }
+
+func TestSizeTextAndPlural(t *testing.T) {
+	t.Parallel()
+	for n, want := range map[int64]string{12: "12 bytes", 2048: "2.0 KB", 3 << 20: "3.0 MB"} {
+		if got := sizeText(n); got != want {
+			t.Errorf("%d: %q", n, got)
+		}
+	}
+	if plural(1, "file") != "1 file" || plural(2, "file") != "2 files" {
+		t.Error("plural")
+	}
+}

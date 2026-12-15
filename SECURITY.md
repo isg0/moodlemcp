@@ -56,10 +56,14 @@ security fixes.
 - the safety rules of the prompts: the read and name checks before a
   LaTeX compile and the rule that executed checks run only the model's own code.
 - `moodle_download` and `moodlemcp download`: writing only below the data
-  folder (`--data-dir`, through `os.Root`, refusing every symbolic link in
-  it), never overwriting a file the user changed, fetching only the
-  course's own files, its limits, and that it is offered over stdio only
-  and never in HTTP mode.
+  folder (`--data-dir`) or a folder the user approved in the client
+  (`to`, through MCP elicitation or the confirm token, bound to that
+  folder, session and token, held in memory only), through `os.Root`,
+  refusing every symbolic link in it and on the way to an approved
+  folder, and refusing the file system's root, the home folder or one
+  above it and system folders; never overwriting a file the user changed,
+  fetching only the course's own files, its limits, and that it is
+  offered over stdio only and never in HTTP mode.
 
 **Out of scope:** problems in Moodle itself, or in your institution's Moodle
 site. Report those to the Moodle project (<https://moodle.org/security>) or
