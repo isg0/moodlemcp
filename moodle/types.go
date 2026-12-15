@@ -141,7 +141,11 @@ type Section struct {
 	Visible          *int     `json:"visible,omitempty"`
 	UserVisible      *Bool    `json:"uservisible,omitempty"`
 	AvailabilityInfo string   `json:"availabilityinfo,omitempty"`
-	bad              string
+	// Component is the delegate component of a delegated section
+	// ("mod_subsection"; empty for a section of the course itself), as
+	// core_course_get_contents declares it in 4.5 and 5.3.
+	Component string `json:"component,omitempty"`
+	bad       string
 }
 
 // ContentsReq reads a course's contents: all of it, or with cmid > 0 only

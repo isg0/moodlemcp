@@ -500,6 +500,23 @@ development state on `main`.
   last changed, discussion hits their `discussionId` and `forumId`, and
   the course-cap note names only arguments the search takes.
 
+- Course filters: the semester date windows no longer overlap
+  at October 1 and April 1 (half open, in the user's time zone); a name
+  with "WS25/SS26" names both semesters, and a bad year pair
+  ("INF-WS25-01", "SS2026-10") keeps the first year; a blank semester is
+  refused instead of meaning every term; the semester argument says a
+  winter semester is named by the year it starts in. The teacher filter
+  matches word by word from the start of a word without titles ("Prof.
+  Müller" and "Müller, Ada" find Ada Müller, "Ott" no longer finds
+  Scott), and its teachers list names only the courses the answer kept.
+- Section dates: "12.11.-18.11." is a range, "Kapitel 2.10." is a chapter,
+  "KW 45" is that calendar week; a delegated section (subsection) of a
+  weekly course gets no week dates.
+- `moodle_forum_discussions` with unread says that Moodle counts posts
+  older than forum_oldpostdays (14 days by default) as read;
+  `moodle_notifications` drops the "only the 50 newest" note when the page
+  already holds everything the filters keep.
+
 ### Security
 
 - Redaction covers private access keys and `token=`-style credentials in

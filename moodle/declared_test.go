@@ -24,7 +24,7 @@ var declared = map[string][]string{
 		"functions", "functions.name", "functions.version"},
 	FnUsersCourses: {"id", "shortname", "fullname", "idnumber", "summary", "startdate", "enddate", "category", "progress",
 		"completed", "lastaccess", "hidden", "visible", "showgrades"},
-	FnContents: {"id", "name", "section", "summary", "visible", "uservisible", "availabilityinfo", "modules", "modules.id",
+	FnContents: {"id", "name", "section", "summary", "visible", "uservisible", "availabilityinfo", "component", "modules", "modules.id",
 		"modules.name", "modules.instance", "modules.modname", "modules.url", "modules.description", "modules.visible",
 		"modules.uservisible", "modules.availabilityinfo", "modules.dates", "modules.dates.label", "modules.dates.timestamp",
 		"modules.completiondata", "modules.completiondata.state", "modules.completiondata.timecompleted",
