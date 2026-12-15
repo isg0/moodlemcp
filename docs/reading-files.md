@@ -56,6 +56,13 @@ is the `doctext` package; it works in memory and writes nothing to disk.
   in a text or code file the range counts lines), or `find` words
   (`mode: "find"` with `query`). Find ignores case and accents, so "prufung" finds
   "Prüfung", and returns the section and a snippet for each hit.
+- An outline of one entry per page or slide gives consecutive pages with
+  the same title one entry over their range, and clips titles to 60
+  characters. An outline of more than 120 entries keeps its upper levels
+  (`outlineCut`); when its first level alone has more, it lists the first
+  120 and ends with `continue` (`"outline 121"`); pass it back for the
+  next ones. `mode: "outline"` also takes `pages`, for the
+  entries of that range only.
 - One answer carries at most about 16,000 characters (about 4,000
   tokens). A longer part ends with `continue`; pass that value back to get
   the rest.
@@ -112,7 +119,8 @@ compression bombs:
   stream names at most 8 filters;
 - a picture scaled down takes at most 200 MB decoded
   (`doctext.MaxDecodedBytes`) and 50 million pixels; a larger one is
-  refused as too large before it is decoded;
+  refused as too large before it is decoded. For a progressive JPEG the
+  decoder's coefficients count too, and for a CMYK JPEG its extra planes;
 - the tool's time limit, which the PDF object scan and the image
   downscaling check as they go.
 

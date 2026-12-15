@@ -150,9 +150,16 @@ drops unread).
   `xdg-mime default`, which needs xdg-utils and a desktop session;
   Windows: `HKCU\Software\Classes\moodlemcp`). When the browser asks
   whether to open the link, allow it: the link comes back to the waiting
-  login by itself, over a socket in a directory only you can open. If the
-  program moves, the next `login --browser` registers it again;
-  `moodlemcp login --unregister` removes the handler.
+  login by itself, over a socket in a directory only you can open (on
+  Windows the login checks its access list first; an open one means the
+  link is pasted instead). If the program moves, the next
+  `login --browser` registers it again;
+  `moodlemcp login --unregister` removes the handler. A
+  `moodlemcp-url.desktop` that moodlemcp did not write is left as it is,
+  and the login asks for the paste; when `xdg-mime` still names another
+  handler for these links, the login says so in one line and waits all
+  the same. When stdin has ended without a link (not a terminal), the
+  login waits up to 15 minutes for the click.
   The desktop hands the link, which holds the token, to the handler on
   its command line, which other users of the machine may see for a
   moment: on a shared machine run `moodlemcp login --unregister` once
@@ -582,6 +589,7 @@ Prompts and resources:
 | `this is not the app link from Moodle's page: …` | `login --browser` takes the address of the link on the page Moodle shows after you sign in: right-click the link that launches the app, choose **Copy link address**, paste it |
 | `the link is from another Moodle site or another login attempt: …` | Run `moodlemcp login --browser` again and copy the link from the page of that run; use the site address Moodle itself uses (the one the browser shows) |
 | `the link from Moodle's page is needed` | Paste the link at the prompt |
+| `no link came from the browser in 15 minutes: run "moodlemcp login --browser" again` | Nothing was pasted and no click came back; run the login again and click the link, or paste it at a terminal |
 | `--username does not go with --browser: …` | `login --browser` signs in on Moodle's page; leave out `--username` |
 | `Could not register moodlemcp:// links (…): paste the link instead.` | The login goes on with the paste prompt. On Linux install xdg-utils (`xdg-mime`) and run it in a desktop session; the reason in parentheses names what was missing |
 | `The link cannot come back by itself this time (another moodlemcp login is waiting for a click already); …` | Finish or cancel the other `login --browser` first, or paste the link |
@@ -696,7 +704,10 @@ whose Moodle course contacts (the teachers, as the site lists them on the
 course) has that name: every word you give must start a word of the
 name, in any order (`Müller, Ada` finds Ada Müller, `Ott` does not find
 Scott), with or without umlauts written out, and titles such as `Prof.`
-or `Dr.` are left out on both sides. Both work on
+or `Dr.` are left out on both sides. When no course matches,
+`moodle_overview`, `moodle_due` and `moodle_my_courses` say so in a
+`note` (never quoting the name); the first two add, unless the term is
+`all`, that term `all` searches every course. Both work on
 `moodle_overview`, `moodle_due`, `moodle_whats_new`, `moodle_my_courses`
 and `moodle_search`. Every read tool that takes a `courseId` also takes
 `course`, the course's short name (`"ALGO"`, any case, one of your own
@@ -707,8 +718,8 @@ teacher questions to them.
 
 | Tool | Answers |
 | --- | --- |
-| `moodle_overview` | How many courses am I in this semester, what is coming up: courses with your role, due and open counts, grade, the next deadlines; with `detail: "full"` each course's teachers |
-| `moodle_due` | What do I have to hand in this week: assignments (sheets) and quizzes with my state (not submitted, draft, submitted, graded), overdue work, quizzes open now, the maximum points (`maxPoints`) |
+| `moodle_overview` | How many courses am I in this semester, what is coming up: courses with your role, due and open counts, grade, the next deadlines; with `detail: "full"` each course's teachers. A quiz open now that closes after the window (or never) is listed with `afterWindow` and counted in `counts.openLater`, not as due, and a `note` names the `days` of `moodle_due` that reach it |
+| `moodle_due` | What do I have to hand in this week: assignments (sheets) and quizzes with my state (not submitted, draft, submitted, graded), overdue work, quizzes open now, the maximum points (`maxPoints`); `counts.openLater` counts the open quizzes due after the window |
 | `moodle_grade_summary` | My points per course so far against the maximum, course total and rank; with `detail: "full"` every grade item with range, letter, weight, average, rank, feedback and graded date |
 | `moodle_admission_progress` | How many points I still need for the exam admission, under the rule you state (or the host app's saved rule; never an invented one) |
 | `moodle_whats_new` | What changed since yesterday (or any time): files, settings, my new grades, new forum discussions |
@@ -727,14 +738,14 @@ Detail tools (always on):
 | Tool | What it returns |
 | --- | --- |
 | `moodle_my_courses` | Your courses with your role, progress and dates; with `detail: "full"` also id number, category, completion, last access and teachers |
-| `moodle_course_contents` | Sections and activities of a course, files, dates, completion, restrictions; with `detail: "full"` each section's dates (from the weekly course format, else from dates in the section's name: `12.11.`, `12.11.-18.11.`, `2026-11-12`, `12. November`, `November 12`, or a calendar week `KW 45`, Monday to Sunday; `Kapitel 2.10.` and `1.2.` are chapter numbers, not dates; a subsection of a weekly course gets dates from its name only) and which section is the current and which the highlighted one, for "what is this week" and "when is the next lecture" |
+| `moodle_course_contents` | Sections and activities of a course, files, dates, completion, restrictions; with `detail: "full"` each section's dates (from the weekly course format, else from dates in the section's name: `12.11.`, `12.11.-18.11.`, `2026-11-12`, `12. November`, `November 12`, or a calendar week `KW 45`, Monday to Sunday; `Kapitel 2.10.` and `1.2.` are chapter numbers, not dates; a subsection of a weekly course gets dates from its name only) and which section is the current and which the highlighted one, for "what is this week" and "when is the next lecture". With `moduleId` it answers only the section that holds that activity |
 | `moodle_assignments` | Assignments with your submission and grading status (this semester's courses, or one course) |
 | `moodle_calendar_events` | Course, group and activity events around today |
-| `moodle_forum_discussions` | Forums of a course (with the unread posts where Moodle tracks the forum for you), or the discussions of one forum, newest first, with their unread posts; `forum: "announcements"` reads the course's announcements forum, `unread` keeps only discussions with unread posts, `since` only those changed since a date (the list of forums itself is not filtered by `since`, and a `note` says so). Moodle counts posts older than its read-tracking limit (`forum_oldpostdays`, 14 days by default) as read, so `unread` never lists them; a `note` says so, and `since` finds them |
+| `moodle_forum_discussions` | Forums of a course (with the unread posts where Moodle tracks the forum for you), or the discussions of one forum, newest first, with their unread posts; `forum: "announcements"` reads the course's announcements forum, `unread` keeps only discussions with unread posts, `since` only those changed since a date (the list of forums itself is not filtered by `since`, and a `note` says so). Moodle counts posts older than its read-tracking limit (`forum_oldpostdays`, 14 days by default) as read, so `unread` never lists them; a `note` says so, and `since` finds them. A full page of discussions names `nextPage` (with `since`, only while the page's last discussion is not older than `since`) |
 | `moodle_forum_posts` | The posts of one discussion |
 | `moodle_course_participants` | Names and roles only; `roles` picks roles. Concise lists everyone but the students and counts them in `studentCount`; `detail: "full"` lists all. Moodle answers at most 1000 members per read: with `roles` the tool reads further pages up to 5000 and filters them; without, a `note` says only the first 1000 (in Moodle's order) were read |
 | `moodle_quizzes` | Quizzes with your best grade |
-| `moodle_course_resources` | Pages, files, links and folders; a kind the site does not offer says so in `pageError`, `resourceError`, `urlError` or `folderError` |
+| `moodle_course_resources` | Pages, files, links and folders as activities, without the files' links (`moodle_course_contents` answers those); a kind the site does not offer says so in `pageError`, `resourceError`, `urlError` or `folderError` |
 | `moodle_my_groups` | Your groups per course |
 | `moodle_recordings` | BigBlueButton recordings |
 | `moodle_notifications` | Your own Moodle notifications (the bell), newest first: subject, text, link, time and read state, with Moodle's unread count; `unread`, `since` and `limit` (default 20, at most 50) filter. Reading marks nothing read. Not offered under a course limit (`--courses`), since notifications span every course |
@@ -743,8 +754,8 @@ Course files and search (always on):
 
 | Tool | What it returns |
 | --- | --- |
-| `moodle_read_file` | One course file as text: PDF, Word, slides with speaker notes, spreadsheets, OpenDocument, RTF, HTML, Markdown, text, code, LaTeX, notebooks, JSON and YAML, SVG, and the entries of zip and tar archives. Give `courseId` and a file link from a moodlemcp answer. Small files come whole; larger ones answer an outline with ranges and token estimates, then a `section`, `pages`, `cells` or the hits of `mode: "find"`, with `continue` for the rest. `as` sends the file itself (`original`; image content only for PNG, JPEG, GIF and WebP by their bytes, every other file as an embedded resource), an image scaled to 1024 pixels (`image`) or an SVG's markup or a sheet's formulas (`source`). A file linked from the course's contents is read only when the link stays in that course. See [docs/reading-files.md](docs/reading-files.md) |
-| `moodle_search` | Words in your courses: section names and summaries, activity names and descriptions, pages, labels, the newest discussions of up to 20 forums (25 each, announcements first) and file names. Any of the words; a hit with more of them, or with them in its name, ranks first (`sort: "relevance"`), or the latest change comes first (`sort: "newest"`). Words match as words: a word matches at the start of a word, with at most a short ending (`exam` finds "exams" but not "Example", `Termin` not "determine", `Test` not "contest"); a word of six letters or more matches fully only with a known ending (`Termin` finds "Termine" and "Terminen", not "Terminal"), and also inside a compound after at least three letters (`Klausur` finds "Abschlussklausur"), and a shorter one at the start of a compound (`Bonus` finds "Bonuspunkte"), both weighted half. Case and accents do not matter, and an umlaut matches written out too (`Prüfung`, `Pruefung`); a "quoted phrase" matches only as those words in that order, inside files too. Each hit names its course, section, kind, link and dates; a discussion hit also its `discussionId` and `forumId` for `moodle_forum_posts`. `includeFiles` also searches inside course files (outline titles and text, by the same rules) within a budget of 8 files and 40 MB per call (a failed download counts too), files that name a word or look like scripts, slides, tutorials, solutions or sheets first; a file hit names the outline entry and the page for `moodle_read_file`. It needs `moodle_read_file`: where that tool is not offered, or the host's check of that fails, `includeFiles` is ignored and the files are left out, with a note. `kinds` and `limit` (default 20, at most 50) narrow it |
+| `moodle_read_file` | One course file as text: PDF, Word, slides with speaker notes, spreadsheets, OpenDocument, RTF, HTML, Markdown, text, code, LaTeX, notebooks, JSON and YAML, SVG, and the entries of zip and tar archives. Give `courseId` and a file link from a moodlemcp answer. Small files come whole; larger ones answer an outline with ranges and token estimates, then a `section`, `pages`, `cells` or the hits of `mode: "find"`, with `continue` for the rest. An outline of one entry per page joins pages of the same title, and one whose first level has more than 120 entries goes on with `continue` (`mode: "outline"` takes `pages` too). `as` sends the file itself (`original`; image content only for PNG, JPEG, GIF and WebP by their bytes, every other file as an embedded resource), an image scaled to 1024 pixels (`image`) or an SVG's markup or a sheet's formulas (`source`). A file linked from the course's contents is read only when the link stays in that course. See [docs/reading-files.md](docs/reading-files.md) |
+| `moodle_search` | Words in your courses: section names and summaries, activity names and descriptions, pages, labels, the newest discussions of up to 20 forums (25 each; the newest course's forums first, its announcements first in each course; a `note` counts the forums left out) and file names. Any of the words; a hit with more of them, or with them in its name, ranks first (`sort: "relevance"`), or the latest change comes first (`sort: "newest"`). Words match as words: a word matches at the start of a word, with at most a short ending (`exam` finds "exams" but not "Example", `Termin` not "determine", `Test` not "contest"); a word of six letters or more matches fully only with a known ending (`Termin` finds "Termine" and "Terminen", not "Terminal"), and also inside a compound after at least three letters (`Klausur` finds "Abschlussklausur"), and a shorter one at the start of a compound (`Bonus` finds "Bonuspunkte"), both weighted half. Case and accents do not matter, and an umlaut matches written out too (`Prüfung`, `Pruefung`); a "quoted phrase" matches only as those words in that order, inside files too. Each hit names its course, section, kind, link and dates; a discussion hit also its `discussionId` and `forumId` for `moodle_forum_posts`. `includeFiles` also searches inside course files (outline titles and text, by the same rules) within a budget of 8 files and 40 MB per call (a failed download counts too), files that name a word or look like scripts, slides, tutorials, solutions or sheets first; a file hit names the outline entry and the page for `moodle_read_file`. It needs `moodle_read_file`: where that tool is not offered, or the host's check of that fails, `includeFiles` is ignored and the files are left out, with a note. `kinds` and `limit` (default 20, at most 50) narrow it. A search without hits says what to try in a `note` (term `all`, other words or the course's language, `includeFiles`, where they apply) |
 
 Every tool above answers concisely unless you ask for `detail: "full"`, and
 declares an output schema (structured content, with the same JSON as text).
@@ -924,16 +935,21 @@ read, and no TeX setting stops that: `openin_any` does not stop absolute
 reads (since TeX Live 2026 it is a no-op, its `texmf.cnf` says so, and
 before that absolute paths often passed it). So before every LaTeX
 compile the prompts make the client run two checks on the document, and
-each must print nothing. The read check (`grep -nE` with the pattern
+each must print nothing. The read check (`grep -anE` with the pattern
 `templates.LaTeXReadCheck`, or `Select-String` in PowerShell) finds the
 common ways to read a file. The name check holds where that list ends:
 every command and environment must be on an allowlist, the template's
 own and common math and text ones (`templates.LaTeXAllowed`, run as
-`templates.LaTeXNameCheck`), which refuses every way to build the name
+`templates.LaTeXNameCheck`: `grep -aoE ... | grep -avxE ...`), which refuses every way to build the name
 of a read (`\UseName{input}`, `\begin{input}`, `\@@input`). A document
 that needs a name the check refuses (a backslash in a code listing) is
 written in Typst instead. The client also compares the package lines
-with the template's own (`templates.LaTeXPackageCheck`). Text from
+with the template's own (`templates.LaTeXPackageCheck`). Every check
+uses `grep -a`: a NUL byte, which TeX ignores, made grep take the file
+for binary and print nothing, so the document passed. The templates load
+no `inputenc` (pdfLaTeX reads UTF-8 by default since 2018): its encoding
+switch would let a code listing option read any file, and the package
+check keeps it out. Text from
 Moodle goes into either document escaped, never as markup, and folder
 names are made of letters, digits, `-` and `_` only.
 

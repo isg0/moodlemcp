@@ -871,3 +871,40 @@ decided:
   one picture at a time; a second one waits within its time limit, then
   gets the files-busy text. Sheets left out for a limit carry the note
   that only the first part was read.
+
+## Addendum 2026-12-15: listings encoding, open quizzes, table cells, `--paste`
+
+Decisions on a listing option that reads a file, a
+count that mixed two windows, words run together in HTML text and a
+token on a command line. What was decided:
+
+- **The templates load no inputenc, instead of an allowlist of listings
+  keys.** listings hands its `inputencoding` key to inputenc, which reads
+  `value.def`, so a code listing option put another file into the PDF
+  past both checks. keyval builds a key's name with `\csname`, so macros
+  can spell it, and no list of keys found in the text sees every form.
+  Without inputenc the key reads nothing, however it is spelled.
+  pdfLaTeX reads UTF-8 by default since 2018, so the templates lose
+  nothing, and the package check keeps inputenc out. The read check also
+  finds the written-out key. Every check reads the file with `grep -a`:
+  a NUL byte, which TeX ignores, made grep take the file for binary and
+  print nothing.
+- **Open quizzes due later count in `openLater`, and later assignments
+  stay out.** `moodle_overview` counted a quiz open now that closes
+  weeks later as due this week, next to the assignments with the same
+  deadline that it left out. Such a quiz stays in the list
+  (`afterWindow`) but counts in `counts.openLater`, not in due or
+  needsAction, and a note names the `days` of `moodle_due` that reach
+  the last of them. The assignments due after the window are not listed:
+  they are not due this week, and `moodle_due` with that `days` lists
+  them.
+- **Table cells are spaces in HTML text.** `moodle.HTMLText` starts a
+  new line at rules, tables, rows, lists, headings, blocks and line
+  breaks, and puts a space between table cells (`td`, `th`), so a row
+  stays on one line and its words stay apart.
+- **`login --browser --paste` for shared machines.** The desktop starts
+  the link handler with the app link, which holds the token, on its
+  command line, where other users may see it for a moment. `--paste`
+  registers no handler and waits for no click; it takes only the pasted
+  link. The default stays the click, which most single-user machines
+  want.
