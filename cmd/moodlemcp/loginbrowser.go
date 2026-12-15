@@ -14,9 +14,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // "moodlemcp login --browser" signs in the way the Moodle app does on a
@@ -51,18 +53,32 @@ var (
 	errBrowserUsername = usageErr("--username does not go with --browser: you sign in on Moodle's page in the browser")
 )
 
-// browserSteps is what the user does; %[1]s is the site, %[2]s the address.
+// browserSteps is what the user does; %[1]s is the site, %[2]s the
+// address, %[3]s pasteSteps or clickSteps.
 const browserSteps = `Sign in to %[1]s in your browser the way the Moodle app does:
-  1. Open this address in your browser and sign in as usual (single sign-on works):
+  1. moodlemcp opens this address in your browser (else open it yourself);
+     sign in there as usual (single sign-on works):
      %[2]s
-  2. Moodle then shows a page with a link that launches the app. If the browser
-     offers to open an app, cancel that.
-  3. Right-click that link and choose "Copy link address" (or "Copy link").
-  4. Paste it below. It holds your token: it is not shown, and do not share it.
-The address is good for this run only. If Moodle shows an error instead (web
+%[3]sThe address is good for this run only. If Moodle shows an error instead (web
 services or the app service off, an account that may not have a token), only
 the site's Moodle administrators can change that. If Moodle says the mobile app
 plugin is not enabled or configured, sign out of Moodle and open the address again.
+`
+
+// pasteSteps: the link is copied and pasted.
+const pasteSteps = `  2. Moodle then shows a page with a link that launches the app. If the browser
+     offers to open an app, cancel that.
+  3. Right-click that link and choose "Copy link address" (or "Copy link").
+  4. Paste it below. It holds your token: it is not shown, and do not share it.
+`
+
+// clickSteps: the link comes back through the link handler, or is pasted.
+const clickSteps = `  2. Moodle then opens a link that launches the app. When the browser asks
+     whether to open it (with moodlemcp or xdg-open), allow it:
+     the link comes back to this login by itself.
+  3. If nothing comes back (the site may send the link to its own app), right-click
+     the link on Moodle's page, choose "Copy link address" (or "Copy link") and
+     paste it below. It holds your token: it is not shown, and do not share it.
 `
 
 // newPassport is a random passport for launch.php.
@@ -121,8 +137,20 @@ func decodeAppLink(site *url.URL, passport, link string) (string, error) {
 	return parts[1], nil
 }
 
+// Lines about opening the browser.
+const (
+	browserOpened    = "Opened the address in your browser."
+	browserNotOpened = "Could not open a browser here: open the address above in your browser yourself."
+)
+
+// browserOptions are login --browser's settings beyond the config.
+type browserOptions struct {
+	noOpen bool    // --no-open: only print the address
+	desk   desktop // the browser and the link handler
+}
+
 // loginBrowser is "moodlemcp login --browser".
-func loginBrowser(ctx context.Context, cfg *config, store string, stdin io.Reader, stdout, stderr io.Writer) error {
+func loginBrowser(ctx context.Context, cfg *config, store string, opts browserOptions, stdin io.Reader, stdout, stderr io.Writer) error {
 	site, err := parseLoginSite(cfg)
 	if err != nil {
 		return err
@@ -131,6 +159,8 @@ func loginBrowser(ctx context.Context, cfg *config, store string, stdin io.Reade
 	if err != nil {
 		return err
 	}
+	// The handoff writes to stderr while the prompt waits.
+	stderr = &lockedWriter{w: stderr}
 	if note != "" {
 		_, _ = fmt.Fprintln(stderr, note)
 	}
@@ -138,18 +168,123 @@ func loginBrowser(ctx context.Context, cfg *config, store string, stdin io.Reade
 	if err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(stderr, browserSteps, site.Host, browserLoginURL(site, passport))
-	link, err := readSecret(ctx, bufio.NewReader(stdin), stdin, "Link address (not shown, never stored): ", stderr)
-	if err != nil {
-		return err
+	ln := listenForClick(ctx, opts.desk, stderr)
+	steps := pasteSteps
+	if ln != nil {
+		steps = clickSteps
 	}
-	if strings.TrimSpace(link) == "" {
-		return errBrowserEmpty
+	addr := browserLoginURL(site, passport)
+	_, _ = fmt.Fprintf(stderr, browserSteps, site.Host, addr, steps)
+	if !opts.noOpen {
+		if opts.desk.openURL(ctx, addr) == nil {
+			_, _ = fmt.Fprintln(stderr, browserOpened)
+		} else {
+			_, _ = fmt.Fprintln(stderr, browserNotOpened)
+		}
 	}
-	tok, err := decodeAppLink(site, passport, link)
+	check := func(link string) (string, error) {
+		if strings.TrimSpace(link) == "" {
+			return "", errBrowserEmpty
+		}
+		return decodeAppLink(site, passport, link)
+	}
+	tok, err := awaitLink(ctx, ln, check, stdin, stderr)
 	if err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(stdout, "Logged in to %s through the browser.\n", site.Host)
 	return saveLogin(ctx, cfg, ts[0], tok, stdout)
+}
+
+// listenForClick registers the link handler when it is not yet and
+// listens for the link a click hands over; nil when the link can only be
+// pasted. It says in one line what it registered or why it could not.
+func listenForClick(ctx context.Context, desk desktop, stderr io.Writer) net.Listener {
+	changed, err := desk.ensureLinkHandler(ctx)
+	switch {
+	case errors.Is(err, errLinkUnsupported):
+		return nil
+	case err != nil:
+		_, _ = fmt.Fprintf(stderr, "moodlemcp could not register moodlemcp:// links with your desktop (%v); copy the link as below.\n", err)
+		return nil
+	case changed:
+		_, _ = fmt.Fprintln(stderr, "Registered moodlemcp:// links with your desktop, so the link on Moodle's page comes back here by itself "+
+			"(\"moodlemcp login --unregister\" undoes that).")
+	}
+	ln, err := listenHandoff(ctx, desk.runDir)
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "The link cannot come back by itself this time (%v); copy it as below.\n", err)
+		return nil
+	}
+	return ln
+}
+
+// linkResult is a link's token, or why there is none.
+type linkResult struct {
+	tok string
+	err error
+}
+
+// awaitLink waits for the link at the prompt and, with ln, from a click
+// at the same time: the first link check takes wins, and a pasted link it
+// refuses ends the login as before. A click's refused link is only
+// noted. When the click wins, the prompt ends with the terminal's echo
+// set back.
+func awaitLink(ctx context.Context, ln net.Listener, check func(string) (string, error), stdin io.Reader, stderr io.Writer) (string, error) {
+	pctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	pasted := make(chan linkResult, 1)
+	go func() {
+		link, err := readSecret(pctx, bufio.NewReader(stdin), stdin, "Link address (not shown, never stored): ", stderr)
+		if err != nil {
+			pasted <- linkResult{err: err}
+			return
+		}
+		tok, err := check(link)
+		pasted <- linkResult{tok, err}
+	}()
+	if ln == nil {
+		r := <-pasted
+		return r.tok, r.err
+	}
+	clicked := make(chan linkResult, 1)
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		tok, err := serveHandoff(ln, check, func(err error) {
+			_, _ = fmt.Fprintf(stderr, "\nmoodlemcp refused a link from the browser (%v); still waiting for the link of this run.\n", err)
+		})
+		clicked <- linkResult{tok, err}
+	})
+	defer func() {
+		_ = ln.Close()
+		wg.Wait()
+	}()
+	select {
+	case r := <-pasted:
+		return r.tok, r.err
+	case r := <-clicked:
+		if r.err != nil {
+			r = <-pasted
+			return r.tok, r.err
+		}
+		cancel()
+		<-pasted
+		if _, ok := terminal(stdin); !ok {
+			_, _ = fmt.Fprintln(stderr)
+		}
+		_, _ = fmt.Fprintln(stderr, "Received the link from the browser.")
+		return r.tok, nil
+	}
+}
+
+// lockedWriter lets goroutines share a writer.
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }

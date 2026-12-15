@@ -88,6 +88,9 @@ func run(ctx context.Context, args []string, getenv env, stdin io.Reader, stdout
 		return loginCommand(ctx, args, getenv, stdin, stdout, stderr)
 	case "token":
 		return tokenCommand(ctx, args, getenv, stdin, stdout, stderr)
+	case "handle-url":
+		// Hidden: the desktop runs it for a click on a moodlemcp:// link.
+		return handleURLCommand(ctx, args, getenv, stdout, stderr)
 	case "help":
 		usage(stdout)
 		return 0
@@ -135,11 +138,16 @@ Commands:
   login     ask Moodle for a token with your user name and password (asked, not shown,
             never stored) and store the token; flags --username, --store keyring|file, --force
   login --browser
-            for sites with single sign-on (Shibboleth, SAML, Microsoft): sign in on Moodle's
-            page in your browser, as the Moodle app does, then copy the address of the link
-            that launches the app and paste it (not shown); the token in it is stored the
-            same way. Moodle's own errors (web services or the app service off, an account
-            that may not have a token) show on that page, not here
+            for sites with single sign-on (Shibboleth, SAML, Microsoft): opens Moodle's
+            sign-in page in your browser (--no-open: only prints its address); sign in as
+            the Moodle app does. On Linux and Windows moodlemcp registers itself for
+            moodlemcp:// links (once; it says so), so the link Moodle's page then opens
+            comes back to the login by itself; on macOS, or when the site sends the link
+            to its own app, copy the address of that link and paste it (not shown). The
+            token in it is stored the same way. Moodle's own errors (web services or the
+            app service off, an account that may not have a token) show on that page
+  login --unregister
+            remove the moodlemcp:// link handler again
   token set     read a token from stdin (not shown) and store it; --store keyring|file;
                 --force replaces a token file that holds another site's token
   token status  list where a token may come from and which one is used (never the token)

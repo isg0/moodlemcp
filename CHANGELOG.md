@@ -220,6 +220,17 @@ development state on `main`.
   the address of the link that launches the app at a prompt that does not
   show it. moodlemcp checks that the link is for this site and this run,
   stores the token like `login` and drops the private token unread.
+- `moodlemcp login --browser` opens the sign-in address in your default
+  browser (xdg-open, macOS's open, Windows' rundll32) and still prints it;
+  `--no-open` only prints it. On Linux, the BSDs and Windows it registers
+  moodlemcp for `moodlemcp://` links once (a desktop file in
+  `~/.local/share/applications` and xdg-mime's default; the user's
+  registry, `HKCU\Software\Classes\moodlemcp`) and says so, so the link
+  Moodle's page opens comes back to the waiting login by itself, over a
+  socket only you can reach; the login still checks it against its site
+  and run. Pasting still works, and on macOS (a URL scheme needs an app
+  bundle there) it stays the way. `moodlemcp login --unregister` removes
+  the handler.
 - `moodlemcp login` asks Moodle's `login/token.php` for a token
   of the `moodle_mobile_app` service with your user name and password (the
   password not shown, never stored; the private token never kept) and

@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -85,9 +86,19 @@ var (
 
 // loginCommand is "moodlemcp login".
 func loginCommand(ctx context.Context, args []string, getenv env, stdin io.Reader, stdout, stderr io.Writer) int {
+	if slices.Contains(args, "--unregister") || slices.Contains(args, "-unregister") {
+		for _, a := range args {
+			switch a {
+			case "--unregister", "-unregister", "--browser", "-browser":
+			default:
+				return exitCode(usageErr("--unregister goes alone: moodlemcp login --unregister"), stderr)
+			}
+		}
+		return exitCode(unregisterLinks(ctx, newDesktop(getenv), stdout), stderr)
+	}
 	var store, username string
-	var browser bool
-	cfg, err := storeConfig(args, getenv, &store, &loginFlags{username: &username, browser: &browser})
+	var browser, noOpen bool
+	cfg, err := storeConfig(args, getenv, &store, &loginFlags{username: &username, browser: &browser, noOpen: &noOpen})
 	if err != nil {
 		return exitCode(err, stderr)
 	}
@@ -95,7 +106,8 @@ func loginCommand(ctx context.Context, args []string, getenv env, stdin io.Reade
 		if username != "" {
 			return exitCode(errBrowserUsername, stderr)
 		}
-		return exitCode(loginBrowser(ctx, cfg, store, stdin, stdout, stderr), stderr)
+		opts := browserOptions{noOpen: noOpen, desk: newDesktop(getenv)}
+		return exitCode(loginBrowser(ctx, cfg, store, opts, stdin, stdout, stderr), stderr)
 	}
 	return exitCode(login(ctx, cfg, store, username, stdin, stdout, stderr), stderr)
 }

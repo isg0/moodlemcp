@@ -137,14 +137,32 @@ moodlemcp login --browser --site https://moodle.example.org
 ```
 
 This is the sign-in the Moodle app uses on such sites
-(`admin/tool/mobile/launch.php`). moodlemcp prints an address on your
-site; open it in your browser and sign in as usual. Moodle then shows a
-page with a link that launches the app (cancel it if the browser offers
-to open an app). Right-click that link, choose **Copy link address**, and
-paste it at the prompt, which does not show it. The link holds the token
-(and a private token, which moodlemcp drops unread). moodlemcp checks
-that the link belongs to this site and this run, stores the token the
-same way `login` does (`--store`, `--force`) and never prints it. The
+(`admin/tool/mobile/launch.php`). moodlemcp opens an address on your
+site in your default browser and prints it too (`--no-open`: only
+prints it; open it yourself when no browser opens, for example over
+SSH); sign in there as usual. Moodle then opens a link that launches the
+app. The link holds the token (and a private token, which moodlemcp
+drops unread).
+
+- **Linux, the BSDs and Windows:** the first `login --browser` registers
+  moodlemcp for `moodlemcp://` links and says so in one line (Linux and
+  the BSDs: `~/.local/share/applications/moodlemcp-url.desktop` and
+  `xdg-mime default`, which needs xdg-utils and a desktop session;
+  Windows: `HKCU\Software\Classes\moodlemcp`). When the browser asks
+  whether to open the link, allow it: the link comes back to the waiting
+  login by itself, over a socket in a directory only you can open. If the
+  program moves, the next `login --browser` registers it again;
+  `moodlemcp login --unregister` removes the handler.
+- **macOS, or when nothing comes back:** a URL scheme on macOS needs an
+  app bundle, so there moodlemcp registers nothing. Cancel the browser's
+  offer to open an app, right-click the link, choose **Copy link
+  address**, and paste it at the prompt, which does not show it. The same
+  works everywhere, also when the site sends the link to its own app
+  (Moodle's setting `forcedurlscheme`, for example `moodlemobile://`).
+
+Either way moodlemcp checks that the link belongs to this site and this
+run, stores the token the same way `login` does (`--store`, `--force`)
+and never prints it. The
 address is good for one run only; the site address must be the one Moodle
 itself uses. Moodle's own refusals (web services or the app service off,
 an account that may not have a token) show on that browser page, not in
@@ -560,6 +578,12 @@ Prompts and resources:
 | `the link is from another Moodle site or another login attempt: …` | Run `moodlemcp login --browser` again and copy the link from the page of that run; use the site address Moodle itself uses (the one the browser shows) |
 | `the link from Moodle's page is needed` | Paste the link at the prompt |
 | `--username does not go with --browser: …` | `login --browser` signs in on Moodle's page; leave out `--username` |
+| `moodlemcp could not register moodlemcp:// links with your desktop (…); copy the link as below.` | The login goes on with the paste prompt. On Linux install xdg-utils (`xdg-mime`) and run it in a desktop session; the reason in parentheses names what was missing |
+| `The link cannot come back by itself this time (another moodlemcp login is waiting for a click already); …` | Finish or cancel the other `login --browser` first, or paste the link |
+| `moodlemcp refused a link from the browser (…); still waiting for the link of this run.` | A click handed over a link of an earlier run or another site; open the address this run printed, sign in, and click its link (or paste it) |
+| `no moodlemcp login is waiting for this link: …` | Shown by the link handler when you click a `moodlemcp://` link with no `login --browser` waiting; run `moodlemcp login --browser` and use the address it opens |
+| `the waiting moodlemcp login refused the link: it is from another Moodle site or another login attempt; …` / `the waiting moodlemcp login refused this: it is not the app link from Moodle's page` | The link handler's side of the refused link above |
+| `--unregister goes alone: moodlemcp login --unregister` | Run `moodlemcp login --unregister` without other flags |
 | `--store takes keyring or file` / `--store takes keyring, file or all` | `all` is only for `token delete` |
 | `the keyring is not supported on Windows: use a token file (moodlemcp token set --store file) or MOODLE_TOKEN` | Use `--store file` |
 | `no keyring tool found: install secret-tool (…) or use a token file (--store file)` | Install `secret-tool` (Debian, Ubuntu: `libsecret-tools`), or use `--store file` |
