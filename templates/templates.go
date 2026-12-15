@@ -45,6 +45,30 @@ var sheetLaTeX string
 func SheetTypst() string { return sheetTypst }
 
 // SheetLaTeX is the LaTeX exercise sheet; without solutions add
-// -usepretex='\def\hidesolutions{}' to the latexmk command (with
+// -usepretex="\def\hidesolutions{}" to the latexmk command (with
 // \def\showhints{} in it too to keep the hint page).
 func SheetLaTeX() string { return sheetLaTeX }
+
+// LaTeXNoSolutions is the latexmk option that hides a sheet's solutions
+// (with \def\showhints{} added, the hint page stays). Double quotes keep
+// the backslashes in POSIX shells, PowerShell and cmd alike.
+const LaTeXNoSolutions = `-usepretex="\def\hidesolutions{}"`
+
+// LaTeXReadCheck is the pattern (grep -E, and .NET for PowerShell's
+// Select-String) of every way a LaTeX document can read another file:
+// \input, \include (and \includegraphics), listings and verbatim input,
+// \openin and \read, the file tests, catchfile, pdfTeX's file primitives
+// and \pdfobj file, expl3's file functions, Lua, and the ways to build a
+// command name that a plain search would miss (\csname, \catcode,
+// \scantokens, ^^ notation). TeX reads any file the user can read: since
+// TeX Live 2026 openin_any is a no-op (texmf.cnf says so), and before it
+// absolute paths often passed too, so no setting blocks the read. The
+// prompts make the client run this check before every compile; a
+// document from the templates needs none of these.
+const LaTeXReadCheck = `\\(input|include|lstinputlisting|verbatiminput|openin|read|IfFileExists|InputIfFileExists|` +
+	`CatchFile|pdffiledump|pdfmdfivesum|pdffilesize|pdfobj|pdfximage|embedfile|attachfile|file_|directlua|luaexec|` +
+	`csname|catcode|scantokens)|\^\^`
+
+// LaTeXPackageCheck finds the lines that load packages or a class; they
+// must be exactly the template's own (a package can read files too).
+const LaTeXPackageCheck = `\\(documentclass|usepackage|RequirePackage)`
