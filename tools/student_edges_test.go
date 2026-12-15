@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/isg0/moodlemcp/internal/testmoodle"
+	"github.com/isg0/moodlemcp/moodle"
 	"github.com/isg0/moodlemcp/tools"
 )
 
@@ -58,5 +59,32 @@ func TestAdmissionWithoutCourses(t *testing.T) {
 	v := e.ok(tools.ToolAdmission, `{"term":"future"}`)
 	if len(list(v["courses"])) != 0 || v["errors"] != nil {
 		t.Errorf("no courses: %v", v)
+	}
+}
+
+// A semester filter whose courses all name their semester needs no
+// course details, so a site without them gives no note.
+func TestSemesterFilterWithoutCourseDetails(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.f.Lock(func() {
+		e.f.Courses = e.f.Courses[:2]
+		e.f.Courses[0]["fullname"] = "Algorithms WiSe 2026/27"
+		e.f.Courses[1]["fullname"] = "Databases WS26"
+	})
+	e.f.Offer(moodle.FnCoursesByField, false)
+	v := e.ok(tools.ToolMyCourses, `{"semester":"WiSe 2026/27"}`)
+	if v["note"] != nil || len(list(v["courses"])) != 2 {
+		t.Errorf("note %v, %d courses", v["note"], len(list(v["courses"])))
+	}
+}
+
+// A user without any course gets no hint about other terms.
+func TestNoCoursesNoTermNote(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.f.Lock(func() { e.f.Courses = nil })
+	if v := e.ok(tools.ToolMyCourses, `{}`); v["note"] != nil || obj(v["term"])["note"] != nil {
+		t.Errorf("note %v %v", v["note"], obj(v["term"])["note"])
 	}
 }

@@ -523,3 +523,22 @@ func TestSchemaErrorTexts(t *testing.T) {
 		t.Errorf("other pattern form %q", f)
 	}
 }
+
+// The rate limit tells the wait in whole seconds, rounded up.
+func TestRateLimitWaitText(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(1_000_000, 0)
+	l := NewLimiter(2, time.Minute)
+	l.now = func() time.Time { return now }
+	p := &StaticPolicy{Limit: l}
+	for range 2 {
+		if err := p.BeforeCall(t.Context(), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now = now.Add(15500 * time.Millisecond)
+	err := p.BeforeCall(t.Context(), nil)
+	if err == nil || !strings.Contains(err.Error(), "try again in 45 seconds") {
+		t.Errorf("third call: %v", err)
+	}
+}
