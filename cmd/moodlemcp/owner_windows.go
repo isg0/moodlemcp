@@ -70,18 +70,19 @@ func dirDACL(dir string) (string, bool) {
 		return "", false
 	}
 	var sd uintptr
-	r, _, _ := get.Call(uintptr(unsafe.Pointer(name)), seFileObject, daclSecurityInfo,
-		0, 0, 0, 0, uintptr(unsafe.Pointer(&sd)))
+	// The Windows calls take pointers as uintptr: the name and the out
+	// values are alive Go values for the whole call.
+	r, _, _ := get.Call(uintptr(unsafe.Pointer(name)), seFileObject, daclSecurityInfo, 0, 0, 0, 0, uintptr(unsafe.Pointer(&sd))) //nolint:gosec // see above
 	if r != errorSuccessValue || sd == 0 {
 		return "", false
 	}
 	defer func() { _, _ = syscall.LocalFree(syscall.Handle(sd)) }()
 	var str *uint16
 	var n uint32
-	r, _, _ = conv.Call(sd, sddlRevision1, daclSecurityInfo, uintptr(unsafe.Pointer(&str)), uintptr(unsafe.Pointer(&n)))
+	r, _, _ = conv.Call(sd, sddlRevision1, daclSecurityInfo, uintptr(unsafe.Pointer(&str)), uintptr(unsafe.Pointer(&n))) //nolint:gosec // as above
 	if r == 0 || str == nil {
 		return "", false
 	}
-	defer func() { _, _ = syscall.LocalFree(syscall.Handle(unsafe.Pointer(str))) }()
-	return syscall.UTF16ToString(unsafe.Slice(str, n)), true
+	defer func() { _, _ = syscall.LocalFree(syscall.Handle(unsafe.Pointer(str))) }() //nolint:gosec // Windows' own buffer, freed as it says
+	return syscall.UTF16ToString(unsafe.Slice(str, n)), true                         //nolint:gosec // n characters, as Windows says
 }

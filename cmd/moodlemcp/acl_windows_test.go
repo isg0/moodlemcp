@@ -33,7 +33,7 @@ func TestHandoffDirACLWindows(t *testing.T) {
 	if err != nil {
 		t.Skip("no icacls.exe to open the directory to Everyone")
 	}
-	if out, err := exec.CommandContext(t.Context(), icacls, dir, "/grant", "*S-1-1-0:(R)").CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(t.Context(), icacls, dir, "/grant", "*S-1-1-0:(R)").CombinedOutput(); err != nil { //nolint:gosec // the system's icacls on the test's own directory
 		t.Fatalf("icacls: %v %s", err, out)
 	}
 	if privateDir(dir) {
