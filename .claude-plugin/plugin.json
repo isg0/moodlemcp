@@ -2,7 +2,7 @@
   "name": "moodlemcp",
   "displayName": "Moodle (moodlemcp)",
   "version": "0.2.0",
-  "description": "Live, read-only by default access to your own Moodle through the Moodle web service: courses, contents and course files, search, assignments, grades, calendar, forums, notifications and more, plus study prompts. Work in progress.",
+  "description": "Live access to your own Moodle through the Moodle web service, read-only by default: courses, contents and course files, search, assignments, grades, calendar, forums, notifications and more, plus study prompts. Work in progress.",
   "author": { "name": "Alexander Butenschön" },
   "repository": "https://github.com/isg0/moodlemcp",
   "keywords": ["moodle", "mcp", "lms", "university"],
