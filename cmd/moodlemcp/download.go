@@ -31,7 +31,7 @@ func dataFolder(dir string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("the data folder %s is not a valid path (--data-dir, MOODLEMCP_DATA_DIR, dataDir)", dir)
 	}
-	st, err := os.Stat(abs)
+	st, err := os.Stat(abs) //nolint:gosec // the folder the user names for moodlemcp to write to
 	if err != nil || !st.IsDir() {
 		return "", fmt.Errorf("the data folder %s does not exist or is not a folder; make it first (--data-dir, MOODLEMCP_DATA_DIR, dataDir)", abs)
 	}

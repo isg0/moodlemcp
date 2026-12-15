@@ -155,7 +155,7 @@ func statuses(v map[string]any) map[string]string {
 
 func readOn(t *testing.T, root, rel string) string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+	b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel))) //nolint:gosec // the test's own temporary folder
 	if err != nil {
 		t.Fatalf("%s: %v", rel, err)
 	}
@@ -226,7 +226,7 @@ func TestDownloadSavesTheLayoutAndListsLinks(t *testing.T) {
 	if v["folder"] != "downloads" || v["bytes"].(map[string]any)["written"].(float64) <= 0 {
 		t.Errorf("answer %v", v)
 	}
-	man, err := os.ReadFile(filepath.Join(root, "downloads", ".moodlemcp-download.json"))
+	man, err := os.ReadFile(filepath.Join(root, "downloads", ".moodlemcp-download.json")) //nolint:gosec // the test's own temporary folder
 	if err != nil || !strings.Contains(string(man), `"sha256"`) || strings.Contains(string(man), testmoodle.Token) {
 		t.Errorf("manifest %s %v", man, err)
 	}
@@ -235,7 +235,7 @@ func TestDownloadSavesTheLayoutAndListsLinks(t *testing.T) {
 	if len(entries) != 1 {
 		t.Errorf("files beside the data folder: %v", entries)
 	}
-	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, _ error) error {
+	_ = filepath.WalkDir(root, func(p string, _ os.DirEntry, _ error) error {
 		if strings.HasSuffix(p, ".part") {
 			t.Errorf("temporary file left: %s", p)
 		}
@@ -416,7 +416,7 @@ func TestDownloadStreamLimitAndCutStream(t *testing.T) {
 			t.Errorf("%s: a partial file was kept", p)
 		}
 	}
-	_ = filepath.WalkDir(root, func(p string, d os.DirEntry, _ error) error {
+	_ = filepath.WalkDir(root, func(p string, _ os.DirEntry, _ error) error {
 		if strings.HasSuffix(p, ".part") {
 			t.Errorf("temporary file left: %s", p)
 		}

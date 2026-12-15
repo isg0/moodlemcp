@@ -123,20 +123,21 @@ func TestWriteCreatesParentsAndHashes(t *testing.T) {
 	if w.Bytes != 9 || w.SHA256 != sum([]byte("pdf bytes")) {
 		t.Errorf("written %+v", w)
 	}
-	got, err := os.ReadFile(filepath.Join(root, "ALG", "01 Intro", "sheet.pdf"))
+	sheet := filepath.Join(root, "ALG", "01 Intro", "sheet.pdf")
+	got, err := os.ReadFile(sheet) //nolint:gosec // the test's own temporary folder
 	if err != nil || string(got) != "pdf bytes" {
 		t.Fatalf("file %q %v", got, err)
 	}
 	if _, err := d.Write("ALG/01 Intro/sheet.pdf", strings.NewReader("other"), 100, datadir.Create); !errors.Is(err, datadir.ErrExist) {
 		t.Errorf("Create over an existing file: %v, want ErrExist", err)
 	}
-	if got, _ := os.ReadFile(filepath.Join(root, "ALG", "01 Intro", "sheet.pdf")); string(got) != "pdf bytes" {
+	if got, _ := os.ReadFile(sheet); string(got) != "pdf bytes" { //nolint:gosec // the test's own temporary folder
 		t.Errorf("an existing file was overwritten: %q", got)
 	}
 	if _, err := d.Write("ALG/01 Intro/sheet.pdf", strings.NewReader("new"), 100, datadir.Replace); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := os.ReadFile(filepath.Join(root, "ALG", "01 Intro", "sheet.pdf")); string(got) != "new" {
+	if got, _ := os.ReadFile(sheet); string(got) != "new" { //nolint:gosec // the test's own temporary folder
 		t.Errorf("Replace left %q", got)
 	}
 	h, n, err := d.Hash("ALG/01 Intro/sheet.pdf")
@@ -234,7 +235,7 @@ func TestSymlinksAreRefused(t *testing.T) {
 			t.Errorf("Hash(%q): %v, want ErrSymlink", p, err)
 		}
 	}
-	if got, _ := os.ReadFile(filepath.Join(outside, "f.txt")); string(got) != "theirs" {
+	if got, _ := os.ReadFile(filepath.Join(outside, "f.txt")); string(got) != "theirs" { //nolint:gosec // the test's own temporary folder
 		t.Errorf("a file outside the folder changed: %q", got)
 	}
 	if _, err := os.Stat(filepath.Join(outside, "new.txt")); !os.IsNotExist(err) {

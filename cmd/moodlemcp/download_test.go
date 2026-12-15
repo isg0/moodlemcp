@@ -113,7 +113,7 @@ func TestDownloadCommand(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "1 new") {
 		t.Fatalf("download: %d\n%s\n%s", code, out, errs)
 	}
-	if b, err := os.ReadFile(saved); err != nil || string(b) != "sheet one" {
+	if b, err := os.ReadFile(saved); err != nil || string(b) != "sheet one" { //nolint:gosec // the test's own temporary folder
 		t.Fatalf("saved %q %v", b, err)
 	}
 	if !strings.Contains(out, "moodle.invalid") {

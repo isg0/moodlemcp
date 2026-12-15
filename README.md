@@ -309,6 +309,7 @@ User:      Alex Example (alex, id 1234)
 Functions: 412 available: 160 readable by the generic call, 5 writable by the write tools, 247 denied
 Batching:  on
 Writes:    off (turn on with --allow-write, MOODLEMCP_ALLOW_WRITE=true or the plugin's Allow writes setting)
+Data:      off (turn on with --data-dir DIR or MOODLEMCP_DATA_DIR; stdio only)
 Token:     the keyring
 ```
 
@@ -345,8 +346,9 @@ the first one that sets a value wins.
 | `--token-file` | `MOODLE_TOKEN_FILE` | `tokenFile` | File with the token; refused if group or others can read it or another user owns it (Unix) |
 | | `MOODLE_TOKEN` | | The token itself (wins over a token file from the environment or config file; `--token-file` wins over it) |
 | `--allow-write` | `MOODLEMCP_ALLOW_WRITE` | `allowWrite` | Offer the write tools (default off). The variable takes `true`, `false`, `1` or `0`; anything else is an error |
-| `--tools moodle_due,discovery` | `MOODLEMCP_TOOLS` | `tools` | Offer only these tools: tool names or the groups `read`, `discovery`, `teach`, `write` (comma-separated or repeated; `moodlemcp tools` lists them). A name that is no tool or group is an error. It never turns writes on |
+| `--tools moodle_due,discovery` | `MOODLEMCP_TOOLS` | `tools` | Offer only these tools: tool names or the groups `read`, `discovery`, `teach`, `write`, `local` (comma-separated or repeated; `moodlemcp tools` lists them). A name that is no tool or group is an error. It never turns writes on |
 | `--deny-tools teach` | `MOODLEMCP_DENY_TOOLS` | `denyTools` | Never offer these tools or groups; wins over `--tools`. Unlike the other settings, the three add up: a tool any of them denies stays denied |
+| `--data-dir ~/Uni` | `MOODLEMCP_DATA_DIR` | `dataDir` | The one folder moodlemcp may write to, which must exist. Off by default; with it, `moodle_download` saves course files into its `downloads` folder ([Download course files](#download-course-files)). Over stdio only: HTTP mode never offers it, and `--allow-write` neither needs nor turns it on |
 | `--courses 12,13` | | `courses` | Only these course ids; turns the generic read call off. Positive whole numbers; a set but empty list (`--courses ""`, `"courses": []`) is an error, not "every course" |
 | `--rate` | | `ratePerMinute` | Most tool calls per minute, at least 1 (default 60) |
 | `--http 127.0.0.1:8765` | | `http` | Serve Streamable HTTP instead of stdio |
@@ -861,6 +863,60 @@ Removed tools: `moodle_upcoming_deadlines` and `moodle_course_grades` (use
 
 `moodlemcp tools` lists the tools with their groups.
 
+### Download course files
+
+With a data folder (`--data-dir`, `MOODLEMCP_DATA_DIR` or `dataDir` in
+the config file; the folder must exist) the server offers
+`moodle_download` (group `local`) over stdio. It is off by default, never
+offered in HTTP mode, and separate from `--allow-write`: it writes to your
+disk, never to Moodle. The data folder is meant for everything moodlemcp
+keeps on your disk: downloads go into its `downloads` folder now; later
+the graph file and the files a hand-in uploads will live there too.
+
+| Tool | What it does |
+| --- | --- |
+| `moodle_download` | Saves course files as `downloads/<course>/<NN section>/<activity>/<file>` (a resource with one file without the activity level; a folder's subfolders kept). Picks courses like the other tools (`courseId`, `term`, `termFrom`, `termTo`, `semester`, `teacher`) and files by `subject` (course names first, else file, activity and section names; `courses[].subject` says which), `kinds` (`sheet`, `solution`, `script`, `slides`, `other`, by file, activity and section names), `sections` (numbers or parts of names), `due: "week"` (the sections of assignments due in the next 7 days) and `since`. `into` is a subfolder (never absolute, never `..`); `dryRun` plans only. URL activities and files of other sites are listed in `links`, never fetched. The answer lists each file with its path relative to the data folder, its status (`new`, `updated`, `unchanged`, `kept-local-edit`, `too-large`, `not-fetched`, `failed`) and why, the totals and the bytes; unchanged files only with `detail: "full"` |
+
+How it decides:
+
+- **Only what changed.** A manifest in the download folder
+  (`.moodlemcp-download.json`) keeps, for each file it wrote, the Moodle
+  file, its `timemodified` and size, and the SHA-256 of the bytes written.
+  A file whose time and size are unchanged is not fetched again.
+- **Your edits stay.** When Moodle has a new version of a file you
+  changed (its SHA-256 differs from the manifest's), or of a file
+  moodlemcp did not write, the new version is saved next to it as
+  `name (moodle 2026-12-15).pdf` (`kept-local-edit`, `savedAs`); your
+  file is never overwritten. A file of the same bytes is taken over
+  silently.
+- **Limits, without asking.** At most 100 MB per file (checked on the
+  stream too, whatever size Moodle names), 200 files and 500 MB per
+  call. Over a limit the answer is the plan (`planOnly`, `limits`) and
+  nothing is fetched; narrow the selection or use the command line.
+  Files stream to disk, two at a time per server, within 10 minutes per
+  call; files left when the time runs out are `not-fetched`, and the next
+  call goes on from there.
+- **Safe names and paths.** Names are cleaned for Windows, macOS and
+  Linux (no reserved characters or device names such as `CON`, at most
+  120 bytes per part and 240 characters per path); two names that differ
+  only in case get a stable suffix (`a [1f2e3d4c].PDF`). Every write goes
+  through Go's `os.Root` below the data folder, any symbolic link inside
+  it is refused, and each file is written to a temporary file and renamed
+  into place when complete, so a cut download leaves nothing behind.
+  Unicode normalization (NFC against NFD) is not done.
+
+From the command line, `moodlemcp download --to DIR` runs the same tool
+and saves into `DIR` itself (without `--to`, into the data folder's
+`downloads` folder), with the selection as flags: `--course`, `--term`,
+`--term-from`, `--term-to`, `--semester`, `--teacher`, `--subject`,
+`--kinds sheet,solution`, `--sections 1,3`, `--due week`, `--since`,
+`--into`, `--dry-run` and `--all` (list unchanged files too). It allows
+an hour per run and exits with 1 when a file failed:
+
+```sh
+moodlemcp download --to ~/Uni --semester "WiSe 2026/27" --kinds sheet,solution --dry-run
+```
+
 ## Prompts
 
 Prompts are study workflows you pick in your client (in Claude Code
@@ -1070,7 +1126,15 @@ without it is "verified by hand (not machine-checked)"; anything else is
 - **HTTP mode stays local.** It needs a bearer token of at least 32
   characters, binds only to loopback unless `--allow-remote` is given, and
   checks the `Host` header against DNS rebinding.
-- **Nothing is stored.** Every answer is read live from Moodle. What the
+- **Downloads only into the folder you allow.** `moodle_download` exists
+  only with a data folder (`--data-dir`) and only over stdio; it writes
+  below that folder through `os.Root`, refuses every symbolic link in it,
+  never overwrites a file you changed and fetches only the course's own
+  files (from `webservice/pluginfile.php`, the token in the POST body).
+  Links to other sites are listed, never fetched.
+- **Nothing is stored.** Every answer is read live from Moodle; only
+  `moodle_download` writes, the files you asked for and their manifest,
+  into the data folder. What the
   assistant receives does reach your AI provider and your client's chat
   history; see [Responsible use](docs/responsible-use.md).
 - **Teacher tools never widen access.** They rely on Moodle's own
