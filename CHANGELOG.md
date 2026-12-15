@@ -658,6 +658,24 @@ development state on `main`.
   overrides as "set, but ... comes first" instead of "not set".
 - "No Moodle token" names the keyring it asked when that keyring had no
   token for the site, and says that a closed unlock prompt looks the same.
+- Names with "&" (courses, sections, activities, forums, discussions,
+  events) read as the user sees them instead of with Moodle's "&amp;",
+  in every tool and in moodle_search, which now matches them too.
+- moodle_overview counts a quiz that is open now but closes after the
+  window as `openLater` instead of as due, and names the `days` of
+  moodle_due that list everything until it closes; moodle_due counts
+  `openLater` too.
+- moodle_forum_discussions gives `nextPage` for every full page, keeps
+  an empty forum or discussion list as `[]`, and the forum list no
+  longer echoes `page` and `perPage`.
+- A teacher filter that matches no course says so, and that term `all`
+  searches every course.
+- moodle_course_contents with `moduleId` answers only that module's
+  section instead of every section summary.
+- Text from Moodle HTML keeps words apart at rules, tables, rows, list
+  items and headings ("a.<hr>B" was "a.B").
+- moodle_course_resources says that moodle_course_contents has the file
+  links.
 
 ### Security
 
