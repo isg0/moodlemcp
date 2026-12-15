@@ -106,7 +106,7 @@ func TestKeyringToolFailures(t *testing.T) {
 	// lookup finds a token, clear fails.
 	stuck := writeStandIn(t, "secret-tool", `case $1 in lookup) printf 'abcdefgh12345' ;; clear) exit 1 ;; *) exit 0 ;; esac
 `)
-	e := map[string]string{"MOODLE_URL": "https://moodle.example.org", "PATH": stuck}
+	e := map[string]string{"MOODLE_URL": "https://moodle.example.org", "PATH": stuck, "DBUS_SESSION_BUS_ADDRESS": testBus}
 	if code, _, errs := runCmd(t, []string{"token", "delete", "--store", "keyring"}, e, ""); code != 1 || !strings.Contains(errs, "keyring tool failed") {
 		t.Errorf("clear fails: %d %s", code, errs)
 	}
@@ -193,7 +193,7 @@ func TestKeyringAndSettingsBreakdowns(t *testing.T) {
 	if err := writeExecutable(filepath.Join(nostart, "secret-tool"), []byte("#!/nonexistent/interpreter\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	e := map[string]string{"MOODLE_URL": "https://moodle.example.org", "PATH": nostart}
+	e := map[string]string{"MOODLE_URL": "https://moodle.example.org", "PATH": nostart, "DBUS_SESSION_BUS_ADDRESS": testBus}
 	if code, out, _ := runCmd(t, []string{"token", "status"}, e, ""); code != 0 || !strings.Contains(out, "keyring tool failed") {
 		t.Errorf("a tool that cannot start: %d %s", code, out)
 	}

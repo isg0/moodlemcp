@@ -58,7 +58,7 @@ func TestLoginStoresTheTokenAndNothingElse(t *testing.T) {
 	var calls atomic.Int32
 	srv := loginSite(t, &calls)
 	k := newStandIn(t, "secret-tool", secretToolScript)
-	e := map[string]string{"MOODLE_URL": srv.URL, "PATH": k.dir}
+	e := map[string]string{"MOODLE_URL": srv.URL, "PATH": k.dir, "DBUS_SESSION_BUS_ADDRESS": testBus}
 
 	code, out, errs := runCmd(t, []string{"login", "--allow-private-site"}, e, loginUser+"\n"+loginPassword+"\n")
 	if code != 0 || !strings.Contains(out, "Logged in to") || !strings.Contains(out, "Saved the token in the Secret Service keyring") {
@@ -90,7 +90,7 @@ func TestLoginErrorsAreFixedTexts(t *testing.T) {
 	var calls atomic.Int32
 	srv := loginSite(t, &calls)
 	k := newStandIn(t, "secret-tool", secretToolScript)
-	e := map[string]string{"MOODLE_URL": srv.URL, "PATH": k.dir}
+	e := map[string]string{"MOODLE_URL": srv.URL, "PATH": k.dir, "DBUS_SESSION_BUS_ADDRESS": testBus}
 
 	code, out, errs := runCmd(t, []string{"login", "--allow-private-site"}, e, loginUser+"\nwrong-password\n")
 	if code != 1 || !strings.Contains(errs, "single sign-on") || !strings.Contains(errs, "moodlemcp token set") ||
@@ -111,13 +111,13 @@ func TestLoginErrorsAreFixedTexts(t *testing.T) {
 	}
 	// A loopback site over https without --allow-private-site is blocked;
 	// a site that does not answer is unreachable.
-	loop := map[string]string{"MOODLE_URL": strings.Replace(srv.URL, "http://", "https://", 1), "PATH": k.dir}
+	loop := map[string]string{"MOODLE_URL": strings.Replace(srv.URL, "http://", "https://", 1), "PATH": k.dir, "DBUS_SESSION_BUS_ADDRESS": testBus}
 	if code, _, errs := runCmd(t, []string{"login"}, loop, loginUser+"\n"+loginPassword+"\n"); code != 1 || !strings.Contains(errs, "does not reach") {
 		t.Errorf("blocked site: %d %s", code, errs)
 	}
 	gone := httptest.NewServer(http.NotFoundHandler())
 	gone.Close()
-	down := map[string]string{"MOODLE_URL": gone.URL, "PATH": k.dir}
+	down := map[string]string{"MOODLE_URL": gone.URL, "PATH": k.dir, "DBUS_SESSION_BUS_ADDRESS": testBus}
 	if code, _, errs := runCmd(t, []string{"login", "--allow-private-site"}, down, loginUser+"\n"+loginPassword+"\n"); code != 1 || !strings.Contains(errs, "could not be reached") {
 		t.Errorf("site down: %d %s", code, errs)
 	}
@@ -138,7 +138,7 @@ func TestLoginErrorsAreFixedTexts(t *testing.T) {
 		},
 	} {
 		other := httptest.NewServer(h)
-		e := map[string]string{"MOODLE_URL": other.URL, "PATH": k.dir}
+		e := map[string]string{"MOODLE_URL": other.URL, "PATH": k.dir, "DBUS_SESSION_BUS_ADDRESS": testBus}
 		code, out, errs := runCmd(t, []string{"login", "--allow-private-site"}, e, loginUser+"\n"+loginPassword+"\n")
 		other.Close()
 		if code != 1 || strings.Contains(out+errs, "UPSTREAM-TEXT") || strings.Contains(out+errs, "elsewhere") {
@@ -155,7 +155,7 @@ func TestLoginErrorsAreFixedTexts(t *testing.T) {
 // mustKeyring is the stand-in's keyring.
 func mustKeyring(t *testing.T, s *standIn) *keyring {
 	t.Helper()
-	kr, err := findKeyring("linux", s.dir)
+	kr, err := findKeyring("linux", "", s.dir)
 	if err != nil {
 		t.Fatal(err)
 	}

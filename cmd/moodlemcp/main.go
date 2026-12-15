@@ -142,7 +142,8 @@ Commands:
 
 The token comes from the first of: --token-file, MOODLE_TOKEN, MOODLE_TOKEN_FILE,
 the config file's tokenFile, the keyring (Linux: secret-tool; macOS: Keychain;
-not on Windows), the default token file %s.
+not on Windows), the default token file %s
+(it names the site it was stored for and is used for that site only).
 
 Flags (serve, check, login and token):
 `, tokenPathText())
@@ -158,7 +159,7 @@ Environment (flags win over the environment, the environment over the config fil
   MOODLEMCP_ALLOW_WRITE  true or false: offer the write tools (plugin: the Allow writes setting)
   MOODLEMCP_HTTP_TOKEN   the bearer token clients must send in HTTP mode (at least %d characters)
   MOODLEMCP_TOOLS        offer only these tools or groups, comma-separated (plugin: the Tools setting)
-  MOODLEMCP_DENY_TOOLS   never offer these tools or groups (plugin: the Denied tools setting)
+  MOODLEMCP_DENY_TOOLS   never offer these tools or groups; adds to --deny-tools and denyTools (plugin: the Denied tools setting)
 
 Config file: %s
   JSON with the keys site, tokenFile, allowWrite, courses, http, allowRemote,
@@ -200,7 +201,7 @@ func newApp(ctx context.Context, cfg *config, log *slog.Logger) (*app, error) {
 	if err != nil {
 		return nil, withHint(err, cfg.hint(cfg.siteFromEnv, pluginSite))
 	}
-	tctx, cancel := context.WithTimeout(ctx, keyringTimeout)
+	tctx, cancel := context.WithTimeout(ctx, keyringStartTimeout)
 	token, source, err := cfg.tokenWithSource(tctx)
 	cancel()
 	if err != nil {
@@ -216,7 +217,7 @@ func newApp(ctx context.Context, cfg *config, log *slog.Logger) (*app, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := cfg.Tools.check(reg, cfg.toolsFrom, cfg.denyToolsFrom, cfg.plugin); err != nil {
+	if err := cfg.Tools.check(reg, cfg.toolSources, cfg.plugin); err != nil {
 		return nil, err
 	}
 	static := &tools.StaticPolicy{Write: cfg.AllowWrite, Courses: cfg.Courses, Log: log}
@@ -452,12 +453,13 @@ type config struct {
 	// AllowedHosts are the --allowed-host names.
 	AllowedHosts []string `json:"-"`
 
-	// Tools narrows the offered tools (--tools, --deny-tools); toolsFrom
-	// and denyToolsFrom name the setting each list came from, for errors.
-	Tools                    toolFilter `json:"-"`
-	ToolNames                []string   `json:"tools"`
-	DenyToolNames            []string   `json:"denyTools"`
-	toolsFrom, denyToolsFrom string
+	// Tools narrows the offered tools (--tools, --deny-tools);
+	// toolSources are the lists it was made of, each with the setting it
+	// came from, for errors.
+	Tools         toolFilter `json:"-"`
+	ToolNames     []string   `json:"tools"`
+	DenyToolNames []string   `json:"denyTools"`
+	toolSources   []toolSource
 
 	tokenValue string // from MOODLE_TOKEN; never from a file setting
 	HTTPToken  string `json:"-"`
@@ -466,8 +468,9 @@ type config struct {
 	// *FromEnv: the value came from the environment the plugin sets.
 	plugin, siteFromEnv, tokenFileFromEnv bool
 	// tokenFileFrom names the setting TokenFile came from; searchPath is
-	// the run's PATH, where the keyring tool is looked for.
-	tokenFileFrom, searchPath string
+	// the run's PATH, where the keyring tool is looked for; busAddr and
+	// runtimeDir tell whether there is a session bus for the keyring.
+	tokenFileFrom, searchPath, busAddr, runtimeDir string
 }
 
 func (c *config) logLevel() slog.Level {
@@ -654,7 +657,7 @@ func defineFlags(fs *flag.FlagSet) *flagValues {
 	}
 	fs.Var(&v.hosts, "allowed-host", "a further host name the HTTP server answers to, such as the name of a reverse proxy (repeatable)")
 	fs.Var(&v.tools, "tools", "offer only these tools: tool names or the groups read, discovery, teach, write, comma-separated or repeated (env MOODLEMCP_TOOLS, config tools; \"moodlemcp tools\" lists them)")
-	fs.Var(&v.denyTools, "deny-tools", "never offer these tools or groups; wins over --tools (env MOODLEMCP_DENY_TOOLS, config denyTools)")
+	fs.Var(&v.denyTools, "deny-tools", "never offer these tools or groups; wins over --tools and adds to MOODLEMCP_DENY_TOOLS and the config denyTools")
 	fs.Var(&v.courses, "courses", "only these Moodle course ids, comma-separated (turns the generic read-only call off)")
 	return v
 }
@@ -709,6 +712,7 @@ func loadConfigWith(args []string, getenv env, extra func(*flag.FlagSet)) (*conf
 	// The environment overrides the file; flags override both.
 	c.plugin = getenv("CLAUDE_PLUGIN_ROOT") != ""
 	c.searchPath = getenv("PATH")
+	c.busAddr, c.runtimeDir = getenv("DBUS_SESSION_BUS_ADDRESS"), getenv("XDG_RUNTIME_DIR")
 	if c.TokenFile != "" {
 		c.tokenFileFrom = srcConfigFile
 	}

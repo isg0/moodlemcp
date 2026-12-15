@@ -120,7 +120,7 @@ func TestTokenSetStatusDeleteWithTheKeyring(t *testing.T) {
 	t.Setenv("MOODLE_TOKEN", "process-env-token-0123")
 	f := testmoodle.New(t)
 	k := newStandIn(t, "secret-tool", secretToolScript)
-	e := map[string]string{"MOODLE_URL": f.URL(), "PATH": k.dir}
+	e := map[string]string{"MOODLE_URL": f.URL(), "PATH": k.dir, "DBUS_SESSION_BUS_ADDRESS": testBus}
 
 	code, out, errs := runCmd(t, []string{"token", "set", "--allow-private-site"}, e, testmoodle.Token+"\n")
 	if code != 0 || !strings.Contains(out, "Secret Service") {
@@ -163,7 +163,7 @@ func TestTokenSourcesInOrder(t *testing.T) {
 	dir := isolate(t)
 	f := testmoodle.New(t)
 	k := newStandIn(t, "secret-tool", secretToolScript)
-	e := map[string]string{"MOODLE_URL": f.URL(), "PATH": k.dir}
+	e := map[string]string{"MOODLE_URL": f.URL(), "PATH": k.dir, "DBUS_SESSION_BUS_ADDRESS": testBus}
 	status := func(env map[string]string) string {
 		t.Helper()
 		code, out, errs := runCmd(t, []string{"token", "status", "--allow-private-site"}, env, "")
@@ -198,7 +198,7 @@ func TestTokenSourcesInOrder(t *testing.T) {
 	}
 	// A token file setting wins over the keyring.
 	tf := tokenFile(t, t.TempDir(), 0o600)
-	e2 := map[string]string{"MOODLE_URL": f.URL(), "PATH": k.dir, "MOODLE_TOKEN_FILE": tf}
+	e2 := map[string]string{"MOODLE_URL": f.URL(), "PATH": k.dir, "MOODLE_TOKEN_FILE": tf, "DBUS_SESSION_BUS_ADDRESS": testBus}
 	if out := status(e2); !strings.Contains(out, "In use:    MOODLE_TOKEN_FILE") {
 		t.Errorf("token file over the keyring: %s", out)
 	}
@@ -229,7 +229,7 @@ func TestTokenSourcesInOrder(t *testing.T) {
 func TestTokenSetRefusesBadInput(t *testing.T) {
 	dir := isolate(t)
 	k := newStandIn(t, "secret-tool", secretToolScript)
-	e := map[string]string{"MOODLE_URL": "https://moodle.example.org", "PATH": k.dir}
+	e := map[string]string{"MOODLE_URL": "https://moodle.example.org", "PATH": k.dir, "DBUS_SESSION_BUS_ADDRESS": testBus}
 	for _, in := range []string{"", "short", "two words here"} {
 		if code, _, errs := runCmd(t, []string{"token", "set"}, e, in); code != 1 || !strings.Contains(errs, "looks wrong") {
 			t.Errorf("token %q: %d %s", in, code, errs)
@@ -257,7 +257,7 @@ func TestTokenSetRefusesBadInput(t *testing.T) {
 	if err := writeExecutable(filepath.Join(broken, "secret-tool"), []byte("#!/bin/sh\necho 'SECRET-LEAK' >&2\necho 'SECRET-LEAK'\nexit 3\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	be := map[string]string{"MOODLE_URL": "https://moodle.example.org", "PATH": broken}
+	be := map[string]string{"MOODLE_URL": "https://moodle.example.org", "PATH": broken, "DBUS_SESSION_BUS_ADDRESS": testBus}
 	if code, out, errs := runCmd(t, []string{"token", "set", "--store", "keyring"}, be, testmoodle.Token); code != 1 || !strings.Contains(errs, "keyring tool failed") || strings.Contains(out+errs, "SECRET-LEAK") {
 		t.Errorf("broken keyring: %d %s %s", code, out, errs)
 	}
@@ -271,7 +271,7 @@ func TestTokenSetRefusesBadInput(t *testing.T) {
 func TestMacKeyringTakesTheTokenOnStdin(t *testing.T) {
 	t.Parallel()
 	k := newStandIn(t, "security", securityScript)
-	kr, err := findKeyring("darwin", k.dir)
+	kr, err := findKeyring("darwin", k.dir, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,11 +305,11 @@ func TestMacKeyringTakesTheTokenOnStdin(t *testing.T) {
 
 func TestKeyringPerSystem(t *testing.T) {
 	t.Parallel()
-	if _, err := findKeyring("windows", ""); err == nil || !strings.Contains(err.Error(), "not supported on Windows") {
+	if _, err := findKeyring("windows", "", ""); err == nil || !strings.Contains(err.Error(), "not supported on Windows") {
 		t.Errorf("windows: %v", err)
 	}
 	for _, goos := range []string{"linux", "darwin", "freebsd"} {
-		if _, err := findKeyring(goos, t.TempDir()+string(os.PathListSeparator)+"relative/bin"); err == nil {
+		if _, err := findKeyring(goos, "", t.TempDir()+string(os.PathListSeparator)+"relative/bin"); err == nil {
 			t.Errorf("%s: a keyring without a tool", goos)
 		}
 	}
@@ -323,7 +323,7 @@ func TestListFunctionsNamesTheTokenSource(t *testing.T) {
 	isolate(t)
 	f := testmoodle.New(t)
 	k := newStandIn(t, "secret-tool", secretToolScript)
-	e := map[string]string{"MOODLE_URL": f.URL(), "PATH": k.dir}
+	e := map[string]string{"MOODLE_URL": f.URL(), "PATH": k.dir, "DBUS_SESSION_BUS_ADDRESS": testBus}
 	if code, _, errs := runCmd(t, []string{"token", "set", "--allow-private-site"}, e, testmoodle.Token); code != 0 {
 		t.Fatal(errs)
 	}

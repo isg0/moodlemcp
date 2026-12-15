@@ -12,8 +12,10 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"runtime"
 	"strings"
+	"syscall"
 )
 
 // The token stores "moodlemcp token" and "moodlemcp login" write to.
@@ -99,10 +101,13 @@ func tokenCommand(ctx context.Context, args []string, getenv env, stdin io.Reade
 }
 
 // target is where a token command writes: the keyring or a token file.
+// bind is the site the default token file is for ("" for a token file
+// the user names).
 type target struct {
 	kr   *keyring
 	site string
 	file string
+	bind string
 }
 
 func (t target) String() string {
@@ -123,59 +128,107 @@ func (t target) source(c *config) string {
 	return srcDefaultFile
 }
 
-// targets resolves --store: keyring, file, all (delete only) or ""
-// (set: the keyring when there is one, else the file; delete: all).
-func targets(c *config, store string, forDelete bool) ([]target, error) {
-	file := expandHome(c.TokenFile)
-	if file == "" {
-		file = defaultTokenPath()
-	}
-	fileT := target{file: file}
+// targets resolves --store: keyring, file, all (delete only) or "".
+// set without --store: the keyring when it is there and can be read,
+// else the token file (the note says why). delete without --store, or
+// with all: the keyring and the default token file; a token file the
+// user names is removed only with --store file (the note says so). The
+// keyring is tried before anything is asked, so login never asks for a
+// password it cannot store.
+func targets(ctx context.Context, c *config, store string, forDelete bool) ([]target, string, error) {
+	named := expandHome(c.TokenFile)
 	kr, krErr := c.keyring()
 	site := c.siteKey()
 	if site == "" && krErr == nil {
 		krErr = errors.New("the keyring needs the Moodle site: pass --site or set MOODLE_URL")
 	}
 	krT := target{kr: kr, site: site}
+	// The default token file, bound to the site; "" when there is none.
+	def := target{file: defaultTokenPath(), bind: site}
+	if site == "" {
+		def.file = ""
+	}
+	usable := func() error {
+		if krErr != nil {
+			return krErr
+		}
+		_, _, err := kr.get(ctx, site)
+		return err
+	}
 	switch store {
 	case storeKeyring:
-		if krErr != nil {
-			return nil, krErr
+		if err := usable(); err != nil {
+			return nil, "", err
 		}
-		return []target{krT}, nil
+		return []target{krT}, "", nil
 	case storeFile:
-		if file == "" {
-			return nil, errors.New("no user config directory for the default token file: pass --token-file")
+		if named != "" {
+			return []target{{file: named}}, "", nil
 		}
-		return []target{fileT}, nil
-	case "", storeAll:
-		if store == storeAll && !forDelete {
+		if defaultTokenPath() == "" {
+			return nil, "", errors.New("no user config directory for the default token file: pass --token-file")
+		}
+		if def.file == "" {
+			return nil, "", errors.New("the default token file needs the Moodle site it is for: pass --site or set MOODLE_URL")
+		}
+		return []target{def}, "", nil
+	case "":
+		if forDelete {
 			break
 		}
-		var out []target
-		if krErr == nil {
-			out = append(out, krT)
+		fileT := def
+		if named != "" {
+			fileT = target{file: named}
 		}
-		if file != "" && (forDelete || len(out) == 0) {
-			out = append(out, fileT)
+		err := usable()
+		switch {
+		case err == nil:
+			return []target{krT}, "", nil
+		case errors.Is(err, errCanceled):
+			return nil, "", err
+		case fileT.file == "":
+			return nil, "", err
+		case krErr == nil:
+			return []target{fileT}, "Note: " + err.Error() + "\nThe token goes to " + fileT.String() + " instead.", nil
 		}
-		if len(out) == 0 {
-			return nil, krErr
+		return []target{fileT}, "", nil
+	case storeAll:
+		if !forDelete {
+			return nil, "", usageErr("--store takes keyring or file")
 		}
-		return out, nil
+	default:
+		if forDelete {
+			return nil, "", usageErr("--store takes keyring, file or all")
+		}
+		return nil, "", usageErr("--store takes keyring or file")
 	}
-	if forDelete {
-		return nil, usageErr("--store takes keyring, file or all")
+	// delete without --store, or --store all.
+	var out []target
+	if krErr == nil {
+		out = append(out, krT)
 	}
-	return nil, usageErr("--store takes keyring or file")
+	if def.file != "" {
+		out = append(out, def)
+	}
+	note := ""
+	if named != "" {
+		note = "Note: the token file " + named + " that you named is left in place; remove it with --store file."
+	}
+	if len(out) == 0 {
+		return nil, "", krErr
+	}
+	return out, note, nil
 }
 
 // tokenSet reads a token from stdin (without echo on a terminal) and
 // stores it.
 func tokenSet(ctx context.Context, cfg *config, store string, stdin io.Reader, stdout, stderr io.Writer) error {
-	ts, err := targets(cfg, store, false)
+	ts, note, err := targets(ctx, cfg, store, false)
 	if err != nil {
 		return err
+	}
+	if note != "" {
+		_, _ = fmt.Fprintln(stderr, note)
 	}
 	tok, err := readSecret(ctx, bufio.NewReader(stdin), stdin, "Moodle token (Moodle: profile, Preferences, Security keys; not shown): ", stderr)
 	if err != nil {
@@ -195,7 +248,7 @@ func save(ctx context.Context, cfg *config, t target, tok string, stdout io.Writ
 		if err := t.kr.set(ctx, t.site, tok); err != nil {
 			return err
 		}
-	} else if err := writeTokenFile(t.file, tok); err != nil {
+	} else if err := writeTokenFile(t.file, tok, t.bind); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(stdout, "Saved the token in %s.\n", t)
@@ -205,24 +258,33 @@ func save(ctx context.Context, cfg *config, t target, tok string, stdout io.Writ
 	return nil
 }
 
-// tokenDelete removes the token from the keyring and the token file.
+// tokenDelete removes the token from the keyring and the default token
+// file (see targets). A store that fails does not stop the others; its
+// error comes at the end.
 func tokenDelete(ctx context.Context, cfg *config, store string, stdout io.Writer) error {
-	ts, err := targets(cfg, store, true)
+	ts, note, err := targets(ctx, cfg, store, true)
 	if err != nil {
 		return err
 	}
+	var failed []error
 	for _, t := range ts {
 		found := false
-		if t.kr != nil {
+		switch {
+		case t.kr != nil:
 			if found, err = t.kr.del(ctx, t.site); err != nil {
-				return err
+				failed = append(failed, err)
+				continue
 			}
-		} else {
+		case t.bind != "" && otherSite(cfg, t.file):
+			_, _ = fmt.Fprintf(stdout, "Left %s in place: it holds the token of another Moodle site.\n", t)
+			continue
+		default:
 			switch err := os.Remove(t.file); {
 			case err == nil:
 				found = true
 			case !absent(err):
-				return fmt.Errorf("cannot remove the token file %s", t.file)
+				failed = append(failed, fmt.Errorf("cannot remove the token file %s", t.file))
+				continue
 			}
 		}
 		if found {
@@ -231,10 +293,20 @@ func tokenDelete(ctx context.Context, cfg *config, store string, stdout io.Write
 			_, _ = fmt.Fprintf(stdout, "There is no token in %s.\n", t)
 		}
 	}
+	if note != "" {
+		_, _ = fmt.Fprintln(stdout, note)
+	}
 	if cfg.tokenValue != "" {
 		_, _ = fmt.Fprintln(stdout, "Note: MOODLE_TOKEN is still set in the environment; unset it yourself.")
 	}
-	return nil
+	return errors.Join(failed...)
+}
+
+// otherSite tells whether the default token file at p holds the token
+// of another site, which a delete for this site leaves alone.
+func otherSite(cfg *config, p string) bool {
+	_, site, err := readTokenFile(p)
+	return err == nil && site != "" && site != cfg.siteKey()
 }
 
 // tokenStatus lists every source and the one in use, never a token.
@@ -251,7 +323,7 @@ func tokenStatus(ctx context.Context, cfg *config, stdout io.Writer) error {
 			return "not set"
 		}
 		p := expandHome(cfg.TokenFile)
-		if _, err := readTokenFile(p); err != nil {
+		if _, err := cfg.tokenFromFile(); err != nil {
 			return err.Error()
 		}
 		return p + ": holds a token"
@@ -284,7 +356,7 @@ func tokenStatus(ctx context.Context, cfg *config, stdout io.Writer) error {
 	if p := defaultTokenPath(); p != "" {
 		state := p + ": none"
 		if _, err := os.Stat(p); !absent(err) {
-			if _, err := readTokenFile(p); err != nil {
+			if _, err := cfg.defaultFileToken(p); err != nil {
 				state = err.Error()
 			} else {
 				state = p + ": holds a token"
@@ -296,16 +368,25 @@ func tokenStatus(ctx context.Context, cfg *config, stdout io.Writer) error {
 }
 
 // readSecret prompts on stderr and reads one line from r; on a terminal
-// (in, when it is one) the typing is not shown. ctx ends the wait.
+// (in, when it is one) the typing is not shown. ctx ends the wait, and so
+// do a hang-up and Ctrl+\ (SIGHUP, SIGQUIT): the terminal is set back as
+// it was (stty -g) on every way out.
 func readSecret(ctx context.Context, r *bufio.Reader, in io.Reader, prompt string, stderr io.Writer) (string, error) {
+	ctx, stop := signal.NotifyContext(ctx, syscall.SIGHUP, syscall.SIGQUIT)
+	defer stop()
 	_, _ = fmt.Fprint(stderr, prompt)
 	restore := func() {}
 	if f, ok := terminal(in); ok {
 		if runtime.GOOS == "windows" {
 			_, _ = fmt.Fprint(stderr, "\n(Windows: the typing shows on the screen; moodlemcp cannot hide it without extra code) ")
-		} else if stty, err := exec.LookPath("stty"); err == nil {
-			if setEcho(ctx, stty, f, false) == nil {
-				restore = func() { _ = setEcho(context.WithoutCancel(ctx), stty, f, true) }
+		} else if stty := sttyPath(); stty != "" {
+			// A signal may end ctx while stty runs: the state is set
+			// back whenever it was read, whether -echo finished or not.
+			bg := context.WithoutCancel(ctx)
+			saved, err := runStty(bg, stty, f, "-g")
+			if state := strings.TrimSpace(saved); err == nil && state != "" && !strings.ContainsAny(state, " \t\n") {
+				restore = func() { _, _ = runStty(bg, stty, f, state) }
+				_, _ = runStty(bg, stty, f, "-echo")
 			}
 		}
 	}
@@ -317,7 +398,9 @@ func readSecret(ctx context.Context, r *bufio.Reader, in io.Reader, prompt strin
 	return line, err
 }
 
-// readLine reads one line (without its end) or returns when ctx ends.
+// readLine reads one line (without its end), at most maxTokenFile bytes,
+// or returns when ctx ends. A longer line is refused without being read
+// to its end.
 func readLine(ctx context.Context, r *bufio.Reader) (string, error) {
 	type res struct {
 		s   string
@@ -325,22 +408,36 @@ func readLine(ctx context.Context, r *bufio.Reader) (string, error) {
 	}
 	ch := make(chan res, 1)
 	go func() {
-		s, err := r.ReadString('\n')
-		ch <- res{s, err}
+		var line []byte
+		for {
+			chunk, err := r.ReadSlice('\n')
+			line = append(line, chunk...)
+			if len(line) > maxTokenFile+2 { // the token, \r\n
+				ch <- res{err: errLineTooLong}
+				return
+			}
+			if !errors.Is(err, bufio.ErrBufferFull) {
+				ch <- res{string(line), err}
+				return
+			}
+		}
 	}()
 	select {
 	case <-ctx.Done():
 		return "", errCanceled
 	case got := <-ch:
+		if errors.Is(got.err, errLineTooLong) {
+			return "", got.err
+		}
 		if got.err != nil && !errors.Is(got.err, io.EOF) {
 			return "", errors.New("cannot read the input")
-		}
-		if len(got.s) > maxTokenFile {
-			return "", errors.New("the input line is too long")
 		}
 		return strings.TrimRight(got.s, "\r\n"), nil
 	}
 }
+
+// errLineTooLong is a prompt's input line longer than a token.
+var errLineTooLong = errors.New("the input line is too long")
 
 // terminal tells whether r is a terminal.
 func terminal(r io.Reader) (*os.File, bool) {
@@ -352,13 +449,31 @@ func terminal(r io.Reader) (*os.File, bool) {
 	return f, err == nil && st.Mode()&os.ModeCharDevice != 0
 }
 
-// setEcho turns the terminal's echo off or on with stty (Unix).
-func setEcho(ctx context.Context, stty string, tty *os.File, on bool) error {
-	arg := "-echo"
-	if on {
-		arg = "echo"
+// sttyDirs are where the system's stty lives; it is never taken from the
+// PATH.
+var sttyDirs = []string{"/bin", "/usr/bin"}
+
+// sttyPath is the system's stty, or "" (Unix only).
+func sttyPath() string {
+	for _, d := range sttyDirs {
+		if p := lookPath("stty", d); p != "" {
+			return p
+		}
 	}
-	cmd := exec.CommandContext(ctx, stty, arg)
+	return ""
+}
+
+// sttyCmd is stty with arg on the terminal tty: the process's environment
+// without the variables that hold tokens (childEnv), its stdout captured.
+func sttyCmd(ctx context.Context, stty string, tty *os.File, arg string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, stty, arg) //nolint:gosec // the system's stty, a fixed or saved setting
+	cmd.Env = childEnv()
 	cmd.Stdin = tty
-	return cmd.Run()
+	return cmd
+}
+
+// runStty runs stty with arg on tty and returns what it printed.
+func runStty(ctx context.Context, stty string, tty *os.File, arg string) (string, error) {
+	out, err := sttyCmd(ctx, stty, tty, arg).Output()
+	return string(out), err
 }
