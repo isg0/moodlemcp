@@ -131,7 +131,7 @@ func (k *kit) notificationsTool() *Tool {
 				budget -= len([]rune(it.Text))
 				out.Notifications = append(out.Notifications, it)
 			}
-			if (in.Unread || since > 0) && len(ns.Notifications) == page && !out.Truncated {
+			if (in.Unread || since > 0) && len(ns.Notifications) == page && !out.Truncated && !readAll(ns, in.Unread, since) {
 				out.Note = "Only the " + strconv.Itoa(notificationsRead) + " newest notifications were read; older ones are not in this answer."
 			}
 			if len(ns.Notifications) == 0 && ns.UnreadCount > 0 {
@@ -142,4 +142,21 @@ func (k *kit) notificationsTool() *Tool {
 		})
 	t.OutputSchema = outSchema[notificationsOut]()
 	return t
+}
+
+// readAll tells whether a full page of the newest notifications holds
+// every one the filters keep: with since, when the page reaches back
+// before since; with unread, when it holds as many unread ones as Moodle
+// counts. With both, either is enough (a kept one is unread and new).
+func readAll(ns moodle.Notifications, unread bool, since int64) bool {
+	oldest, unreadSeen := int64(-1), int64(0)
+	for _, n := range ns.Notifications {
+		if oldest < 0 || n.TimeCreated < oldest {
+			oldest = n.TimeCreated
+		}
+		if n.TimeRead == nil {
+			unreadSeen++
+		}
+	}
+	return since > 0 && oldest >= 0 && oldest < since || unread && unreadSeen >= ns.UnreadCount
 }

@@ -483,6 +483,39 @@ development state on `main`.
   lines to stdout when it downloads a release, which broke the MCP stream
   before the server's first answer. It is saved as UTF-8 with a BOM, so
   Windows PowerShell 5.1 reads its header correctly.
+- `moodle_read_file`: the continue value of a cell range names its sheet
+  (`cells 2!A7:A50`), so reading on from sheet 2 no longer reads sheet 1.
+- `moodle_search`: a word matches as a word, not as
+  letters inside another one (`exam` no longer finds "Example", `Termin`
+  no longer "determine", `Test` no longer "contest"); a word of six or
+  more letters still matches inside a compound ("Abschlussklausur"), and a
+  shorter one at the start of a compound ("Bonuspunkte"), both weighted
+  half. Decomposed letters (macOS file names) match like composed ones,
+  and inside files an umlaut matches written out and the other way round.
+  Hits inside files follow the same word rules, and a quoted phrase must
+  stand as that phrase. A failed download takes its place in the file
+  budget, a page's own `index.html` is not read as a course file, `kinds`
+  without `file` reads no file, and a timeout keeps the hits read before
+  it (marked incomplete). Assignment hits carry the date the assignment
+  last changed, discussion hits their `discussionId` and `forumId`, and
+  the course-cap note names only arguments the search takes.
+
+- Course filters: the semester date windows no longer overlap
+  at October 1 and April 1 (half open, in the user's time zone); a name
+  with "WS25/SS26" names both semesters, and a bad year pair
+  ("INF-WS25-01", "SS2026-10") keeps the first year; a blank semester is
+  refused instead of meaning every term; the semester argument says a
+  winter semester is named by the year it starts in. The teacher filter
+  matches word by word from the start of a word without titles ("Prof.
+  Müller" and "Müller, Ada" find Ada Müller, "Ott" no longer finds
+  Scott), and its teachers list names only the courses the answer kept.
+- Section dates: "12.11.-18.11." is a range, "Kapitel 2.10." is a chapter,
+  "KW 45" is that calendar week; a delegated section (subsection) of a
+  weekly course gets no week dates.
+- `moodle_forum_discussions` with unread says that Moodle counts posts
+  older than forum_oldpostdays (14 days by default) as read;
+  `moodle_notifications` drops the "only the 50 newest" note when the page
+  already holds everything the filters keep.
 
 - Prompts: decimal rubric points (0.1 + 0.2) add up in
   the LaTeX and Typst templates; the no-solutions switch uses double
@@ -500,6 +533,9 @@ development state on `main`.
 
 - Redaction covers private access keys and `token=`-style credentials in
   plain text.
+- `moodle_search` reads inside files (`includeFiles`) only for a caller
+  who may use `moodle_read_file`; otherwise it says so in a note and
+  names no tool the caller lacks.
 - The generic call refuses user ids other than your own and strips e-mail
   addresses, profile pictures and other people's user ids.
 - The client's read path refuses write functions.
@@ -525,6 +561,17 @@ development state on `main`.
 - netguard blocks IPv4-translated (`::ffff:0:0:0/96`), benchmarking
   (`2001:2::/48`) and documentation (`3fff::/20`) IPv6 ranges.
 - The release tag pattern in CI is anchored.
+- `moodle_read_file` accepts a file linked from a course's contents only
+  when the link stays in that course: one of its activities or one of its
+  own sections. A link into another course's context is refused.
+- A file sent with `as: original` is image content only when its bytes are
+  a PNG, JPEG, GIF or WebP; an SVG, an HTML page and every other file go
+  as an embedded resource of type `application/octet-stream` (a PDF as
+  `application/pdf`), whatever type Moodle named.
+- File reads share a memory budget per registry (`Options.FileReadBytes`,
+  64 MB by default): a read reserves 10 MB before it downloads, and one
+  that finds the budget taken waits within its time budget, then says so
+  without downloading.
 - `moodle_call_readonly` gives the grade report functions your own user id
   when none is given and refuses 0, empty and null ones, which Moodle reads
   as every user a teacher may see.

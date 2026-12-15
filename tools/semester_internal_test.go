@@ -62,17 +62,17 @@ func TestSemestersInNames(t *testing.T) {
 }
 
 // The date windows: winter October 1 to March 31, summer April 1 to
-// September 30.
+// September 30, each up to (not including) the next one's first instant.
 func TestSemesterWindow(t *testing.T) {
 	t.Parallel()
 	s, _ := parseSemester("WS26")
-	from, to := s.window()
-	if from.Format(time.DateOnly) != "2026-10-01" || to.Format(time.DateOnly) != "2027-03-31" {
+	from, to := s.window(time.UTC)
+	if from.Format(time.DateOnly) != "2026-10-01" || to.Format(time.DateOnly) != "2027-04-01" {
 		t.Errorf("winter: %s to %s", from, to)
 	}
 	s, _ = parseSemester("SS27")
-	from, to = s.window()
-	if from.Format(time.DateOnly) != "2027-04-01" || to.Format(time.DateOnly) != "2027-09-30" {
+	from, to = s.window(time.UTC)
+	if from.Format(time.DateOnly) != "2027-04-01" || to.Format(time.DateOnly) != "2027-10-01" {
 		t.Errorf("summer: %s to %s", from, to)
 	}
 }
@@ -83,7 +83,7 @@ func TestTeacherMatch(t *testing.T) {
 	t.Parallel()
 	names := []string{"Prof. Dr. Ada Müller", "Grace Hopper"}
 	for q, want := range map[string]bool{
-		"müller": true, "Mueller": true, "MUELLER": true, "ada muller": true, "Prof Müller": false, "hopper": true,
+		"müller": true, "Mueller": true, "MUELLER": true, "ada muller": true, "Prof Müller": true, "hopper": true,
 		"Dr. Ada": true, "Turing": false, " ": false,
 	} {
 		if got := teacherMatches(names, q); got != want {

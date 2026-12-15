@@ -125,7 +125,13 @@ func (k *kit) readFileTool() *Tool {
 			"detail":   detailProp(),
 		}, "courseId", "fileUrl"),
 		[]string{moodle.FnContents},
-		func(c *call, in readFileIn) (any, error) { return c.readFile(in) })
+		func(c *call, in readFileIn) (any, error) {
+			var gate *fileGate
+			if k.reg != nil {
+				gate = k.reg.files
+			}
+			return c.readFile(gate, in)
+		})
 	t.OutputSchema = outSchema[readFileOut]()
 	// The answer's attachments ride in the value (fileAnswer) through
 	// readTool; here they move to the result.
@@ -158,13 +164,14 @@ var (
 	errAsImage      = inputError("only images can be sent as an image; use as \"original\" for the file itself")
 	errSVGImage     = inputError("an SVG drawing is never sent as an image; as \"source\" gives its markup, the default its words")
 	errAsSource     = inputError("as \"source\" works for SVG drawings and spreadsheets (formulas)")
+	errFilesBusy    = inputError("other file reads use this server's budget for files at the moment; try again in a minute")
 	errTooLargeSend = inputError("the file is larger than 5 MB, the most sent as a file or image; read its text instead")
 )
 
 // formulasNote tells that a sheet has formulas and how to see them.
 const formulasNote = "cells show the computed values; cells with as \"source\" show the formulas"
 
-func (c *call) readFile(in readFileIn) (any, error) {
+func (c *call) readFile(gate *fileGate, in readFileIn) (any, error) {
 	if err := c.allowed(in.CourseID); err != nil {
 		return nil, err
 	}
@@ -178,6 +185,12 @@ func (c *call) readFile(in readFileIn) (any, error) {
 	if err := c.fileInCourse(in.CourseID, path); err != nil {
 		return nil, err
 	}
+	// The registry's budget of file reads at once (SEC 3), held until
+	// the answer is made.
+	if gate.acquire(c.ctx, maxFileBytes) != nil {
+		return nil, errFilesBusy
+	}
+	defer gate.release(maxFileBytes)
 	f, err := c.ws.File(c.ctx, path, maxFileBytes)
 	if err != nil {
 		return nil, err
@@ -255,25 +268,36 @@ func pdfEstimate(n int) string {
 
 // fileInCourse checks that a file belongs to the course: its context is
 // one of the course's activities, or the course's contents link it (a
-// section summary, a description).
+// section summary, a description) and the link stays inside the course:
+// an activity context of the course, or a section file (course/section)
+// of one of the course's sections (SEC 9). A link into another course's
+// context is refused like a file that is not linked at all.
 func (c *call) fileInCourse(courseID int64, path string) error {
 	res, err := c.one(moodle.ContentsReq(courseID, 0))
 	if err != nil {
 		return err
 	}
 	var secs []struct {
+		ID      int64 `json:"id"`
 		Modules []struct {
 			ContextID int64 `json:"contextid"`
 		} `json:"modules"`
 	}
 	_ = json.Unmarshal(res.Raw, &secs)
 	ctx := moodle.FileContext(path)
+	ownSection := false
 	for _, s := range secs {
 		for _, m := range s.Modules {
 			if m.ContextID > 0 && m.ContextID == ctx {
 				return nil
 			}
 		}
+		if id, ok := sectionFile(path); ok && id == s.ID {
+			ownSection = true
+		}
+	}
+	if !ownSection {
+		return errFileNotInCourse
 	}
 	found := false
 	walkStrings(res.Raw, func(s string) {
@@ -287,6 +311,19 @@ func (c *call) fileInCourse(courseID int64, path string) error {
 		return errFileNotInCourse
 	}
 	return nil
+}
+
+// sectionFile reads the section id of a section summary's file
+// ("/<course context>/course/section/<section id>/...": Moodle's
+// core_course_get_contents formats a section summary in the course
+// context, component course, file area section, item the section id).
+func sectionFile(path string) (int64, bool) {
+	parts := strings.SplitN(strings.TrimPrefix(path, "/"), "/", 5)
+	if len(parts) < 5 || parts[1] != "course" || parts[2] != "section" {
+		return 0, false
+	}
+	id, err := strconv.ParseInt(parts[3], 10, 64)
+	return id, err == nil && id > 0
 }
 
 // reFileLink is a file link inside a text of an answer.
@@ -429,22 +466,24 @@ func readPart(out readFileOut, d *doctext.Doc, in readFileIn) (any, error) {
 	var err error
 	switch {
 	case in.Cells != "":
-		sheet, rng := 1, in.Cells
-		if s, r, ok := strings.Cut(in.Cells, "!"); ok {
-			rng = r
-			if sheet, err = strconv.Atoi(strings.TrimSpace(s)); err != nil {
-				return nil, docError(doctext.ErrNoSheet)
-			}
+		sheet, rng, ok := parseSheetCells(in.Cells)
+		if !ok {
+			return nil, docError(doctext.ErrNoSheet)
 		}
-		if in.As == "source" {
+		formulas := in.As == "source"
+		if formulas {
 			ch, err = d.Formulas(sheet, rng, maxReadRunes)
 		} else {
 			ch, err = d.Cells(sheet, rng, maxReadRunes)
 		}
-	case strings.HasPrefix(in.Continue, "cells "):
-		return readPart(out, d, readFileIn{Cells: strings.TrimPrefix(in.Continue, "cells ")})
-	case strings.HasPrefix(in.Continue, "formulas "):
-		return readPart(out, d, readFileIn{Cells: strings.TrimPrefix(in.Continue, "formulas "), As: "source"})
+		ch.Continue = sheetCursor(ch.Continue, sheet)
+	case strings.HasPrefix(in.Continue, cursorCells), strings.HasPrefix(in.Continue, cursorFormulas):
+		cells, formulas := parseCellsCursor(in.Continue)
+		next := readFileIn{Cells: cells}
+		if formulas {
+			next.As = "source"
+		}
+		return readPart(out, d, next)
 	default:
 		sel := doctext.Selection{Section: in.Section, Cursor: in.Continue}
 		if in.Pages != "" {
@@ -459,6 +498,46 @@ func readPart(out readFileOut, d *doctext.Doc, in readFileIn) (any, error) {
 	}
 	out.Text, out.From, out.To, out.Continue = &ch.Text, ch.From, ch.To, ch.Continue
 	return out, nil
+}
+
+// Prefixes of the continue value of a cell range ("cells 2!A7:A50",
+// "formulas 2!A7:A50"; doctext's cursor syntax).
+const (
+	cursorCells    = "cells "
+	cursorFormulas = "formulas "
+)
+
+// parseCellsCursor splits a cell range's continue value into its cells
+// ("2!A7:A50") and whether it reads formulas.
+func parseCellsCursor(cursor string) (cells string, formulas bool) {
+	if rest, ok := strings.CutPrefix(cursor, cursorFormulas); ok {
+		return rest, true
+	}
+	return strings.TrimPrefix(cursor, cursorCells), false
+}
+
+// parseSheetCells reads "2!B2:D40" (sheet 2) or "B2:D40" (sheet 1).
+func parseSheetCells(s string) (sheet int, rng string, ok bool) {
+	name, rest, found := strings.Cut(s, "!")
+	if !found {
+		return 1, s, true
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(name))
+	if err != nil {
+		return 0, "", false
+	}
+	return n, rest, true
+}
+
+// sheetCursor names the sheet in a cell range's continue value when the
+// reader left it out, so the next part stays on that sheet (F-FILE 5).
+func sheetCursor(cursor string, sheet int) string {
+	for _, pre := range []string{cursorCells, cursorFormulas} {
+		if rest, ok := strings.CutPrefix(cursor, pre); ok && !strings.Contains(rest, "!") {
+			return pre + strconv.Itoa(sheet) + "!" + rest
+		}
+	}
+	return cursor
 }
 
 // parsePages reads "3", "3-10" or "3-" (to the end).

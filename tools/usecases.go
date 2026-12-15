@@ -103,7 +103,7 @@ func termProps(def string, props map[string]any) map[string]any {
 
 // filterProps adds the semester and teacher arguments.
 func filterProps(props map[string]any) map[string]any {
-	props["semester"] = strProp("WiSe 2026/27, SoSe 2026, WS26, Fall 2026...; replaces term", 2, 40)
+	props["semester"] = strProp("WiSe 2026/27, SoSe 2026, WS26, Fall 2026...; a winter's year is the one it starts in; replaces term", 2, 40)
 	props["teacher"] = strProp("teacher's name or part of it", 2, 100)
 	return props
 }
@@ -271,6 +271,10 @@ func (c *call) termCourses(courseID int64, t termIn, now time.Time, def string, 
 	out, view.Omitted = capCourses(out)
 	view.Truncated = view.Omitted > 0
 	if view.Truncated {
+		// The teachers name only the courses the answer kept.
+		view.Teachers = slices.DeleteFunc(view.Teachers, func(ct courseTeachers) bool {
+			return !slices.ContainsFunc(out, func(o moodle.Course) bool { return o.ID == ct.CourseID })
+		})
 		view.Note = joinNote(capNote(view.Omitted), view.Note)
 	}
 	return out, view, nil

@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/isg0/moodlemcp/moodle"
 )
@@ -46,12 +48,15 @@ func twoDigits(n int) string {
 	return strconv.Itoa(n)
 }
 
-// window is the semester's first and last day (UTC dates).
-func (s semester) window() (from, to time.Time) {
+// window is the semester in loc, half open: from its first instant (the
+// start of October 1 or April 1) up to, not including, the first instant
+// of the next semester. Adjacent semesters share no instant, so a course
+// start lies in one of them only.
+func (s semester) window(loc *time.Location) (from, end time.Time) {
 	if s.winter {
-		return time.Date(s.year, time.October, 1, 0, 0, 0, 0, time.UTC), time.Date(s.year+1, time.March, 31, 0, 0, 0, 0, time.UTC)
+		return dayStart(s.year, time.October, 1, loc), dayStart(s.year+1, time.April, 1, loc)
 	}
-	return time.Date(s.year, time.April, 1, 0, 0, 0, 0, time.UTC), time.Date(s.year, time.September, 30, 0, 0, 0, 0, time.UTC)
+	return dayStart(s.year, time.April, 1, loc), dayStart(s.year, time.October, 1, loc)
 }
 
 // semesterWords are the season words and whether they name the winter
@@ -63,20 +68,58 @@ var semesterWords = map[string]bool{
 }
 
 // semesterPattern finds a season word and a year (2026, 26, 2026/27,
-// 26/27, 2026-27) not inside another word or number.
-var semesterPattern = regexp.MustCompile(`(?i)(?:^|[^\p{L}\d])` +
+// 26/27, 2026-27) not followed by another digit. That the season word
+// starts no inside of a word or number is checked apart (semesterMatches):
+// Go's regexp has no look-behind, and a pattern that took the character
+// before the word would eat the separator another semester needs
+// ("WS25/SS26").
+var semesterPattern = regexp.MustCompile(`(?i)` +
 	`(wintersemester|sommersemester|wise|sose|winter|sommer|summer|spring|autumn|fall|ws|ss)` +
 	`\s*(?:semester\s*)?(\d{4}|\d{2})(?:\s*[/-]\s*(\d{4}|\d{2}))?(?:$|[^\d])`)
 
+// semesterMatches are the matches of semesterPattern in text whose
+// season word starts a word (the text's start or after a character that
+// is no letter or digit), as submatch strings.
+func semesterMatches(text string) [][]string {
+	var out [][]string
+	for _, m := range semesterPattern.FindAllStringSubmatchIndex(text, -1) {
+		if !startsWord(text, m[0]) {
+			continue
+		}
+		sub := make([]string, len(m)/2)
+		for k := range sub {
+			if m[2*k] >= 0 {
+				sub[k] = text[m[2*k]:m[2*k+1]]
+			}
+		}
+		out = append(out, sub)
+	}
+	return out
+}
+
+// startsWord tells whether text[at:] starts a word: at the start or after
+// a character that is no letter or digit.
+func startsWord(text string, at int) bool {
+	if at == 0 {
+		return true
+	}
+	r, _ := utf8.DecodeLastRuneInString(text[:at])
+	return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+}
+
 // semesterAt reads one match of semesterPattern; ok is false for a year
-// pair that is not two years in a row or a year out of range.
-func semesterAt(m []string) (semester, bool) {
+// out of range. A year pair that is not two years in a row of a winter
+// semester refuses the match when strict (a label the user gave); in a
+// course's names the pair is dropped and the first year stands
+// ("INF-WS25-01" is the winter semester 2025/26, "SS2026-10" the summer
+// semester 2026).
+func semesterAt(m []string, strict bool) (semester, bool) {
 	winter := semesterWords[strings.ToLower(m[1])]
 	year := fullYear(m[2])
 	if year < 2000 || year > 2099 {
 		return semester{}, false
 	}
-	if m[3] != "" {
+	if m[3] != "" && strict {
 		next := fullYear(m[3])
 		if !winter || next != year+1 {
 			return semester{}, false
@@ -100,14 +143,14 @@ func parseSemester(label string) (semester, bool) {
 	if m == nil || strings.TrimSpace(m[0]) != label {
 		return semester{}, false
 	}
-	return semesterAt(m)
+	return semesterAt(m, true)
 }
 
 // semestersIn are the semesters a text names, in order, once each.
 func semestersIn(text string) []semester {
 	var out []semester
-	for _, m := range semesterPattern.FindAllStringSubmatch(text, -1) {
-		if s, ok := semesterAt(m); ok && !slices.Contains(out, s) {
+	for _, m := range semesterMatches(text) {
+		if s, ok := semesterAt(m, false); ok && !slices.Contains(out, s) {
 			out = append(out, s)
 		}
 	}
@@ -126,32 +169,61 @@ const (
 
 // semesterDatesNote says what a match by dates means.
 const semesterDatesNote = "Courses whose names and category name no semester were matched by their start date " +
-	"(winter semester October 1 to March 31, summer semester April 1 to September 30): an approximation."
+	"(winter semester October 1 to March 31, summer semester April 1 to September 30, in the user's time zone): an approximation."
 
 // teacherFold makes names comparable: lower case, dots and extra spaces
 // gone; translit writes umlauts and ß out (ü: ue), else they lose their
 // marks (ü: u).
 func teacherFold(s string, translit bool) string {
-	r := strings.NewReplacer("ä", "a", "ö", "o", "ü", "u", "ß", "ss", "é", "e", "è", "e", "á", "a", "à", "a", "ó", "o", "í", "i", "ç", "c", ".", " ")
-	if translit {
-		r = strings.NewReplacer("ä", "ae", "ö", "oe", "ü", "ue", "ß", "ss", "é", "e", "è", "e", "á", "a", "à", "a", "ó", "o", "í", "i", "ç", "c", ".", " ")
-	}
-	return strings.Join(strings.Fields(r.Replace(strings.ToLower(s))), " ")
+	return strings.Join(teacherWords(s, translit), " ")
 }
 
-// teacherMatches tells whether any name holds the query (without case,
-// with or without umlauts written out).
+// teacherTitles are academic and courtesy titles (not those that are
+// also given names, as Phil or Jun); a name is matched without them ("Prof. Müller" finds "Prof. Dr. Ada Müller" and "Ada
+// Müller" alike).
+var teacherTitles = map[string]bool{
+	"prof": true, "professor": true, "professorin": true, "dr": true, "phd": true, "habil": true, "dipl": true, //nolint:misspell // German title: Professorin
+	"ing": true, "rer": true, "nat": true, "med": true, "pd": true, "apl": true,
+	"mr": true, "mrs": true, "ms": true, "msc": true, "bsc": true, "herr": true, "frau": true,
+}
+
+// teacherWords are a name's words, folded as teacherFold folds them,
+// split at every character that is no letter or digit (dots, commas,
+// hyphens), titles left out.
+func teacherWords(s string, translit bool) []string {
+	r := strings.NewReplacer("ä", "a", "ö", "o", "ü", "u", "ß", "ss", "é", "e", "è", "e", "á", "a", "à", "a", "ó", "o", "í", "i", "ç", "c")
+	if translit {
+		r = strings.NewReplacer("ä", "ae", "ö", "oe", "ü", "ue", "ß", "ss", "é", "e", "è", "e", "á", "a", "à", "a", "ó", "o", "í", "i", "ç", "c")
+	}
+	words := strings.FieldsFunc(r.Replace(strings.ToLower(s)), func(c rune) bool { return !unicode.IsLetter(c) && !unicode.IsDigit(c) })
+	return slices.DeleteFunc(words, func(w string) bool { return teacherTitles[w] })
+}
+
+// teacherMatches tells whether any name holds the query: every word of
+// the query starts a word of the name, in any order ("Müller, Ada"
+// finds "Ada Müller"; "Ott" does not find "Scott"), without case, titles
+// and with or without umlauts written out.
 func teacherMatches(names []string, query string) bool {
-	q, qt := teacherFold(query, false), teacherFold(query, true)
-	if q == "" {
+	q, qt := teacherWords(query, false), teacherWords(query, true)
+	if len(q) == 0 {
 		return false
 	}
 	for _, n := range names {
-		if strings.Contains(teacherFold(n, false), q) || strings.Contains(teacherFold(n, true), qt) {
+		if wordPrefixes(teacherWords(n, false), q) || wordPrefixes(teacherWords(n, true), qt) {
 			return true
 		}
 	}
 	return false
+}
+
+// wordPrefixes tells whether every query word starts one of the words.
+func wordPrefixes(words, query []string) bool {
+	for _, q := range query {
+		if !slices.ContainsFunc(words, func(w string) bool { return strings.HasPrefix(w, q) }) {
+			return false
+		}
+	}
+	return true
 }
 
 // courseTeachers names the teachers of one course in an answer.
@@ -204,7 +276,7 @@ type courseFilter struct {
 // courseFilterOf reads the semester and teacher arguments.
 func courseFilterOf(sem, teacher string) (courseFilter, error) {
 	var f courseFilter
-	if strings.TrimSpace(sem) != "" {
+	if sem != "" {
 		s, ok := parseSemester(sem)
 		if !ok {
 			return f, errSemester
@@ -213,7 +285,7 @@ func courseFilterOf(sem, teacher string) (courseFilter, error) {
 	}
 	f.teacher = strings.TrimSpace(teacher)
 	if teacher != "" && teacherFold(f.teacher, false) == "" {
-		return f, inputError("teacher: a name or part of one")
+		return f, inputError("teacher: a name or part of one (titles alone match nobody)")
 	}
 	return f, nil
 }
@@ -269,7 +341,7 @@ func (c *call) narrow(cs []moodle.Course, f courseFilter, view *termView) (kept 
 				ok = slices.Contains(sems, *f.sem)
 				byName = byName || ok
 			default:
-				ok = startsIn(co, *f.sem)
+				ok = startsIn(co, *f.sem, c.location())
 				byDates = byDates || ok
 			}
 		}
@@ -303,14 +375,16 @@ func (c *call) narrow(cs []moodle.Course, f courseFilter, view *termView) (kept 
 	return kept, infos, nil
 }
 
-// startsIn tells whether a course starts within the semester's window
-// (its first and last day in any zone, as termFrom and termTo).
-func startsIn(co moodle.Course, s semester) bool {
+// startsIn tells whether a course starts within the semester's window in
+// the user's zone loc. The window is half open, so a course start lies in
+// one semester only (a window that covered its days in every zone, as
+// termFrom and termTo do, would overlap the next semester by two days).
+func startsIn(co moodle.Course, s semester, loc *time.Location) bool {
 	if co.StartDate <= 0 {
 		return false
 	}
-	from, to := s.window()
-	return co.StartDate >= dayFrom(from).Unix() && co.StartDate <= dayTo(to).Unix()
+	from, end := s.window(loc)
+	return co.StartDate >= from.Unix() && co.StartDate < end.Unix()
 }
 
 // clipNames keeps at most 10 names of at most 200 characters.

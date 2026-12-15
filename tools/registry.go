@@ -232,7 +232,9 @@ type Result struct {
 
 // Attachment is binary content of an answer: an image (MIME image/...)
 // or a file. Its bytes are sent as they are (redaction never touches
-// them); its name is redacted.
+// them); its name is redacted. MIME is the type Moodle sent or the reader
+// found, a hint only: a host decides by the bytes what to send as an
+// image (mcpserver sends only PNG, JPEG, GIF and WebP as images).
 type Attachment struct {
 	MIME string
 	Data []byte
@@ -304,6 +306,14 @@ type Options struct {
 	// share one (see ConfirmStore), or a confirmation used on one replica
 	// verifies once more on another.
 	ConfirmStore ConfirmStore
+	// FileReadBytes caps the Moodle files that this registry's calls
+	// read and parse at once, in bytes (default 64 MB). A file read
+	// reserves the largest file it may download (10 MB) before it
+	// starts and keeps it until its answer is made; a read that finds
+	// the budget taken waits within its time budget, then fails as a
+	// timeout without downloading anything. Each read's parsing is
+	// bounded on its own by the reader's limits.
+	FileReadBytes int64
 	// Now is the clock (tests).
 	Now func() time.Time
 	// Log receives operational messages, never tokens or content.
@@ -321,6 +331,8 @@ type Registry struct {
 	byName  map[string]*Tool
 	confirm *confirmer
 	kit     *kit
+	// files is the budget of file reads running at once.
+	files *fileGate
 }
 
 // Defaults of Options.
@@ -328,6 +340,7 @@ const (
 	DefaultTimeout        = 25 * time.Second
 	DefaultMaxOutputBytes = 80_000
 	DefaultConfirmTTL     = 10 * time.Minute
+	DefaultFileReadBytes  = 64 << 20
 )
 
 // New returns a registry with every built-in tool, calling Moodle through
@@ -342,6 +355,9 @@ func New(client *moodle.Client, opts Options) (*Registry, error) {
 	if opts.ConfirmTTL <= 0 {
 		opts.ConfirmTTL = DefaultConfirmTTL
 	}
+	if opts.FileReadBytes <= 0 {
+		opts.FileReadBytes = DefaultFileReadBytes
+	}
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
@@ -352,7 +368,7 @@ func New(client *moodle.Client, opts Options) (*Registry, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &Registry{client: client, opts: opts, byName: map[string]*Tool{}, confirm: c}
+	r := &Registry{client: client, opts: opts, byName: map[string]*Tool{}, confirm: c, files: newFileGate(opts.FileReadBytes)}
 	k := &kit{client: client, now: opts.Now, reg: r}
 	r.kit = k
 	for _, t := range builtins(k) {
@@ -1268,4 +1284,104 @@ func trimLists(v any, size, limit int) bool {
 		}
 	}
 	return true
+}
+
+// fileGate is a weighted semaphore: the bytes of file reads running at
+// once (Options.FileReadBytes). Waiters are served in order, so a large
+// read is not passed over by small ones forever. A nil gate lets every
+// read run.
+type fileGate struct {
+	mu      sync.Mutex
+	size    int64
+	used    int64
+	waiters []*gateWaiter
+}
+
+type gateWaiter struct {
+	n     int64
+	ready chan struct{}
+}
+
+func newFileGate(size int64) *fileGate { return &fileGate{size: max(size, 1)} }
+
+// acquire takes n bytes of the budget (at most all of it), waiting while
+// they are taken, until ctx ends.
+func (g *fileGate) acquire(ctx context.Context, n int64) error {
+	if g == nil {
+		return nil
+	}
+	n = min(max(n, 1), g.size)
+	g.mu.Lock()
+	if len(g.waiters) == 0 && g.used+n <= g.size {
+		g.used += n
+		g.mu.Unlock()
+		return nil
+	}
+	w := &gateWaiter{n: n, ready: make(chan struct{})}
+	g.waiters = append(g.waiters, w)
+	g.mu.Unlock()
+	select {
+	case <-w.ready:
+		return nil
+	case <-ctx.Done():
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	select {
+	case <-w.ready:
+		// Served while ctx ended: give the bytes back.
+		g.used -= n
+	default:
+		g.waiters = slices.DeleteFunc(g.waiters, func(x *gateWaiter) bool { return x == w })
+	}
+	g.wake()
+	return ctx.Err()
+}
+
+// tryAcquire takes n bytes if they are free and nobody waits.
+func (g *fileGate) tryAcquire(n int64) bool {
+	if g == nil {
+		return true
+	}
+	n = min(max(n, 1), g.size)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(g.waiters) > 0 || g.used+n > g.size {
+		return false
+	}
+	g.used += n
+	return true
+}
+
+// release gives back n bytes taken by acquire or tryAcquire.
+func (g *fileGate) release(n int64) {
+	if g == nil {
+		return
+	}
+	n = min(max(n, 1), g.size)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.used = max(g.used-n, 0)
+	g.wake()
+}
+
+// waiting is the number of waiters (tests).
+func (g *fileGate) waiting() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return len(g.waiters)
+}
+
+// wake serves the waiters in order while their bytes are free; g.mu is
+// held.
+func (g *fileGate) wake() {
+	for len(g.waiters) > 0 {
+		w := g.waiters[0]
+		if g.used+w.n > g.size {
+			return
+		}
+		g.used += w.n
+		g.waiters = g.waiters[1:]
+		close(w.ready)
+	}
 }

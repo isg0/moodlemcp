@@ -264,20 +264,45 @@ func handler(reg *tools.Registry, s tools.Session, p tools.Policy, t *tools.Tool
 }
 
 // attachmentContent turns an answer's attachments into content after its
-// text: an image as image content, any other file as an embedded
-// resource (blob) named moodlemcp://files/<name>.
+// text: a PNG, JPEG, GIF or WebP (by its bytes, not by the type Moodle
+// guessed from the name) as image content, any other file as an embedded
+// resource (blob) named moodlemcp://files/<name> of type
+// application/octet-stream, or application/pdf for a PDF. An SVG or an
+// HTML page is never image content: model APIs refuse it, and a client
+// must not render it (SEC 8).
 func attachmentContent(as []tools.Attachment) []mcp.Content {
 	out := make([]mcp.Content, 0, len(as))
 	for _, a := range as {
-		if strings.HasPrefix(a.MIME, "image/") {
-			out = append(out, &mcp.ImageContent{Data: a.Data, MIMEType: a.MIME})
+		mime := sniffMIME(a.Data)
+		if strings.HasPrefix(mime, "image/") {
+			out = append(out, &mcp.ImageContent{Data: a.Data, MIMEType: mime})
 			continue
 		}
 		out = append(out, &mcp.EmbeddedResource{Resource: &mcp.ResourceContents{
-			URI: "moodlemcp://files/" + url.PathEscape(a.Name), MIMEType: a.MIME, Blob: a.Data,
+			URI: "moodlemcp://files/" + url.PathEscape(a.Name), MIMEType: mime, Blob: a.Data,
 		}})
 	}
 	return out
+}
+
+// sniffMIME names the type of an attachment by its first bytes: one of
+// the four image types model APIs take, a PDF, else
+// application/octet-stream.
+func sniffMIME(data []byte) string {
+	s := string(data[:min(len(data), 16)])
+	switch {
+	case strings.HasPrefix(s, "\x89PNG\r\n\x1a\n"):
+		return "image/png"
+	case strings.HasPrefix(s, "\xff\xd8\xff"):
+		return "image/jpeg"
+	case strings.HasPrefix(s, "GIF87a"), strings.HasPrefix(s, "GIF89a"):
+		return "image/gif"
+	case len(s) >= 12 && s[:4] == "RIFF" && s[8:12] == "WEBP":
+		return "image/webp"
+	case strings.HasPrefix(s, "%PDF-"):
+		return "application/pdf"
+	}
+	return "application/octet-stream"
 }
 
 func errorResult(msg string) *mcp.CallToolResult {
