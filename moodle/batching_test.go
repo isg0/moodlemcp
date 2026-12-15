@@ -21,13 +21,17 @@ import (
 	"github.com/isg0/moodlemcp/netguard"
 )
 
-// doer wraps the test client: it can hold each request a while (to see
-// how many run at once), refuse batches over a number of functions as too
+// doer wraps the test client: it can hold each request a while, or until
+// gather requests run at once (to see how many run at once, whatever the
+// machine's load), refuse batches over a number of functions as too
 // large, and cancel a context when a request starts (cancelAt counts
 // from 1).
 type doer struct {
 	inner    moodle.Doer
 	hold     time.Duration
+	gather   int64
+	gathered chan struct{} // closed once gather requests ran at once
+	closed   bool
 	maxFns   int // batches with more functions fail with ErrTooLarge (0: no limit)
 	cancelAt int64
 	cancel   context.CancelFunc
@@ -54,7 +58,25 @@ func (d *doer) Do(req *http.Request) (*http.Response, error) {
 	defer d.inFlight.Add(-1)
 	d.mu.Lock()
 	d.most = max(d.most, now)
+	if d.gather > 0 && now == d.gather && !d.closed {
+		d.closed = true
+		close(d.gathered)
+	}
 	d.mu.Unlock()
+	if d.gather > 0 {
+		// Hold until gather requests ran at once; a client that never
+		// runs that many lets the wait end and the peak tell.
+		select {
+		case <-d.gathered:
+		case <-time.After(5 * time.Second):
+			d.mu.Lock()
+			if !d.closed {
+				d.closed = true
+				close(d.gathered)
+			}
+			d.mu.Unlock()
+		}
+	}
 	time.Sleep(d.hold)
 	resp, err := d.inner.Do(req)
 	if err == nil && d.maxFns > 0 && strings.Count(string(body), "%5Bfunction%5D") > d.maxFns {
@@ -177,11 +199,13 @@ func TestTooLargeBatchIsSplit(t *testing.T) {
 }
 
 // Without batching the requests run four at a time, answers in order.
+// The first requests wait until four run at once, so a slow machine does
+// not let one finish before the fourth starts.
 func TestSingleCallsRunConcurrently(t *testing.T) {
 	t.Parallel()
 	f := testmoodle.New(t)
 	f.Offer(moodle.BatchFunction, false)
-	d := &doer{hold: 20 * time.Millisecond}
+	d := &doer{gather: 4, gathered: make(chan struct{})}
 	ws := session(t, f, d)
 	res, err := ws.Run(t.Context(), bestGrades(f, 12))
 	if err != nil {
