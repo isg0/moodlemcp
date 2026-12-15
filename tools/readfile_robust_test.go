@@ -94,16 +94,16 @@ func TestReadFileRefusesLinksIntoOtherCourses(t *testing.T) {
 		// An activity context that is not one of course 12's.
 		"/77/mod_resource/content/1/geheim.txt": "Another course's file",
 	}
-	links := ""
+	var links strings.Builder
 	e.f.Lock(func() {
 		if e.f.Files == nil {
 			e.f.Files = map[string]testmoodle.File{}
 		}
 		for p, body := range other {
 			e.f.Files[p] = testmoodle.File{MIME: "text/plain", Data: []byte(body)}
-			links += `<a href="` + e.f.URL() + `/pluginfile.php` + p + `">x</a>`
+			links.WriteString(`<a href="` + e.f.URL() + `/pluginfile.php` + p + `">x</a>`)
 		}
-		e.f.Contents[testmoodle.CourseAlgo][0]["summary"] = "<p>" + links + "</p>"
+		e.f.Contents[testmoodle.CourseAlgo][0]["summary"] = "<p>" + links.String() + "</p>"
 	})
 	for p := range other {
 		reads := e.f.FileReads
