@@ -800,3 +800,9 @@ development state on `main`.
   binary, curl, minisign, the Go build) without `MOODLE_TOKEN`,
   `MOODLEMCP_HTTP_TOKEN` and `MOODLEMCP_GITLAB_TOKEN`; only the server
   gets them.
+- File reading: a JPEG is refused before decoding when the decoder would
+  hold more than 200 MB, counting what the standard decoder keeps: the
+  coefficients of every block of a progressive JPEG (about 4 bytes per
+  pixel and color component on top of the picture; a 563 KB progressive
+  picture of 8000 × 6000 pixels took about 1 GB) and the extra planes of
+  a CMYK JPEG.
