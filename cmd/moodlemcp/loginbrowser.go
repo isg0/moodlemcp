@@ -19,6 +19,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 )
 
 // "moodlemcp login --browser" signs in the way the Moodle app does on a
@@ -50,6 +51,7 @@ var (
 	errBrowserOther = errors.New("the link is from another Moodle site or another login attempt: run \"moodlemcp login --browser\" " +
 		"again and copy the link from the page of that run; the site address must be the one Moodle itself uses (the address the browser shows)")
 	errBrowserEmpty    = errors.New("the link from Moodle's page is needed")
+	errBrowserNoClick  = errors.New("no link came from the browser in 15 minutes: run \"moodlemcp login --browser\" again")
 	errBrowserUsername = usageErr("--username does not go with --browser: you sign in on Moodle's page in the browser")
 )
 
@@ -142,6 +144,10 @@ type browserOptions struct {
 	desk   desktop // the browser and the link handler
 }
 
+// browserClickWait is how long a login whose stdin has ended waits for
+// the click (errBrowserNoClick names it).
+const browserClickWait = 15 * time.Minute
+
 // loginBrowser is "moodlemcp login --browser".
 func loginBrowser(ctx context.Context, cfg *config, store string, opts browserOptions, stdin io.Reader, stdout, stderr io.Writer) error {
 	site, err := parseLoginSite(cfg)
@@ -178,7 +184,7 @@ func loginBrowser(ctx context.Context, cfg *config, store string, opts browserOp
 		}
 		return decodeAppLink(site, passport, link)
 	}
-	tok, err := awaitLink(ctx, ln, check, stdin, stderr, colors.bold("Link (hidden): "))
+	tok, err := awaitLink(ctx, ln, check, stdin, stderr, colors.bold("Link (hidden): "), browserClickWait)
 	if err != nil {
 		return err
 	}
@@ -228,21 +234,27 @@ type linkResult struct {
 // awaitLink waits for the link at the prompt and, with ln, from a click
 // at the same time: the first link check takes wins, and a pasted link it
 // refuses ends the login as before. A click's refused link is only
-// noted. When the click wins, the prompt ends with the terminal's echo
-// set back.
-func awaitLink(ctx context.Context, ln net.Listener, check func(string) (string, error), stdin io.Reader, stderr io.Writer, prompt string) (string, error) {
+// noted. With ln, an empty paste does not end the login: a terminal asks
+// again, and stdin at its end (not a terminal) leaves the click, for at
+// most clickWait. When the click wins, the prompt ends with the
+// terminal's echo set back.
+func awaitLink(ctx context.Context, ln net.Listener, check func(string) (string, error), stdin io.Reader, stderr io.Writer,
+	prompt string, clickWait time.Duration,
+) (string, error) {
 	pctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	in := bufio.NewReader(stdin)
 	pasted := make(chan linkResult, 1)
-	go func() {
-		link, err := readSecret(pctx, bufio.NewReader(stdin), stdin, prompt, stderr)
+	paste := func() {
+		link, err := readSecret(pctx, in, stdin, prompt, stderr)
 		if err != nil {
 			pasted <- linkResult{err: err}
 			return
 		}
 		tok, err := check(link)
 		pasted <- linkResult{tok, err}
-	}()
+	}
+	go paste()
 	if ln == nil {
 		r := <-pasted
 		return r.tok, r.err
@@ -259,21 +271,56 @@ func awaitLink(ctx context.Context, ln net.Listener, check func(string) (string,
 		_ = ln.Close()
 		wg.Wait()
 	}()
-	select {
-	case r := <-pasted:
-		return r.tok, r.err
-	case r := <-clicked:
-		if r.err != nil {
-			r = <-pasted
+	_, tty := terminal(stdin)
+	// noPaste runs once stdin has ended without a link: then only the
+	// click is left, until clickWait.
+	var noPaste <-chan time.Time
+	var timer *time.Timer
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
+	for {
+		select {
+		case r := <-pasted:
+			if !errors.Is(r.err, errBrowserEmpty) {
+				return r.tok, r.err
+			}
+			if tty {
+				go paste()
+				continue
+			}
+			_, _ = fmt.Fprintln(stderr, "\nNothing was pasted: still waiting for the link from the browser (Ctrl+C ends the login).")
+			timer = time.NewTimer(clickWait)
+			noPaste = timer.C
+		case r := <-clicked:
+			if r.err != nil {
+				if noPaste != nil {
+					return "", errBrowserEmpty
+				}
+				r = <-pasted
+				return r.tok, r.err
+			}
+			if noPaste == nil {
+				cancel()
+				<-pasted
+			}
+			if !tty {
+				_, _ = fmt.Fprintln(stderr)
+			}
+			_, _ = fmt.Fprintln(stderr, "Received the link from the browser.")
+			return r.tok, nil
+		case <-noPaste:
+			return "", errBrowserNoClick
+		case <-ctx.Done():
+			if noPaste != nil {
+				return "", errCanceled
+			}
+			// The prompt ends with ctx and says so.
+			r := <-pasted
 			return r.tok, r.err
 		}
-		cancel()
-		<-pasted
-		if _, ok := terminal(stdin); !ok {
-			_, _ = fmt.Fprintln(stderr)
-		}
-		_, _ = fmt.Fprintln(stderr, "Received the link from the browser.")
-		return r.tok, nil
 	}
 }
 

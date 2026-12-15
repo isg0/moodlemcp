@@ -664,6 +664,10 @@ development state on `main`.
   handler for `moodlemcp://` after moodlemcp set itself as the default (a
   `mimeapps.list` that comes first), the login says so in one line and
   no longer prints "Registered moodlemcp:// links" on every run.
+- `login --browser` with stdin at its end (not a terminal) no longer
+  stops at once with "the link from Moodle's page is needed": it waits
+  for the click, for at most 15 minutes. At a terminal an empty line asks
+  for the link again.
 
 ### Security
 
