@@ -1,0 +1,247 @@
+# CI for moodlemcp on GitHub, run in parallel with .gitlab-ci.yml: the same
+# jobs, the same digest-pinned images and the same scripts/check.sh steps,
+# so both hosts check one list of steps, one coverpkg list, one coverage
+# floor, one license allowlist and one list of lockfiles.
+#
+# Every job runs its image with `docker run` on the runner instead of as a
+# job container: JavaScript actions (checkout, cache) cannot run inside
+# the Alpine images, so they run on the runner and the work runs in the
+# pinned image with the checkout mounted at /w. Actions are pinned by
+# commit, each release at least 14 days old when pinned.
+#
+# Main pushes build the release binaries as an artifact; a tag vX.Y.Z
+# checks, signs and publishes them as a GitHub release. Other tags (a
+# pre-release such as v1.2.0-rc1) publish nothing.
+#
+# Differences from GitLab: SAST is CodeQL (GitLab's SAST template), secret
+# detection is gitleaks from a pinned image (GitLab's Secret Detection
+# template), and a release goes to GitHub Releases, not to a package
+# registry. The plugin launcher still downloads from GitLab's registry.
+
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  GO_IMAGE: golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1
+  GOLANGCI_IMAGE: golangci/golangci-lint:v2.15.0@sha256:fbfcfd12a6f8d7f1b97b3362ca80fc2a244d46863148c73cb88e7793af96c481
+  TRIVY_IMAGE: aquasec/trivy:0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c
+  # v0.12.0 (2026-12-03) is younger than 14 days on 2026-12-15; move to it from 2026-12-17.
+  SHELLCHECK_IMAGE: koalaman/shellcheck-alpine:v0.11.0@sha256:9955be09ea7f0dbf7ae942ac1f2094355bb30d96fffba0ec09f5432207544002
+  GITLEAKS_IMAGE: zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+  # The flags every `docker run` of a Go step shares: the checkout at /w,
+  # the Go caches inside it (restored by actions/cache), read-only modules.
+  GO_RUN: >-
+    --rm -v ${{ github.workspace }}:/w -w /w
+    -e GOFLAGS=-mod=readonly -e GOPATH=/w/.cache/go -e GOCACHE=/w/.cache/go-build
+
+jobs:
+  go-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .cache/go
+            .cache/go-build
+          key: go-${{ hashFiles('go.sum', 'devtools/go.sum') }}
+      # curl lets the launcher's download test run instead of skipping; gcc
+      # and musl-dev give the race detector its cgo.
+      - run: >-
+          docker run $GO_RUN "$GO_IMAGE" sh -c
+          'apk add --no-cache curl gcc musl-dev >/dev/null && go mod verify && sh scripts/check.sh test'
+
+  go-lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .cache/go
+            .cache/go-build
+          key: go-${{ hashFiles('go.sum', 'devtools/go.sum') }}
+      # fmt: gofmt and goimports through golangci-lint, and sh -n on the
+      # scripts. The image's golangci-lint is the version devtools/golangci pins.
+      - run: docker run $GO_RUN -e GOLANGCI_LINT=golangci-lint "$GOLANGCI_IMAGE" sh scripts/check.sh fmt lint
+
+  # shellcheck on the POSIX scripts. PowerShell is not in this image, so the
+  # step says that it skips the launch.ps1 checks, as on GitLab.
+  scripts-lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: docker run --rm -v "$GITHUB_WORKSPACE":/w -w /w "$SHELLCHECK_IMAGE" sh scripts/check.sh scripts
+
+  deps-vulnerabilities:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .cache/go
+            .cache/go-build
+          key: go-${{ hashFiles('go.sum', 'devtools/go.sum') }}
+      - run: docker run $GO_RUN "$GO_IMAGE" sh scripts/check.sh vuln
+
+  # Release age: every Go module at least 14 days old, with the image's own
+  # toolchain, so no unpinned Go is installed and none is fetched.
+  deps-policy:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .cache/go
+            .cache/go-build
+          key: go-${{ hashFiles('go.sum', 'devtools/go.sum') }}
+      - run: docker run $GO_RUN -e GOTOOLCHAIN=local "$GO_IMAGE" sh scripts/check.sh age
+
+  go-licenses:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .cache/go
+            .cache/go-build
+          key: go-${{ hashFiles('go.sum', 'devtools/go.sum') }}
+      - run: docker run $GO_RUN "$GO_IMAGE" sh scripts/check.sh licenses
+
+  trivy:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: >-
+          docker run --rm -v "$GITHUB_WORKSPACE":/w -w /w --entrypoint trivy "$TRIVY_IMAGE"
+          fs --exit-code 1 --scanners secret,misconfig --severity MEDIUM,HIGH,CRITICAL .
+
+  # GitLab's Secret Detection template is gitleaks; here the same tool from
+  # a pinned image over the whole history, with the repository's
+  # .gitleaksignore for the known test fakes.
+  secret-detection:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - run: >-
+          docker run --rm -v "$GITHUB_WORKSPACE":/w -w /w --entrypoint sh "$GITLEAKS_IMAGE" -c
+          'git config --global --add safe.directory /w && gitleaks git . --redact --no-banner'
+
+  # GitLab's SAST template; CodeQL's Go analysis here.
+  sast:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: github/codeql-action/init@e274593ecfcbcdc39c8f034978d84614cebcb71d # v4.39.5
+        with:
+          languages: go
+          build-mode: autobuild
+      - uses: github/codeql-action/analyze@e274593ecfcbcdc39c8f034978d84614cebcb71d # v4.39.5
+
+  # Release binaries for Linux, macOS and Windows on amd64 and arm64 (CGO off,
+  # -trimpath) with SHA256SUMS, as an artifact on main and on tags.
+  release-build:
+    if: github.event_name == 'push' && (github.ref_type == 'tag' || github.ref == 'refs/heads/main')
+    needs: [go-test, go-lint, scripts-lint, deps-vulnerabilities, deps-policy, go-licenses, trivy, secret-detection]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .cache/go
+            .cache/go-build
+          key: go-${{ hashFiles('go.sum', 'devtools/go.sum') }}
+      - env:
+          VERSION: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+        run: >-
+          docker run $GO_RUN -e VERSION="${VERSION:0:40}" "$GO_IMAGE" sh -c
+          'apk add --no-cache git >/dev/null && git config --global --add safe.directory /w && sh scripts/release.sh "$VERSION"'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: moodlemcp-${{ github.ref_name }}
+          path: dist/
+          retention-days: 30
+
+  # On a tag vX.Y.Z: the tag must match the plugin's version and a dated
+  # CHANGELOG.md heading, the repository must hold scripts/minisign.pub
+  # (scripts/release-check.sh), and SHA256SUMS is signed (scripts/sign.sh)
+  # with the repository secret MINISIGN_SECRET_KEY (the key file's
+  # content) and MINISIGN_PASSWORD, if the key has one. Then dist/ becomes
+  # a GitHub release. Protect the tags (a ruleset) and keep both secrets
+  # in the environment "release" that only this job uses.
+  release-publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [release-build]
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - name: Only vX.Y.Z publishes
+        id: tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if printf '%s\n' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "$TAG is not vX.Y.Z: nothing is published"
+          fi
+      - if: steps.tag.outputs.publish == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - if: steps.tag.outputs.publish == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: moodlemcp-${{ github.ref_name }}
+          path: dist/
+      # The key goes into a file only this container sees (sign.sh wants a
+      # file, as GitLab's File variable gives); it is never printed.
+      - if: steps.tag.outputs.publish == 'true'
+        name: Check and sign
+        env:
+          TAG: ${{ github.ref_name }}
+          SIGNING_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          SIGNING_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        run: >-
+          docker run --rm -v "$GITHUB_WORKSPACE":/w -w /w
+          -e TAG -e SIGNING_KEY -e MINISIGN_PASSWORD="$SIGNING_PASSWORD" -e CI_COMMIT_TAG="$TAG"
+          "$GO_IMAGE" sh -c
+          'sh scripts/release-check.sh "$TAG" && apk add --no-cache minisign >/dev/null &&
+          umask 077 && printf "%s\n" "$SIGNING_KEY" > /tmp/signing.key && unset SIGNING_KEY &&
+          MINISIGN_SECRET_KEY=/tmp/signing.key sh scripts/sign.sh "${TAG#v}"'
+      - if: steps.tag.outputs.publish == 'true'
+        name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" dist/* --verify-tag --title "$TAG" --notes "See CHANGELOG.md for $TAG."
