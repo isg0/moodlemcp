@@ -127,3 +127,15 @@ func TestParticipantWithoutRole(t *testing.T) {
 		t.Errorf("names %v, students %v", names(v), v["studentCount"])
 	}
 }
+
+// A first post that Moodle sends with parent 0 has no parent in the
+// answer; a reply keeps its parent.
+func TestPostParentZero(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.f.Lock(func() { e.f.Posts[101]["posts"].([]map[string]any)[0]["parentid"] = 0 })
+	posts := items(e.ok(tools.ToolForumPosts, `{"discussionId":101}`), "posts")
+	if len(posts) != 2 || posts[0]["parentId"] != nil || posts[1]["parentId"] != float64(1001) {
+		t.Errorf("parents %v %v", posts[0]["parentId"], posts[1]["parentId"])
+	}
+}
