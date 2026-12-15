@@ -91,6 +91,8 @@ func run(ctx context.Context, args []string, getenv env, stdin io.Reader, stdout
 		return tokenCommand(ctx, args, getenv, stdin, stdout, stderr)
 	case "download":
 		return downloadCommand(ctx, args, getenv, stdout, stderr)
+	case "graph":
+		return graphCommand(ctx, args, getenv, stdout, stderr)
 	case "handle-url":
 		// Hidden: the desktop runs it for a click on a moodlemcp:// link.
 		return handleURLCommand(ctx, args, getenv, stdout, stderr)
@@ -132,7 +134,7 @@ func run(ctx context.Context, args []string, getenv env, stdin io.Reader, stdout
 
 // usage is the one help screen: "moodlemcp help", --help and -h.
 func usage(w io.Writer) {
-	_, _ = fmt.Fprintf(w, `usage: moodlemcp [serve|check|download|login|token|tools|version|help] [flags]
+	_, _ = fmt.Fprintf(w, `usage: moodlemcp [serve|check|download|graph|login|token|tools|version|help] [flags]
 
 Commands:
   serve     serve MCP over stdio (the default) or, with --http, Streamable HTTP
@@ -143,6 +145,14 @@ Commands:
             --term-to, --semester, --teacher, --subject, --kinds sheet,solution,script,slides,other,
             --sections 1,3,"week 2", --due week, --since YYYY-MM-DD, --into SUBFOLDER.
             Fetches only new or changed files and never overwrites a file you changed
+  graph sync
+            read courses into the course graph in the data folder (graph/moodle.db):
+            --course ID, --term, --term-from, --term-to, --semester, --teacher,
+            --no-outlines (skip the files' headings). What Moodle no longer has turns stale
+  graph export
+            write the graph into the data folder's graph/export: --format
+            obsidian,graphml,cytoscape,mermaid (default all), --course ID, --stale.
+            Never overwrites a file you changed
   login     ask Moodle for a token with your user name and password (asked, not shown,
             never stored) and store the token; flags --username, --store keyring|file, --force
   login --browser
@@ -170,7 +180,7 @@ the config file's tokenFile, the keyring (Linux: secret-tool; macOS: Keychain;
 not on Windows), the default token file %s
 (it names the site it was stored for and is used for that site only).
 
-Flags (serve, check, download, login and token):
+Flags (serve, check, download, graph, login and token):
 `, tokenPathText())
 	fs := flag.NewFlagSet("moodlemcp", flag.ContinueOnError)
 	defineFlags(fs)
@@ -185,7 +195,7 @@ Environment (flags win over the environment, the environment over the config fil
   MOODLEMCP_HTTP_TOKEN   the bearer token clients must send in HTTP mode (at least %d characters)
   MOODLEMCP_TOOLS        offer only these tools or groups, comma-separated (plugin: the Tools setting)
   MOODLEMCP_DENY_TOOLS   never offer these tools or groups; adds to --deny-tools and denyTools (plugin: the Denied tools setting)
-  MOODLEMCP_DATA_DIR     the one folder moodlemcp may write to (moodle_download; stdio only)
+  MOODLEMCP_DATA_DIR     the one folder moodlemcp may write to (moodle_download, the course graph; stdio only)
 
 Config file: %s
   JSON with the keys site, tokenFile, allowWrite, courses, http, allowRemote,
@@ -242,7 +252,7 @@ func newApp(ctx context.Context, cfg *config, log *slog.Logger) (*app, error) {
 	mc := moodle.New(netguard.New(nopts))
 	if cfg.DataDir != "" && cfg.HTTP != "" {
 		// The folder is the local user's: an HTTP client never gets it.
-		log.WarnContext(ctx, "the data folder is not used in HTTP mode: moodle_download is offered over stdio only")
+		log.WarnContext(ctx, "the data folder is not used in HTTP mode: moodle_download and the graph tools are offered over stdio only")
 	}
 	if cfg.DataDir != "" && cfg.HTTP == "" {
 		dir, err := dataFolder(cfg.DataDir)
@@ -450,7 +460,7 @@ func (a *app) check(ctx context.Context, stdout, stderr io.Writer) int {
 	clean := func(s string) string { return moodle.RedactString(s, a.sess.TokenValue) }
 	data := "off (turn on with --data-dir DIR or MOODLEMCP_DATA_DIR; stdio only)"
 	if a.cfg.DataDir != "" {
-		data = a.cfg.DataDir + " (moodle_download saves course files into its downloads folder; stdio only)"
+		data = a.cfg.DataDir + " (moodle_download saves course files into its downloads folder, the course graph lives in its graph folder; stdio only)"
 	}
 	_, _ = fmt.Fprintf(stdout, "Site:      %s (%s), Moodle %s\nSupport:   %s\nUser:      %s (%s, id %d)\nFunctions: %d available: %d readable by the generic call, %d writable by the write tools, %d denied\nBatching:  %s\nWrites:    %s\nData:      %s\nToken:     %s\n",
 		clean(info.SiteName), a.sess.SiteURL.Host, clean(info.Release), clean(moodle.SupportText(info.Release)),
@@ -720,7 +730,7 @@ func defineFlags(fs *flag.FlagSet) *flagValues {
 			minMaxOutput, tools.DefaultMaxOutputBytes)),
 	}
 	fs.Var(&v.hosts, "allowed-host", "a further host name the HTTP server answers to, such as the name of a reverse proxy (repeatable)")
-	fs.Var(&v.tools, "tools", "offer only these tools: tool names or the groups read, discovery, teach, write, local, comma-separated or repeated (env MOODLEMCP_TOOLS, config tools; \"moodlemcp tools\" lists them)")
+	fs.Var(&v.tools, "tools", "offer only these tools: tool names or the groups read, discovery, teach, write, local, graph, comma-separated or repeated (env MOODLEMCP_TOOLS, config tools; \"moodlemcp tools\" lists them)")
 	fs.Var(&v.denyTools, "deny-tools", "never offer these tools or groups; wins over --tools and adds to MOODLEMCP_DENY_TOOLS and the config denyTools")
 	fs.Var(&v.courses, "courses", "only these Moodle course ids, comma-separated (turns the generic read-only call off)")
 	return v
