@@ -186,6 +186,9 @@ func loginBrowser(ctx context.Context, cfg *config, store string, opts browserOp
 	return saveLogin(ctx, cfg, ts[0], tok, stdout)
 }
 
+// registeredLine says the link handler was just registered.
+const registeredLine = "Registered moodlemcp:// links (undo: moodlemcp login --unregister)."
+
 // listenForClick registers the link handler when it is not yet and
 // listens for the link a click hands over; nil when the link can only be
 // pasted. It says in one line what it registered or why it could not.
@@ -194,11 +197,19 @@ func listenForClick(ctx context.Context, desk desktop, stderr io.Writer, colors 
 	switch {
 	case errors.Is(err, errLinkUnsupported):
 		return nil
+	case errors.Is(err, errLinkShadowed):
+		// The click may still come back (the desktop's lists differ in
+		// what they take first); the paste works either way.
+		if changed {
+			_, _ = fmt.Fprintln(stderr, colors.dim(registeredLine))
+		}
+		_, _ = fmt.Fprintln(stderr, "Another program answers moodlemcp:// links on this desktop (xdg-mime query default names it): "+
+			"if the link does not come back by itself, paste it as below.")
 	case err != nil:
 		_, _ = fmt.Fprintf(stderr, "Could not register moodlemcp:// links (%v): paste the link instead.\n", err)
 		return nil
 	case changed:
-		_, _ = fmt.Fprintln(stderr, colors.dim("Registered moodlemcp:// links (undo: moodlemcp login --unregister)."))
+		_, _ = fmt.Fprintln(stderr, colors.dim(registeredLine))
 	}
 	ln, err := listenHandoff(ctx, desk.runDir)
 	if err != nil {

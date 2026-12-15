@@ -658,6 +658,12 @@ development state on `main`.
   overrides as "set, but ... comes first" instead of "not set".
 - "No Moodle token" names the keyring it asked when that keyring had no
   token for the site, and says that a closed unlock prompt looks the same.
+- `login --browser` leaves a `moodlemcp-url.desktop` that moodlemcp did
+  not write as it is (the same check `login --unregister` makes) and says
+  so, instead of overwriting it. When xdg-mime still names another
+  handler for `moodlemcp://` after moodlemcp set itself as the default (a
+  `mimeapps.list` that comes first), the login says so in one line and
+  no longer prints "Registered moodlemcp:// links" on every run.
 
 ### Security
 
