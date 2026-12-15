@@ -516,6 +516,13 @@ development state on `main`.
   older than forum_oldpostdays (14 days by default) as read;
   `moodle_notifications` drops the "only the 50 newest" note when the page
   already holds everything the filters keep.
+- File reading (doctext): the cell cursor of the reader names
+  its sheet (`cells 2!A7:A50`, `formulas 2!A7:A50`); an ignorable RTF
+  group past the depth limit no longer hides the text after it; a lone
+  `.gz` file is read as an archive of the one file it packs instead of as
+  a damaged zip; a BMP image is described (format, size), and downscaling
+  a BMP or WebP image says that the format cannot be downscaled. A cell
+  past a gap of more than 1000 columns keeps its column.
 
 ### Security
 
@@ -587,3 +594,14 @@ development state on `main`.
   CHANGELOG heading agree, and unless it is signed and the repository
   holds `scripts/minisign.pub`. Only `vX.Y.Z` tags are published; a
   pre-release version builds from source.
+- File reading (doctext) stays within its limits however a file
+  multiplies: the output of every PDF filter (RunLength, ASCII85 and
+  ASCIIHex too) counts toward the stream and total limits, and a stream
+  names at most 8 filters; the PDF object scan is linear (an object that
+  never ends is skipped up to its `endobj`) and checks the time budget;
+  one text budget (`Limits.MaxText`, 32 MB) bounds the lines and the
+  sheet cells, counting repeated ODS rows and cells and xlsx shared
+  strings each time they appear; a row has at most 16384 columns; HTML
+  with many script elements is read in linear time; downscaling an image
+  stops with its time budget (`DownscaleContext`). Each of the review's
+  proofs of concept is a test that must finish within 2 s and 200 MB.
