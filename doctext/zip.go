@@ -193,30 +193,14 @@ func readDocx(ctx context.Context, a *archive, lim Limits) (*Doc, error) {
 // part; prefix starts each paragraph (footnotes).
 func docxBody(b *builder, data []byte, styles map[string]int, prefix string) error {
 	var cur strings.Builder
-	var row []string
-	var cell strings.Builder
-	// depth counts the open tables, cells the open cells: only the
-	// outermost table makes rows and only its cells are cells; a table
-	// or a cell inside a cell (even one opened inside itself) adds its
-	// text to that cell, once.
-	level, inText, depth, cells, rows := 0, false, 0, 0, 0
+	tb := docxTable{b: b}
+	level, inText := 0, false
 	return xmlWalk(data, b.stop, func(t xml.Token) {
 		switch e := t.(type) {
 		case xml.StartElement:
 			switch e.Name.Local {
-			case "tbl":
-				depth++
-				if depth == 1 {
-					rows = 0
-				}
-			case "tr":
-				if depth == 1 && cells == 0 {
-					row = row[:0]
-				}
-			case "tc":
-				if cells++; cells == 1 {
-					cell.Reset()
-				}
+			case "tbl", "tr", "tc":
+				tb.start(e.Name.Local)
 			case "p":
 				cur.Reset()
 				level = 0
@@ -248,11 +232,8 @@ func docxBody(b *builder, data []byte, styles map[string]int, prefix string) err
 			case "p":
 				text := strings.TrimSpace(cur.String())
 				switch {
-				case depth > 0:
-					if cell.Len() > 0 && text != "" {
-						cell.WriteString(" ")
-					}
-					cell.WriteString(strings.Join(strings.Fields(text), " "))
+				case tb.depth > 0:
+					tb.para(text)
 				case text != "" || prefix == "":
 					if text != "" {
 						text = prefix + text
@@ -260,25 +241,8 @@ func docxBody(b *builder, data []byte, styles map[string]int, prefix string) err
 					b.add(text, 0, level)
 				}
 				cur.Reset()
-			case "tc":
-				if cells--; cells != 0 {
-					break
-				}
-				// Each cell is charged to the text budget as it is kept:
-				// the row is joined only within it.
-				if text := strings.ReplaceAll(cell.String(), "|", "\\|"); b.cells(len(text) + slotCost) {
-					row = append(row, text)
-				}
-			case "tr":
-				if depth == 1 && cells == 0 {
-					b.add("| "+strings.Join(row, " | ")+" |", 0, 0)
-					if rows == 0 {
-						b.add("|"+strings.Repeat(" --- |", len(row)), 0, 0)
-					}
-					rows++
-				}
-			case "tbl":
-				depth--
+			case "tbl", "tr", "tc":
+				tb.end(e.Name.Local)
 			}
 		case xml.CharData:
 			if inText {
@@ -286,6 +250,67 @@ func docxBody(b *builder, data []byte, styles map[string]int, prefix string) err
 			}
 		}
 	})
+}
+
+// docxTable is the state of the tables of a Word part. depth counts the
+// open tables, cells the open cells: only the outermost table makes rows
+// and only its cells are cells; a table or a cell inside a cell (even
+// one opened inside itself) adds its text to that cell, once.
+type docxTable struct {
+	b                  *builder
+	row                []string
+	cell               strings.Builder
+	depth, cells, rows int
+}
+
+func (tb *docxTable) start(name string) {
+	switch name {
+	case "tbl":
+		tb.depth++
+		if tb.depth == 1 {
+			tb.rows = 0
+		}
+	case "tr":
+		if tb.depth == 1 && tb.cells == 0 {
+			tb.row = tb.row[:0]
+		}
+	case "tc":
+		if tb.cells++; tb.cells == 1 {
+			tb.cell.Reset()
+		}
+	}
+}
+
+// para adds a paragraph's text to the open cell.
+func (tb *docxTable) para(text string) {
+	if tb.cell.Len() > 0 && text != "" {
+		tb.cell.WriteString(" ")
+	}
+	tb.cell.WriteString(strings.Join(strings.Fields(text), " "))
+}
+
+func (tb *docxTable) end(name string) {
+	switch name {
+	case "tc":
+		if tb.cells--; tb.cells != 0 {
+			return
+		}
+		// Each cell is charged to the text budget as it is kept: the
+		// row is joined only within it.
+		if text := strings.ReplaceAll(tb.cell.String(), "|", "\\|"); tb.b.cells(len(text) + slotCost) {
+			tb.row = append(tb.row, text)
+		}
+	case "tr":
+		if tb.depth == 1 && tb.cells == 0 {
+			tb.b.add("| "+strings.Join(tb.row, " | ")+" |", 0, 0)
+			if tb.rows == 0 {
+				tb.b.add("|"+strings.Repeat(" --- |", len(tb.row)), 0, 0)
+			}
+			tb.rows++
+		}
+	case "tbl":
+		tb.depth--
+	}
 }
 
 func archiveErr(err error) error {
