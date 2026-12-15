@@ -46,6 +46,27 @@ func within(t *testing.T, fn func(ctx context.Context)) {
 	}
 }
 
+// inTime runs one fuzz input with a context of fuzzBudget and fails when
+// the readers do not return within fuzzBudget and fuzzGrace (times
+// raceSlowdown): a reader that ignores its context or does quadratic work
+// is a finding, as a panic is.
+func inTime(t *testing.T, fn func(ctx context.Context)) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), fuzzBudget)
+	defer cancel()
+	start := time.Now()
+	fn(ctx)
+	if took, limit := time.Since(start), (fuzzBudget+fuzzGrace)*raceSlowdown; took > limit {
+		t.Errorf("one input took %v, want at most %v", took, limit)
+	}
+}
+
+// The time of one fuzz input.
+const (
+	fuzzBudget = 2 * time.Second
+	fuzzGrace  = 3 * time.Second
+)
+
 // hasNote tells whether a Doc carries a note.
 func hasNote(d *Doc, n string) bool { return d != nil && slices.Contains(d.Notes, n) }
 

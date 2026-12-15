@@ -4,6 +4,7 @@
 package doctext
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -152,13 +153,15 @@ func FuzzRTFODSSVG(f *testing.F) {
 		`</table:table-row></table:table></a>`), "a.ods")
 	f.Add([]byte(`<svg><path d="M0"/><text>t</text></svg>`), "a.svg")
 	f.Fuzz(func(t *testing.T, data []byte, name string) {
-		if d, err := Extract(t.Context(), data, name, "", DefaultLimits()); err == nil {
-			_, _ = d.Outline(20)
-			_, _ = d.Read(Selection{}, 1000)
-			_, _ = d.Formulas(1, "A1:B2", 100)
-		}
-		if d, err := SVGSource(t.Context(), data, DefaultLimits()); err == nil {
-			_, _ = d.Read(Selection{}, 1000)
-		}
+		inTime(t, func(ctx context.Context) {
+			if d, err := Extract(ctx, data, name, "", DefaultLimits()); err == nil {
+				_, _ = d.Outline(20)
+				_, _ = d.Read(Selection{}, 1000)
+				_, _ = d.Formulas(1, "A1:B2", 100)
+			}
+			if d, err := SVGSource(ctx, data, DefaultLimits()); err == nil {
+				_, _ = d.Read(Selection{}, 1000)
+			}
+		})
 	})
 }

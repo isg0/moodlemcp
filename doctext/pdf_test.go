@@ -402,15 +402,15 @@ func FuzzPDF(f *testing.F) {
 	f.Add(buildPDF(f, &pdfB{packed: map[int]bool{1: true, 3: true}}, helv, true, textOps("packed")))
 	f.Add([]byte("%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj 2 0 obj << /Kids [3 0 R] >> endobj 3 0 obj << /Type /Page /Contents 4 0 R >> endobj 4 0 obj << /Length 9 >> stream\nBT (a) Tj\nendstream endobj"))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-		defer cancel()
-		lim := DefaultLimits()
-		lim.MaxUncompressed = 4 << 20
-		d, err := Extract(ctx, data, "x.pdf", "", lim)
-		if err == nil {
-			_, _ = d.Outline(50)
-			_, _ = d.Read(Selection{}, 2000)
-			d.Find("a b", 3)
-		}
+		inTime(t, func(ctx context.Context) {
+			lim := DefaultLimits()
+			lim.MaxUncompressed = 4 << 20
+			d, err := Extract(ctx, data, "x.pdf", "", lim)
+			if err == nil {
+				_, _ = d.Outline(50)
+				_, _ = d.Read(Selection{}, 2000)
+				d.Find("a b", 3)
+			}
+		})
 	})
 }
