@@ -151,7 +151,7 @@ func TestRedactMarksPathAndQuery(t *testing.T) {
 		"https://m.example.org":                "https://m.example.org",
 		"https://m.example.org/":               "https://m.example.org",
 		"https://m.example.org/cal/export.php": "https://m.example.org/…",
-		"https://m.example.org?token=x":        "https://m.example.org/…",
+		"https://m.example.org?id=7":           "https://m.example.org/…",
 	} {
 		u, _ := url.Parse(raw)
 		if got := Redact(u); got != want {
