@@ -21,6 +21,7 @@ package tools
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"encoding/json"
@@ -75,6 +76,10 @@ const (
 	// user the teacher's capabilities, and they show other people's names
 	// live, never stored.
 	GroupTeach Group = "teach"
+	// GroupLocal: tools that write to the user's own disk, into the data
+	// folder only (Options.DataDir). Registered only when a host sets
+	// one; they change nothing in Moodle.
+	GroupLocal Group = "local"
 )
 
 // Policy is the host's access management for one caller.
@@ -316,6 +321,22 @@ type Options struct {
 	// not wait: it skips the files and says why. Each read's parsing is
 	// bounded on its own by the reader's limits.
 	FileReadBytes int64
+	// DataDir is the one folder on the user's disk that the user allows
+	// moodlemcp to write to (moodlemcp --data-dir): downloads go into
+	// DownloadFolder inside it (and later the graph file and the files a
+	// hand-in uploads live there). Empty, the default, registers no tool
+	// of group local. A host that serves other people (HTTP) leaves it
+	// empty: the folder is the local user's.
+	DataDir string
+	// DownloadFolder is the folder inside DataDir that moodle_download
+	// writes to (default DefaultDownloadFolder; "." is DataDir itself).
+	DownloadFolder string
+	// DownloadLimits bound one moodle_download call.
+	DownloadLimits DownloadLimits
+	// DownloadTimeout bounds one call of a tool of group local instead of
+	// Timeout (default DefaultDownloadTimeout): files take longer than
+	// answers.
+	DownloadTimeout time.Duration
 	// Now is the clock (tests).
 	Now func() time.Time
 	// Log receives operational messages, never tokens or content.
@@ -338,6 +359,8 @@ type Registry struct {
 	// decodes lets one picture be shrunk at a time: a decode may take
 	// doctext.MaxDecodedBytes, more than the whole files budget.
 	decodes *fileGate
+	// transfers are the downloads to disk running at once.
+	transfers *fileGate
 }
 
 // Defaults of Options.
@@ -366,6 +389,10 @@ func New(client *moodle.Client, opts Options) (*Registry, error) {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
+	if opts.DownloadTimeout <= 0 {
+		opts.DownloadTimeout = DefaultDownloadTimeout
+	}
+	opts.DownloadFolder = cmp.Or(opts.DownloadFolder, DefaultDownloadFolder)
 	if opts.Log == nil {
 		opts.Log = slog.New(slog.DiscardHandler)
 	}
@@ -374,10 +401,14 @@ func New(client *moodle.Client, opts Options) (*Registry, error) {
 		return nil, err
 	}
 	r := &Registry{client: client, opts: opts, byName: map[string]*Tool{}, confirm: c, files: newFileGate(opts.FileReadBytes),
-		decodes: newFileGate(1)}
+		decodes: newFileGate(1), transfers: newFileGate(downloadTransfers)}
 	k := &kit{client: client, now: opts.Now, reg: r}
 	r.kit = k
-	for _, t := range builtins(k) {
+	ts := builtins(k)
+	if opts.DataDir != "" {
+		ts = append(ts, k.downloadTool())
+	}
+	for _, t := range ts {
 		if err := r.Add(t); err != nil {
 			return nil, err
 		}
@@ -653,7 +684,11 @@ func (cr *callRun) do(ctx context.Context, args json.RawMessage, c Confirm) (a *
 			return cr.fail(err, 0)
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, cr.r.opts.Timeout)
+	timeout := cr.r.opts.Timeout
+	if cr.t.Group == GroupLocal {
+		timeout = cr.r.opts.DownloadTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	token, err := cr.s.Token(ctx)
 	if err != nil || token == "" {
