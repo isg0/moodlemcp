@@ -55,7 +55,13 @@ var loginErrors = map[string]string{
 
 // Fixed login errors.
 var (
-	errLoginRefused  = errors.New("Moodle refused the login; check the user name and password on the Moodle site") //nolint:staticcheck // Moodle is a name
+	// errLoginRefused is an error code without a text of its own. It may
+	// be more than a wrong password (an account that may not create a
+	// token for the app service, for one: its code is unverified, as
+	// login/token.php is not in the source extracts the project checks
+	// against), so the text names the token page as the way out.
+	errLoginRefused = errors.New("Moodle refused the login for a reason moodlemcp does not know: check the user name and password on the Moodle site; " + //nolint:staticcheck // Moodle is a name
+		"if they are right, create the token in Moodle (profile, Preferences, Security keys, the Moodle mobile web service) and run \"moodlemcp token set\"")
 	errLoginNoMoodle = errors.New("the address did not answer like a Moodle site; check the site address")
 	errLoginRedirect = errors.New("the address redirects; open the site in a browser and use the address it ends on")
 	errLoginNet      = errors.New("the Moodle site could not be reached; check the address and your connection")
