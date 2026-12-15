@@ -489,10 +489,18 @@ func readXlsx(ctx context.Context, a *archive, lim Limits) (*Doc, error) {
 		return nil, err
 	}
 	for _, s := range sheets {
-		if b.stop() || lim.MaxUnits > 0 && len(b.d.units) >= lim.MaxUnits {
+		if b.stop() {
+			break
+		}
+		if lim.MaxUnits > 0 && len(b.d.units) >= lim.MaxUnits {
+			b.d.note(NoteCapped)
 			break
 		}
 		data, err := a.read(s.part)
+		if errors.Is(err, ErrTooLarge) {
+			b.d.note(NoteCapped)
+			continue
+		}
 		if err != nil {
 			b.d.note(NoteBroken)
 			continue
@@ -952,6 +960,8 @@ func (r *odsReader) end(name string) {
 		r.sheets++
 		if r.lim.MaxUnits <= 0 || r.sheets <= r.lim.MaxUnits {
 			r.b.sheet(r.name, r.g)
+		} else {
+			r.b.d.note(NoteCapped)
 		}
 	}
 }

@@ -204,7 +204,7 @@ func workbook(t *testing.T, shared string, sheets ...[2]string) []byte {
 	return zipOf(t, files...)
 }
 
-// Sheets: MaxUnits caps them (0 is none); rows without numbers count on;
+// Sheets: MaxUnits caps them (0 is none) with a note; rows without numbers count on;
 // empty rows are left out; a shared-string index past the table stays as
 // it is; cells without references take the next column; the last column
 // is XFD; references in lower case and with Z parse.
@@ -215,7 +215,7 @@ func TestXlsxEdges(t *testing.T) {
 		lim := DefaultLimits()
 		lim.MaxUnits = tc.max
 		d, err := Extract(t.Context(), data, "a.xlsx", "", lim)
-		if err != nil || d.Units() != tc.units || len(d.Notes) > 0 {
+		if err != nil || d.Units() != tc.units || hasNote(d, NoteCapped) != (tc.units < 2) || len(d.Notes) > 1 {
 			t.Errorf("max %d: %v units %d notes %q", tc.max, err, d.Units(), d.Notes)
 		}
 	}

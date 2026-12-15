@@ -5,6 +5,7 @@ package doctext
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -106,5 +107,58 @@ func TestCellsRefusesANegativeCharge(t *testing.T) {
 	}
 	if b.text != 0 {
 		t.Errorf("text budget used %d, want 0", b.text)
+	}
+}
+
+// Sheets past MaxUnits are left out with a note, in a workbook and in
+// an OpenDocument spreadsheet.
+func TestSheetsPastTheUnitCapAreNoted(t *testing.T) {
+	t.Parallel()
+	lim := DefaultLimits()
+	lim.MaxUnits = 2
+	var ws, ods strings.Builder
+	for i := range 3 {
+		fmt.Fprintf(&ws, `<sheet name="S%d" r:id="rId1"/>`, i)
+		fmt.Fprintf(&ods, `<table:table table:name="T%d"><table:table-row><table:table-cell><text:p>v</text:p>`+
+			`</table:table-cell></table:table-row></table:table>`, i)
+	}
+	files := map[string][]byte{
+		"a.xlsx": zipOf(t, "xl/workbook.xml", `<workbook xmlns:r="r"><sheets>`+ws.String()+`</sheets></workbook>`,
+			"xl/_rels/workbook.xml.rels", `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`,
+			"xl/worksheets/sheet1.xml", `<worksheet><sheetData><row r="1"><c><v>1</v></c></row></sheetData></worksheet>`),
+		"a.ods": zipOf(t, "content.xml", `<office:document-content><office:body><office:spreadsheet>`+ods.String()+
+			`</office:spreadsheet></office:body></office:document-content>`),
+	}
+	for name, data := range files {
+		d, err := Extract(t.Context(), data, name, "", lim)
+		if err != nil || len(d.sheets) != 2 || !hasNote(d, NoteCapped) {
+			t.Errorf("%s: err %v, %d sheets, notes %v, want 2 sheets and the capped note", name, err, len(d.sheets), d.Notes)
+		}
+	}
+	lim.MaxUnits = 3
+	for name, data := range files {
+		if d, err := Extract(t.Context(), data, name, "", lim); err != nil || len(d.sheets) != 3 || len(d.Notes) != 0 {
+			t.Errorf("%s at the cap: err %v, %d sheets, notes %v", name, err, len(d.sheets), d.Notes)
+		}
+	}
+}
+
+// A sheet past the size of one part is left out as too large, not as
+// damaged, and the sheets after it are read.
+func TestXlsxSheetPastTheSizeCapIsCapped(t *testing.T) {
+	t.Parallel()
+	lim := DefaultLimits()
+	lim.MaxStream = 400
+	data := zipOf(t, "xl/workbook.xml", `<workbook xmlns:r="r"><sheets><sheet name="Big" r:id="rId1"/><sheet name="Small" r:id="rId2"/></sheets></workbook>`,
+		"xl/_rels/workbook.xml.rels", `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/>`+
+			`<Relationship Id="rId2" Target="worksheets/sheet2.xml"/></Relationships>`,
+		"xl/worksheets/sheet1.xml", `<worksheet><sheetData><row r="1"><c t="inlineStr"><is><t>`+strings.Repeat("x", 500)+`</t></is></c></row></sheetData></worksheet>`,
+		"xl/worksheets/sheet2.xml", `<worksheet><sheetData><row r="1"><c><v>7</v></c></row></sheetData></worksheet>`)
+	d, err := Extract(t.Context(), data, "a.xlsx", "", lim)
+	if err != nil || !hasNote(d, NoteCapped) || hasNote(d, NoteBroken) {
+		t.Fatalf("err %v, notes %v, want the capped note only", err, d.Notes)
+	}
+	if c, err := d.Cells(1, "A1:A1", 100); err != nil || !strings.Contains(c.Text, "R1: 7") {
+		t.Errorf("the sheet after: %q, %v", c.Text, err)
 	}
 }
