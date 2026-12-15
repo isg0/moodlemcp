@@ -58,7 +58,7 @@ run_test() {
 	# The one coverpkg list (CI runs this step too).
 	[ -z "$race" ] || export CGO_ENABLED=1
 	go test $race -count=1 \
-		-coverpkg=./admission/...,./cmd/...,./datadir/...,./doctext/...,./mcpserver/...,./moodle/...,./netguard/...,./tools/... \
+		-coverpkg=./admission/...,./cmd/...,./datadir/...,./doctext/...,./graph/...,./mcpserver/...,./moodle/...,./netguard/...,./tools/... \
 		-coverprofile="$cov/go.out" ./...
 	total=$(go tool cover -func="$cov/go.out" | awk '/^total:/ {sub("%", "", $3); print $3}')
 	echo "Go coverage: ${total}%"
@@ -195,7 +195,7 @@ run_age() {
 # all packages: `go clean -cache` frees it. The results, one JSON file and
 # one log per package, go to .cache/mutation/.
 run_mutation() {
-	pkgs=${MUTATION_PACKAGES:-"admission cmd/moodlemcp doctext mcpserver moodle netguard templates tools"}
+	pkgs=${MUTATION_PACKAGES:-"admission cmd/moodlemcp doctext graph mcpserver moodle netguard templates tools"}
 	workers=${MUTATION_WORKERS:-3}
 	maxrss=${MUTATION_MAX_RSS_KB:-1000000}
 	mut="$root/.cache/mutation"

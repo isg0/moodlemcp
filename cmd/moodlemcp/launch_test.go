@@ -84,7 +84,9 @@ func copySource(t *testing.T, from, to string) {
 			}
 			return nil
 		}
-		embedded := strings.HasSuffix(p, ".typ") || strings.HasSuffix(p, ".tex") // the templates package embeds them
+		// The templates package embeds .typ and .tex files, the graph
+		// package its alias list.
+		embedded := strings.HasSuffix(p, ".typ") || strings.HasSuffix(p, ".tex") || rel == filepath.Join("graph", "aliases.txt")
 		if !strings.HasSuffix(p, ".go") && !embedded && rel != "go.mod" && rel != "go.sum" && rel != filepath.Join("scripts", "launch.sh") {
 			return nil
 		}

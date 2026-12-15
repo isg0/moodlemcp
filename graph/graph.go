@@ -1,0 +1,344 @@
+// Copyright 2026 Alexander Butenschön
+// SPDX-License-Identifier: Apache-2.0
+
+// Package graph keeps the course knowledge graph: one SQLite file in the
+// data folder the user allows (modernc.org/sqlite, pure Go, so builds
+// stay without cgo). Tables: node (courses, sections, activities, files,
+// their headings, deadlines, exam rules and topics), edge (contains,
+// covers, prerequisite_of, same_topic_as, has_deadline) and alias
+// (German and English names of a topic). Queries walk it with recursive
+// common table expressions; node labels are in an FTS5 index.
+//
+// What comes from Moodle is written by a sync (Begin ... Commit): a node
+// or edge the sync does not see again is marked stale, never deleted.
+// Topics and links an agent or the user adds (source agent or user)
+// survive every sync. The file holds structure, names, headings, links,
+// dates and short exam-rule sentences: never a file's text and never
+// other people's posts.
+package graph
+
+import (
+	"context"
+	"database/sql"
+	_ "embed" // the alias list ships in the binary
+	"encoding/json"
+	"errors"
+	"regexp"
+	"strings"
+	"unicode/utf8"
+
+	_ "modernc.org/sqlite" // the database/sql driver "sqlite"
+)
+
+// Node kinds.
+const (
+	KindCourse   = "course"
+	KindSection  = "section"
+	KindActivity = "activity"
+	KindFile     = "file"
+	KindHeading  = "heading"
+	KindDeadline = "deadline"
+	KindExamRule = "exam_rule"
+	KindTopic    = "topic"
+)
+
+// Kinds lists the node kinds.
+var Kinds = []string{KindCourse, KindSection, KindActivity, KindFile, KindHeading, KindDeadline, KindExamRule, KindTopic}
+
+// Edge kinds.
+const (
+	EdgeContains = "contains"
+	EdgeCovers   = "covers"
+	EdgePrereq   = "prerequisite_of"
+	EdgeSame     = "same_topic_as"
+	EdgeDeadline = "has_deadline"
+)
+
+// Sources of a node or edge.
+const (
+	// SourceMoodle: read from Moodle by a sync.
+	SourceMoodle = "moodle"
+	// SourceDerived: made by a sync from what it read (topics from
+	// section names and headings).
+	SourceDerived = "derived"
+	// SourceAgent: added by the agent (moodle_graph_write).
+	SourceAgent = "agent"
+	// SourceUser: added by the user (another tool on the file).
+	SourceUser = "user"
+)
+
+// Limits of what the file keeps.
+const (
+	// MaxLabelRunes caps a label.
+	MaxLabelRunes = 200
+	// MaxRuleRunes caps the sentence of an exam rule.
+	MaxRuleRunes = 240
+	// MaxReasonRunes caps the reason of an agent's link.
+	MaxReasonRunes = 300
+	// maxTopicRunes: a longer heading is a sentence, not a topic.
+	maxTopicRunes = 80
+	// maxDepth bounds the walks along prerequisite chains.
+	maxDepth = 8
+)
+
+// Errors (fixed texts).
+var (
+	ErrPath   = errors.New("the graph file's path holds a character SQLite cannot take in a file name (?)")
+	ErrNoNode = errors.New("no node of that id in the graph")
+	ErrKind   = errors.New("that link does not fit these nodes: covers goes from material to a topic, prerequisite_of and same_topic_as join two topics")
+	ErrSelf   = errors.New("a node cannot be linked to itself")
+	ErrCycle  = errors.New("that prerequisite would close a cycle")
+	ErrNotOwn = errors.New("only links the agent or the user added can be removed; what a sync read from Moodle stays")
+	ErrTopic  = errors.New("the topic name is empty or only numbering and generic words")
+	ErrLang   = errors.New("lang must be de or en")
+)
+
+// Node is one node of the graph.
+type Node struct {
+	ID    string
+	Kind  string
+	Label string
+	// Norm is the folded label (the key topics are matched by).
+	Norm     string
+	CourseID int64
+	URL      string
+	Props    map[string]any
+	Source   string
+	// FirstSeen and LastSeen are Unix seconds.
+	FirstSeen, LastSeen int64
+	Stale               bool
+}
+
+// Edge is one edge of the graph.
+type Edge struct {
+	Src, Dst, Kind, Source string
+	Confidence             float64
+	Reason                 string
+	Stale                  bool
+}
+
+// Store is an open graph file. It is safe for concurrent use (one
+// connection, SQLite's own locking between processes).
+type Store struct {
+	db   *sql.DB
+	norm func(string) string
+}
+
+const schema = `
+CREATE TABLE IF NOT EXISTS node(
+	n INTEGER PRIMARY KEY,
+	id TEXT NOT NULL UNIQUE,
+	kind TEXT NOT NULL,
+	label TEXT NOT NULL,
+	norm TEXT NOT NULL,
+	course_id INTEGER,
+	url TEXT NOT NULL DEFAULT '',
+	props TEXT NOT NULL DEFAULT '{}',
+	source TEXT NOT NULL,
+	first_seen INTEGER NOT NULL,
+	last_seen INTEGER NOT NULL,
+	stale INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS node_norm ON node(norm);
+CREATE INDEX IF NOT EXISTS node_course ON node(course_id, kind);
+CREATE TABLE IF NOT EXISTS edge(
+	src TEXT NOT NULL REFERENCES node(id),
+	dst TEXT NOT NULL REFERENCES node(id),
+	kind TEXT NOT NULL,
+	source TEXT NOT NULL,
+	confidence REAL NOT NULL DEFAULT 1,
+	reason TEXT NOT NULL DEFAULT '',
+	first_seen INTEGER NOT NULL,
+	last_seen INTEGER NOT NULL,
+	stale INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY(src, dst, kind)
+);
+CREATE INDEX IF NOT EXISTS edge_dst ON edge(dst, kind);
+CREATE TABLE IF NOT EXISTS alias(
+	norm TEXT PRIMARY KEY,
+	canon TEXT NOT NULL,
+	lang TEXT NOT NULL,
+	source TEXT NOT NULL
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS node_fts USING fts5(label, norm, content='node', content_rowid='n',
+	tokenize='unicode61 remove_diacritics 2');
+CREATE TRIGGER IF NOT EXISTS node_ai AFTER INSERT ON node BEGIN
+	INSERT INTO node_fts(rowid, label, norm) VALUES (new.n, new.label, new.norm);
+END;
+CREATE TRIGGER IF NOT EXISTS node_au AFTER UPDATE OF label, norm ON node BEGIN
+	INSERT INTO node_fts(node_fts, rowid, label, norm) VALUES ('delete', old.n, old.label, old.norm);
+	INSERT INTO node_fts(rowid, label, norm) VALUES (new.n, new.label, new.norm);
+END;
+PRAGMA user_version = 1;
+`
+
+//go:embed aliases.txt
+var aliasList string
+
+// Open opens (and makes) the graph file at path. norm folds a name into
+// the key topics are matched by (moodlemcp passes moodle_search's
+// folding). The caller has checked the path: a plain file in the data
+// folder, no symbolic link.
+func Open(ctx context.Context, path string, norm func(string) string) (*Store, error) {
+	if strings.Contains(path, "?") {
+		return nil, ErrPath
+	}
+	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_txlock=immediate")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	s := &Store{db: db, norm: func(t string) string { return clipRunes(norm(t), MaxLabelRunes) }}
+	if err := s.init(ctx); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// init makes the tables and loads the alias list that ships with the
+// server (the agent's and the user's own aliases stay).
+func (s *Store) init(ctx context.Context) error {
+	if _, err := s.db.ExecContext(ctx, schema); err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, a := range parseAliases(aliasList, s.norm) {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO alias(norm, canon, lang, source) VALUES (?, ?, ?, 'builtin')
+			ON CONFLICT(norm) DO UPDATE SET canon = excluded.canon, lang = excluded.lang WHERE alias.source = 'builtin'`,
+			a.norm, a.canon, a.lang); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// Close closes the file.
+func (s *Store) Close() error { return s.db.Close() }
+
+type alias struct{ norm, canon, lang string }
+
+// parseAliases reads the alias list: "German; names = English; names".
+func parseAliases(list string, norm func(string) string) []alias {
+	var out []alias
+	for line := range strings.SplitSeq(list, "\n") {
+		line = strings.TrimSpace(line)
+		de, en, ok := strings.Cut(line, "=")
+		if line == "" || strings.HasPrefix(line, "#") || !ok {
+			continue
+		}
+		first, _, _ := strings.Cut(de, ";")
+		canon := norm(first)
+		for _, side := range []struct{ lang, names string }{{"de", de}, {"en", en}} {
+			for name := range strings.SplitSeq(side.names, ";") {
+				if k := norm(name); k != "" {
+					out = append(out, alias{norm: k, canon: canon, lang: side.lang})
+				}
+			}
+		}
+	}
+	return out
+}
+
+// clipRunes cuts s to n runes.
+func clipRunes(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	return strings.TrimSpace(string([]rune(s)[:n]))
+}
+
+// Topic names
+
+// topicPrefix strips numbering and course-structure words in front of a
+// name: "Woche 3: ", "Kapitel 2 - ", "1.2 ", "Lecture 4. ".
+var topicPrefix = regexp.MustCompile(`(?i)^\s*(?:(?:` + structureWords + `)\s*(?:[0-9]+[a-z]?|[ivx]+)(?:\s*[.)]\s*[0-9]+)*|` +
+	`(?:` + structureWords + `)\s*[:\-–—|]|[0-9]+(?:\s*[.)]\s*[0-9]+)*)\s*[:.)\-–—|]*\s+`)
+
+// structureWords name a part of a course or a sheet, not a topic.
+const structureWords = `woche|week|kapitel|chapter|lecture|vorlesung|vl|teil|part|lektion|lesson|einheit|unit|thema|topic|abschnitt|` +
+	`section|sitzung|session|termin|modul|module|aufgabe|exercise|task|problem|übung|frage|question`
+
+// topicDate strips a date at the end: "(12.10.)", "- 12.10.2026".
+var topicDate = regexp.MustCompile(`\s*[(\[\-–—,]?\s*[0-9]{1,2}\.[0-9]{1,2}\.(?:[0-9]{2,4})?\s*[)\]]?\s*$`)
+
+// genericNames are section names and headings that name no topic.
+var genericNames = []string{
+	//nolint:misspell // German on purpose: section names of German courses
+	"general", "allgemein", "allgemeines", "organisatorisches", "organisation", "organization", "organizational matters",
+	"einleitung", "introduction", "intro", "einführung", "overview", "übersicht", "agenda", "inhalt", "inhaltsverzeichnis", "contents",
+	"table of contents", "outline", "gliederung", "literatur", "literature", "references", "quellen", "bibliography", "zusammenfassung",
+	"summary", "fazit", "conclusion", "conclusions", "fragen", "questions", "q a", "übung", "übungen", "exercise", "exercises",
+	"tutorial", "tutorium", "aufgabe", "aufgaben", "task", "tasks", "lösung", "lösungen", "solution", "solutions", "anhang", "appendix",
+	"motivation", "ausblick", "outlook", "recap", "wiederholung", "review", "danke", "thank you", "thanks", "vorlesung", "lecture",
+	"folien", "slides", "skript", "script", "material", "materialien", "materials", "sonstiges", "misc", "miscellaneous", "news",
+	"ankündigungen", "announcements", "forum", "klausur", "exam", "prüfung", "termine", "dates", "kontakt", "contact", "beispiel",
+	"beispiele", "example", "examples", "definition", "satz", "theorem", "lemma", "beweis", "proof", "korollar", "corollary",
+	"bemerkung", "remark", "notation", "abbildung", "figure", "tabelle", "table", "hinweise", "notes", "aktuelles", "topic", "thema",
+	"woche", "week", "kapitel", "chapter", "abschnitt", "section", "teil", "part", "start", "willkommen", "welcome", "ende", "end",
+}
+
+// sheetWords start the name of an exercise sheet, never a topic.
+var sheetWords = []string{"blatt", "übungsblatt", "sheet", "exercise sheet", "aufgabenblatt", "problem set", "hausaufgabe", "homework"}
+
+// TopicKey is the topic a section name or heading names: its key (the
+// folded name, through the alias list) and the name to show. ok is false
+// for a name that is only numbering and generic words, a sheet's name or
+// a sentence.
+func (s *Store) TopicKey(ctx context.Context, name string) (key, label string, ok bool) {
+	return s.topicKey(ctx, s.db, name)
+}
+
+// topicKey is TopicKey through q (a sync's transaction holds the one
+// connection).
+func (s *Store) topicKey(ctx context.Context, q querier, name string) (key, label string, ok bool) {
+	label = strings.TrimSpace(topicDate.ReplaceAllString(topicPrefix.ReplaceAllString(" "+strings.TrimSpace(name)+" ", ""), ""))
+	label = strings.Trim(label, " :.-–—|")
+	k := s.norm(label)
+	if utf8.RuneCountInString(label) > maxTopicRunes || utf8.RuneCountInString(k) < 3 || strings.Trim(k, "0123456789 ") == "" {
+		return "", "", false
+	}
+	for _, g := range genericNames {
+		if k == s.norm(g) {
+			return "", "", false
+		}
+	}
+	for _, w := range sheetWords {
+		if f := s.norm(w); k == f || strings.HasPrefix(k, f+" ") {
+			return "", "", false
+		}
+	}
+	return s.canon(ctx, q, k), label, true
+}
+
+// querier is a *sql.DB or a *sql.Tx.
+type querier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// canon is the key a folded name stands for: its alias's, else itself.
+func (s *Store) canon(ctx context.Context, q querier, k string) string {
+	var c string
+	if q.QueryRowContext(ctx, `SELECT canon FROM alias WHERE norm = ?`, k).Scan(&c) == nil {
+		return c
+	}
+	return k
+}
+
+// TopicID is the id of the topic of a key.
+func TopicID(key string) string { return KindTopic + ":" + key }
+
+// propsJSON is the JSON of a node's properties.
+func propsJSON(p map[string]any) string {
+	b, err := json.Marshal(p)
+	if len(p) == 0 || err != nil {
+		return "{}"
+	}
+	return string(b)
+}
