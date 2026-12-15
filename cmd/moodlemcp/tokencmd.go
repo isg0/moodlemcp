@@ -12,8 +12,10 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"runtime"
 	"strings"
+	"syscall"
 )
 
 // The token stores "moodlemcp token" and "moodlemcp login" write to.
@@ -366,16 +368,25 @@ func tokenStatus(ctx context.Context, cfg *config, stdout io.Writer) error {
 }
 
 // readSecret prompts on stderr and reads one line from r; on a terminal
-// (in, when it is one) the typing is not shown. ctx ends the wait.
+// (in, when it is one) the typing is not shown. ctx ends the wait, and so
+// do a hang-up and Ctrl+\ (SIGHUP, SIGQUIT): the terminal is set back as
+// it was (stty -g) on every way out.
 func readSecret(ctx context.Context, r *bufio.Reader, in io.Reader, prompt string, stderr io.Writer) (string, error) {
+	ctx, stop := signal.NotifyContext(ctx, syscall.SIGHUP, syscall.SIGQUIT)
+	defer stop()
 	_, _ = fmt.Fprint(stderr, prompt)
 	restore := func() {}
 	if f, ok := terminal(in); ok {
 		if runtime.GOOS == "windows" {
 			_, _ = fmt.Fprint(stderr, "\n(Windows: the typing shows on the screen; moodlemcp cannot hide it without extra code) ")
-		} else if stty, err := exec.LookPath("stty"); err == nil {
-			if setEcho(ctx, stty, f, false) == nil {
-				restore = func() { _ = setEcho(context.WithoutCancel(ctx), stty, f, true) }
+		} else if stty := sttyPath(); stty != "" {
+			// A signal may end ctx while stty runs: the state is set
+			// back whenever it was read, whether -echo finished or not.
+			bg := context.WithoutCancel(ctx)
+			saved, err := runStty(bg, stty, f, "-g")
+			if state := strings.TrimSpace(saved); err == nil && state != "" && !strings.ContainsAny(state, " \t\n") {
+				restore = func() { _, _ = runStty(bg, stty, f, state) }
+				_, _ = runStty(bg, stty, f, "-echo")
 			}
 		}
 	}
@@ -387,7 +398,9 @@ func readSecret(ctx context.Context, r *bufio.Reader, in io.Reader, prompt strin
 	return line, err
 }
 
-// readLine reads one line (without its end) or returns when ctx ends.
+// readLine reads one line (without its end), at most maxTokenFile bytes,
+// or returns when ctx ends. A longer line is refused without being read
+// to its end.
 func readLine(ctx context.Context, r *bufio.Reader) (string, error) {
 	type res struct {
 		s   string
@@ -395,22 +408,36 @@ func readLine(ctx context.Context, r *bufio.Reader) (string, error) {
 	}
 	ch := make(chan res, 1)
 	go func() {
-		s, err := r.ReadString('\n')
-		ch <- res{s, err}
+		var line []byte
+		for {
+			chunk, err := r.ReadSlice('\n')
+			line = append(line, chunk...)
+			if len(line) > maxTokenFile+2 { // the token, \r\n
+				ch <- res{err: errLineTooLong}
+				return
+			}
+			if !errors.Is(err, bufio.ErrBufferFull) {
+				ch <- res{string(line), err}
+				return
+			}
+		}
 	}()
 	select {
 	case <-ctx.Done():
 		return "", errCanceled
 	case got := <-ch:
+		if errors.Is(got.err, errLineTooLong) {
+			return "", got.err
+		}
 		if got.err != nil && !errors.Is(got.err, io.EOF) {
 			return "", errors.New("cannot read the input")
-		}
-		if len(got.s) > maxTokenFile {
-			return "", errors.New("the input line is too long")
 		}
 		return strings.TrimRight(got.s, "\r\n"), nil
 	}
 }
+
+// errLineTooLong is a prompt's input line longer than a token.
+var errLineTooLong = errors.New("the input line is too long")
 
 // terminal tells whether r is a terminal.
 func terminal(r io.Reader) (*os.File, bool) {
@@ -422,13 +449,31 @@ func terminal(r io.Reader) (*os.File, bool) {
 	return f, err == nil && st.Mode()&os.ModeCharDevice != 0
 }
 
-// setEcho turns the terminal's echo off or on with stty (Unix).
-func setEcho(ctx context.Context, stty string, tty *os.File, on bool) error {
-	arg := "-echo"
-	if on {
-		arg = "echo"
+// sttyDirs are where the system's stty lives; it is never taken from the
+// PATH.
+var sttyDirs = []string{"/bin", "/usr/bin"}
+
+// sttyPath is the system's stty, or "" (Unix only).
+func sttyPath() string {
+	for _, d := range sttyDirs {
+		if p := lookPath("stty", d); p != "" {
+			return p
+		}
 	}
-	cmd := exec.CommandContext(ctx, stty, arg)
+	return ""
+}
+
+// sttyCmd is stty with arg on the terminal tty: the process's environment
+// without the variables that hold tokens (childEnv), its stdout captured.
+func sttyCmd(ctx context.Context, stty string, tty *os.File, arg string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, stty, arg) //nolint:gosec // the system's stty, a fixed or saved setting
+	cmd.Env = childEnv()
 	cmd.Stdin = tty
-	return cmd.Run()
+	return cmd
+}
+
+// runStty runs stty with arg on tty and returns what it printed.
+func runStty(ctx context.Context, stty string, tty *os.File, arg string) (string, error) {
+	out, err := sttyCmd(ctx, stty, tty, arg).Output()
+	return string(out), err
 }
