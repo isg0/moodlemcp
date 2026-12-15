@@ -1,23 +1,59 @@
 # moodlemcp
 
+moodlemcp is an [MCP](https://modelcontextprotocol.io) server that gives an
+AI assistant live access to **your own Moodle** through the Moodle web
+service: courses and their contents, assignments with your submission
+status, grades, deadlines, forums, notifications, quizzes and the course
+files as text, plus a search across your courses. It reads live, stores
+nothing, and writes to Moodle only when you turn writes on.
+
 > **Work in progress.** Open source under the Apache License 2.0.
 > Interfaces and tool names may still change before 1.0.
 
-moodlemcp is an [MCP](https://modelcontextprotocol.io) server that gives an
-AI assistant live access to **your own Moodle** through the Moodle web
-service: your courses and their contents, assignments with your submission
-status, grades with averages and ranks, calendar and deadlines, forums,
-notifications, quizzes, groups and recordings, the course files as text,
-and a search across your courses. Prompts for study workflows (exam
-rules, lectures, exercises, a week plan) tell the assistant which tools
-to use. It reads live and stores nothing.
+## Quick start
 
-It runs in two places:
+1. **Build the binary** (Go 1.27.4 or later):
 
-- **On your own computer**, as a Claude Code plugin or as a standalone
-  binary for any MCP client (stdio by default, Streamable HTTP on request).
-- **Inside the the host app app** (later), which imports the Go packages and
-  serves them at `/mcp/moodle` with its own grants and its stored token.
+   ```sh
+   git clone https://gitlab.com/isg0/moodlemcp.git
+   cd moodlemcp
+   go build -trimpath -o moodlemcp ./cmd/moodlemcp
+   ```
+
+   Prebuilt binaries: [Run the binary yourself](#run-the-binary-yourself).
+
+2. **Sign in to Moodle** and store the token:
+
+   ```sh
+   ./moodlemcp login --browser --site https://moodle.example.org
+   ```
+
+   The token goes to the system keyring or a token file only you can
+   read. Password login and the Security keys page:
+   [Get a Moodle token](#get-a-moodle-token).
+
+3. **Add it to your MCP client**, for example Claude Code:
+
+   ```sh
+   claude mcp add moodle --scope user \
+     --env MOODLE_URL=https://moodle.example.org \
+     -- "$PWD/moodlemcp"
+   ```
+
+   `./moodlemcp check` (with `MOODLE_URL` set) tests the site and the
+   token. Claude Desktop and other clients:
+   [Other MCP clients](#other-mcp-clients). As a Claude Code plugin:
+   [Install as a Claude Code plugin](#install-as-a-claude-code-plugin).
+
+More: [configuration](#configuration), [tools](#tools),
+[prompts](#prompts), [security model](#security-model),
+[troubleshooting](#troubleshooting),
+[other servers and apps](#using-moodlemcp-with-other-servers-and-apps).
+
+moodlemcp runs on your own computer, as a Claude Code plugin or as a
+standalone binary for any MCP client (stdio by default, Streamable HTTP on
+request). Its Go packages can also be built into another app
+([Using moodlemcp with other servers and apps](#using-moodlemcp-with-other-servers-and-apps)).
 
 ## Responsible use
 
@@ -38,8 +74,6 @@ Code fetches it with git; the project is public, so no account is needed:
 /plugin marketplace add https://gitlab.com/isg0/moodlemcp.git
 /plugin install moodlemcp@moodlemcp
 ```
-
-(`git@gitlab.com:isg0/moodlemcp.git` works as well if you prefer SSH.)
 
 When you enable the plugin, Claude Code asks for:
 
@@ -1164,13 +1198,36 @@ Tests never contact a real Moodle: `internal/testmoodle` is a fake Moodle
 with synthetic data. Design notes are in
 [docs/adr/0001-moodlemcp.md](docs/adr/0001-moodlemcp.md).
 
-## Origin and license
+## Using moodlemcp with other servers and apps
 
-moodlemcp was extracted from the host app (`the host app`) by its author,
-Alexander Butenschön. The Moodle client, batching, allowlists, redaction,
-lenient decoding, the SSRF-safe HTTP client (`netguard`) and the fake
-Moodle are ported from the host app's `the host app's code`,
-`the host app's code`, `the host app's code` and
-`the host app's code`; the original copyright and authorship stay
-with their author, who licenses moodlemcp under the Apache License 2.0.
-See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+moodlemcp is one MCP server among others, and its Go packages are a
+library as well as a server.
+
+- **In another Go app.** The packages `moodle` (the web service client),
+  `tools` (the tool registry), `mcpserver` (MCP over stdio or Streamable
+  HTTP), `netguard` (the SSRF-safe HTTP client), `admission` (exam
+  admission rules) and `doctext` (text from PDF, Office and other
+  documents) can be imported from the module `github.com/isg0/moodlemcp`. An
+  app with its own UI can build a `tools.Registry`, call the tools
+  itself or serve them with `mcpserver.HTTPHandler`, and decide per user
+  which tools are offered through its own `tools.Policy`.
+- **Next to other MCP servers.** A client can run moodlemcp together with
+  other servers in the same session, so the assistant can combine them:
+  for example, take the deadlines from `moodle_due` into a calendar
+  server, or put a summary of a lecture script into a notes server.
+- **Sharing the token.** A second Moodle-aware server or script on the
+  same computer can read the same token: the token file (`chmod 600`; the
+  token on the first line, the site on the second) or the keyring entry (service `moodlemcp`, the site's base address as
+  `site` on Linux and the BSDs, as the account on macOS). It should keep
+  its own allowlist of Moodle functions instead of relying on
+  moodlemcp's, since the token grants everything the account may do.
+- **Sharing the data folder.** With `--data-dir`, course files land in
+  plain folders (`downloads/<course>/<section>/...`) next to a manifest
+  (`.moodlemcp-download.json`). A notes, search or calendar server that
+  reads the same folder can work on the files without asking Moodle
+  again.
+
+## License
+
+Copyright 2026 Alexander Butenschön. Licensed under the Apache License
+2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
