@@ -32,6 +32,9 @@ type dueItem struct {
 	Status      string `json:"status"`
 	NeedsAction bool   `json:"needsAction"`
 	Overdue     bool   `json:"overdue,omitempty"`
+	// AfterWindow: a quiz open now whose deadline is after the window, or
+	// that has none; it is listed because it still needs an attempt.
+	AfterWindow bool `json:"afterWindow,omitempty"`
 	// MaxPoints is the item's maximum grade.
 	MaxPoints *float64 `json:"maxPoints,omitempty"`
 	Grade     string   `json:"grade,omitempty"`
@@ -418,8 +421,11 @@ func (c *call) quizItems(d *dueRead, answers []moodle.Res) []dueItem {
 				quizState(&it, atts, qz, q.now)
 			}
 		}
-		if !it.NeedsAction && !quizInWindow(qz, in) {
-			continue // open now, outside the window, nothing left to do
+		if !quizInWindow(qz, in) {
+			if !it.NeedsAction {
+				continue // open now, outside the window, nothing left to do
+			}
+			it.AfterWindow = true
 		}
 		if q.full {
 			it.Opens, it.Allowed = c.at(qz.TimeOpen), ptr(qz.Attempts)

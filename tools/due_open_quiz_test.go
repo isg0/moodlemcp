@@ -44,10 +44,27 @@ func TestDueListsQuizzesOpenNow(t *testing.T) {
 	if q := got["Open-ended quiz"]; q == nil || q["status"] != "not_attempted" || q["due"] != nil || q["opens"] == nil {
 		t.Errorf("open quiz without a close date: %v", q)
 	}
+	// Only the two open quizzes whose deadline is not in the window say so.
+	for n, q := range got {
+		if want := n == "Long quiz" || n == "Open-ended quiz"; (q["afterWindow"] == true) != want {
+			t.Errorf("%s: afterWindow %v", n, q["afterWindow"])
+		}
+	}
+	ov := e.ok(tools.ToolOverview, `{}`)
+	marked := 0
+	for _, it := range items(ov, "next") {
+		if it["afterWindow"] == true {
+			marked++
+		}
+	}
+	if marked != 2 {
+		t.Errorf("overview marks %d open quizzes past the window: %v", marked, ov["next"])
+	}
 	for _, n := range []string{"Done quiz", "Closed quiz", "Practice quiz"} {
 		if got[n] != nil {
 			t.Errorf("%s listed: %v", n, got[n])
 		}
 	}
 	e.conforms(tools.ToolDue, `{}`)
+	e.conforms(tools.ToolOverview, `{}`)
 }

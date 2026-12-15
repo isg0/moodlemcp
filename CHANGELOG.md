@@ -446,6 +446,11 @@ development state on `main`.
 
 ### Fixed
 
+- moodle_overview and moodle_due mark a quiz that is open now and still
+  needs an attempt, but closes after the window or never, with
+  `afterWindow`; the overview's description says that its window also
+  reaches 14 days back for overdue items.
+
 - `week_plan` reads the contents of courses with a calendar event this
   week too, lists the material the week uses even if it was uploaded
   earlier, groups each day (events, hand-ins, material, work blocks) and

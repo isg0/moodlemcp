@@ -71,7 +71,8 @@ func (k *kit) overviewTool() *Tool {
 	t := readTool(k, ToolOverview, "My Moodle at a glance",
 		"Start here. The user's courses of this semester (or another term) with the user's role in each (student, tutor, teacher), how many deadlines each has in the next days, "+
 			"how many still need the user's action, the course grade, and the next deadlines across all courses. Answers \"how many "+
-			"courses am I in this semester\" and \"what is coming up\" in one call; moodle_due lists every item.",
+			"courses am I in this semester\" and \"what is coming up\" in one call; moodle_due lists every item. The window also reaches "+
+			"14 days back for overdue items, and quizzes open now that still need an attempt count even when they close later (afterWindow).",
 		obj(termProps(termCurrent, map[string]any{
 			"days":   intProp("deadline window in days ahead (default 7)", 1, maxDueDays),
 			"detail": detailProp(),
