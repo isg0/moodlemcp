@@ -22,6 +22,8 @@ variables:
   GO_IMAGE: golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1
   GOLANGCI_IMAGE: golangci/golangci-lint:v2.15.0@sha256:fbfcfd12a6f8d7f1b97b3362ca80fc2a244d46863148c73cb88e7793af96c481
   TRIVY_IMAGE: aquasec/trivy:0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c
+  # v0.12.0 (2026-12-03) is younger than 14 days on 2026-12-15; move to it from 2026-12-17.
+  SHELLCHECK_IMAGE: koalaman/shellcheck-alpine:v0.11.0@sha256:9955be09ea7f0dbf7ae942ac1f2094355bb30d96fffba0ec09f5432207544002
   GOFLAGS: -mod=readonly
   GOPATH: $CI_PROJECT_DIR/.cache/go
   GOCACHE: $CI_PROJECT_DIR/.cache/go-build
@@ -62,15 +64,15 @@ go:lint:
     # fmt: gofmt and goimports through golangci-lint, and sh -n on the scripts.
     - sh scripts/check.sh fmt lint
 
-# shellcheck on the POSIX scripts (the Alpine package of the pinned Go
-# image's branch). PowerShell is not in this image, so the step says that
-# it skips the launch.ps1 parse check and PSScriptAnalyzer; they run in
-# scripts/check.sh on a machine with pwsh, like the launch.ps1 tests.
+# shellcheck on the POSIX scripts, from a digest-pinned shellcheck image
+# (the step needs only sh and shellcheck). PowerShell is not in this
+# image, so the step says that it skips the launch.ps1 parse check and
+# PSScriptAnalyzer; they run in scripts/check.sh on a machine with pwsh,
+# like the launch.ps1 tests.
 scripts:lint:
   stage: check
-  image: $GO_IMAGE
+  image: $SHELLCHECK_IMAGE
   script:
-    - apk add --no-cache shellcheck >/dev/null
     - sh scripts/check.sh scripts
 
 deps:vulnerabilities:
