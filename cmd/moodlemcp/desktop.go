@@ -83,7 +83,7 @@ func (d desktop) tool(name string) string {
 			return ""
 		}
 		p := filepath.Join(d.sys, name)
-		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() { //nolint:gosec // the system directory
+		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
 			return p
 		}
 		return ""

@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -85,6 +86,16 @@ var (
 
 // loginCommand is "moodlemcp login".
 func loginCommand(ctx context.Context, args []string, getenv env, stdin io.Reader, stdout, stderr io.Writer) int {
+	if slices.Contains(args, "--unregister") || slices.Contains(args, "-unregister") {
+		for _, a := range args {
+			switch a {
+			case "--unregister", "-unregister", "--browser", "-browser":
+			default:
+				return exitCode(usageErr("--unregister goes alone: moodlemcp login --unregister"), stderr)
+			}
+		}
+		return exitCode(unregisterLinks(ctx, newDesktop(getenv), stdout), stderr)
+	}
 	var store, username string
 	var browser, noOpen bool
 	cfg, err := storeConfig(args, getenv, &store, &loginFlags{username: &username, browser: &browser, noOpen: &noOpen})
