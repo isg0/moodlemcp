@@ -1024,3 +1024,31 @@ decided:
   `os.Root` and checks that the folder opened is the one checked; every
   write then goes through the same `datadir` code as the data folder,
   and the manifest lives in the approved folder.
+
+## Addendum 2026-12-15: rule fields and names of real sites
+
+Hosts that store the user's rule had moved on: their stored groups and
+rules carried fields `admission.Parse` dropped silently, so a group
+without keywords took no sheets, a minimum on each sheet became a sum,
+and a rule of only a quiz condition failed. What was decided:
+
+- **A field the rule does not know is refused.** `admission.Parse`
+  decodes with unknown fields disallowed and answers
+  `admission.ErrUnknownField`. A host returns that error (wrapped or not)
+  from `AdmissionRule`; the course then reads `unknown` with a fixed note
+  and `ruleSource: "host"`. Counting under the rest of a rule could claim
+  a state the whole rule does not give.
+- **The host's fields, ported.** A group may take the sheets of Moodle
+  courses (`courses`; `part` names the part of the module, and the host
+  lists that part's courses in `courses`, since moodlemcp knows no
+  parts), or of the sections that name an exercise type
+  (`exerciseType`: `theory`, `practical`, `lab`, read from the section
+  name with fixed word rules; the sections are read only for such a
+  rule). A sheet goes to the group of its course, then of its type, then
+  by keyword; a group by course or type never takes a sheet by its
+  title. `each` holds the group's minimum on each sheet (missed once one
+  fails, unknown while one cannot be told). `sheetQuizzes.allowedMisses`
+  is shown with state `unknown`: the quiz results are not read, so a rule
+  with it never reads `reached` on the points alone. The `rule` argument
+  gains `exerciseType` (the user can say "half of the theory points");
+  the host-only fields stay out of the tool list.

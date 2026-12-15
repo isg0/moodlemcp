@@ -17,7 +17,7 @@ func f64(v float64) *float64 { return &v }
 
 // sheetsByTitle runs sheetsOf and indexes the sheets by title.
 func sheetsByTitle(items []moodle.GradeItem, assigns map[int64]moodle.Assignment, quizzes bool) map[string]admission.Sheet {
-	sheets, _ := sheetsOf(12, items, assigns, map[int64]bool{}, nil, quizzes, time.UTC)
+	sheets, _ := sheetsOf(12, items, assigns, map[int64]bool{}, nil, nil, quizzes, time.UTC)
 	out := map[string]admission.Sheet{}
 	for _, s := range sheets {
 		out[s.Title] = s

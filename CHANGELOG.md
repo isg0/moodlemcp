@@ -31,6 +31,16 @@ development state on `main`.
 
 ### Added
 
+- Admission rules read a host's newer group fields: a group takes the
+  sheets of given Moodle courses (`courses`, `part`) or of the sections
+  that name an exercise type (`exerciseType`: theory, practical, lab;
+  also in the `rule` argument), and `each` holds its minimum on each
+  sheet; `sheetQuizzes.allowedMisses` adds the quiz condition, shown as
+  `unknown` (the quizzes are not read). `admission.Parse` refuses a field
+  it does not know with `admission.ErrUnknownField`, and a host that
+  returns it gets `unknown` with a note instead of a state counted under
+  part of its rule.
+
 - `moodle_download` saves course files into a data folder the user
   allows (`--data-dir`, `MOODLEMCP_DATA_DIR`, config `dataDir`; off by
   default, stdio only, never in HTTP mode, separate from `--allow-write`):

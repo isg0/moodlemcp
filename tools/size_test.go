@@ -31,12 +31,14 @@ func modelBytes(t *testing.T, r *tools.Registry, p tools.Policy) int {
 // filters, forum unread, announcements and since, moodle_notifications at
 // 628 bytes, section dates): 24 966 bytes read-only, 28 511 with the write
 // tools; moodle_read_file brought them to 26 159 and 29 704, moodle_search
-// (1 177 bytes) to 27 336 and 30 881; the caps are 2% above.
+// (1 177 bytes) to 27 336 and 30 881; a rule group by the exercise type
+// its section names (2026-12-15) to 27 926 and 31 471; the caps are 2%
+// above.
 // Raise them on purpose when a tool or argument is added.
 func TestToolListSizeGuard(t *testing.T) {
 	t.Parallel()
 	r := newEnv(t).reg
-	const readCap, writeCap = 27_336 * 102 / 100, 30_881 * 102 / 100
+	const readCap, writeCap = 27_926 * 102 / 100, 31_471 * 102 / 100
 	if n := modelBytes(t, r, &tools.StaticPolicy{}); n > readCap {
 		t.Errorf("read-only tool list: %d bytes, cap %d", n, readCap)
 	}

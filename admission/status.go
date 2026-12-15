@@ -7,6 +7,7 @@ package admission
 import (
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -25,6 +26,10 @@ type Sheet struct {
 	Hidden   bool
 	Closed   bool
 	Scale    bool
+	// CourseID is the Moodle course of the sheet (0: unknown); Type is
+	// the exercise type its Moodle section names (ExerciseTypeOf), if any.
+	CourseID int64
+	Type     string
 }
 
 // State is where a condition or the whole admission stands.
@@ -87,6 +92,8 @@ type SheetStatus struct {
 	// is hidden) or unknown (a scale, or graded without a known maximum
 	// against a percent minimum).
 	Result string `json:"result"`
+	// origin is the sheet's course and type, for its group.
+	origin Sheet
 }
 
 // Totals are the points of a set of sheets against one minimum.
@@ -141,6 +148,15 @@ type Status struct {
 	// ("Übungsschein erreicht", "Zulassung", "Vorrechnen") and the exam
 	// ("Klausur", "Final exam").
 	Excluded []string `json:"excluded"`
+	// SheetQuizzes is the per-sheet quiz condition when the rule has one.
+	SheetQuizzes *QuizStatus `json:"sheetQuizzes,omitempty"`
+}
+
+// QuizStatus is the per-sheet quiz condition. The quiz results are not
+// read, so its state is always unknown.
+type QuizStatus struct {
+	AllowedMisses int   `json:"allowedMisses"`
+	State         State `json:"state"`
 }
 
 var (
@@ -237,15 +253,19 @@ func Compute(rule *Rule, sheets []Sheet) Status {
 			s.Result = sheetResult(s, nil, false)
 			continue
 		}
-		s.Group = groupOf(rule.Groups, s.Title)
-		if rule.PerSheet != nil && !s.Bonus && s.Max != nil {
-			req := rule.PerSheet.Value
-			if rule.PerSheet.Unit == Percent {
-				req = *s.Max * rule.PerSheet.Value / 100
+		s.Group = groupOf(rule.Groups, s.origin, s.Title)
+		per := rule.PerSheet
+		if g := groupNamed(rule.Groups, s.Group); g != nil && g.Each {
+			per = &g.Min
+		}
+		if per != nil && !s.Bonus && s.Max != nil {
+			req := per.Value
+			if per.Unit == Percent {
+				req = *s.Max * per.Value / 100
 			}
 			s.Required = ptr(round2(req))
 		}
-		s.Result = sheetResult(s, rule.PerSheet, rule.AllowedFails != nil)
+		s.Result = sheetResult(s, per, rule.AllowedFails != nil)
 	}
 	if rule == nil {
 		st.Combined = totals(st.Sheets, func(*SheetStatus) bool { return true }, nil)
@@ -273,6 +293,14 @@ func Compute(rule *Rule, sheets []Sheet) Status {
 		states = append(states, gs.State)
 	}
 	st.State = overall(states)
+	// The quizzes are not read: with them in the rule the points alone
+	// never make the admission reached.
+	if rule.SheetQuizzes != nil {
+		st.SheetQuizzes = &QuizStatus{AllowedMisses: rule.SheetQuizzes.AllowedMisses, State: Unknown}
+		if st.State == Reached || len(states) == 0 {
+			st.State = Unknown
+		}
+	}
 	return st
 }
 
@@ -297,7 +325,7 @@ func estimateMax(sheets []Sheet) *float64 {
 // sheetStatus is a sheet as the status counts it, before the rule.
 func sheetStatus(s Sheet, estimate *float64) SheetStatus {
 	ss := SheetStatus{ID: s.ID, Title: s.Title, Bonus: IsBonus(s.Title), Hidden: s.Hidden, Scale: s.Scale,
-		Graded: s.Achieved != nil && !s.Hidden, Max: s.Max}
+		Graded: s.Achieved != nil && !s.Hidden, Max: s.Max, origin: Sheet{CourseID: s.CourseID, Type: s.Type}}
 	ss.Closed = s.Closed && !ss.Graded && !s.Hidden
 	switch {
 	case ss.Scale:
@@ -352,13 +380,26 @@ func perSheet(sheets []SheetStatus, allowedFails *int, more bool) *PerSheetStatu
 	return ps
 }
 
-// noSheetNote says why a group's state is unknown.
-const noSheetNote = "no sheet title holds one of this group's keywords"
+// The notes that say why a group's state is unknown.
+const (
+	noSheetNote       = "no sheet title holds one of this group's keywords"
+	noCourseSheetNote = "no sheet comes from this group's courses"
+	noTypeSheetNote   = "no sheet lies in a section that names this group's exercise type"
+)
 
 // groupStatus is one group of the rule. A group no sheet matches is
-// unknown: its keywords may not fit the titles.
+// unknown: its keywords, courses or type may not fit the sheets.
 func groupStatus(sheets []SheetStatus, g Group, unsure bool) GroupStatus {
 	name, gmin := g.Name, g.Min
+	if g.Each {
+		// Every sheet of the group must reach the minimum.
+		t := totals(sheets, func(s *SheetStatus) bool { return s.Group == name }, nil)
+		t.State = eachState(sheets, name, unsure)
+		if !slices.ContainsFunc(sheets, func(s SheetStatus) bool { return s.Group == name }) {
+			return GroupStatus{Name: name, Totals: Totals{State: Unknown}, Note: noMatchNote(g)}
+		}
+		return GroupStatus{Name: name, Totals: t}
+	}
 	t := totals(sheets, func(s *SheetStatus) bool { return s.Group == name }, &gmin)
 	incomplete, matched := false, false
 	for i := range sheets {
@@ -369,7 +410,7 @@ func groupStatus(sheets []SheetStatus, g Group, unsure bool) GroupStatus {
 	}
 	if !matched {
 		t.State = Unknown
-		return GroupStatus{Name: name, Totals: t, Note: noSheetNote}
+		return GroupStatus{Name: name, Totals: t, Note: noMatchNote(g)}
 	}
 	t.State = settle(guard(t.State, incomplete), unsure, gmin.Unit)
 	return GroupStatus{Name: name, Totals: t}
@@ -451,12 +492,86 @@ func overall(states []State) State {
 	return Reachable
 }
 
-func groupOf(groups []Group, title string) string {
+// noMatchNote says why no sheet went to a group.
+func noMatchNote(g Group) string {
+	switch {
+	case g.ByOrigin():
+		return noCourseSheetNote
+	case g.ByType():
+		return noTypeSheetNote
+	}
+	return noSheetNote
+}
+
+// groupNamed is the rule's group of that name, nil for none.
+func groupNamed(groups []Group, name string) *Group {
+	if name == "" {
+		return nil
+	}
+	for i := range groups {
+		if groups[i].Name == name {
+			return &groups[i]
+		}
+	}
+	return nil
+}
+
+// eachState is the state of a group whose minimum holds for each sheet:
+// missed once a sheet failed, unknown while a sheet's result cannot be
+// told, reached when all passed and no more come.
+func eachState(sheets []SheetStatus, name string, more bool) State {
+	open, unknown := more, false
+	for _, s := range sheets {
+		if s.Group != name || s.Bonus {
+			continue
+		}
+		switch s.Result {
+		case ResultFail:
+			return Missed
+		case ResultOpen:
+			open = true
+		case ResultHidden, ResultUnknown:
+			unknown = true
+		}
+	}
+	switch {
+	case unknown:
+		return Unknown
+	case open:
+		return Reachable
+	}
+	return Reached
+}
+
+// groupOf is the group of a sheet: the group of its own Moodle course
+// first, then the group of its section's exercise type, then by the
+// keywords of its title. A group by course or part takes no sheet of a
+// known course by its title, and a group by type no sheet with a type,
+// so two lectures whose sheets are both named "Blatt 1" each count only
+// their own.
+func groupOf(groups []Group, o Sheet, title string) string {
+	if o.CourseID != 0 {
+		for _, g := range groups {
+			if slices.Contains(g.Courses, o.CourseID) {
+				return g.Name
+			}
+		}
+	}
+	if o.Type != "" {
+		for _, g := range groups {
+			if g.ExerciseType == o.Type {
+				return g.Name
+			}
+		}
+	}
 	t := strings.ToLower(title)
 	if t == "" {
 		return ""
 	}
 	for _, g := range groups {
+		if o.CourseID != 0 && g.ByOrigin() || o.Type != "" && g.ByType() {
+			continue
+		}
 		for _, k := range g.Match {
 			if strings.Contains(t, strings.ToLower(k)) {
 				return g.Name

@@ -20,7 +20,7 @@ var toolRuns = map[string][]string{
 	tools.ToolOverview:       {`{"days":30}`, `{"term":"all"}`, `{"semester":"WS26","teacher":"Müller"}`},
 	tools.ToolDue:            {`{"days":30}`, `{"courseId":14}`, `{"teacher":"Hopper"}`},
 	tools.ToolGradeSum:       {`{}`, `{"courseId":12}`},
-	tools.ToolAdmission:      {`{}`, `{"courseId":12,"rule":{"combined":{"value":50,"unit":"percent"}}}`},
+	tools.ToolAdmission:      {`{}`, `{"courseId":12,"rule":{"combined":{"value":50,"unit":"percent"}}}`, `{"courseId":12,"rule":{"groups":[{"name":"T","exerciseType":"theory","min":{"value":1,"unit":"points"}}]}}`},
 	tools.ToolWhatsNew:       {`{}`, `{"courseId":12,"hours":336}`, `{"semester":"WiSe 2026/27"}`},
 	tools.ToolMyCourses:      {`{}`, `{"includeHidden":true}`},
 	tools.ToolCourseContents: {`{"courseId":12}`, `{"courseId":12,"moduleId":502}`, `{"course":"ALGO"}`},

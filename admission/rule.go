@@ -15,9 +15,11 @@
 package admission
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"strings"
 	"unicode"
@@ -39,13 +41,39 @@ type Min struct {
 	Unit  Unit    `json:"unit"`
 }
 
-// Group is a set of sheets of one exercise type (theory, programming)
-// with its own minimum. A sheet belongs to the first group with a keyword
-// its title contains (case ignored).
+// Group is a set of sheets with its own minimum: the sheets of one Moodle
+// course of a module (Courses), of one part of the module (Part, the name
+// a host gives a later term's course of the same lecture), of one
+// exercise type (ExerciseType, the type the sheet's Moodle section names)
+// or with a keyword in their title (Match, case ignored). A sheet goes to
+// the group of its course first, then to the group of its section's
+// type, then to the first group with a keyword its title holds; a group
+// by course, part or type never takes a sheet by its title.
 type Group struct {
-	Name  string   `json:"name"`
-	Match []string `json:"match"`
-	Min   Min      `json:"min"`
+	Name    string   `json:"name"`
+	Match   []string `json:"match"`
+	Courses []int64  `json:"courses,omitempty"`
+	Part    string   `json:"part,omitempty"`
+	// ExerciseType is TypeTheory, TypePractical or TypeLab.
+	ExerciseType string `json:"exerciseType,omitempty"`
+	Min          Min    `json:"min"`
+	// Each: the minimum holds for each sheet of the group, not their sum.
+	Each bool `json:"each,omitempty"`
+}
+
+// ByOrigin tells whether the group takes its sheets by their course.
+// moodlemcp knows no parts: a group by part takes the sheets of the
+// courses the host listed in Courses.
+func (g Group) ByOrigin() bool { return len(g.Courses) > 0 || g.Part != "" }
+
+// ByType tells whether the group takes its sheets by their section's type.
+func (g Group) ByType() bool { return g.ExerciseType != "" }
+
+// SheetQuizzes is the condition "every sheet's quiz must be passed, except
+// at most AllowedMisses". The quiz results are not read: its state stays
+// unknown and the user checks it in Moodle.
+type SheetQuizzes struct {
+	AllowedMisses int `json:"allowedMisses"`
 }
 
 // Rule is a module's admission rule. Every part is optional, but a rule
@@ -61,8 +89,10 @@ type Rule struct {
 	// ExpectedSheets is how many sheets the term has; sheets not
 	// published yet count as open with an estimated maximum.
 	ExpectedSheets *int `json:"expectedSheets,omitempty"`
-	// Groups are minimums per exercise type.
+	// Groups are minimums per course, part or exercise type.
 	Groups []Group `json:"groups,omitempty"`
+	// SheetQuizzes: every sheet's quiz must be passed, but a few.
+	SheetQuizzes *SheetQuizzes `json:"sheetQuizzes,omitempty"`
 }
 
 // Limits of a rule.
@@ -72,6 +102,10 @@ const (
 	maxKeywordLen   = 40
 	maxGroupNameLen = 60
 	maxPointsValue  = 9999
+	// maxGroupCourses bounds the Moodle courses of one group (a lecture
+	// over several terms).
+	maxGroupCourses = 20
+	maxPartLen      = 80
 	// MaxSheets bounds expectedSheets and allowedFails.
 	MaxSheets = 60
 )
@@ -107,7 +141,8 @@ func cleanText(s string, maxLen int) (string, bool) {
 
 // Normalize checks a rule and returns it with trimmed names and keywords.
 func (r Rule) Normalize() (Rule, error) {
-	out := Rule{Combined: r.Combined, PerSheet: r.PerSheet, AllowedFails: r.AllowedFails, ExpectedSheets: r.ExpectedSheets}
+	out := Rule{Combined: r.Combined, PerSheet: r.PerSheet, AllowedFails: r.AllowedFails, ExpectedSheets: r.ExpectedSheets,
+		SheetQuizzes: r.SheetQuizzes}
 	if r.Combined != nil {
 		if err := r.Combined.validate("combined"); err != nil {
 			return Rule{}, err
@@ -124,6 +159,9 @@ func (r Rule) Normalize() (Rule, error) {
 	if r.ExpectedSheets != nil && (*r.ExpectedSheets < 1 || *r.ExpectedSheets > MaxSheets) {
 		return Rule{}, fmt.Errorf("expected sheets: 1 to %d", MaxSheets)
 	}
+	if r.SheetQuizzes != nil && (r.SheetQuizzes.AllowedMisses < 0 || r.SheetQuizzes.AllowedMisses > MaxSheets) {
+		return Rule{}, fmt.Errorf("quizzes that may be missed: 0 to %d", MaxSheets)
+	}
 	if len(r.Groups) > maxGroups {
 		return Rule{}, fmt.Errorf("at most %d groups", maxGroups)
 	}
@@ -137,10 +175,10 @@ func (r Rule) Normalize() (Rule, error) {
 			return Rule{}, fmt.Errorf("group %q: names must differ", name)
 		}
 		seen[strings.ToLower(name)] = true
-		if len(g.Match) == 0 || len(g.Match) > maxKeywords {
-			return Rule{}, fmt.Errorf("group %q: 1 to %d keywords", name, maxKeywords)
+		ng, err := g.normalizeKeys(name)
+		if err != nil {
+			return Rule{}, err
 		}
-		ng := Group{Name: name, Min: g.Min}
 		for _, k := range g.Match {
 			kw, ok := cleanText(k, maxKeywordLen)
 			if !ok {
@@ -153,18 +191,66 @@ func (r Rule) Normalize() (Rule, error) {
 		}
 		out.Groups = append(out.Groups, ng)
 	}
-	if out.Combined == nil && out.PerSheet == nil && out.AllowedFails == nil && len(out.Groups) == 0 {
+	if out.Combined == nil && out.PerSheet == nil && out.AllowedFails == nil && len(out.Groups) == 0 && out.SheetQuizzes == nil {
 		return Rule{}, errors.New("a rule needs at least one minimum")
 	}
 	return out, nil
 }
 
+// normalizeKeys checks how a group takes its sheets (keywords, courses,
+// part, exercise type) and returns the group with them, without its
+// keywords.
+func (g Group) normalizeKeys(name string) (Group, error) {
+	if len(g.Match) == 0 && !g.ByOrigin() && !g.ByType() || len(g.Match) > maxKeywords {
+		return Group{}, fmt.Errorf("group %q: 1 to %d keywords", name, maxKeywords)
+	}
+	switch g.ExerciseType {
+	case "", TypeTheory, TypePractical, TypeLab:
+	default:
+		return Group{}, fmt.Errorf("group %q: no exercise type %q", name, g.ExerciseType)
+	}
+	if len(g.Courses) > maxGroupCourses {
+		return Group{}, fmt.Errorf("group %q: at most %d courses", name, maxGroupCourses)
+	}
+	ng := Group{Name: name, Min: g.Min, ExerciseType: g.ExerciseType, Each: g.Each}
+	for _, id := range g.Courses {
+		if id <= 0 {
+			return Group{}, fmt.Errorf("group %q: a course id is positive", name)
+		}
+		ng.Courses = append(ng.Courses, id)
+	}
+	if g.Part != "" {
+		part, ok := cleanText(g.Part, maxPartLen)
+		if !ok {
+			return Group{}, fmt.Errorf("group %q: a part of 1 to %d characters", name, maxPartLen)
+		}
+		ng.Part = part
+	}
+	return ng, nil
+}
+
+// ErrUnknownField is the error of Parse for a stored rule with a field
+// this version does not read. Such a rule is refused, not read without
+// the field: a field dropped silently would count the sheets under
+// another rule. A host returns it (wrapped or not) from AdmissionRule,
+// and the admission then reads unknown.
+var ErrUnknownField = errors.New("the rule has a field this version does not read")
+
 // Parse reads a stored rule in its JSON form; a broken one reads as
-// an error.
+// an error, one with a field this version does not read as
+// ErrUnknownField.
 func Parse(raw []byte) (Rule, error) {
 	var r Rule
-	if err := json.Unmarshal(raw, &r); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&r); err != nil {
+		if strings.HasPrefix(err.Error(), "json: unknown field ") {
+			return Rule{}, fmt.Errorf("%w (%s)", ErrUnknownField, strings.TrimPrefix(err.Error(), "json: "))
+		}
 		return Rule{}, err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return Rule{}, errors.New("the rule has data after its end")
 	}
 	return r.Normalize()
 }

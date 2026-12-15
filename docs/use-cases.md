@@ -168,9 +168,21 @@ rule comes from one of two places:
   - `allowedFails`: how many sheets may miss the per-sheet minimum;
   - `expectedSheets`: the term's number of sheets, so sheets not yet
     published count as open with an estimated maximum;
-  - `groups`: minimums per exercise type, matched by title keywords.
+  - `groups`: minimums per exercise type, matched by title keywords
+    (`match`) or by the type the sheet's Moodle section names
+    (`exerciseType`: `theory`, `practical` or `lab`, from section names
+    such as "Theoretische Aufgaben", "Programming assignments",
+    "Praktikum"; the sections are read only for such a rule).
 - **the host:** an embedding app whose `Policy` or `Session` implements
-  `tools.AdmissionRules` hands over the rule the user saved.
+  `tools.AdmissionRules` hands over the rule the user saved. A host's
+  group may also take the sheets of given Moodle courses (`courses`, with
+  `part` naming that part of the module) and hold its minimum on each
+  sheet instead of their sum (`each`); `sheetQuizzes.allowedMisses` says
+  how many of the sheets' quizzes may be missed. The quizzes are not
+  read, so a rule with them never reads `reached` on the points alone.
+  A stored rule with a field this version does not read
+  (`admission.Parse` answers `admission.ErrUnknownField`) is not counted
+  under the rest of it: the course reads `unknown` with a note.
 
 Without either, the tool returns the points with state `no_rule` and a
 note to ask the user. Sheets are the course's assignments:
