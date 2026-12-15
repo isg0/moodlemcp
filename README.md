@@ -13,20 +13,28 @@ turn writes on.
 
 ## Quick start
 
-1. **Build the binary** (Go 1.27.4 or later):
+1. **Install the binary** (Go 1.27.4 or later):
 
    ```sh
-   git clone https://gitlab.com/isg0/moodlemcp.git
+   go install github.com/isg0/moodlemcp/cmd/moodlemcp@latest
+   ```
+
+   This puts `moodlemcp` into `$(go env GOPATH)/bin`; make sure that
+   folder is on your `PATH`. Or build it from a clone:
+
+   ```sh
+   git clone https://github.com/isg0/moodlemcp.git
    cd moodlemcp
    go build -trimpath -o moodlemcp ./cmd/moodlemcp
    ```
 
-   Prebuilt binaries: [Run the binary yourself](#run-the-binary-yourself).
+   Then use `./moodlemcp` in place of `moodlemcp` below. Other ways:
+   [Run the binary yourself](#run-the-binary-yourself).
 
 2. **Sign in to Moodle** and store the token:
 
    ```sh
-   ./moodlemcp login --browser --site https://moodle.example.org
+   moodlemcp login --browser --site https://moodle.example.org
    ```
 
    The token goes to the system keyring or a token file only you can
@@ -38,10 +46,11 @@ turn writes on.
    ```sh
    claude mcp add moodle --scope user \
      --env MOODLE_URL=https://moodle.example.org \
-     -- "$PWD/moodlemcp"
+     -- "$(command -v moodlemcp)"
    ```
 
-   `./moodlemcp check` (with `MOODLE_URL` set) tests the site and the
+   From a clone, use `"$PWD/moodlemcp"` as the last argument.
+   `moodlemcp check` (with `MOODLE_URL` set) tests the site and the
    token. Claude Desktop and other clients:
    [Other MCP clients](#other-mcp-clients). As a Claude Code plugin:
    [Install as a Claude Code plugin](#install-as-a-claude-code-plugin).
@@ -72,7 +81,7 @@ The repository is a Claude Code plugin marketplace with one plugin. Claude
 Code fetches it with git; the project is public, so no account is needed:
 
 ```text
-/plugin marketplace add https://gitlab.com/isg0/moodlemcp.git
+/plugin marketplace add https://github.com/isg0/moodlemcp.git
 /plugin install moodlemcp@moodlemcp
 ```
 
@@ -103,7 +112,8 @@ never sees your Moodle token as an argument. It uses the first of:
    `vX.Y.Z` form of a tag build). A leftover build of another version is
    passed over with a note on stderr, and so is every `dist/` binary when
    `MOODLEMCP_VERSION=source` or no version is named;
-3. a released binary from the project's GitLab Package Registry. The
+3. a released binary from the Package Registry of the project's GitLab
+   mirror (`gitlab.com/isg0/moodlemcp`), where CI builds the releases. The
    version is `MOODLEMCP_VERSION` if set, else the plugin's own version
    (`version` in `.claude-plugin/plugin.json`, now `0.2.0`), so the plugin
    needs no Go. The download is checked against the release's `SHA256SUMS`
@@ -114,15 +124,15 @@ never sees your Moodle token as an argument. It uses the first of:
    once per version. `MOODLEMCP_VERSION=source` skips the download and
    always takes this path.
 
-Until a version is released, its download fails and the launcher says so on
-stderr and builds from source.
+No version is released yet. Until then the download fails, and the
+launcher says so on stderr and builds from source.
 
 Download details:
 
 | Setting | Meaning |
 | --- | --- |
 | `MOODLEMCP_VERSION` | A release such as `1.2.3` (digits and dots, an optional `-suffix`), or `source`. Anything else is refused |
-| `MOODLEMCP_GITLAB_URL`, `MOODLEMCP_GITLAB_PROJECT` | Another GitLab and project, for a private fork (default `https://gitlab.com`, `isg0%2Fmoodlemcp`). The URL must start with `https://` |
+| `MOODLEMCP_GITLAB_URL`, `MOODLEMCP_GITLAB_PROJECT` | Another GitLab and project to download from, for a private fork (default `https://gitlab.com`, `isg0%2Fmoodlemcp`). The URL must start with `https://` |
 | `MOODLEMCP_GITLAB_TOKEN` | Sent only to the GitLab in `MOODLEMCP_GITLAB_URL`, never to the default one and never across a redirect. A generic `GITLAB_TOKEN` is not used |
 
 **Signed releases (optional).** When the plugin holds a public key in
@@ -323,10 +333,14 @@ beyond the standard library.
 
 Get a binary in one of these ways:
 
-- **From CI:** every pipeline on `main` builds Linux, macOS and Windows
-  binaries for amd64 and arm64 plus `SHA256SUMS` as job artifacts
-  (`release:build` job). Tagged versions are also in the project's Package
-  Registry as package `moodlemcp`. Check the digest with
+- **With Go:** `go install github.com/isg0/moodlemcp/cmd/moodlemcp@latest`
+  (or `@v1.2.3` for a release).
+- **Prebuilt:** CI runs on the project's GitLab mirror
+  (`gitlab.com/isg0/moodlemcp`). Every pipeline on `main` builds Linux,
+  macOS and Windows binaries for amd64 and arm64 plus `SHA256SUMS` as job
+  artifacts (`release:build` job). Tagged versions go to the mirror's
+  Package Registry as package `moodlemcp`; the first release is not out
+  yet. Check the digest with
   `sha256sum -c SHA256SUMS --ignore-missing`, and a signed release's
   `SHA256SUMS.minisig` with
   `minisign -V -p minisign.pub -m SHA256SUMS -x SHA256SUMS.minisig`.
@@ -1272,8 +1286,9 @@ script. The coverage floor is in `scripts/go-coverage-min`; it is raised
 when coverage rises and never lowered. Building needs Go 1.27.4
 or later.
 
-Contributions: [CONTRIBUTING.md](CONTRIBUTING.md). Security problems: a
-confidential issue, see [SECURITY.md](SECURITY.md). Changes:
+Bugs and ideas: [GitHub issues](https://github.com/isg0/moodlemcp/issues).
+Contributions: [CONTRIBUTING.md](CONTRIBUTING.md). Security problems:
+report them privately, see [SECURITY.md](SECURITY.md). Changes:
 [CHANGELOG.md](CHANGELOG.md).
 
 Tests never contact a real Moodle: `internal/testmoodle` is a fake Moodle
