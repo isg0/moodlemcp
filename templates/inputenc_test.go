@@ -15,9 +15,10 @@ import (
 )
 
 // encodingForms set listings' inputencoding key, which hands its value to
-// inputenc's \inputencoding, and that runs \input{value.def}. %s is the file's path without its .def ending. The built form
-// names the key through macros (keyval looks a key up with \csname), so no
-// list of keys in the text can find it.
+// inputenc's \inputencoding, and that runs \input{value.def}. %s is the
+// file's path without its .def ending. The built form names the key
+// through macros (keyval looks a key up with \csname), so no list of keys
+// in the text can find it.
 var encodingForms = map[string]string{
 	"key":       "\\begin{lstlisting}[inputencoding=%s]\nx\n\\end{lstlisting}",
 	"built key": "\\def\\a{input}\\def\\b{encoding}\\lstset{\\a\\b=%s}\n\\begin{lstlisting}\nx\n\\end{lstlisting}",

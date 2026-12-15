@@ -53,8 +53,8 @@ func refused(t *testing.T, allowed, text string) bool {
 	return grepFinds(t, templates.LaTeXReadCheck, text) || len(nameCheck(t, allowed, text)) > 0
 }
 
-// buildForms are forms that build the name of a read and
-// passed the read check alone, and more of their kind;
+// buildForms are forms that build the name of a read and passed the read
+// check alone, and more of their kind;
 // %s is the file's path. Each read the canary in a TeX Live 2026 test.
 var buildForms = map[string]string{
 	"@@input":       `\makeatletter\@@input %s \makeatother`,

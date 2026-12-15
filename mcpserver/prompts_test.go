@@ -21,8 +21,8 @@ var promptNames = []string{
 }
 
 // laterTools are tools the prompts name that a registry may lack
-// (moodle_search). Once they are in the registry, the test
-// checks them like every other name.
+// (moodle_search). Once they are in the registry, the test checks them
+// like every other name.
 var laterTools = []string{"moodle_search"}
 
 // promptArgs are arguments that satisfy every prompt's required ones.

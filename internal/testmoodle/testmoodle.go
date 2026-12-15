@@ -205,12 +205,12 @@ type Fake struct {
 	FileReads int
 }
 
-// laneAnswers answer the functions a file fake_<feature>.go adds, by name;
-// laneSeeds seed their data after seed. Each file registers its own in an
-// init, so features never edit the same lines here.
+// featureAnswers answer the functions a file fake_<feature>.go adds, by
+// name; featureSeeds seed their data after seed. Each file registers its
+// own in an init, so features never edit the same lines here.
 var (
-	laneAnswers = map[string]func(f *Fake, form url.Values) any{}
-	laneSeeds   []func(f *Fake)
+	featureAnswers = map[string]func(f *Fake, form url.Values) any{}
+	featureSeeds   []func(f *Fake)
 )
 
 // Zone are the time zone values of the fake: "99" is Moodle's "the
@@ -272,7 +272,7 @@ func allFunctions() []string {
 		"mod_assign_list_participants", "core_user_get_course_user_profiles", "tool_mobile_get_config",
 		"core_group_get_activity_allowed_groups",
 	}
-	names := slices.Sorted(maps.Keys(laneAnswers))
+	names := slices.Sorted(maps.Keys(featureAnswers))
 	return append(out, names...)
 }
 
@@ -289,7 +289,7 @@ func NewLine(t testing.TB, line Line) *Fake {
 	f := &Fake{Line: line, Functions: line.Functions(), Missing: map[string]bool{}, Calls: map[string]int{}, Extra: map[string]any{}, Override: map[string]any{},
 		Params: map[string]url.Values{}}
 	f.seed()
-	for _, seed := range laneSeeds {
+	for _, seed := range featureSeeds {
 		seed(f)
 	}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
@@ -800,7 +800,7 @@ func (f *Fake) answerBase(fn string, form url.Values) any {
 		}
 		return map[string]any{listName: out, "warnings": []any{}}
 	}
-	if answer, ok := laneAnswers[fn]; ok {
+	if answer, ok := featureAnswers[fn]; ok {
 		return answer(f, form)
 	}
 	if v, ok := f.Extra[fn]; ok {
