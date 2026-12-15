@@ -353,7 +353,7 @@ func approvalPreview(folder string, items []*dlItem, courses []downloadCourse, i
 		sub = filepath.Join(append([]string{folder}, into...)...)
 	}
 	return &Preview{
-		Summary: "Save " + strconv.Itoa(files) + " files (" + sizeText(bytes) + ") from Moodle into the folder " + folder +
+		Summary: "Save " + plural(files, "file") + " (" + sizeText(bytes) + ") from Moodle into the folder " + folder +
 			"? The approval holds for this folder until moodlemcp stops.",
 		Details: map[string]any{"folder": folder, "savesInto": sub, "files": files, "bytes": bytes, "courses": names},
 		Warning: "moodlemcp creates files and folders only inside this folder, never follows a symbolic link there and never " +
@@ -978,4 +978,12 @@ func diskReason(err error) string {
 		return "the file could not be read or written in the data folder (" + pe.Op + ")"
 	}
 	return "the data folder could not be read or written"
+}
+
+// plural is a count with its noun ("1 file", "3 files").
+func plural(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return strconv.Itoa(n) + " " + noun + "s"
 }

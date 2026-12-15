@@ -23,6 +23,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -222,8 +224,8 @@ func handler(reg *tools.Registry, s tools.Session, p tools.Policy, t *tools.Tool
 		if c, ok := ctx.Value(callerKey{}).(caller); ok {
 			s, p = c.s, c.p
 		}
-		c := tools.Confirm{Mode: tools.ModeToken}
-		if t.Group == tools.GroupWrite && mrtrMode(req) {
+		c := tools.Confirm{Mode: tools.ModeToken, Roots: roots(req)}
+		if t.AsksUser() && mrtrMode(req) {
 			c.Mode, c.State = tools.ModeMRTR, req.Params.RequestState
 			if resp, ok := req.Params.InputResponses[confirmID]; ok {
 				c.Answered = true
@@ -237,6 +239,21 @@ func handler(reg *tools.Registry, s tools.Session, p tools.Policy, t *tools.Tool
 			}
 		}
 		ans, err := reg.Call(ctx, s, p, t.Name, req.Params.Arguments, c)
+		if err == nil && ans.Pending != nil && c.Mode == tools.ModeToken && t.Group == tools.GroupLocal {
+			// A folder approval on a session of the initialize handshake:
+			// ask now where the client answers elicitations, and on yes
+			// call again with the token (bound to these arguments).
+			if res, asked := elicitFolder(ctx, req, ans.Pending, log); asked {
+				if res != nil {
+					return res, nil
+				}
+				args, aerr := withToken(req.Params.Arguments, ans.Pending.Token)
+				if aerr != nil {
+					return errorResult(tools.PublicError(aerr)), nil
+				}
+				ans, err = reg.Call(ctx, s, p, t.Name, args, tools.Confirm{Mode: tools.ModeToken, Roots: c.Roots})
+			}
+		}
 		if errors.Is(err, tools.ErrUnknownTool) {
 			return nil, fmt.Errorf("unknown tool %q", t.Name)
 		}
@@ -247,12 +264,12 @@ func handler(reg *tools.Registry, s tools.Session, p tools.Policy, t *tools.Tool
 		case ans.Pending != nil && c.Mode == tools.ModeMRTR:
 			return &mcp.CallToolResult{
 				InputRequests: mcp.InputRequestMap{confirmID: &mcp.ElicitParams{
-					Mode: modeForm, Message: confirmMessage(ans.Pending.Preview), RequestedSchema: confirmSchema(),
+					Mode: modeForm, Message: messageFor(ans.Pending.Preview, t.Group), RequestedSchema: confirmSchema(t.Group),
 				}},
 				RequestState: ans.Pending.State,
 			}, nil
 		case ans.Pending != nil:
-			return tokenPreview(ans.Pending), nil
+			return tokenPreview(ans.Pending, t.Group), nil
 		case ans.Err != "":
 			return errorResult(ans.Err), nil
 		}
@@ -314,19 +331,30 @@ const modeForm = "form"
 
 // confirmSchema is the form of the confirmation: one boolean. A function,
 // so no server or SDK can change a shared map.
-func confirmSchema() map[string]any {
+func confirmSchema(g tools.Group) map[string]any {
+	field := map[string]any{"type": "boolean", "title": "Send this to Moodle",
+		"description": "Yes sends exactly what is shown, once, under your name."}
+	if g == tools.GroupLocal {
+		field = map[string]any{"type": "boolean", "title": "Save into this folder",
+			"description": "Yes lets moodlemcp save course files into this folder until it stops."}
+	}
 	return map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"confirm": map[string]any{"type": "boolean", "title": "Send this to Moodle",
-				"description": "Yes sends exactly what is shown, once, under your name."},
-		},
-		"required": []string{"confirm"},
+		"type":       "object",
+		"properties": map[string]any{confirmID: field},
+		"required":   []string{confirmID},
 	}
 }
 
 // confirmMessage is the text the client shows the user.
-func confirmMessage(p tools.Preview) string {
+func confirmMessage(p tools.Preview) string { return messageFor(p, tools.GroupWrite) }
+
+// messageFor is the text the client shows the user: what a write sends,
+// or what a download saves into a folder.
+func messageFor(p tools.Preview, g tools.Group) string {
+	label := "This will be sent:"
+	if g == tools.GroupLocal {
+		label = "This will be saved:"
+	}
 	var b strings.Builder
 	b.WriteString(p.Summary)
 	if p.Warning != "" {
@@ -335,7 +363,7 @@ func confirmMessage(p tools.Preview) string {
 	if len(p.Details) > 0 {
 		raw, err := json.MarshalIndent(p.Details, "", "  ")
 		if err == nil {
-			b.WriteString("\n\nThis will be sent:\n" + string(raw))
+			b.WriteString("\n\n" + label + "\n" + string(raw))
 		}
 	}
 	return b.String()
@@ -346,6 +374,12 @@ const tokenNext = "Nothing was sent. Show the user this preview and ask. Only if
 	"again with exactly the same arguments plus confirm set to this token. The token works once and only " +
 	"for these arguments."
 
+// tokenNextFolder tells the model what to do with the confirm token of a
+// folder approval.
+const tokenNextFolder = "Nothing was saved. Show the user this folder and what will be saved there, and ask. Only if the " +
+	"user agrees, call the same tool again with exactly the same arguments plus confirm set to this token. The token works " +
+	"once and only for these arguments; the approval then holds for this folder until moodlemcp stops."
+
 // minuteStamp is a time to the minute with its offset (Z for UTC), the
 // form of the tools' own times.
 const minuteStamp = "2006-01-02T15:04Z07:00"
@@ -355,16 +389,112 @@ const minuteStamp = "2006-01-02T15:04Z07:00"
 // confirm and expires (a minute stamp in the user's zone, or UTC); the
 // structured content has everything. The short line lets a model that
 // reads only the text find the token.
-func tokenPreview(p *tools.Pending) *mcp.CallToolResult {
+func tokenPreview(p *tools.Pending, g tools.Group) *mcp.CallToolResult {
 	expires := p.Expires.Format(minuteStamp)
+	next := tokenNext
+	if g == tools.GroupLocal {
+		next = tokenNextFolder
+	}
 	v := map[string]any{
 		"status": "confirmation_required", "sent": false, "preview": p.Preview,
-		"confirm": p.Token, "expires": expires, "next": tokenNext,
+		"confirm": p.Token, "expires": expires, "next": next,
 	}
 	raw, _ := json.Marshal(v) // plain strings and a time: cannot fail
 	short, _ := json.Marshal(map[string]any{"status": "confirmation_required", "confirm": p.Token, "expires": expires})
 	return &mcp.CallToolResult{
-		Content:           []mcp.Content{&mcp.TextContent{Text: confirmMessage(p.Preview) + "\n\n" + tokenNext + "\n\n" + string(short)}},
+		Content:           []mcp.Content{&mcp.TextContent{Text: messageFor(p.Preview, g) + "\n\n" + next + "\n\n" + string(short)}},
 		StructuredContent: json.RawMessage(raw),
 	}
+}
+
+// legacySession is the session of a request on a revision before
+// 2026-07-28, where the server may send requests to the client (nil
+// otherwise).
+func legacySession(req *mcp.CallToolRequest) *mcp.ServerSession {
+	if req == nil || req.Session == nil || req.ProtocolVersion() >= Version20260728 {
+		return nil
+	}
+	return req.Session
+}
+
+// elicitFolder asks the user to approve a download folder through an
+// elicitation, on a session of the initialize handshake whose client
+// answers form elicitations. asked is false where it cannot ask (the
+// token preview answers then); res is the answer of a declined or
+// canceled question, nil when the user agreed.
+func elicitFolder(ctx context.Context, req *mcp.CallToolRequest, pend *tools.Pending, log *slog.Logger) (res *mcp.CallToolResult, asked bool) {
+	ss := legacySession(req)
+	caps := req.ClientCapabilities()
+	if ss == nil || caps == nil || caps.Elicitation == nil || caps.Elicitation.Form == nil && caps.Elicitation.URL != nil {
+		return nil, false
+	}
+	er, err := ss.Elicit(ctx, &mcp.ElicitParams{Mode: modeForm, Message: messageFor(pend.Preview, tools.GroupLocal),
+		RequestedSchema: confirmSchema(tools.GroupLocal)})
+	if err != nil {
+		log.DebugContext(ctx, "the folder approval could not be asked; answering the preview", "cause", fmt.Sprintf("%T", err))
+		return nil, false
+	}
+	if er.Action == actionAccept {
+		if v, _ := er.Content[confirmID].(bool); v {
+			return nil, true
+		}
+	}
+	raw, _ := json.Marshal(map[string]any{"saved": false, "status": "declined", "message": tools.FolderNotApproved})
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}}, StructuredContent: json.RawMessage(raw)}, true
+}
+
+// withToken adds the confirm token to a call's arguments.
+func withToken(args json.RawMessage, token string) (json.RawMessage, error) {
+	m := map[string]any{}
+	if len(args) > 0 && string(args) != "null" {
+		dec := json.NewDecoder(strings.NewReader(string(args)))
+		dec.UseNumber()
+		if err := dec.Decode(&m); err != nil {
+			return nil, err
+		}
+	}
+	m[tools.ConfirmArg] = token
+	return json.Marshal(m)
+}
+
+// roots lists the client's root folders where it offers MCP roots on a
+// session of the initialize handshake (nil otherwise): moodle_download
+// proposes the first usable one, and still asks before it writes.
+// Protocol 2026-07-28 deprecates roots (SEP-2577); they are not asked
+// there.
+func roots(req *mcp.CallToolRequest) func(context.Context) ([]string, error) {
+	ss := legacySession(req)
+	if ss == nil {
+		return nil
+	}
+	caps := req.ClientCapabilities()
+	if caps == nil || caps.RootsV2 == nil {
+		return nil
+	}
+	return func(ctx context.Context) ([]string, error) {
+		res, err := ss.ListRoots(ctx, nil)
+		if err != nil {
+			return nil, err
+		}
+		var out []string
+		for _, r := range res.Roots {
+			if p, ok := rootPath(r.URI); ok {
+				out = append(out, p)
+			}
+		}
+		return out, nil
+	}
+}
+
+// rootPath is the local path of a file:// root URI.
+func rootPath(uri string) (string, bool) {
+	u, err := url.Parse(uri)
+	if err != nil || u.Scheme != "file" || u.Host != "" && u.Host != "localhost" || u.Path == "" {
+		return "", false
+	}
+	p := u.Path
+	if runtime.GOOS == "windows" {
+		p = strings.TrimPrefix(p, "/")
+	}
+	return filepath.FromSlash(p), true
 }
