@@ -105,8 +105,12 @@ func TestTokenStatusLinesPerSource(t *testing.T) {
 		}
 		for _, label := range []string{srcFlagFile, srcEnvFile, srcConfigFile} {
 			got, want := statusLine(t, out, label), "not set"
-			if label == c.from {
+			switch {
+			case label == c.from:
 				want = tf + ": holds a token"
+			case label == srcConfigFile:
+				// The config file sets tokenFile in every case.
+				want = "set, but " + c.from + " comes first"
 			}
 			if got != want {
 				t.Errorf("%s: the %s line is %q, want %q", c.name, label, got, want)

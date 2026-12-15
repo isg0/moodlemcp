@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 )
@@ -332,7 +333,7 @@ func tokenDelete(ctx context.Context, cfg *config, store string, stdout io.Write
 	if note != "" {
 		_, _ = fmt.Fprintln(stdout, note)
 	}
-	if cfg.tokenValue != "" {
+	if slices.Contains(cfg.tokenGiven, srcEnv) {
 		_, _ = fmt.Fprintln(stdout, "Note: MOODLE_TOKEN is still set in the environment; unset it yourself.")
 	}
 	return errors.Join(failed...)
@@ -355,8 +356,13 @@ func tokenStatus(ctx context.Context, cfg *config, stdout io.Writer) error {
 	w := func(label, state string) { _, _ = fmt.Fprintf(stdout, "  %-30s %s\n", label, state) }
 	_, _ = fmt.Fprintf(stdout, "Site:      %s\nIn use:    %s\nSources, the first that holds a token wins:\n", cfg.siteKey(), inUse)
 	fileState := func(from string) string {
-		if cfg.TokenFile == "" || cfg.tokenFileFrom != from {
+		switch {
+		case !slices.Contains(cfg.tokenGiven, from):
 			return "not set"
+		case cfg.tokenFileFrom != from:
+			return "set, but " + cfg.tokenFileFrom + " comes first"
+		case cfg.tokenValue != "":
+			return "set, but " + srcEnv + " comes first"
 		}
 		p := expandHome(cfg.TokenFile)
 		if _, err := cfg.tokenFromFile(); err != nil {
@@ -366,8 +372,11 @@ func tokenStatus(ctx context.Context, cfg *config, stdout io.Writer) error {
 	}
 	w(srcFlagFile, fileState(srcFlagFile))
 	env := "not set"
-	if cfg.tokenValue != "" {
+	switch {
+	case cfg.tokenValue != "":
 		env = "set"
+	case slices.Contains(cfg.tokenGiven, srcEnv):
+		env = "set, but " + srcFlagFile + " comes first"
 	}
 	w(srcEnv, env)
 	w(srcEnvFile, fileState(srcEnvFile))

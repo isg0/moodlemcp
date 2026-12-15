@@ -472,6 +472,9 @@ type config struct {
 	// the run's PATH, where the keyring tool is looked for; busAddr and
 	// runtimeDir tell whether there is a session bus for the keyring.
 	tokenFileFrom, searchPath, busAddr, runtimeDir string
+	// tokenGiven names every token setting the run was given, also one
+	// that another setting overrides (token status shows those).
+	tokenGiven []string
 	// force: token set and login may replace a token file of another
 	// site (--force).
 	force bool
@@ -719,12 +722,14 @@ func loadConfigWith(args []string, getenv env, extra func(*flag.FlagSet)) (*conf
 	c.busAddr, c.runtimeDir = getenv("DBUS_SESSION_BUS_ADDRESS"), getenv("XDG_RUNTIME_DIR")
 	if c.TokenFile != "" {
 		c.tokenFileFrom = srcConfigFile
+		c.tokenGiven = append(c.tokenGiven, srcConfigFile)
 	}
 	if v := getenv("MOODLE_URL"); v != "" {
 		c.Site, c.siteFromEnv = v, true
 	}
 	if v := getenv("MOODLE_TOKEN_FILE"); v != "" {
 		c.TokenFile, c.tokenFileFromEnv, c.tokenFileFrom = v, true, srcEnvFile
+		c.tokenGiven = append(c.tokenGiven, srcEnvFile)
 	}
 	switch strings.ToLower(strings.TrimSpace(getenv("MOODLEMCP_ALLOW_WRITE"))) {
 	case "":
@@ -736,12 +741,16 @@ func loadConfigWith(args []string, getenv env, extra func(*flag.FlagSet)) (*conf
 		return nil, withHint(errors.New("MOODLEMCP_ALLOW_WRITE must be true or false (or 1 or 0)"), c.hint(true, pluginAllowWrite))
 	}
 	c.tokenValue = strings.TrimSpace(getenv("MOODLE_TOKEN"))
+	if c.tokenValue != "" {
+		c.tokenGiven = append(c.tokenGiven, srcEnv)
+	}
 	c.HTTPToken = strings.TrimSpace(getenv("MOODLEMCP_HTTP_TOKEN"))
 	if set["site"] {
 		c.Site, c.siteFromEnv = *site, false
 	}
 	if set["token-file"] {
 		c.TokenFile, c.tokenValue, c.tokenFileFromEnv, c.tokenFileFrom = *tokenFile, "", false, srcFlagFile
+		c.tokenGiven = append(c.tokenGiven, srcFlagFile)
 	}
 	if set["allow-write"] {
 		c.AllowWrite = *allowWrite
