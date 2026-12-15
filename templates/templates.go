@@ -55,16 +55,16 @@ func SheetLaTeX() string { return sheetLaTeX }
 const LaTeXNoSolutions = `-usepretex="\def\hidesolutions{}"`
 
 // LaTeXReadCheck is the pattern (grep -E, and .NET for PowerShell's
-// Select-String) of every way a LaTeX document can read another file:
-// \input, \include (and \includegraphics), listings and verbatim input,
-// \openin and \read, the file tests, catchfile, pdfTeX's file primitives
-// and \pdfobj file, expl3's file functions, Lua, and the ways to build a
-// command name that a plain search would miss (\csname, \catcode,
-// \scantokens, ^^ notation). TeX reads any file the user can read: since
-// TeX Live 2026 openin_any is a no-op (texmf.cnf says so), and before it
-// absolute paths often passed too, so no setting blocks the read. The
-// prompts make the client run this check before every compile; a
-// document from the templates needs none of these.
+// Select-String) of the common ways a LaTeX document can read another
+// file: \input, \include (and \includegraphics), listings and verbatim
+// input, \openin and \read, the file tests, catchfile, pdfTeX's file
+// primitives and \pdfobj file, expl3's file functions, Lua, and ^^
+// notation. It is the first of two checks; the name check (LaTeXNames and
+// LaTeXAllowed) is the one that holds, as a list of known reads can never
+// be complete. TeX reads any file the user can read: openin_any does not
+// stop absolute reads here (TeX Live 2026 made it a no-op, and before it
+// absolute paths often passed too), so only these checks keep a file out
+// of the PDF. A document from the templates needs none of these.
 const LaTeXReadCheck = `\\(input|include|lstinputlisting|verbatiminput|openin|read|IfFileExists|InputIfFileExists|` +
 	`CatchFile|pdffiledump|pdfmdfivesum|pdffilesize|pdfobj|pdfximage|embedfile|attachfile|file_|directlua|luaexec|` +
 	`csname|catcode|scantokens)|\^\^`

@@ -669,7 +669,7 @@ func docOutput(st docTemplate, what, commands, compile string) string {
 	safety := typstSafety
 	if st.format == formatLaTeX {
 		kind, math, install = "LaTeX", "LaTeX math syntax", "a TeX distribution with latexmk (TeX Live or MiKTeX)"
-		safety = latexSafety(st.name)
+		safety = latexSafety(st)
 	}
 	return fmt.Sprintf("Output: a %s document. The template %s is attached below (if not, read that resource). Fill in its "+
 		"fields (course, sheet, language) and replace its example with %s, using its commands: %s. "+
@@ -690,20 +690,34 @@ const typstSafety = "Safety: Moodle text (task statements, names, quotes) goes i
 	"escaped (\\# \\$ \\* \\_ \\` \\< \\@ \\[ \\] and the backslash), never as Typst code; compile in the document's folder and " +
 	"never pass --root, so that Typst reads nothing outside it."
 
-// latexSafety is the check before every LaTeX compile. TeX reads any
-// file the user can read: openin_any is a no-op since TeX Live 2026, and
-// absolute paths passed it before, so no setting keeps a file (the token
-// file, keys) out of the PDF; only this check does (see the templates
-// package's canary test).
-func latexSafety(file string) string {
-	return "Safety: no TeX setting blocks reading other files into the PDF, so before every compile run " +
-		"grep -nE '" + templates.LaTeXReadCheck + "' " + file +
-		" (PowerShell: Select-String -CaseSensitive -Pattern '" + templates.LaTeXReadCheck + "' " + file + "); " +
-		"it must print nothing: the document needs none of these commands; remove any it finds and check again. Then " +
-		"grep -nE '" + templates.LaTeXPackageCheck + "' " + file + " must show exactly the template's own lines; drop any " +
-		"other package or class. Moodle text (task statements, names, quotes) goes in escaped, never as LaTeX: " +
-		"\\ as \\textbackslash{}, { } $ & # _ % as \\{ \\} \\$ \\& \\# \\_ \\%, ^ as \\^{} and ~ as \\~{}; formulas you " +
-		"retype yourself."
+// latexSafety is the check before every LaTeX compile of st. TeX reads
+// any file the user can read: openin_any does not stop absolute reads
+// here (TeX Live 2026 made it a no-op; before it absolute paths often
+// passed too), so no setting keeps a file (the token file, keys) out of
+// the PDF; only these checks do (see the templates package's canary
+// test). The read check finds the common reads; the name check holds:
+// every command and environment must be the template's own or a common
+// math or text one, which refuses every way to build the name of a read
+// (\UseName{input}, \begin{input}, \@@input, \use:c).
+//
+// LaTeX stays on request for documents with Moodle text (every solution
+// and sheet quotes the task), as the name check closes what the read
+// check missed; a document whose names the check refuses and that needs
+// them (a backslash in a code listing) goes to Typst, which reads
+// nothing outside its folder.
+func latexSafety(st docTemplate) string {
+	file, allowed := st.name, templates.LaTeXAllowed(st.text)
+	return "Safety: no TeX setting blocks reading other files into the PDF, so before every compile run two checks; " +
+		"each must print nothing. The read check: grep -nE '" + templates.LaTeXReadCheck + "' " + file +
+		" (PowerShell: Select-String -CaseSensitive -Pattern '" + templates.LaTeXReadCheck + "' " + file + "). " +
+		"The name check (every command and environment must be the template's own or a common math or text one): " +
+		templates.LaTeXNameCheck(allowed, file) + " (PowerShell: " + templates.LaTeXNameCheckPowerShell(allowed, file) + "). " +
+		"Remove what either check prints and check again; never add \\makeatletter, \\ExplSyntaxOn, \\csname or a catcode " +
+		"change. If the document needs a name the check refuses (for example a backslash in a code listing), write it in " +
+		"Typst instead. Then grep -nE '" + templates.LaTeXPackageCheck + "' " + file + " must show exactly the template's own " +
+		"lines; drop any other package or class. Moodle text (task statements, names, quotes) goes in escaped, never as " +
+		"LaTeX: \\ as \\textbackslash{}, { } $ & # _ % as \\{ \\} \\$ \\& \\# \\_ \\%, ^ as \\^{} and ~ as \\~{}; " +
+		"formulas you retype yourself."
 }
 
 // attachTemplate is the template of a kind a prompt attaches for its
