@@ -754,16 +754,16 @@ filters, the prompts and the token commands. What was decided:
 
 - **LaTeX is guarded by a check, not by a TeX setting.** TeX reads any
   file the user's account can read. One proposal was
-  `openin_any=p`; since TeX Live 2026 that setting is a no-op (its
-  `texmf.cnf` says so), and before that absolute paths often passed it
-  anyway, so no setting keeps the token file or a key out of a PDF. The
-  prompts therefore make the client run a read check before every LaTeX
-  compile (`templates.LaTeXReadCheck` with `grep -nE`, or
-  `Select-String`), which must find nothing, and compare the package
-  lines with the template's own (`templates.LaTeXPackageCheck`). A canary
-  test compiles a document that reads a file outside its folder and
-  shows that the check finds it. Moodle text goes into a document
-  escaped.
+  `openin_any=p`; it does not stop absolute reads (since TeX Live 2026
+  that setting is a no-op, its `texmf.cnf` says so, and before that
+  absolute paths often passed it anyway), so no setting keeps the token
+  file or a key out of a PDF. The prompts therefore make the client run
+  checks before every LaTeX compile, which must find nothing, and compare
+  the package lines with the template's own
+  (`templates.LaTeXPackageCheck`). The first check, a
+  list of known reads (`templates.LaTeXReadCheck`), can never be
+  complete; a second came later (see "LaTeX passes two checks" below). Moodle text
+  goes into a document escaped.
 - **Typst is the default document format.** Typst reads files only below
   its root, the document's folder by default, and the prompts never pass
   `--root`. LaTeX stays available on request, behind the check above.
@@ -815,7 +815,59 @@ filters, the prompts and the token commands. What was decided:
   ("Abschlussklausur" for `Klausur`) and drops matches inside other
   words (`exam` in "Example", `Termin` in "determine", `Test` in
   "contest"). Hits inside files follow the same rules.
-- **Semester windows are half open, in the user's zone.** October 1 and
-  April 1 start a semester; a course that starts on that day belongs to
-  one semester only. A teacher name matches word by word from the start
-  of a word, without titles.
+- **Semester windows are half open** (at first in the user's zone;
+  see below). October 1 and April 1 start a semester; a course that
+  starts on that day belongs to one semester only. A teacher name
+  matches word by word from the start of a word, without titles.
+
+## Addendum 2026-12-15: LaTeX name check, semester windows and token keys
+
+Further decisions on the same areas. What was
+decided:
+
+- **LaTeX passes two checks, and the allowlist holds.** The read check
+  (`templates.LaTeXReadCheck`) finds the common reads; a list of reads
+  misses the ways to build a name (`\UseName{input}`, `\begin{input}`,
+  `\@@input` after `\makeatletter`, `\use:c`). The name check lists
+  every command and environment of the document and keeps the ones not
+  on an allowlist, the template's own and common math and text ones
+  (`templates.LaTeXAllowed`, run as `templates.LaTeXNameCheck` or its
+  PowerShell form). It must print nothing. A document that needs a name
+  the check refuses (a backslash in a code listing) is written in Typst.
+  A canary test compiles each known form of read and fails if
+  the canary reaches a PDF the checks pass. LaTeX stays available on
+  request for documents with Moodle text.
+- **Semester windows start at the earliest instant anywhere.** A
+  semester matched by start dates begins at midnight of October 1 or
+  April 1 at UTC+14 and ends, not included, where the next one begins,
+  no longer in the user's zone. Moodle keeps a course's start at
+  midnight of the course's own zone: a course that starts on October 1
+  in Berlin is in the winter semester for a user in New York too. The
+  trade-off: a course that starts at midnight of September 30 in a zone
+  10 or more hours behind UTC (Hawaii) is in the winter semester as
+  well. A season word and its year may be joined by a hyphen or an
+  underscore (`WS-2025`, `SS_26`). The forum list does not filter by
+  `since` (Moodle's forum list has no date of a last post) and says so
+  in a note.
+- **Search needs a known ending after a long word.** A word of six
+  letters or more matches fully only as itself or with a known ending
+  (`Termin` finds "Termine", not "Terminal"); inside a compound it still
+  counts half. When the host's check whether the caller may read files
+  fails, `moodle_search` leaves the files out with a note instead of
+  failing.
+- **One site, one token key, and no silent overwrite.** The keyring key
+  and a token file's site line use the host in lower case and drop the
+  scheme's default port; entries and lines an older moodlemcp wrote with
+  the site as typed are still found. A token file the user names gets
+  the site line too. `token set` and `login` refuse to replace a token
+  file that holds another site's token unless `--force`. `token status`
+  shows a setting another one overrides as "set, but X comes first", and
+  "no token" names the keyring that was asked.
+- **Pictures have a memory cap and one decode at a time.** A picture is
+  scaled down only when it takes at most 200 MB decoded
+  (`doctext.MaxDecodedBytes`); a small PNG of 16-bit pixels could decode
+  to 752 MB. That is more than the whole file budget of a registry, and
+  the 10 MB a read reserves did not cover it, so each registry scales
+  one picture at a time; a second one waits within its time limit, then
+  gets the files-busy text. Sheets left out for a limit carry the note
+  that only the first part was read.

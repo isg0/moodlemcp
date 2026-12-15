@@ -43,8 +43,8 @@ security fixes.
   compression bombs;
 - the scope of `moodle_notifications` (the user's own only, not offered
   under a course limit) and of `moodle_search`;
-- the safety rules of the prompts: the read check before a LaTeX compile
-  and the rule that executed checks run only the model's own code.
+- the safety rules of the prompts: the read and name checks before a
+  LaTeX compile and the rule that executed checks run only the model's own code.
 
 **Out of scope:** problems in Moodle itself, or in your institution's Moodle
 site. Report those to the Moodle project (<https://moodle.org/security>) or
