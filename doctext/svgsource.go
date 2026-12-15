@@ -101,7 +101,9 @@ func SVGSource(ctx context.Context, data []byte, lim Limits) (*Doc, error) {
 	if open {
 		out.WriteString("/>")
 	}
-	b.lines(strings.TrimPrefix(out.String(), "\n"), nil)
+	// The markup was read within the time budget: keep it all, even when
+	// the deadline stopped the reading.
+	b.linesUntil(strings.TrimPrefix(out.String(), "\n"), nil, func() bool { return false })
 	if dropped {
 		b.d.removed("drawing data (path data, point lists, styles, scripts, embedded images, editor data)")
 	}

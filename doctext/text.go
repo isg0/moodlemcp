@@ -20,11 +20,16 @@ func readText(ctx context.Context, kind, s string, lim Limits) *Doc {
 
 // lines adds the lines of s; heading, when set, gives a line's heading
 // level (0: none).
-func (b *builder) lines(s string, heading func(string) int) {
+func (b *builder) lines(s string, heading func(string) int) { b.linesUntil(s, heading, b.stop) }
+
+// linesUntil is lines that asks stop every 4096 lines. Text gathered
+// before a deadline (SVGSource) is added with a stop that never fires, so
+// the part read in time is kept.
+func (b *builder) linesUntil(s string, heading func(string) int, stop func() bool) {
 	s = strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
 	b.d.source = true
 	for i, l := range strings.Split(s, "\n") {
-		if i%4096 == 0 && b.stop() {
+		if i%4096 == 0 && stop() {
 			return
 		}
 		b.src = b.base + i + 1
