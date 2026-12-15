@@ -852,11 +852,13 @@ func readOds(ctx context.Context, a *archive, lim Limits) (*Doc, error) {
 }
 
 // Caps of a sheet: the copies of a repeated row or column (OpenDocument)
-// that holds something, and the columns of a row (16384, column XFD, as
-// in Excel).
+// that holds something, the columns of a row (16384, column XFD, as in
+// Excel) and any repeat count (1048576, the rows of an Excel sheet), so
+// counts that add up cannot overflow.
 const (
 	maxOdsRepeat = 1000
 	maxSheetCols = 16384
+	maxRepeat    = 1 << 20
 )
 
 // odsReader is the state of reading an OpenDocument spreadsheet.
@@ -887,7 +889,7 @@ func repeat(e xml.StartElement, local string) int {
 	if err != nil || n < 1 {
 		return 1
 	}
-	return n
+	return min(n, maxRepeat)
 }
 
 func (r *odsReader) token(t xml.Token) {

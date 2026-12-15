@@ -57,3 +57,54 @@ func TestDocxTableInACellStaysInItsCell(t *testing.T) {
 		t.Errorf("text %q, want %q", c.Text, want)
 	}
 }
+
+// odsOverflow is a spreadsheet whose first sheet has a row, repeated
+// 1000 times, of a cell "a", then column repeats that add up past the
+// largest int (the column turns negative), then groups of 1000 repeated
+// cells; its second sheet holds a cell "b".
+func odsOverflow(t testing.TB, groups int) []byte {
+	t.Helper()
+	cells := `<table:table-cell><text:p>a</text:p></table:table-cell>` +
+		`<table:table-cell table:number-columns-repeated="9223372036854775807"/>` +
+		`<table:table-cell table:number-columns-repeated="9223372036853775808"/>` +
+		strings.Repeat(`<table:table-cell table:number-columns-repeated="1000"><text:p>yyyyyyyyyyyyyyyy</text:p></table:table-cell>`, groups)
+	return zipOf(t, "content.xml", `<office:document-content xmlns:office="o" xmlns:table="t" xmlns:text="x"><office:body>`+
+		`<office:spreadsheet><table:table table:name="A"><table:table-row table:number-rows-repeated="1000">`+cells+
+		`</table:table-row></table:table><table:table table:name="B"><table:table-row><table:table-cell><text:p>b</text:p>`+
+		`</table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>`)
+}
+
+// Repeat counts past the sheet's size cannot turn the column negative
+// and so pay the text budget back: the cells past column XFD are left
+// out, the text stays within its budget and the rest is read.
+//
+//nolint:paralleltest // measures its own allocations (runtime.MemStats), so it runs alone
+func TestODSRepeatOverflowStaysWithinTheBudget(t *testing.T) {
+	data := odsOverflow(t, 100)
+	within(t, func(ctx context.Context) {
+		d, err := Extract(ctx, data, "a.ods", "", DefaultLimits())
+		if err != nil {
+			t.Fatalf("err %v", err)
+		}
+		if c := d.Chars(); c > 1<<20 || hasNote(d, NoteBroken) {
+			t.Errorf("%d characters, notes %v, want none past column XFD", c, d.Notes)
+		}
+		for sheet, want := range map[int]string{1: "R1: a", 2: "R1: b"} {
+			if c, err := d.Cells(sheet, "A1:A1", 100); err != nil || !strings.Contains(c.Text, want) {
+				t.Errorf("sheet %d: %q, %v, want %q", sheet, c.Text, err, want)
+			}
+		}
+	})
+}
+
+// The text budget takes no negative charges.
+func TestCellsRefusesANegativeCharge(t *testing.T) {
+	t.Parallel()
+	b := newBuilder(t.Context(), KindOds, UnitSheet, DefaultLimits())
+	if b.cells(-1) || !b.stop() {
+		t.Error("a negative charge was taken")
+	}
+	if b.text != 0 {
+		t.Errorf("text budget used %d, want 0", b.text)
+	}
+}

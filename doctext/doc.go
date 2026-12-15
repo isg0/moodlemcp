@@ -333,6 +333,13 @@ func (b *builder) cells(n int) bool {
 	if b.cellsFull {
 		return false
 	}
+	if n < 0 {
+		// A negative charge would pay the budget back: it comes only
+		// from counts a reader failed to bound, so reading stops.
+		b.cellsFull = true
+		b.d.note(NoteBroken)
+		return false
+	}
 	if b.lim.MaxText > 0 && b.text+int64(n) > b.lim.MaxText/2 {
 		b.cellsFull = true
 		b.d.note(NoteCapped)
