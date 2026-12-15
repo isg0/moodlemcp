@@ -125,7 +125,13 @@ func (k *kit) readFileTool() *Tool {
 			"detail":   detailProp(),
 		}, "courseId", "fileUrl"),
 		[]string{moodle.FnContents},
-		func(c *call, in readFileIn) (any, error) { return c.readFile(in) })
+		func(c *call, in readFileIn) (any, error) {
+			var gate *fileGate
+			if k.reg != nil {
+				gate = k.reg.files
+			}
+			return c.readFile(gate, in)
+		})
 	t.OutputSchema = outSchema[readFileOut]()
 	// The answer's attachments ride in the value (fileAnswer) through
 	// readTool; here they move to the result.
@@ -158,13 +164,14 @@ var (
 	errAsImage      = inputError("only images can be sent as an image; use as \"original\" for the file itself")
 	errSVGImage     = inputError("an SVG drawing is never sent as an image; as \"source\" gives its markup, the default its words")
 	errAsSource     = inputError("as \"source\" works for SVG drawings and spreadsheets (formulas)")
+	errFilesBusy    = inputError("other file reads use this server's budget for files at the moment; try again in a minute")
 	errTooLargeSend = inputError("the file is larger than 5 MB, the most sent as a file or image; read its text instead")
 )
 
 // formulasNote tells that a sheet has formulas and how to see them.
 const formulasNote = "cells show the computed values; cells with as \"source\" show the formulas"
 
-func (c *call) readFile(in readFileIn) (any, error) {
+func (c *call) readFile(gate *fileGate, in readFileIn) (any, error) {
 	if err := c.allowed(in.CourseID); err != nil {
 		return nil, err
 	}
@@ -178,6 +185,12 @@ func (c *call) readFile(in readFileIn) (any, error) {
 	if err := c.fileInCourse(in.CourseID, path); err != nil {
 		return nil, err
 	}
+	// The registry's budget of file reads at once (SEC 3), held until
+	// the answer is made.
+	if gate.acquire(c.ctx, maxFileBytes) != nil {
+		return nil, errFilesBusy
+	}
+	defer gate.release(maxFileBytes)
 	f, err := c.ws.File(c.ctx, path, maxFileBytes)
 	if err != nil {
 		return nil, err

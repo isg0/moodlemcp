@@ -522,6 +522,10 @@ development state on `main`.
   a PNG, JPEG, GIF or WebP; an SVG, an HTML page and every other file go
   as an embedded resource of type `application/octet-stream` (a PDF as
   `application/pdf`), whatever type Moodle named.
+- File reads share a memory budget per registry (`Options.FileReadBytes`,
+  64 MB by default): a read reserves 10 MB before it downloads, and one
+  that finds the budget taken waits within its time budget, then says so
+  without downloading.
 - `moodle_call_readonly` gives the grade report functions your own user id
   when none is given and refuses 0, empty and null ones, which Moodle reads
   as every user a teacher may see.
