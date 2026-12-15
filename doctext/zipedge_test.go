@@ -259,6 +259,10 @@ func TestXlsxEdges(t *testing.T) {
 	if c.Text != "R11: value01\nR12: value02\nR13: value03\n" || c.From != 11 || c.To != 13 {
 		t.Errorf("capped cells %+v", c)
 	}
+	// Rows of 12 characters and a line break: 45 fits three, not four.
+	if c, _ := d.Cells(1, "A:A", 45); strings.Count(c.Text, "\n") != 3 || c.Tokens != EstimateTokens(39) {
+		t.Errorf("cells at 45: %+v", c)
+	}
 }
 
 // Sheet cells are charged their text and one slot each: a budget of
