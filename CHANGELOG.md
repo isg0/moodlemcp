@@ -536,6 +536,18 @@ development state on `main`.
   matches word by word from the start of a word without titles ("Prof.
   Müller" and "Müller, Ada" find Ada Müller, "Ott" no longer finds
   Scott), and its teachers list names only the courses the answer kept.
+- Course filters: a semester matched by start dates begins at
+  the earliest midnight of October 1 or April 1 anywhere (UTC+14), so a
+  course that starts at midnight of October 1 in the site's zone is in the
+  winter semester for a user west of the site too; a season word and its
+  year may be joined by hyphens or underscores ("WS-2025", "SS_26",
+  "WiSe-25/26"); the teacher filter folds accents of more letters (ł, ø,
+  ñ, č, ...) and decomposed (NFD) names; the course-cap note with a
+  semester no longer points at term or termFrom and termTo.
+  `moodle_forum_discussions` listing forums says that `since` filters a
+  forum's discussions only. Section dates: a lower-case English month
+  word ("week 3 may be canceled") is a month only with a period or a
+  year after it, and "Jan's" is no month.
 - Section dates: "12.11.-18.11." is a range, "Kapitel 2.10." is a chapter,
   "KW 45" is that calendar week; a delegated section (subsection) of a
   weekly course gets no week dates.
