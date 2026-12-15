@@ -259,6 +259,12 @@ const (
 // itself (Test|ing, Prüf|ung).
 var wordEndings = map[string]bool{"ing": true, "ern": true, "ens": true, "ung": true, "ers": true}
 
+// longEndings are the endings that keep a long word itself (Termin|e,
+// Klausur|en, solution|s, lecture|d); any other tail makes another word
+// (Termin|al, termin|ate) unless it is a word of its own (tail).
+var longEndings = map[string]bool{"s": true, "e": true, "n": true, "d": true, "en": true, "er": true, "es": true, "em": true,
+	"ed": true, "ern": true, "ens": true, "ers": true, "ing": true, "ings": true, "ung": true, "ungen": true}
+
 // parseQuery splits a query into words and "quoted phrases" (commas and
 // spaces separate), each once, at most maxSearchTerms.
 func parseQuery(q string) []searchTerm {
@@ -365,28 +371,28 @@ func (t searchTerm) find(plain, trans folded) (int, int) {
 	return at, best
 }
 
-// quality is how the term found at byte i of s (n bytes) matches: a word
-// of minInnerRunes letters or more matches fully at the start of a word
-// and in part inside one (after minHeadRunes letters of it); a shorter
-// word only at the start of a word, fully with at most an ending, in
-// part as the start of a compound.
+// quality is how the term found at byte i of s (n bytes) matches: at the
+// start of a word fully with an ending (a shorter word: any of at most
+// maxEndingRunes letters; a word of minInnerRunes letters or more: one of
+// longEndings), in part as the start of a compound; a long word also in
+// part inside a word (after minHeadRunes letters of it), followed by an
+// ending or the rest of a compound.
 func (t searchTerm) quality(s string, i, n int) int {
+	rest := s[i+n:]
+	rest = rest[:wordEnd(rest)]
+	k := utf8.RuneCountInString(rest)
+	ending := rest == "" || t.long && longEndings[rest] || !t.long && (k <= maxEndingRunes || wordEndings[rest])
+	tail := k > minTailRunes || k == minTailRunes && !strings.ContainsAny(rest[len(rest)-1:], "sen")
 	if !wordStart(s, i) {
-		if t.long && utf8.RuneCountInString(s[wordBegin(s, i):i]) >= minHeadRunes {
+		if t.long && (ending || tail) && utf8.RuneCountInString(s[wordBegin(s, i):i]) >= minHeadRunes {
 			return matchPart
 		}
 		return matchNone
 	}
-	if t.long {
-		return matchFull
-	}
-	rest := s[i+n:]
-	rest = rest[:wordEnd(rest)]
-	k := utf8.RuneCountInString(rest)
 	switch {
-	case k <= maxEndingRunes || wordEndings[rest]:
+	case ending:
 		return matchFull
-	case k > minTailRunes || k == minTailRunes && !strings.ContainsAny(rest[len(rest)-1:], "sen"):
+	case tail:
 		return matchPart
 	}
 	return matchNone
