@@ -25,6 +25,12 @@ func TestANSIOnlyForATerminal(t *testing.T) {
 	if got := (ansi{on: true}).cyan("u"); got != "\x1b[36mu\x1b[0m" {
 		t.Errorf("cyan %q", got)
 	}
+	if got := (ansi{on: true}).link("https://x/a"); got != "\x1b]8;;https://x/a\x1b\\\x1b[36mhttps://x/a\x1b[0m\x1b]8;;\x1b\\" {
+		t.Errorf("link %q", got)
+	}
+	if got := (ansi{}).link("https://x/a"); got != "https://x/a" {
+		t.Errorf("plain link %q", got)
+	}
 	tty, err := os.OpenFile("/dev/tty", os.O_WRONLY, 0)
 	if err != nil {
 		t.Skip("no terminal here")

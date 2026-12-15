@@ -59,7 +59,7 @@ func browserSteps(a ansi, host, addr string, click bool) string {
 	var b strings.Builder
 	b.WriteString("\n" + a.bold("Browser login to "+host) + "\n\n")
 	b.WriteString("  " + a.bold("1.") + " Sign in (single sign-on works):\n")
-	b.WriteString("     " + a.cyan(addr) + "\n")
+	b.WriteString("     " + a.link(addr) + "\n")
 	if click {
 		b.WriteString("  " + a.bold("2.") + " Allow the browser to open the moodlemcp link:\n")
 		b.WriteString("     it comes back here by itself.\n")
