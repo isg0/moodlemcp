@@ -382,13 +382,13 @@ func TestPDFLimits(t *testing.T) {
 
 func TestPDFFilters(t *testing.T) {
 	t.Parallel()
-	if got := string(asciiHex([]byte("48 65 6c6C6f7>"))); got != "Hellop" {
+	if got := string(unbounded(asciiHex([]byte("48 65 6c6C6f7>"), -1))); got != "Hellop" {
 		t.Errorf("hex %q", got)
 	}
-	if got := string(ascii85([]byte("<~87cURD]i,\"Ebo80~>"))); got != "Hello World!" {
+	if got := string(unbounded(ascii85([]byte("<~87cURD]i,\"Ebo80~>"), -1))); got != "Hello World!" {
 		t.Errorf("a85 %q", got)
 	}
-	if got := string(runLength([]byte{2, 'a', 'b', 'c', 254, 'x', 128})); got != "abcxxx" {
+	if got := string(unbounded(runLength([]byte{2, 'a', 'b', 'c', 254, 'x', 128}, -1))); got != "abcxxx" {
 		t.Errorf("rl %q", got)
 	}
 	// PNG "up" predictor over two rows of 3.

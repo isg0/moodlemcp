@@ -139,10 +139,10 @@ func TestPDFFilterChains(t *testing.T) {
 	if got := pngUnpredict([]byte{1, 2}, 1<<22, 1, 8); !bytes.Equal(got, []byte{1, 2}) {
 		t.Errorf("huge row %v", got)
 	}
-	if got := string(ascii85([]byte("<~z!!~>"))); got != "\x00\x00\x00\x00\x00" {
+	if got := string(unbounded(ascii85([]byte("<~z!!~>"), -1))); got != "\x00\x00\x00\x00\x00" {
 		t.Errorf("a85 z %q", got)
 	}
-	if got := runLength([]byte{1, 'a'}); string(got) != "a" {
+	if got := unbounded(runLength([]byte{1, 'a'}, -1)); string(got) != "a" {
 		t.Errorf("rl short %q", got)
 	}
 }
