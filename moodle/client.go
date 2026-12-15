@@ -84,10 +84,25 @@ type Doer interface {
 // Client talks to Moodle sites.
 type Client struct {
 	api Doer
+	// files carries StreamFile's downloads (nil: api).
+	files Doer
 }
 
 // New returns a Client that sends its requests through api.
 func New(api Doer) *Client { return &Client{api: api} }
+
+// NewWithFiles is New with a second Doer for StreamFile: downloads to
+// disk need a larger size cap and more time than the web service's
+// answers and the files read in memory, which keep api.
+func NewWithFiles(api, files Doer) *Client { return &Client{api: api, files: files} }
+
+// filesDoer is the Doer of StreamFile.
+func (c *Client) filesDoer() Doer {
+	if c.files != nil {
+		return c.files
+	}
+	return c.api
+}
 
 // pages are paths of Moodle pages people copy from the address bar; the
 // base address is what comes before them. ParseSite strips them in a loop
