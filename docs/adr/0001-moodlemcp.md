@@ -1062,3 +1062,14 @@ and a rule of only a quiz condition failed. What was decided:
   Asking Moodle to filter (`moodlewssettingfilter`) was not taken: it
   runs every enabled filter, which adds links and markup to the texts.
   A name the site already stripped of its tags comes glued and stays so.
+- **The public configuration before a login.** `moodlemcp login` and
+  `login --browser` post `tool_mobile_get_public_config` to
+  `lib/ajax/service-nologin.php`, without a token or a cookie, as the
+  Moodle app does (4.5.17 and 5.3.2 declare it `ajax` and not
+  `loginrequired`). The browser link is accepted when signed with the
+  typed address or with the `wwwroot` the site names; a site with web
+  services or the mobile service off is refused at once; `typeoflogin` 2
+  or 3 prints a hint before the password prompt (a password still works
+  for the site's own accounts). A site that does not answer is logged in
+  to as before. Choosing an identity provider (`oauthsso`) was left out:
+  Moodle's own page offers the choice.

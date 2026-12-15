@@ -163,6 +163,12 @@ type and never stored), asks Moodle's `login/token.php` for a token of the
 token. It prints where the token went, never the token. If your Moodle
 signs you in through another page (single sign-on: Shibboleth, SAML,
 Microsoft), a password login cannot work; use the browser login below.
+Both logins first ask the site for its public configuration (the
+Moodle app's `tool_mobile_get_public_config`, without a token): a site
+that wants the app to sign in through the browser is named before the
+password is asked, a site that does not let the app in is named before
+anything else, and the browser link is checked against the address
+Moodle itself uses.
 
 **In the browser** (sites with single sign-on, also when you have no
 Security keys page):
@@ -615,6 +621,7 @@ Prompts and resources:
 | Message | Fix |
 | --- | --- |
 | `Moodle refused the user name or password. If your Moodle signs you in through another page (single sign-on …), a password login cannot work here: run "moodlemcp login --browser" …` | Check the user name and password; with single sign-on (Shibboleth, SAML, Microsoft), run `moodlemcp login --browser` ([In the browser](#get-a-moodle-token)), or take the key from Moodle's Security keys page and run `moodlemcp token set`; without a Security keys page, ask the site's Moodle administrators for a token |
+| `this Moodle site does not let the Moodle app in (its administrators turned web services or the mobile service off) …` | The site's public configuration says the app may not sign in. Ask the site's Moodle administrators, or take the key from Moodle's Security keys page and run `moodlemcp token set` |
 | `Moodle refused the login for a reason moodlemcp does not know: check the user name and password on the Moodle site; if they are right, create the token in Moodle (…) and run "moodlemcp token set"` | Check both on the Moodle site; if they are right, take the key from Moodle's Security keys page and run `moodlemcp token set` |
 | `this Moodle does not offer the Moodle app service (moodle_mobile_app); …` / `this Moodle has web services turned off; …` | The site has the app service or web services off; look for a key under Preferences, Security keys, or ask its administrators |
 | `the Moodle site is in maintenance mode; try again later` | Try again later |

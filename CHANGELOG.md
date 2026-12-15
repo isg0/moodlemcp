@@ -486,6 +486,13 @@ development state on `main`.
 
 ### Fixed
 
+- `moodlemcp login` and `login --browser` ask the site for its public
+  configuration first (`tool_mobile_get_public_config`, no token): the
+  browser link is also accepted when Moodle signs it with its own
+  `wwwroot` (another path, a `www.` alias), a site that does not let the
+  app in is named at once, and a site that wants the browser sign-in
+  says so before the password is asked.
+
 - Names and texts written in several languages (Moodle's multi-language
   markup: `<span lang="de" class="multilang">`, `{mlang de}…{mlang}`,
   `<lang lang="de">`) arrive in the user's language (the site info's
