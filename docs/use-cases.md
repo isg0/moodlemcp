@@ -136,12 +136,12 @@ call fails. The other tools fail as a whole.
 | Which quizzes are open, and did I attempt them? | `moodle_due` (kind `quiz`, status `not_attempted`, `in_progress` or `attempted`) | same (`mod_quiz_get_user_quiz_attempts`, or `mod_quiz_get_user_attempts` on older sites) | 4 |
 | When is my next deadline? | `moodle_overview` (`next[0]`) or `moodle_due` | same | 4 |
 | When is my next exam? | `moodle_calendar_events` (course events such as "Exam ...") | site info, users_courses, calendar events | 3 |
-| How many points do I have, per course? | `moodle_grade_summary` | site info, users_courses, batch [grade items ×courses] | 3 |
+| How many points do I have, per course? | `moodle_grade_summary` | site info, users_courses, batch [grade items ×courses] (and batch [assignments, quizzes] when the course hides the range column) | 3 (4) |
 | What feedback did I get? | `moodle_grade_summary` with `detail: "full"` (feedback per item) | same | 3 |
 | What are all my grade items in course X, with range, letter, weight and rank? | `moodle_grade_summary` with `courseId` and `detail: "full"` (one line per grade item) | same | 3 |
 | How many points do I still need for the exam admission? | `moodle_admission_progress` with `courseId` and the `rule` the user states, or the host's saved rule | site info, users_courses, batch [assignments, grade items ×courses] | 3 |
 | Can I still reach the admission? | `moodle_admission_progress` (`state`: reached, reachable, missed, unknown) | same | 3 |
-| What changed in my courses since yesterday? | `moodle_whats_new` (default 24 hours, or `since`) | site info, users_courses, batch [updates_since ×courses], batch [contents without files ×changed courses] | 4 (3 when nothing changed) |
+| What changed in my courses since yesterday? | `moodle_whats_new` (default 24 hours, or `since`) | site info, users_courses, batch [updates_since ×courses], batch [contents without files ×changed courses] (and batch [submission status ×assignments whose submission area changed]) | 4 (3 when nothing changed, 5 with submission changes) |
 | What did I miss in the forum this week? | `moodle_whats_new` with `hours: 168, detail: "full"` (new discussions with subject and author) | as above, plus batch [discussions ×changed forums] | 5 |
 | Who teaches X, and when are the office hours? | `moodle_course_participants` (roles), then `moodle_my_courses` or `moodle_course_contents` (summary) | participants; courses with roles, or contents | 2 + 3 or 2 + 2 |
 | Which tutorial group am I in? | `moodle_my_groups` | site info, users_courses, batch [groups ×courses] | 3 |

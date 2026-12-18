@@ -68,6 +68,13 @@ func TestToolsCallOnlyTheirFunctions(t *testing.T) {
 	e := writeEnv(t)
 	seedSecondCourse(e.f)
 	seedClosedSheets(e.f) // the admission reads the status of a closed sheet
+	e.f.Lock(func() {     // a quiz grade without a maximum: the grade summary reads the quizzes' maxima
+		e.f.GradeItems[testmoodle.CourseAlgo] = append(e.f.GradeItems[testmoodle.CourseAlgo], map[string]any{
+			"id": 90, "itemname": "Quiz 1", "itemtype": "mod", "itemmodule": "quiz", "iteminstance": 71, "graderaw": 6.0})
+		// a changed submission area: what's new reads the submission status
+		e.f.Updates[testmoodle.CourseAlgo] = append(e.f.Updates[testmoodle.CourseAlgo], map[string]any{"contextlevel": "module",
+			"id": 504, "updates": []map[string]any{{"name": "submissions", "timeupdated": testmoodle.Now - 60, "itemids": []int64{1}}}})
+	})
 	e.f.SeedTeacher()
 	e.f.SeedNotes()
 	always := map[string]bool{moodle.SiteInfoFunction: true, moodle.BatchFunction: true, moodle.FnActionEvents: true}

@@ -19,7 +19,11 @@ They filter by term:
 
 - "This semester" (the default) is worked out from the course dates.
 - `term` takes `past`, `future` or `all`.
-- `termFrom` and `termTo` take dates (`YYYY-MM-DD`).
+- `termFrom` and `termTo` take dates (`YYYY-MM-DD`): the courses that
+  start between them, both days included, as days of your Moodle time
+  zone. A summer term `2026-04-01` to `2026-09-30` leaves out a course
+  that starts on 1 October at midnight. When no zone is known, a date
+  covers its day in every time zone.
 - `semester` takes a label as people write it (see below).
 
 Give only one of `semester`, `term` or `termFrom`/`termTo`.
@@ -92,15 +96,16 @@ only.
 | --- | --- |
 | `moodle_overview` | How many courses am I in this semester, what is coming up: courses with your role, due and open counts, grade, the next deadlines; with `detail: "full"` each course's teachers |
 | `moodle_due` | What do I have to hand in this week: assignments (sheets) and quizzes with my state (not submitted, draft, submitted, graded), overdue work, quizzes open now, the maximum points (`maxPoints`) |
-| `moodle_grade_summary` | My points per course so far against the maximum, course total and rank; with `detail: "full"` every grade item with range, letter, weight, average, rank, feedback and graded date |
-| `moodle_admission_progress` | How many points I still need for the exam admission, under the rule you state (or the host app's saved rule; never an invented one) |
-| `moodle_whats_new` | What changed since yesterday (or any time): files, settings, my new grades, new forum discussions |
+| `moodle_grade_summary` | My points per course so far against the maximum, course total and rank; with `detail: "full"` every grade item with range, letter, weight, average, rank, feedback and graded date. When the course hides the range column, an assignment's or quiz's maximum comes from the activity; items whose points do not add up are in `leftOut` with a reason, and a total that is no number is `totalText` |
+| `moodle_admission_progress` | How many points I still need for the exam admission, under the rule you state (or the host app's saved rule; never an invented one). A sheet closed without a submission is `not_handed_in`; it is `fail` only under a per-sheet minimum or allowed fails |
+| `moodle_whats_new` | What changed since yesterday (or any time): files, settings, my new grades, my (or my group's) submissions, new forum discussions; each change counted once per activity. An empty submission record Moodle created itself (on grading an old sheet) is left out |
 
 Quizzes that close after the window: in `moodle_overview`, a quiz open now
 that closes after the window (or never) is listed with `afterWindow` and
 counted in `counts.openLater`, not as due. A `note` names the `days` of
-`moodle_due` that reach it. `moodle_due` also counts the open quizzes due
-after the window in `counts.openLater`.
+`moodle_due` that reach it. `moodle_due` lists them too and counts them
+the same way: in `counts.openLater` only, not in `total` or
+`needsAction`, so both tools agree on what needs action in the window.
 
 ## Teacher and tutor tools
 
@@ -137,16 +142,16 @@ These are always on.
 
 | Tool | What it returns |
 | --- | --- |
-| `moodle_my_courses` | Your courses with your role, progress and dates; with `detail: "full"` also id number, category, completion, last access and teachers |
+| `moodle_my_courses` | Your courses of the term (default current) with your role, progress and dates; with `detail: "full"` also summary, id number, category, completion, last access and teachers |
 | `moodle_course_contents` | Sections and activities of a course, files, dates, completion, restrictions. See below |
-| `moodle_assignments` | Assignments with your submission and grading status (this semester's courses, or one course) |
+| `moodle_assignments` | Assignments with your submission and grading status (this semester's courses, or one course); one graded on a scale says `scale` instead of a maximum |
 | `moodle_calendar_events` | Course, group and activity events around today |
 | `moodle_forum_discussions` | Forums of a course, or the discussions of one forum. See below |
 | `moodle_forum_posts` | The posts of one discussion |
 | `moodle_course_participants` | Names and roles only. See below |
-| `moodle_quizzes` | Quizzes with your best grade |
+| `moodle_quizzes` | Quizzes with your best grade; `unlimitedAttempts` where the quiz sets no limit |
 | `moodle_course_resources` | Pages, files, links and folders as activities, without the files' links (`moodle_course_contents` answers those); a kind the site does not offer says so in `pageError`, `resourceError`, `urlError` or `folderError`; `includePasscode: true` keeps meeting passcodes in links and descriptions |
-| `moodle_my_groups` | Your groups per course |
+| `moodle_my_groups` | Your groups per course of the term (default current) |
 | `moodle_recordings` | BigBlueButton recordings; `includePasscode: true` keeps meeting passcodes in the links (see [Meeting passcodes](#meeting-passcodes)) |
 | `moodle_notifications` | Your own Moodle notifications (the bell). See below |
 
@@ -192,7 +197,9 @@ only the first 1000 (in Moodle's order) were read.
 
 Subject, text, link, time and read state, newest first, with Moodle's
 unread count. `unread`, `since` and `limit` (default 20, at most 50)
-filter. Reading marks nothing read. The tool is not offered under a course
+filter. The text leaves out the mail footer (the link to the notification
+preferences) and is missing when it only repeats the subject. Reading
+marks nothing read. The tool is not offered under a course
 limit (`--courses`), since notifications span every course.
 
 ## Course files and search
@@ -317,7 +324,7 @@ More on some of them:
   loses list entries and is marked `truncated` instead of failing.
 - **`term.note`.** It appears when the current term is empty, or when the
   course cap kept only the 60 courses that started last.
-  `moodle_my_groups` has the same cap and `note`.
+  `moodle_my_groups` has the same cap and puts the `note` at the top.
 
 ## Times
 
@@ -346,7 +353,8 @@ costs no extra round trip: `core_user_get_users_by_field` for your own
 profile only, and `tool_mobile_get_config` for the site's zone settings.
 
 "Today", the `days` windows of `moodle_due` and `moodle_overview`, and a
-`since` date of `moodle_whats_new` are whole days of that zone. Where
+`since` date of `moodle_whats_new` and the `termFrom`/`termTo` dates are
+whole days of that zone. Where
 summer time starts at midnight, a day starts at its first valid local
 time.
 
@@ -395,9 +403,13 @@ have is `student` with a note instead of asking Moodle.
   tools are offered, and where the token came from as `credentialSource`
   (never the token).
 
-Then it lists those functions, each marked `read`, `write` or `denied`
-(`read (curated tools only)` when this connection has the generic call
-off, as with `--courses`).
+Then it lists those functions, each marked `read`, `write`, `curated` or
+`denied` (`read (curated tools only)` when this connection has the
+generic call off, as with `--courses`). `curated` is a function the
+generic call may not run but a curated tool calls, such as
+`message_popup_get_popup_notifications` for `moodle_notifications`, or
+the server itself for batching and the time zone; its reason names the
+tools.
 
 `moodle_describe_function` explains one function. `moodle_call_readonly`
 runs any allowlisted read-only function. Its answer counts dropped
@@ -444,20 +456,21 @@ required unless marked; `detail` is `concise` or `full`.
 | `moodle_grade_summary` | `courseId` or `course`, `term`, `termFrom`, `termTo`, `detail` |
 | `moodle_admission_progress` | `courseId` or `course`, `rule`, `sheets`, `includeQuizzes`, `term`, `termFrom`, `termTo`, `detail` |
 | `moodle_whats_new` | `courseId` or `course`, `hours`, `since`, `term`, `termFrom`, `termTo`, `semester`, `teacher`, `detail` |
-| `moodle_my_courses` | `includeHidden`, `semester`, `teacher`, `detail` |
+| `moodle_my_courses` | `includeHidden`, `term`, `termFrom`, `termTo`, `semester`, `teacher`, `detail` |
+| `moodle_my_groups` | `courseId` or `course`, `term`, `termFrom`, `termTo`, `detail` |
 | `moodle_course_contents` | `courseId` or `course`, `moduleId`, `includeText`, `detail` |
 | `moodle_assignments` | `courseId` or `course`, `withStatus`, `term`, `termFrom`, `termTo`, `detail` |
 | `moodle_calendar_events` | `courseId` or `course`, `pastDays`, `futureDays`, `detail` |
 | `moodle_forum_discussions` | `courseId` or `course` (its forums), or `forumId` or `forum: "announcements"` (with the course) for discussions; `page`, `perPage` (default 20, at most 50), `unread`, `since`, `detail` |
 | `moodle_forum_posts` | `discussionId`, `detail` |
 | `moodle_course_participants` | `courseId` or `course`, `roles`, `detail` |
-| `moodle_quizzes`, `moodle_course_resources` (also `kinds`), `moodle_my_groups`, `moodle_recordings` | `courseId` or `course`, `detail` |
+| `moodle_quizzes`, `moodle_course_resources` (also `kinds`), `moodle_recordings` | `courseId` or `course`, `detail` |
 | `moodle_notifications` | `unread`, `since`, `limit`, `detail` |
 | `moodle_grading_queue` | `courseId` or `course`, `groupId` or `group`, `term`, `termFrom`, `termTo`, `detail` |
 | `moodle_assignment_submissions` | `courseId` or `course`, `assignmentId` or `assignment`, `groupId` or `group`, `only`, `detail` |
 | `moodle_read_file` | `courseId` and `fileUrl` (required), `mode` (`outline`, `find`, `read`), `query`, `section`, `pages`, `cells`, `entry`, `continue`, `as` (`original`, `image`, `source`; `original` with `pages` sends only those PDF pages), `detail` |
 | `moodle_search` | `query` (required), `courseId`, `term`, `semester`, `teacher`, `kinds` (`course`, `section`, `activity`, `label`, `page`, `discussion`, `file`), `sort` (`relevance`, `newest`), `includeFiles`, `limit`, `detail` |
-| `moodle_list_functions` | `filter`, `access` (`all`, `read`, `write`, `denied`) |
+| `moodle_list_functions` | `filter`, `access` (`all`, `read`, `write`, `curated`, `denied`) |
 | `moodle_describe_function` | `function` |
 | `moodle_call_readonly` | `function`, `arguments` |
 | `moodle_mark_activity_done` | `cmid`, `done`, `confirm` |

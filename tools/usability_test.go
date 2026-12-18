@@ -80,8 +80,8 @@ func TestItemsNameTheirCourse(t *testing.T) {
 	}
 }
 
-// moodle_my_groups takes no term: its cap note says to give a course.
-func TestGroupsCapNoteNamesACourse(t *testing.T) {
+// moodle_my_groups takes a term: its cap note says to give a course or narrower dates.
+func TestGroupsCapNoteNamesTheWayOut(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	e.f.Lock(func() {
@@ -91,7 +91,7 @@ func TestGroupsCapNoteNamesACourse(t *testing.T) {
 		}
 	})
 	note, _ := e.ok(tools.ToolGroups, `{}`)["note"].(string)
-	if !strings.Contains(note, "give a courseId or course") || strings.Contains(note, "term") {
+	if !strings.Contains(note, "give a courseId") || !strings.Contains(note, "termFrom") {
 		t.Errorf("note %q", note)
 	}
 }

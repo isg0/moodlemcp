@@ -62,6 +62,40 @@ The first public release.
 - `moodle_list_functions` names enrollment and messaging reads as areas
   that are never reached, not as writes.
 
+### Fixed
+
+- Group submissions: when an assignment takes group submissions, the
+  group's record decides in `moodle_assignments`, `moodle_due` and the
+  write checks, as in `moodle_admission_progress`; the empty individual
+  record Moodle creates on grading no longer shows as a draft.
+- `moodle_grade_summary` adds up points on a site that hides the range
+  column: an assignment's or quiz's maximum comes from the activity.
+  `leftOut` names each item with its reason, and a course total that is
+  no number (such as "No") moves to `totalText`.
+- `moodle_whats_new` counts a new grade once, not once per Moodle area;
+  an empty submission record Moodle created on an old sheet is no longer
+  "your submission", and attachment areas read as files.
+- `moodle_list_functions` and `moodle_describe_function` mark a function
+  that a curated tool or the server itself calls as `curated`, naming the
+  tools, instead of `denied` with a reason that does not apply.
+- `termFrom` and `termTo` are days of your Moodle time zone: a summer term
+  ending 30 September no longer takes in a course that starts on 1
+  October at midnight. Only without a known zone does a date cover its
+  day in every time zone.
+- `moodle_due` counts a quiz open now that closes after the window in
+  `openLater` only, as `moodle_overview` does, so the two agree on
+  `needsAction`.
+- `moodle_admission_progress` marks a sheet closed without a submission
+  `not_handed_in`, not `fail`, when no per-sheet minimum exists.
+- An assignment graded on a scale says `scale: true` instead of a
+  negative `maxGrade`, and a quiz without an attempts limit says
+  `unlimitedAttempts: true` instead of `attemptsAllowed: 0`.
+- `moodle_my_courses` and `moodle_my_groups` take `term`, `termFrom` and
+  `termTo` like the other tools, current by default; concise
+  `moodle_my_courses` leaves out the course summaries.
+- `moodle_notifications` leaves out a text that only repeats the subject
+  and cuts off the mail footer glued to it.
+
 ### Upgrading from a development build
 
 - A default token file now names its site on a second line, and its token

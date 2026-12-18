@@ -34,7 +34,7 @@ func TestGradeSummaryPercentFromTheMinimum(t *testing.T) {
 	}
 	var left []string
 	for _, n := range list(c["leftOut"]) {
-		left = append(left, n.(string))
+		left = append(left, obj(n)["name"].(string))
 	}
 	if !slices.Equal(left, []string{"Klausur", "Broken"}) {
 		t.Errorf("leftOut %v", left)

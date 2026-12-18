@@ -263,7 +263,7 @@ func TestGradesWithoutMaximumOrHidden(t *testing.T) {
 	if c["points"] != float64(8) || c["percent"] != float64(80) || c["hidden"] != float64(2) {
 		t.Errorf("grade summary: %v", c)
 	}
-	if lo := list(c["leftOut"]); len(lo) != 1 || lo[0] != "Extra" {
+	if lo := list(c["leftOut"]); len(lo) != 1 || obj(lo[0])["name"] != "Extra" {
 		t.Errorf("left out: %v", c["leftOut"])
 	}
 	c = items(e.ok(tools.ToolAdmission, `{"courseId":12}`), "courses")[0]

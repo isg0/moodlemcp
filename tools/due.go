@@ -35,8 +35,10 @@ type dueItem struct {
 	// AfterWindow: a quiz open now whose deadline is after the window, or
 	// that has none; it is listed because it still needs an attempt.
 	AfterWindow bool `json:"afterWindow,omitempty"`
-	// MaxPoints is the item's maximum grade.
+	// MaxPoints is the item's maximum grade; Scale: an assignment graded
+	// on a scale, without points.
 	MaxPoints *float64 `json:"maxPoints,omitempty"`
+	Scale     bool     `json:"scale,omitempty"`
 	Grade     string   `json:"grade,omitempty"`
 	// Teacher counts (status teaching).
 	Participants *int64 `json:"participants,omitempty"`
@@ -49,8 +51,10 @@ type dueItem struct {
 	HandInStep bool   `json:"handInStep,omitempty"`
 	Attempts   *int   `json:"attempts,omitempty"`
 	Allowed    *int64 `json:"attemptsAllowed,omitempty"`
-	Action     string `json:"action,omitempty"`
-	URL        string `json:"url,omitempty"`
+	// Unlimited: a quiz without an attempts limit (Moodle's 0).
+	Unlimited bool   `json:"unlimitedAttempts,omitempty"`
+	Action    string `json:"action,omitempty"`
+	URL       string `json:"url,omitempty"`
 }
 
 // dueCounts sum up a list of due items.
@@ -67,13 +71,17 @@ type dueCounts struct {
 	Teaching     int `json:"teaching"`
 	// OpenLater counts the listed quizzes open now whose deadline is
 	// after the window, or that have none (afterWindow): they are not
-	// due in the window, though they are in total.
+	// due in the window and counted here only, as moodle_overview does.
 	OpenLater int `json:"openLater"`
 }
 
 func countDue(items []dueItem) dueCounts {
 	var n dueCounts
 	for _, it := range items {
+		if it.AfterWindow {
+			n.OpenLater++
+			continue
+		}
 		n.Total++
 		switch it.Kind {
 		case "assignment":
@@ -88,9 +96,6 @@ func countDue(items []dueItem) dueCounts {
 		}
 		if it.Overdue {
 			n.Overdue++
-		}
-		if it.AfterWindow {
-			n.OpenLater++
 		}
 		switch it.Status {
 		case "not_submitted", "reopened", "not_attempted":
@@ -372,9 +377,7 @@ func (c *call) assignItems(d *dueRead, answers []moodle.Res) []dueItem {
 	for i, a := range d.assigns {
 		it := dueItem{Kind: "assignment", ID: a.ID, CMID: a.CMID, CourseID: a.Course, Course: d.byID[a.Course], Name: a.Name,
 			Due: c.at(a.DueDate), Status: statusUnknown, NeedsAction: true}
-		if a.Grade > 0 {
-			it.MaxPoints = ptr(a.Grade)
-		}
+		it.MaxPoints, it.Scale = assignMax(a.Grade)
 		var st moodle.StatusWithSummary
 		if err := moodle.Decode(answers[i], &st); err != nil {
 			if d.late[a.ID] {
@@ -435,7 +438,12 @@ func (c *call) quizItems(d *dueRead, answers []moodle.Res) []dueItem {
 			it.AfterWindow = true
 		}
 		if q.full {
-			it.Opens, it.Allowed = c.at(qz.TimeOpen), ptr(qz.Attempts)
+			it.Opens = c.at(qz.TimeOpen)
+			if qz.Attempts > 0 {
+				it.Allowed = ptr(qz.Attempts)
+			} else {
+				it.Unlimited = true
+			}
 			it.URL = site + "/mod/quiz/view.php?id=" + strconv.FormatInt(qz.CourseModule, 10)
 		}
 		items = append(items, it)

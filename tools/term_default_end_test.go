@@ -44,7 +44,7 @@ func TestCurrentTermIgnoresTheDefaultEndDate(t *testing.T) {
 		t.Errorf("current: %v, want %v", got, want)
 	}
 	var past []string
-	for _, c := range items(e.ok(tools.ToolMyCourses, `{}`), "courses") {
+	for _, c := range items(e.ok(tools.ToolMyCourses, `{"term":"all"}`), "courses") {
 		past = append(past, c["shortName"].(string))
 	}
 	if len(past) != 5 {

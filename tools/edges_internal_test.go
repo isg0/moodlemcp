@@ -327,7 +327,7 @@ func TestTermFilterEdges(t *testing.T) {
 		{"current: default end plus a day", termIn{Term: termCurrent}, old, old + courseYear + day, false},
 		{"current: own end", termIn{Term: termCurrent}, old, old + courseYear + 2*day, true},
 	} {
-		keep, _, err := c.term.filter(now, termCurrent)
+		keep, _, err := c.term.filter(now, termCurrent, nil)
 		if err != nil {
 			t.Fatalf("%s: %v", c.what, err)
 		}

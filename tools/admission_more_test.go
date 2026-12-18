@@ -48,8 +48,11 @@ func TestAdmissionScaleAndGradeMin(t *testing.T) {
 		t.Errorf("sheet graded at its minimum: %v", s)
 	}
 	g := e.ok(tools.ToolGradeSum, `{"courseId":12}`)
-	left := list(items(g, "courses")[0]["leftOut"])
-	if !slices.Contains(left, any("Sheet P")) || slices.Contains(left, any("Sheet M")) {
+	var left []string
+	for _, l := range list(items(g, "courses")[0]["leftOut"]) {
+		left = append(left, obj(l)["name"].(string))
+	}
+	if !slices.Contains(left, "Sheet P") || slices.Contains(left, "Sheet M") {
 		t.Errorf("leftOut %v", left)
 	}
 }

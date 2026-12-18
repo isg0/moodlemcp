@@ -125,9 +125,11 @@ func TestTermFilter(t *testing.T) {
 		}
 	}
 	// Moodle keeps a start at local midnight: 1 October in Berlin is
-	// 30 September 22:00 UTC, and still a course of 1 October; one that
-	// starts on 30 September in Berlin is not.
+	// 30 September 22:00 UTC. The term dates are days of the user's zone:
+	// for a user in Berlin that course starts on 1 October, not in a
+	// term ending 30 September.
 	e.f.Lock(func() {
+		e.f.Zone.User = "Europe/Berlin"
 		e.f.Courses = append(e.f.Courses,
 			map[string]any{"id": 23, "shortname": "BERLIN", "startdate": 1790805600}, // 2026-10-01 00:00 Europe/Berlin
 			map[string]any{"id": 24, "shortname": "SEPT", "startdate": 1790719200},   // 2026-09-30 00:00 Europe/Berlin
@@ -135,6 +137,14 @@ func TestTermFilter(t *testing.T) {
 	})
 	if got := names(`{"termFrom":"2026-10-01","termTo":"2026-10-31"}`); got != "ALGO,DB,BERLIN,HAWAII" {
 		t.Errorf("local midnights: %s", got)
+	}
+	if got := names(`{"termFrom":"2026-04-01","termTo":"2026-09-30"}`); got != "LAST,SEPT" {
+		t.Errorf("summer term in Berlin: %s", got)
+	}
+	// Without a known zone a term date covers its day in every zone.
+	e.f.Lock(func() { e.f.Zone = testmoodle.Zone{User: "99", Site: "99", Force: "99"} })
+	if got := names(`{"termFrom":"2026-04-01","termTo":"2026-09-30"}`); got != "LAST,BERLIN,SEPT" {
+		t.Errorf("summer term without a zone: %s", got)
 	}
 	e.fails(tools.ToolOverview, `{"termFrom":"2026-10-01"}`, "termFrom")
 	e.fails(tools.ToolOverview, `{"termFrom":"2026-10-01","termTo":"2026-09-01"}`, "termFrom")
