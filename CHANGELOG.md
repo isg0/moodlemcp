@@ -120,6 +120,9 @@ The first public release.
 - Removing a meeting passcode from HTML keeps the markup after it: the
   value ends at a tag, quote or entity, and a second pass leaves
   `[redacted]` alone instead of adding a stray `]`.
+- A label's name keeps its paragraphs apart ("Hinweise zur Klausur
+  Beachten Sie", not "KlausurBeachten"): Moodle strips the tags, so the
+  space comes back where the label's text has a block break.
 
 ### Upgrading from a development build
 

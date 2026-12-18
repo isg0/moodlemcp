@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"html"
 	"strings"
+	"unicode"
 )
 
 // Moodle formats the names it answers with format_string
@@ -106,3 +107,47 @@ func (f *Forum) plain() { plainNames(&f.Name) }
 
 // plainDiscussion makes a discussion's name and subject plain.
 func (d *Discussion) plain() { plainNames(&d.Name, &d.Subject) }
+
+// labelName puts the breaks back into a label's name. Moodle names a
+// label after its text through format_string, which strips the tags, so
+// paragraphs, lines and list items run together ("Hinweise zur
+// KlausurBeachten"); it may shorten the name with "...". When the
+// label's text (desc, its HTML) begins with the name's characters, the
+// name becomes that text up to the same characters, with a space for each
+// block break; any other name stays.
+func labelName(name, desc string) string {
+	base, cut := strings.CutSuffix(name, "...")
+	want := []rune(squeeze(base))
+	if len(want) == 0 {
+		return name
+	}
+	spaced := strings.Join(strings.Fields(HTMLText(desc)), " ")
+	if !strings.HasPrefix(squeeze(spaced), string(want)) {
+		return name
+	}
+	n, end := 0, len(spaced)
+	for i, r := range spaced {
+		if n == len(want) {
+			end = i
+			break
+		}
+		if !unicode.IsSpace(r) {
+			n++
+		}
+	}
+	out := strings.TrimSpace(spaced[:end])
+	if cut {
+		out += "..."
+	}
+	return out
+}
+
+// squeeze is s without its white space.
+func squeeze(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) {
+			return -1
+		}
+		return r
+	}, s)
+}

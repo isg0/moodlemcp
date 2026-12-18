@@ -104,6 +104,9 @@ func (m *Module) UnmarshalJSON(b []byte) error {
 	}
 	*m = Module(p)
 	plainNames(&m.Name)
+	if m.ModName == "label" && m.Description != "" {
+		m.Name = labelName(m.Name, m.Description)
+	}
 	parts := []string{m.bad}
 	for _, f := range m.Contents {
 		parts = append(parts, f.bad)
