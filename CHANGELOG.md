@@ -68,6 +68,11 @@ The first public release.
 - The Obsidian export makes note names and links Obsidian resolves (no
   `[ ] # ^ |`, suffix ` (id)`) and writes labels as text, never HTML.
 - `moodle_graph_sync` counts as `added` only the nodes it created.
+- Course graph topics also skip slide structure: tables of contents,
+  slide-number placeholders ("Foliennummer 1"), continuation slides
+  ("Example continued"), bare task and example labels ("Task 1",
+  "Übungsaufgabe") and a dangling "&", "und", "and", ":" or "-" at the
+  end. Task type names pass the same filter.
 - `moodle_list_functions` names enrollment and messaging reads as areas
   that are never reached, not as writes.
 - Calendar events link to their activity: `moodle_calendar_events` and
