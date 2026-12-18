@@ -119,3 +119,53 @@ func TestGraphSyncRereadsOutlinesAfterRulesChange(t *testing.T) {
 		t.Errorf("sync under the same rules: %v", o)
 	}
 }
+
+// A file's headings are read together: a table of contents gives its
+// topics without the page numbers and slide counters give none, at the
+// first sync and when a graph made under older rules is cleaned.
+func TestGraphSyncReadsHeadingsTogether(t *testing.T) {
+	t.Parallel()
+	e, root := graphEnv(t, testmoodle.DefaultLine())
+	manual := "# Overview\n\n## Message Definitions 129\n\n## Building Simulation Programs 213\n\n## Configuring Simulations 221\n\n" +
+		"## Folie 3\n\n## Folie 4\n\n## Folie 5\n\n## Java SE 17\n"
+	e.f.Lock(func() {
+		mods := e.f.Contents[testmoodle.CourseDB][1]["modules"].([]map[string]any)
+		e.f.Contents[testmoodle.CourseDB][1]["modules"] = append(mods, map[string]any{"id": 904, "name": "Handbuch", "instance": 904,
+			"modname": "resource", "contextid": 914, "contents": []map[string]any{graphFile(e.f, 914, "manual.md", manual, testmoodle.LastWeek)}})
+	})
+	check := func(when string) {
+		t.Helper()
+		q := graphCall(t, e, tools.ToolGraphQuery, `{"ask":"topics","courseId":13,"limit":100}`)
+		ids := map[string]bool{}
+		for _, it := range list(q["topics"]) {
+			ids[obj(it)["id"].(string)] = true
+		}
+		for _, want := range []string{"topic:message definitions", "topic:configuring simulations", "topic:java se 17"} {
+			if !ids[want] {
+				t.Errorf("%s: no %s in %v", when, want, ids)
+			}
+		}
+		for id := range ids {
+			if strings.HasSuffix(id, " 129") || strings.HasPrefix(id, "topic:folie") {
+				t.Errorf("%s: noise topic %s", when, id)
+			}
+		}
+	}
+	graphCall(t, e, tools.ToolGraphSync, `{"courseId":13}`)
+	check("first sync")
+	// The same graph under older rules: the cleaning reads the stored
+	// headings of each file together too.
+	ctx := t.Context()
+	st, err := graph.Open(ctx, filepath.Join(root, "graph", "moodle.db"), strings.ToLower)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetMeta(ctx, graph.MetaRules, "1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	graphCall(t, e, tools.ToolGraphSync, `{"courseId":13}`)
+	check("after the cleaning")
+}

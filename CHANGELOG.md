@@ -90,7 +90,12 @@ The first public release.
   end. Task type names pass the same filter.
 - `moodle_graph_sync` cleans a graph made under older topic rules once,
   though its files did not change, and counts it in `recleaned`; the
-  agent's topics, task types and links stay. It also reads a file's
+  agent's topics, task types and links stay. Names that carry a
+  number keep it ("Java SE 17", "Windows 10"): only a heading that is
+  just a measurement or a number range is dropped, and table of contents
+  page numbers and slide counters are found from a file's headings
+  together (rising numbers after different names; one word with three
+  or more numbers), in any language. It also reads a file's
   outline again when it was read under older rules (`outlines.reread`),
   so headings follow the current outline; a task anchored on a heading
   that is gone moves to its file.

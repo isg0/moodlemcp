@@ -685,9 +685,22 @@ Topics come from section names and headings, folded the way
   "Übungsaufgabe", "Remarks"); a sheet's name
   ("Blatt 2"); a subtask line ("(a) ...", "a) ..."); a line of code or a
   formula (`f(x)`, `:-`, `=`, `[`, `]`, `|`, `{`, `}`, `;`, `->`); a
-  question ("...?"); and a sentence: more than 7 words, more than 80
-  characters, or a verb or pronoun of a sentence (German or English, such
-  as "is" or "we").
+  question ("...?"); only a measurement or a number range ("20 ms",
+  "0 Byte", "876 bis 885", "10 ms à 20 ms"; a name with a measurement
+  stays, such as "Timeout 200 ms"); and a sentence: more than 7 words,
+  more than 80 characters, a year in a name of 5 words or more, or a
+  verb or pronoun of a sentence (German or English, such as "is" or
+  "we").
+- A number after a name stays: "Java SE 17", "Windows 10", "ISO 9001",
+  "Python 3". Only "generic word + number" ("Introduction 1") and a dot
+  leader ("Overview ...... 12") are dropped from a single heading.
+- A file's headings are read together, since one alone does not show
+  its pattern: a run of three or more headings ending in rising numbers
+  after different names is a table of contents, and the page numbers go
+  ("Message Definitions 129"); one word with three or more different
+  numbers ("Folie 3", "Diapositiva 4", "Step 5") is a slide or step
+  counter and names no topic. The same name with different numbers
+  ("Java SE 11", "Java SE 17") keeps them.
 
 `practice` ranks only what passes these rules. When a server update
 changes them, the next sync runs the stored section names and headings

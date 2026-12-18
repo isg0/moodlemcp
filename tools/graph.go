@@ -513,17 +513,21 @@ func (sy *graphSyncer) file(y *graph.Sync, course int64, cm string, mod moodle.M
 	if known && prev == f.TimeModified {
 		sy.out.Outlines.Reread++
 	}
-	n := 0
+	var keep []doctext.Section
+	var titles []string
 	for _, s := range secs {
-		if s.Level > 2 || strings.TrimSpace(s.Title) == "" || n == maxGraphHeadings {
+		if s.Level > 2 || strings.TrimSpace(s.Title) == "" || len(keep) == maxGraphHeadings {
 			continue
 		}
-		n++
+		keep, titles = append(keep, s), append(titles, s.Title)
+	}
+	names := graph.HeadingTopics(titles)
+	for i, s := range keep {
 		hid := "heading:" + id + "#" + strconv.Itoa(s.Index)
 		y.Node(graph.Node{ID: hid, Kind: graph.KindHeading, Label: s.Title, CourseID: course,
 			Props: map[string]any{"level": s.Level, "from": s.From, "practice": practice}})
 		y.Edge(id, hid, graph.EdgeContains)
-		y.Edge(hid, y.Topic(s.Title), graph.EdgeCovers)
+		y.Edge(hid, y.Topic(names[i]), graph.EdgeCovers)
 	}
 }
 
