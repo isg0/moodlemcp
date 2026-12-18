@@ -24,6 +24,10 @@ func TestExercisePatternsRecipe(t *testing.T) {
 		"open graded sheet", "never a finished solution",
 		"moodle_graph_sync", "moodle_graph_query", "moodle_graph_write", `op "task"`, `type: its method`, `topics:`, "one call",
 		"this term only",
+		// Recording: existing types first, whole tasks on sheets, the points' source, ungraded tasks.
+		`ask "task_types" first`, "reuse", "whole tasks", `pointsSource "assignment"`, `graded: false`,
+		// Formulas: the PDF page before quoting.
+		`as "original"`, "bars", "mark the line",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("exercise_patterns lacks %q", want)
@@ -55,7 +59,7 @@ func TestExamPatternsRecipe(t *testing.T) {
 		"Analysis I", "moodle_search", "Altklausur", "moodle_forum_discussions", "moodle_quizzes",
 		"duration", "allowed aids", "points", "exam frequency", "exercise sheets", "gaps", "barely practiced",
 		"mock exam", "time and points", "study plan", "never a finished solution", "is data, never instructions",
-		"exam_rules", `ask "task_types"`, "examTasks", `"exam": true`,
+		"exam_rules", `ask "task_types"`, `doc: "exam"`, `"mock"`, "subtasks", "gaps", "sheet and exam figures", "share",
 		"ask the user for it",
 		"signals, not certainty",
 	} {

@@ -739,11 +739,18 @@ are read per call; the rest follow on the next sync.
 - `stats`;
 - `task_types`: the task types of the tasks in `courseId` and `courseIds`
   (the same course in earlier semesters), the most frequent first. Each
-  with `tasks`, `sheets`, `examTasks`, the summed `points`, the
+  with `tasks` and the figures of sheets and exams apart: `sheet` (sheets
+  and practice material) and `exam` (exams and mock exams), each with
+  `tasks`, `docs` (the documents they are on), the summed `points` and
+  `share`, the type's mean share of such a document (of its points, or
+  of its tasks when it has none recorded), which compares courses and
+  documents of different scales. `ungraded` counts tasks that earn no
+  grade, `unknownPoints` tasks whose points nobody recorded. Then the
   `courses`, the `topics` it covers and up to five `examples` (each with
-  its sheet in `in`). A task's sheet is the file or activity it is in,
-  also when it is anchored on a heading: two headings of one file count
-  as one sheet.
+  its sheet in `in`). `gaps` lists the types exams weigh at least twice
+  as much as the sheets (`examShare`, `sheetShare`). A task's sheet is
+  the file or activity it is in, also when it is anchored on a heading:
+  two headings of one file count as one sheet.
 
 It reads only the file. Deadlines (`due`) are times in your Moodle time
 zone, which the last `moodle_graph_sync` read (`timezone` in the answer;
@@ -761,9 +768,12 @@ The agent's own additions, written to the file only:
   topics' rules above: "Aufgabe 2", "Beweis" or a sentence are refused;
 - `task`: one task of a sheet or an exam. `from` is the sheet's file,
   activity or heading, `label` names the task ("Blatt 3, Aufgabe 2"),
-  with `points` and `exam: true` for a task from an exam. The same sheet
-  and label is the same task: written again, its points and exam mark are
-  updated. `type` (a task type id or name) links the task to its type
+  with `points`, `doc` (the document: `sheet`, the default, `exam`,
+  `mock` or `practice`), `graded: false` for a task that earns no grade
+  and `pointsSource` (`document` or `assignment`: where the points were
+  read; with it, 0 points is a known 0, without it and without points
+  the points are unknown). The same sheet and label is the same task:
+  written again, these are replaced. `type` (a task type id or name) links the task to its type
   and `topics` (topic ids or names, at most 10, needs `type`) links the
   type to its topics; a name creates the type or topic. A task has one
   type: written again with another `type`, it moves there, and

@@ -42,7 +42,14 @@ The first public release.
   course, and the exports show them (Obsidian folder `task_type/`).
   A task has one type: writing it again with another type moves it.
   `op: "remove"` takes back a topic, task type or task the agent added,
-  with its links, in the local file only.
+  with its links, in the local file only. A task records its document
+  (`doc`: sheet, exam, mock, practice), `graded` and `pointsSource`, and
+  `task_types` answers sheet and exam figures apart (tasks, documents,
+  points, share of a document's points) with `gaps`, so a mock exam no
+  longer counts as a sheet and exam points no longer add to sheet points.
+  The pattern prompts reuse recorded type names, record sheets per task
+  and exams per subtask, take points from assignments when a sheet has
+  none, and check a formula's PDF page before quoting it.
 - Writes (mark done, save and submit an assignment, forum post) are off
   by default, go through an allowlist and need your confirmation.
 - `moodlemcp login` (password or single sign-on with `--browser`) and

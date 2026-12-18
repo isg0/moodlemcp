@@ -23,7 +23,7 @@ func TestGraphTaskTypes(t *testing.T) {
 	w := graphCall(t, e, tools.ToolGraphWrite, `{"changes":[
 		{"op":"task_type","label":"Selektion auswerten"},
 		{"op":"task","from":"file:902/blatt1.md","label":"Blatt 1, Aufgabe 1","points":4},
-		{"op":"task","from":"cm:902","label":"Blatt 1, Aufgabe 2","points":6,"exam":true},
+		{"op":"task","from":"cm:902","label":"Blatt 1, Aufgabe 2","points":6,"doc":"exam"},
 		{"op":"task_type","label":"Übung"},
 		{"op":"task","from":"topic:selektion","label":"Aufgabe 9"}]}`)
 	res := list(w["results"])
@@ -46,8 +46,9 @@ func TestGraphTaskTypes(t *testing.T) {
 		t.Fatalf("task types: %v", q)
 	}
 	ty := obj(types[0])
-	if obj(ty["type"])["label"] != "Selektion auswerten" || ty["tasks"].(float64) != 2 || ty["points"].(float64) != 10 ||
-		ty["examTasks"].(float64) != 1 || len(list(ty["topics"])) != 1 || len(list(ty["examples"])) != 2 {
+	if obj(ty["type"])["label"] != "Selektion auswerten" || ty["tasks"].(float64) != 2 || obj(ty["sheet"])["points"].(float64) != 4 ||
+		obj(ty["exam"])["tasks"].(float64) != 1 || obj(ty["exam"])["points"].(float64) != 6 || len(list(ty["topics"])) != 1 ||
+		len(list(ty["examples"])) != 2 {
 		t.Errorf("task type: %v", ty)
 	}
 	q = graphCall(t, e, tools.ToolGraphQuery, `{"ask":"task_types","courseIds":[`+itoa(testmoodle.CourseAlgo)+`]}`)
@@ -106,7 +107,7 @@ func TestGraphTaskWithTypeAndTopics(t *testing.T) {
 	if len(types) != 1 {
 		t.Fatalf("task types: %v", q)
 	}
-	if ty := obj(types[0]); ty["tasks"].(float64) != 2 || ty["sheets"].(float64) != 2 || len(list(ty["topics"])) != 2 {
+	if ty := obj(types[0]); ty["tasks"].(float64) != 2 || obj(ty["sheet"])["docs"].(float64) != 2 || len(list(ty["topics"])) != 2 {
 		t.Errorf("task type: %v", ty)
 	}
 }
@@ -169,5 +170,42 @@ func TestGraphTaskRetypeAndRemove(t *testing.T) {
 	w = graphCall(t, e, tools.ToolGraphWrite, `{"changes":[{"op":"remove","from":"file:902/blatt1.md"}]}`)
 	if obj(list(w["results"])[0])["ok"] != false {
 		t.Errorf("remove outside the policy: %v", w)
+	}
+}
+
+// A task records its document (a mock exam is no sheet), whether it is
+// graded and where its points come from; task_types answers sheet and
+// exam figures apart and the gaps, and a document or points source
+// outside the lists is refused.
+func TestGraphTaskDocumentsAndGaps(t *testing.T) {
+	t.Parallel()
+	e, _ := graphEnv(t, testmoodle.DefaultLine())
+	graphCall(t, e, tools.ToolGraphSync, `{"courseId":13}`)
+	w := graphCall(t, e, tools.ToolGraphWrite, `{"changes":[
+		{"op":"task","from":"file:902/blatt1.md","label":"Aufgabe 1","type":"Selektion auswerten","points":0,"pointsSource":"assignment"},
+		{"op":"task","from":"file:902/blatt1.md","label":"Aufgabe 2","type":"Selektion auswerten","graded":false},
+		{"op":"task","from":"file:901/folien.md","label":"Probeklausur 1","type":"Verbund bilden","points":12,"doc":"mock"},
+		{"op":"task","from":"file:901/folien.md","label":"Probeklausur 2","type":"Selektion auswerten","points":4,"doc":"mock"}]}`)
+	if w["applied"] != float64(4) {
+		t.Fatalf("write: %v", w)
+	}
+	e.fails(tools.ToolGraphWrite, `{"changes":[{"op":"task","from":"cm:902","label":"Aufgabe 3","doc":"quiz"}]}`, "doc")
+	e.fails(tools.ToolGraphWrite, `{"changes":[{"op":"task","from":"cm:902","label":"Aufgabe 3","pointsSource":"guess"}]}`, "pointsSource")
+	q := graphCall(t, e, tools.ToolGraphQuery, `{"ask":"task_types","courseId":13}`)
+	by := map[string]map[string]any{}
+	for _, ty := range list(q["taskTypes"]) {
+		by[obj(obj(ty)["type"])["label"].(string)] = obj(ty)
+	}
+	sel, join := by["Selektion auswerten"], by["Verbund bilden"]
+	if obj(sel["sheet"])["tasks"] != float64(2) || obj(sel["sheet"])["docs"] != float64(1) || obj(sel["exam"])["share"] != 0.25 ||
+		sel["ungraded"] != float64(1) || sel["unknownPoints"] != float64(1) {
+		t.Errorf("Selektion auswerten: %v", sel)
+	}
+	if obj(join["sheet"])["tasks"] != float64(0) || obj(join["exam"])["share"] != 0.75 {
+		t.Errorf("Verbund bilden: %v", join)
+	}
+	gaps := list(q["gaps"])
+	if len(gaps) != 1 || obj(gaps[0])["label"] != "Verbund bilden" {
+		t.Errorf("gaps: %v", q["gaps"])
 	}
 }

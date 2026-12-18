@@ -44,16 +44,26 @@ func sidecar() string {
 		"the file comes first (the client reads it in the data folder, whose absolute path the download answer gives as "+
 		"dataFolder); otherwise %s with mode outline, then the tasks' "+
 		"sections or pages. In the sidecar, \"<!-- page N -->\" lines give the page to cite, and a page marked as mostly a "+
-		"figure is read as PDF pages with %s. Quote task text exactly.", tools.ToolDownload, toolReadFile, toolReadFile)
+		"figure is read as PDF pages with %s. Quote task text exactly. Text extraction can lose drawn bars (complements, "+
+		"overlines), fraction lines and math symbols without a trace: before quoting a formula, check its page with %s as "+
+		"\"original\" and pages, and mark the line where the text may differ from the page.", tools.ToolDownload, toolReadFile,
+		toolReadFile, toolReadFile)
 }
 
-// recordTypes is the step that writes the task types into the graph.
-func recordTypes(exam string) string {
+// recordTypes is the step that writes the task types into the graph;
+// unit is what one task is (whole tasks on sheets, subtasks in exams:
+// the level points are given at), doc the document field.
+func recordTypes(unit, doc string) string {
 	return fmt.Sprintf("Record the types in the course graph (a file in the user's data folder, not Moodle): %s with each "+
-		"courseId first, then %s ask \"search\" or \"node\" for the node ids of the sheets; then one call of %s with op "+
-		"\"task\" per task (from: the sheet's file, activity or heading id; label like \"Blatt 3, Aufgabe 2\"; points%s; "+
-		"type: its method, the same name for the same type; topics: the type's topics), which creates the types and links. "+
-		"Say what was recorded.", tools.ToolGraphSync, tools.ToolGraphQuery, tools.ToolGraphWrite, exam)
+		"courseId first, then %s ask \"search\" or \"node\" for the node ids of the sheets, and ask \"task_types\" first "+
+		"for the types already recorded, to reuse their names (one language, the same name for the same method); then one "+
+		"call of %s with op \"task\" per %s, each with from: the sheet's file, activity or heading id; label like \"Blatt 3, "+
+		"Aufgabe 2\"; %s; points from the document's text with pointsSource \"document\", else from the assignment named "+
+		"like the task (%s, maxGrade) with pointsSource \"assignment\", else no points and no pointsSource (unknown); "+
+		"graded: false for a task that earns no grade, such as an in-class or optional one; type: its method; topics: the "+
+		"type's topics. This creates the types and links. A task written again with another type moves to it; op \"remove\" takes back "+
+		"a wrong task, type or topic. Say what was recorded.",
+		tools.ToolGraphSync, tools.ToolGraphQuery, tools.ToolGraphWrite, unit, doc, tools.ToolAssignments)
 }
 
 func exercisePatterns(a map[string]string) string {
@@ -75,7 +85,8 @@ func exercisePatterns(a map[string]string) string {
 			"übersetzen\"). Link each type to the lecture topics and the slides or script pages that teach it (%s with the "+
 			"method's words and includeFiles; %s with section or pages). Count the frequency (tasks, sheets, semester) and "+
 			"points per type.", toolSearch, toolReadFile),
-		recordTypes("")+fmt.Sprintf(" Then %s ask \"task_types\" with the courseIds gives the counts.", tools.ToolGraphQuery),
+		recordTypes("task (whole tasks on sheets, which give points per task)", `doc: "sheet", or "practice" for in-class material`)+
+			fmt.Sprintf(" Then %s ask \"task_types\" with the courseIds gives the counts.", tools.ToolGraphQuery),
 		"One method card per type: when it appears (sheets, semester, points), the steps, typical traps (from published "+
 			"solutions and tutors' or teachers' notes and forum answers), and one worked example taken from the lecture "+
 			"material (a slide or script example, with its place), never from an open graded sheet.",
@@ -102,10 +113,13 @@ func examPatterns(a map[string]string) string {
 			tools.ToolCourseContents, tools.ToolForums, tools.ToolForumPosts),
 		fmt.Sprintf("Exam-prep quizzes: %s (Probeklausur, Selbsttest, mock exam); their questions count as exam tasks.", tools.ToolQuizzes),
 		"Group the exam tasks by type (the method, not the wording) and weight each type by exam frequency and points. "+
-			recordTypes(", and \"exam\": true for an exam's task")+fmt.Sprintf(" Compare with the exercise sheets: %s ask "+
-			"\"task_types\" with the courseIds gives tasks and examTasks per type (sheet types come from the exercise_patterns "+
-			"prompt, or record them now the same way).", tools.ToolGraphQuery),
-		"Name the gaps: types in exams but barely practiced on the sheets, and sheet types the exams never asked.",
+			recordTypes("task (subtasks where the exam gives points per subtask)", `doc: "exam" for an old exam, "mock" for a mock exam`)+
+			fmt.Sprintf(" Compare with the exercise sheets: %s ask \"task_types\" with the courseIds gives sheet and exam "+
+				"figures apart per type (tasks, documents, points, and the share of each document's points, which compares "+
+				"scales) and the gaps (sheet types come from the exercise_patterns prompt, or record them now the same way).",
+				tools.ToolGraphQuery),
+		"Name the gaps: the answer's gaps (types exams weigh at least twice as much as the sheets: asked in exams, barely "+
+			"practiced), and sheet types the exams never asked.",
 		"Build a mock exam with time and points in the course's exam form (duration, task count, points): one task per "+
 			"frequent type, new numbers and wording, the method hint per task; solutions only when the user asks.",
 		"Answer: the exam rules with sources, the types weighted (exam frequency, points, sheet practice), the gaps, the "+

@@ -36,7 +36,7 @@ func seedNoise(t *testing.T, s *graph.Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	task, _, err := s.AddTask(ctx, "file:100/blatt2.pdf", "Aufgabe 1", 4, false, 1001)
+	task, _, err := s.AddTask(ctx, "file:100/blatt2.pdf", "Aufgabe 1", graph.TaskInfo{Points: 4}, 1001)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestRecleanKeepsAgentWork(t *testing.T) {
 			t.Errorf("topics still list %s", it.ID)
 		}
 	}
-	types, err := s.TaskTypes(ctx, []int64{1}, 10)
+	types, _, err := s.TaskTypes(ctx, []int64{1}, 10)
 	if err != nil || len(types) != 1 || types[0].Tasks != 1 {
 		t.Errorf("task types = %+v %v, want one with one task", types, err)
 	}

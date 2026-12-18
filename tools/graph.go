@@ -228,7 +228,7 @@ type graphSyncOut struct {
 func (k *kit) graphSyncTool() *Tool {
 	props := termProps(termCurrent, map[string]any{
 		"courseId": optionalCourseProp,
-		"outlines": boolProp("read new or changed files' headings (default true)"),
+		"outlines": boolProp("read files' headings (default true)"),
 	})
 	t := readTool(k, ToolGraphSync, "Sync the course graph",
 		"Read courses into the local course graph (graph/moodle.db in the data folder): sections, activities, files and their "+
