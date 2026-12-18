@@ -181,20 +181,49 @@ func downloadsText(on bool) string {
 type listFunctionsIn struct {
 	Filter string `json:"filter,omitempty"`
 	Access string `json:"access,omitempty"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// usableFunctions are the functions the site offers that the caller can
+// use: those the offered curated tools call (not the server's own
+// batching, site and zone reads), and the other read functions when the
+// generic call is offered. Both lists are sorted.
+func (k *kit) usableFunctions(c *call) (curated, readOnly []string) {
+	byTools, generic := map[string]bool{}, false
+	for _, t := range k.reg.AllowedContext(c.ctx, c.p) {
+		generic = generic || t.Name == ToolCallReadOnly
+		if t.Group != GroupDiscovery {
+			for _, f := range t.Functions {
+				byTools[f] = true
+			}
+		}
+	}
+	own := append([]string{moodle.SiteInfoFunction, moodle.BatchFunction}, moodle.ZoneFunctions()...)
+	for _, f := range c.ws.Info.Functions {
+		switch {
+		case byTools[f.Name] && !slices.Contains(own, f.Name):
+			curated = append(curated, f.Name)
+		case generic && moodle.Classify(f.Name) == moodle.AccessRead:
+			readOnly = append(readOnly, f.Name)
+		}
+	}
+	slices.Sort(curated)
+	slices.Sort(readOnly)
+	return nonNilList(curated), nonNilList(readOnly)
 }
 
 func (k *kit) listFunctionsTool() *Tool {
 	return &Tool{
 		Name: ToolListFunctions, Title: "Moodle site, user and functions", Group: GroupDiscovery,
-		Description: "The Moodle site (name, address, release, language, whether moodlemcp supports that release), the " +
-			"signed-in user (name, user id), how many " +
-			"web service functions the token may call and whether batching is on; then those functions, each marked " +
-			"read (the generic moodle_call_readonly may run it), write (a confirmed write tool may run it), curated (only the " +
-			"curated tools named, or the server itself, call it) or denied, with the reason. filter matches part of the name and access picks one kind; the site part always comes, " +
-			"with the setup: time zone, writes on or off, tools offered, where the token comes from (credentialSource; never the token).",
+		Description: "The Moodle site (name, address, release, whether moodlemcp supports it), the signed-in user (name, user id), " +
+			"batching, the setup (time zone, writes on or off, tools offered, credentialSource; never the token), and counts of the " +
+			"web service functions the token may call, with the names of those you can use: called by the curated tools, or read-only " +
+			"for moodle_call_readonly. detail full, filter (part of the name) or access lists the functions, each marked read, write, " +
+			"curated (only the tools named or the server call it) or denied, with the reason.",
 		InputSchema: obj(map[string]any{
 			"filter": strProp("part of the function name, such as forum or grade", 0, 100),
 			"access": map[string]any{"type": "string", "enum": []string{"all", "read", "write", "curated", "denied"}, "description": "only this access (default all)"},
+			"detail": detailProp(),
 		}),
 		Annotations: readAnn, Functions: append([]string{moodle.SiteInfoFunction}, moodle.ZoneFunctions()...),
 		Handler: func(ctx context.Context, s Session, p Policy, r Request) (*Result, error) {
@@ -232,14 +261,23 @@ func (k *kit) listFunctionsTool() *Tool {
 			}
 			slices.SortFunc(list, func(a, b map[string]any) int { return strings.Compare(a["name"].(string), b["name"].(string)) })
 			i := c.ws.Info
-			return c.result(map[string]any{
+			out := map[string]any{
 				"site": i.SiteName, "siteUrl": i.SiteURL, "release": i.Release, "version": i.Version, "lang": i.Lang,
 				"support":  moodle.SupportText(i.Release),
 				"user":     map[string]any{"id": i.UserID, "username": i.Username, "fullName": i.FullName},
 				"callable": len(i.Functions), "batching": c.ws.Batching(),
-				"functions": list, "count": len(list), "totals": counts, "stored": false,
+				"totals": counts, "stored": false,
 				"setup": k.setup(c),
-			}), nil
+			}
+			if wantsFull(in.Detail) || filter != "" || in.Access != "" && in.Access != "all" {
+				out["functions"], out["count"] = list, len(list)
+				return c.result(out), nil
+			}
+			curated, readOnly := k.usableFunctions(c)
+			out["counts"] = map[string]int{"total": len(i.Functions), "curated": len(curated), "readOnly": len(readOnly),
+				"other": len(i.Functions) - len(curated) - len(readOnly)}
+			out["curatedFunctions"], out["readOnlyFunctions"] = curated, readOnly
+			return c.result(out), nil
 		},
 	}
 }

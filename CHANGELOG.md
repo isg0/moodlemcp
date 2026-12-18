@@ -64,6 +64,9 @@ The first public release.
 - Calendar events link to their activity: `moodle_calendar_events` and
   the timeline activities of `moodle_due` and `moodle_overview` carry the
   activity's `cmid` (none for a course or group event).
+- `moodle_list_functions` answers small by default: counts and the names
+  of the functions you can use; `detail: "full"`, `filter` or `access`
+  list every function with its access and reason.
 
 ### Fixed
 
