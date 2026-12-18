@@ -217,6 +217,13 @@ The first public release.
   slash glyph negates the relation after it, and a glyph the program
   names as a ligature ("f_t", "uniFB01") reads as its letters. Markdown
   sidecars and graphs are made again.
+- Ligature stand-ins in slide titles are found in any font, not only by
+  widths measured in Calibri: the glyph names of the embedded font
+  program decide ("t_i", "f_t", "uniFB01" read as their letters, a glyph
+  named as the character it reads as stays it), and without names the
+  width is compared with the font's own letters (or Calibri's and Arial's
+  published letter widths), taking a ligature only when its letters are
+  at least as wide as the glyph ("Eigenschaften", not "Eigenschaffen").
 
 ### Upgrading from a development build
 

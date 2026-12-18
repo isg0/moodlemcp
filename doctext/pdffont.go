@@ -40,6 +40,9 @@ type pfont struct {
 	ligs map[uint32]ligGuess
 	// bold: the font's name says it is a bold face.
 	bold bool
+	// named are the codes whose glyph the embedded font program names
+	// as one character: never a ligature.
+	named map[uint32]bool
 }
 
 // ligGuess is a ligature read from a glyph's width: sure when another
@@ -79,7 +82,7 @@ func (f *pdfFile) font(v any, cache map[any]*pfont) *pfont {
 			ft.codeLen = 2
 		}
 	} else {
-		ft.enc, ft.multi = f.simpleEncoding(d)
+		ft.enc, ft.multi, ft.named = f.simpleEncoding(d)
 		scale := 0.001
 		if sub == "Type3" {
 			if m := f.array(d["FontMatrix"]); len(m) > 0 {
@@ -161,8 +164,9 @@ var reTeXText = regexp.MustCompile(`^(?:[A-Z]{6}\+)?(?:CM|LM)(?:R|BX|TI|SL|SS|SS
 // its embedded font program (glyph names: TeX's math fonts keep "≤" and
 // "∈" there), else a guess from its type and name. multi are the codes
 // whose glyph is a ligature by its name, from /Differences or the font
-// program.
-func (f *pdfFile) simpleEncoding(d pdict) (enc *[256]rune, multi map[uint32]string) {
+// program; named the codes whose glyph the font program names as one
+// character (no ligature, whatever its width).
+func (f *pdfFile) simpleEncoding(d pdict) (enc *[256]rune, multi map[uint32]string, named map[uint32]bool) {
 	enc = new([256]rune)
 	base := "StandardEncoding"
 	if f.name(d["Subtype"]) == "TrueType" {
@@ -237,11 +241,11 @@ func (f *pdfFile) simpleEncoding(d pdict) (enc *[256]rune, multi map[uint32]stri
 		}
 	}
 	if f.name(d["Subtype"]) == "Type3" {
-		return enc, multi
+		return enc, multi, named
 	}
 	pn := f.programNames(d, enc)
 	if pn == nil {
-		return enc, multi
+		return enc, multi, named
 	}
 	for c, name := range pn.names {
 		if name == "" || diffed[c] {
@@ -249,6 +253,12 @@ func (f *pdfFile) simpleEncoding(d pdict) (enc *[256]rune, multi map[uint32]stri
 		}
 		addMulti(c, name)
 		r := alpha.letter(glyphRune(name))
+		if r != 0 && ligatureName(name) == "" {
+			if named == nil {
+				named = map[uint32]bool{}
+			}
+			named[uint32(c)] = true
+		}
 		if !pn.builtin || !ownBase {
 			continue
 		}
@@ -259,7 +269,7 @@ func (f *pdfFile) simpleEncoding(d pdict) (enc *[256]rune, multi map[uint32]stri
 			enc[c] = 0
 		}
 	}
-	return enc, multi
+	return enc, multi, named
 }
 
 // reCodeName: glyph names that are their code ("a228"), as the bitmap
@@ -520,8 +530,10 @@ const (
 	// ligSumTol: how far a glyph's width may be from the sum of its
 	// letters' widths to be taken for their ligature.
 	ligSumTol = 0.06
-	// ligGlyphTol: the same for the known width of a ligature glyph.
-	ligGlyphTol = 0.015
+	// ligWider: how much wider than its letters a glyph may be, by the
+	// rounding of widths to a thousandth, and still count as joining
+	// them.
+	ligWider = 0.005
 	// ligOffTol: how far a glyph's width must be from the width its
 	// character has elsewhere (in the font or the family's table).
 	ligOffTol = 0.08
@@ -534,10 +546,11 @@ const (
 // "J" in title fonts), with or without a ToUnicode entry. The width the
 // character should have is that of another code of it in the font, else
 // that of the family's table (fam); without either, only ">", ":" and
-// "J" named so by ToUnicode are taken. The ligature is the one whose
-// glyph width the table knows (within 1.5 %), else the one whose letters
-// together are closest (within 6 %; on a tie the more likely), by the
-// font's own letters or the table's.
+// "J" named so by ToUnicode are taken. A code whose glyph the embedded
+// font program names (named) is what its name says and is never
+// guessed. The ligature is the one whose letters together are closest
+// (within 6 %; on a tie the more likely) and not narrower than the glyph
+// (closestLigature), by the font's own letters or the table's.
 func (ft *pfont) guessLigatures(fam *metrics) {
 	if len(ft.widths) == 0 || ft.sym != nil {
 		return
@@ -578,6 +591,9 @@ func (ft *pfont) guessLigatures(fam *metrics) {
 			continue
 		}
 		for _, c := range cs {
+			if ft.named[c] {
+				continue
+			}
 			wc := ft.widths[c]
 			want, known := fam.width(r)
 			for _, o := range cs {
@@ -590,7 +606,7 @@ func (ft *pfont) guessLigatures(fam *metrics) {
 			if !known && (!named || !strings.ContainsRune(":J>", r)) {
 				continue
 			}
-			lig, diff := ft.closestLigature(wc, fam, letter)
+			lig, diff := closestLigature(wc, letter)
 			if lig == "" || known && (math.Abs(wc-want)/want <= ligOffTol || diff >= math.Abs(wc-want)/want) {
 				continue
 			}
@@ -623,8 +639,8 @@ func (ft *pfont) lowerStandIns(r rune, cs []uint32, fam *metrics, letter func(ru
 	own, known := fam.width(r)
 	for _, c := range cs {
 		wc := ft.widths[c]
-		lig, diff := ft.closestLigature(wc, fam, letter)
-		if lig == "" {
+		lig, diff := closestLigature(wc, letter)
+		if lig == "" || ft.named[c] {
 			continue
 		}
 		var others []float64
@@ -638,7 +654,7 @@ func (ft *pfont) lowerStandIns(r rune, cs []uint32, fam *metrics, letter func(ru
 			ok = ok && math.Abs(wc-own)/own > lowerOffTol && diff < math.Abs(wc-own)/own
 		}
 		for _, w := range others {
-			if l, _ := ft.closestLigature(w, fam, letter); !known && l != "" || diff >= math.Abs(wc-w)/w {
+			if l, _ := closestLigature(w, letter); !known && l != "" || diff >= math.Abs(wc-w)/w {
 				ok = false
 			}
 		}
@@ -652,30 +668,33 @@ func (ft *pfont) lowerStandIns(r rune, cs []uint32, fam *metrics, letter func(ru
 }
 
 // closestLigature is the ligature a glyph of width w stands for and how
-// far (relative) its width is; "" for none.
-func (ft *pfont) closestLigature(w float64, fam *metrics, letter func(rune) (float64, bool)) (string, float64) {
-	if fam != nil {
+// far (relative) its width is from its letters' together; "" for none.
+// A ligature glyph joins its letters and is no wider than they are side
+// by side, so the ligatures whose letters are at least as wide (but for
+// rounding, ligWider) come first; one whose letters are narrower counts
+// only when no other fits.
+func closestLigature(w float64, letter func(rune) (float64, bool)) (string, float64) {
+	best := func(narrowerOK bool) (string, float64) {
+		lig, diff := "", ligSumTol
 		for _, l := range ligatureTexts {
-			if lw, ok := fam.ligs[l]; ok && math.Abs(w-lw)/lw <= ligGlyphTol {
-				return l, math.Abs(w-lw) / lw
+			sum, all := 0.0, true
+			for _, lr := range l {
+				lw, ok := letter(lr)
+				sum, all = sum+lw, all && ok && lw > 0
+			}
+			if !all || !narrowerOK && w > sum*(1+ligWider) {
+				continue
+			}
+			if d := math.Abs(w-sum) / sum; d < diff || lig == "" && d == diff {
+				lig, diff = l, d
 			}
 		}
+		return lig, diff
 	}
-	lig, diff := "", ligSumTol
-	for _, l := range ligatureTexts {
-		sum, all := 0.0, true
-		for _, lr := range l {
-			lw, ok := letter(lr)
-			sum, all = sum+lw, all && ok && lw > 0
-		}
-		if !all {
-			continue
-		}
-		if d := math.Abs(w-sum) / sum; d < diff || lig == "" && d == diff {
-			lig, diff = l, d
-		}
+	if lig, diff := best(false); lig != "" {
+		return lig, diff
 	}
-	return lig, diff
+	return best(true)
 }
 
 // symbolFont is the table of a symbol font by its name (a subset prefix

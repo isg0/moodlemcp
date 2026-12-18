@@ -5,6 +5,7 @@ package doctext
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -90,25 +91,41 @@ func titleText(t *testing.T, font string, p *pdfB, lines ...string) string {
 // the glyphs of "ti" at code 0x3E and "ft" at 0x4A, without a ToUnicode
 // entry for them, so the encoding reads them as ">" and "J". Their width
 // is that of the ligature, not that of the sign; the subset has no own
-// "t" or "f" to compare with, so Calibri's metrics decide.
+// "t" or "f" to compare with, so Calibri's published letter widths give
+// the widths of the letters together.
 func TestPDFSimpleFontLigatureByEncoding(t *testing.T) {
 	t.Parallel()
 	widths := byChar(calibriWidths, "tf>J")
 	widths[0x3e], widths[0x4a] = 557, 616
 	lines := []string{"Ini>alisierung", "EigenschaJen", "Mul>plexing", "x > y"}
 	wants := []string{"Initialisierung", "Eigenschaften", "Multiplexing", "x > y"}
+	// With the glyph names "t_i" and "f_t" in the embedded program the
+	// names decide, even at the widths of the signs.
+	named := byChar(calibriWidths, "tf")
+	named[0x3e], named[0x4a] = 498, 319
+	prog := namedProgram(map[rune]string{'>': "t_i", 'J': "f_t"})
 	for _, tc := range []struct {
-		name string
-		tu   map[int]rune
+		name   string
+		tu     map[int]rune
+		widths map[int]int
+		prog   []byte
 	}{
-		{"no ToUnicode", nil},
-		{"ToUnicode without the codes", selfMap(widths, 0x3e, 0x4a)},
+		{"no ToUnicode", nil, widths, nil},
+		{"ToUnicode without the codes", selfMap(widths, 0x3e, 0x4a), widths, nil},
+		{"glyph names", nil, named, prog},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			p := &pdfB{}
-			got := titleText(t, simpleTT(p, "Calibri", widths, tc.tu), p, lines...)
+			font := simpleTT(p, "Calibri", tc.widths, tc.tu)
+			if tc.prog != nil {
+				font = withProgram(p, font, tc.prog)
+			}
+			got := titleText(t, font, p, lines...)
 			for _, w := range wants {
+				if tc.prog != nil && w == "x > y" {
+					continue // the program names the code "t_i": no sign
+				}
 				if !strings.Contains(got, w) {
 					t.Errorf("got %q, want %q", got, w)
 				}
@@ -237,6 +254,113 @@ func TestPDFLowerCaseLigatureStandIn(t *testing.T) {
 			p := &pdfB{}
 			got := titleText(t, simpleTT(p, tc.base, widths, tu), p, lines...)
 			for _, w := range tc.wants {
+				if !strings.Contains(got, w) {
+					t.Errorf("got %q, want %q", got, w)
+				}
+			}
+		})
+	}
+}
+
+// withProgram adds a font descriptor embedding the TrueType program
+// prog to the simple font dictionary font.
+func withProgram(p *pdfB, font string, prog []byte) string {
+	ff := p.stream("", prog, true)
+	fd := p.add(fmt.Sprintf("<< /Type /FontDescriptor /Flags 32 /FontFile2 %d 0 R >>", ff))
+	return strings.TrimSuffix(font, ">>") + fmt.Sprintf("/FontDescriptor %d 0 R >>", fd)
+}
+
+// namedProgram is a TrueType program whose Unicode cmap maps each
+// character of names to a glyph of that name.
+func namedProgram(names map[rune]string) []byte {
+	m := map[uint32]uint16{}
+	glyphNames := []string{".notdef"}
+	rs := make([]rune, 0, len(names))
+	for r := range names {
+		rs = append(rs, r)
+	}
+	slices.Sort(rs)
+	for _, r := range rs {
+		m[uint32(r)] = uint16(len(glyphNames)) //nolint:gosec // G115: a few glyphs.
+		glyphNames = append(glyphNames, names[r])
+	}
+	return sfntProg(map[string][]byte{"cmap": cmapTable(map[string][]byte{"3,1": cmap4Sub(m, nil)}), "post": postTable(glyphNames)})
+}
+
+// A ligature glyph that the embedded font program names ("t_i", "f_t",
+// "uniFB01") reads as its letters whatever the encoding, the ToUnicode
+// map and its width say, in any font; a glyph the program names as the
+// character it reads as stays that character even when its width is a
+// ligature's.
+func TestPDFLigatureByGlyphName(t *testing.T) {
+	t.Parallel()
+	// Advances per mille of three fonts that are not Calibri.
+	aptos := map[rune]int{' ': 270, 'S': 560, 'e': 540, 'l': 240, 'c': 480, 'v': 500, 'Q': 700, ':': 250, 'E': 560,
+		'i': 240, 'g': 540, 'n': 560, 's': 440, 'h': 560, 'a': 520, 'N': 700, 'o': 560, 't': 350, 'x': 500, 'J': 380,
+		'f': 330, 'r': 360, 'u': 560, 'M': 860, 'p': 560, 'm': 860}
+	dejavuBold := map[rune]int{' ': 348, 'S': 720, 'e': 678, 'l': 343, 'c': 593, 'v': 652, 'Q': 850, ':': 400, 'E': 683,
+		'i': 343, 'g': 716, 'n': 712, 's': 595, 'h': 712, 'a': 675, 'N': 837, 'o': 687, 't': 478, 'x': 663, 'J': 372,
+		'f': 435, 'r': 493, 'u': 712, 'M': 995, 'p': 716, 'm': 1042}
+	for _, tc := range []struct {
+		name, base string
+		widths     map[rune]int
+	}{
+		{"aptos", "Aptos", aptos},
+		{"aptos bold", "Aptos-Bold", aptos},
+		{"dejavu bold", "DejaVuSans-Bold", dejavuBold},
+		{"calibri", "Calibri", calibriWidths},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			widths := byChar(tc.widths, "")
+			// The ligature glyphs sit at codes that read as "Q", "J" and
+			// "p", at the width of those characters, so only their names
+			// tell; ":" has the width of "ti", but the program names it
+			// "colon".
+			widths[':'] = tc.widths['t'] + tc.widths['i'] - 10
+			widths['p'] = tc.widths['p']
+			tu := selfMap(widths)
+			prog := namedProgram(map[rune]string{'Q': "t_i", ':': "colon", 'J': "f_t", 'p': "uniFB01"})
+			p := &pdfB{}
+			font := withProgram(p, simpleTT(p, tc.base, widths, tu), prog)
+			got := titleText(t, font, p, "SelecQve", "EigenschaJen", "pnal", "Note: x", "Note:x")
+			for _, w := range []string{"Selective", "Eigenschaften", "final", "Note: x", "Note:x"} {
+				if !strings.Contains(got, w) {
+					t.Errorf("got %q, want %q", got, w)
+				}
+			}
+		})
+	}
+}
+
+// Without glyph names the width decides, by the font's own letters and
+// for any font: a glyph is taken for the ligature whose letters together
+// are about as wide and never narrower than it (a ligature glyph joins
+// its letters, it does not spread them), so a glyph a little wider than
+// "ff" but narrower than "ft" is "ft".
+func TestPDFLigatureWidthNeverWiderThanLetters(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, base string
+		f, tw, i   int
+	}{
+		{"aptos", "Aptos", 330, 350, 240},
+		{"dejavu bold", "DejaVuSans-Bold", 435, 478, 343},
+		{"calibri", "Calibri", 305, 335, 229},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			widths := map[int]int{' ': 250, 'E': 560, 'i': tc.i, 'g': 520, 'e': 520, 'n': 540, 's': 430, 'c': 460, 'h': 540,
+				'a': 500, 'f': tc.f, 't': tc.tw, ':': 260, 'S': 540, 'l': tc.i, 'v': 480}
+			// Code 5: a little wider than "ff" and narrower than "ft".
+			widths[5] = 2*tc.f + (tc.tw-tc.f)/3
+			// Code 6: a little narrower than "ti".
+			widths[6] = tc.tw + tc.i - 8
+			tu := selfMap(widths)
+			tu[5], tu[6] = ':', ':'
+			p := &pdfB{}
+			got := titleText(t, simpleTT(p, tc.base, widths, tu), p, `Eigenscha\005en`, `Selec\006ve`, "Note: Jahr")
+			for _, w := range []string{"Eigenschaften", "Selective", "Note: Jahr"} {
 				if !strings.Contains(got, w) {
 					t.Errorf("got %q, want %q", got, w)
 				}
