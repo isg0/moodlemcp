@@ -384,7 +384,7 @@ func TestExports(t *testing.T) {
 		t.Fatal(err)
 	}
 	// GraphML is well-formed XML with every node.
-	gml := graph.AsGraphML(nodes, edges)
+	gml := graph.AsGraphML(nodes, edges, nil)
 	var doc struct {
 		Graph struct {
 			Nodes []struct {
@@ -407,7 +407,7 @@ func TestExports(t *testing.T) {
 			} `json:"edges"`
 		} `json:"elements"`
 	}
-	if err := json.Unmarshal(graph.AsCytoscape(nodes, edges), &cy); err != nil || len(cy.Elements.Nodes) != len(nodes) ||
+	if err := json.Unmarshal(graph.AsCytoscape(nodes, edges, nil), &cy); err != nil || len(cy.Elements.Nodes) != len(nodes) ||
 		cy.Elements.Edges[0].Data["source"] == nil {
 		t.Fatalf("Cytoscape: %v %+v", err, cy)
 	}
@@ -417,7 +417,7 @@ func TestExports(t *testing.T) {
 		t.Fatalf("Mermaid:\n%s", md)
 	}
 	// Obsidian: one note per node, links in the body, frontmatter.
-	notes := graph.AsObsidian(nodes, edges)
+	notes := graph.AsObsidian(nodes, edges, nil)
 	if len(notes) != len(nodes) {
 		t.Fatalf("%d notes for %d nodes", len(notes), len(nodes))
 	}

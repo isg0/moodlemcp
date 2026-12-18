@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/isg0/moodlemcp/datadir"
@@ -131,10 +132,34 @@ func graphTool[In any](k *kit, name, title, desc string, schema map[string]any, 
 	return t
 }
 
+// metaZone is the graph file's key of the user's time zone, as the last
+// sync read it.
+const metaZone = "timezone"
+
+// zoneNoSync: no sync has read the user's zone yet.
+const zoneNoSync = "No moodle_graph_sync has read the user's Moodle time zone yet; times are in UTC."
+
+// graphZone is the zone of a graph answer that does not reach Moodle:
+// the host's, else the one the last sync read, else UTC with a note.
+func (c *call) graphZone(st *graph.Store) *time.Location {
+	c.hostZone()
+	if c.zone.done {
+		return c.zone.loc
+	}
+	name, err := st.Meta(c.ctx, metaZone)
+	if loc, lerr := time.LoadLocation(name); err == nil && name != "" && lerr == nil {
+		c.zone = zoneState{loc: loc, name: name, done: true}
+		return loc
+	}
+	c.zone = zoneState{loc: time.UTC, name: "UTC", note: zoneNoSync, done: true}
+	return time.UTC
+}
+
 // graphError is the public form of an error of the graph: its own fixed
 // texts as they are.
 func graphError(err error) error {
-	for _, known := range []error{graph.ErrNoNode, graph.ErrKind, graph.ErrSelf, graph.ErrCycle, graph.ErrNotOwn, graph.ErrTopic, graph.ErrLang} {
+	for _, known := range []error{graph.ErrNoNode, graph.ErrKind, graph.ErrSelf, graph.ErrCycle, graph.ErrNotOwn, graph.ErrTopic, graph.ErrLang,
+		graph.ErrAliasTaken} {
 		if errors.Is(err, known) {
 			return inputError(known.Error())
 		}
@@ -180,6 +205,7 @@ type graphSyncCourse struct {
 }
 
 type graphSyncOut struct {
+	zoned
 	answerMeta
 	readErrors
 	// File is the graph file, relative to the data folder.
@@ -204,6 +230,10 @@ func (k *kit) graphSyncTool() *Tool {
 		[]string{moodle.FnUsersCourses, moodle.FnContents, moodle.FnAssignments, moodle.FnQuizzes, moodle.FnCoursesByField},
 		func(c *call, in graphSyncIn) (any, error) { return c.graphSync(k, in) })
 	t.Group = GroupGraph
+	// It reads the user's zone and keeps it in the file, for the times
+	// of moodle_graph_query and moodle_graph_export.
+	t.zoned = true
+	t.Functions = append(slices.Clone(t.Functions), moodle.ZoneFunctions()...)
 	// It writes the local file (not Moodle): not read-only, never
 	// destructive (stale, not deleted).
 	t.Annotations = Annotations{Idempotent: true, OpenWorld: true}
@@ -272,6 +302,9 @@ func (c *call) graphSync(k *kit, in graphSyncIn) (any, error) {
 	}
 	if err == nil {
 		out.Stats, err = st.Stats(c.ctx)
+	}
+	if err == nil && len(cs) > 0 {
+		err = st.SetMeta(c.ctx, metaZone, c.location().String())
 	}
 	if err != nil {
 		return nil, err

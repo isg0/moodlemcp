@@ -25,8 +25,11 @@ type Item struct {
 	// Score counts what links to it (topics: the material covering it).
 	Score int  `json:"score,omitempty"`
 	Stale bool `json:"stale,omitempty"`
-	// Due is a deadline's time (Unix seconds).
-	Due int64 `json:"due,omitempty"`
+	// Due is a deadline's time (Unix seconds); answers show it as DueAt.
+	Due int64 `json:"-"`
+	// DueAt is Due in the user's time zone (FormatTime), set by the
+	// caller that knows the zone.
+	DueAt string `json:"due,omitempty"`
 }
 
 // itemCols are the columns scanItems reads, from node n.

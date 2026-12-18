@@ -141,7 +141,29 @@ var reTokenFile = regexp.MustCompile(`/tokenpluginfile\.php/[^/?#]+/`)
 // user information goes, and a tokenpluginfile.php path loses its token
 // segment (the file keeps its path under pluginfile.php). A link without
 // a query, a user part or a token file path is returned as it is.
-func RedactURL(raw string) string {
+//
+// A meeting passcode (a parameter Passcode names, such as pwd) goes too:
+// it lets anyone with the link join. RedactURLKeepPasscodes keeps it, for
+// the answer to an explicit request.
+func RedactURL(raw string) string { return redactURL(raw, false) }
+
+// RedactURLKeepPasscodes is RedactURL without removing meeting passcodes.
+func RedactURLKeepPasscodes(raw string) string { return redactURL(raw, true) }
+
+// passcodeKeys are URL parameters and JSON keys that carry a meeting
+// passcode (Zoom's pwd, Webex's and others' passcode).
+var passcodeKeys = map[string]bool{"pwd": true, "passwd": true, "pw": true, "passcode": true, "kenncode": true}
+
+// Passcode tells whether a URL parameter or JSON key names a meeting
+// passcode (case is ignored): pwd, passwd, pw, or a name that holds
+// "passcode" or "kenncode". Answers drop them unless the user asked for
+// the passcode.
+func Passcode(k string) bool {
+	k = strings.ToLower(k)
+	return passcodeKeys[k] || strings.Contains(k, "passcode") || strings.Contains(k, "kenncode")
+}
+
+func redactURL(raw string, keep bool) string {
 	if !strings.ContainsAny(raw, "?@") && !strings.Contains(raw, "tokenpluginfile.php") {
 		return raw
 	}
@@ -154,7 +176,7 @@ func RedactURL(raw string) string {
 	if u.RawQuery != "" {
 		q := u.Query()
 		for k := range q {
-			if Credential(k) {
+			if Credential(k) || !keep && Passcode(k) {
 				q.Del(k)
 			}
 		}
@@ -183,15 +205,23 @@ func Redact(raw json.RawMessage, secrets ...string) (json.RawMessage, error) {
 }
 
 // RedactValue is Redact on a decoded value.
-func RedactValue(v any, secrets ...string) any {
+func RedactValue(v any, secrets ...string) any { return redactValue(v, false, secrets) }
+
+// RedactValueKeepPasscodes is RedactValue that keeps meeting passcodes
+// (in links, in text and under a key Passcode names): the answer to the
+// user's explicit request for a meeting's link with its passcode. Tokens
+// and every other credential still go.
+func RedactValueKeepPasscodes(v any, secrets ...string) any { return redactValue(v, true, secrets) }
+
+func redactValue(v any, keep bool, secrets []string) any {
 	switch x := v.(type) {
 	case map[string]any:
 		for k, e := range x {
-			if Credential(k) {
+			if Credential(k) || !keep && Passcode(k) {
 				delete(x, k)
 				continue
 			}
-			clean := RedactString(k, secrets...)
+			clean := redactString(k, keep, secrets)
 			if clean != k {
 				// A key that holds a secret is renamed; a clash keeps
 				// the value already there.
@@ -200,16 +230,16 @@ func RedactValue(v any, secrets ...string) any {
 					continue
 				}
 			}
-			x[clean] = RedactValue(e, secrets...)
+			x[clean] = redactValue(e, keep, secrets)
 		}
 		return x
 	case []any:
 		for i, e := range x {
-			x[i] = RedactValue(e, secrets...)
+			x[i] = redactValue(e, keep, secrets)
 		}
 		return x
 	case string:
-		return RedactString(x, secrets...)
+		return redactString(x, keep, secrets)
 	}
 	return v
 }
@@ -219,17 +249,24 @@ func RedactValue(v any, secrets ...string) any {
 // occurrence of the secrets, also escaped for a URL (query or path) or
 // for HTML. Text without a link that holds a query, a user part or a
 // token file path, and without a name=value pair, costs a scan only.
-func RedactString(s string, secrets ...string) string {
+// Meeting passcodes go too: in links (Passcode), as pwd=... and after a
+// label such as "Passcode:" or "Kenncode:" in text.
+func RedactString(s string, secrets ...string) string { return redactString(s, false, secrets) }
+
+func redactString(s string, keep bool, secrets []string) string {
 	if strings.Contains(s, "tokenpluginfile.php") || (strings.Contains(s, "://") && strings.ContainsAny(s, "?@")) {
 		if !strings.ContainsAny(s, " \n\t\"<>") {
-			s = RedactURL(s)
+			s = redactURL(s, keep)
 		} else {
-			s = reURLInText.ReplaceAllStringFunc(s, RedactURL)
+			s = reURLInText.ReplaceAllStringFunc(s, func(u string) string { return redactURL(u, keep) })
 			s = reTokenFile.ReplaceAllString(s, "/pluginfile.php/")
 		}
 	}
 	if hasPair(s) {
-		s = reCredentialInText.ReplaceAllStringFunc(s, redactPair)
+		s = reCredentialInText.ReplaceAllStringFunc(s, func(m string) string { return redactPair(m, keep) })
+	}
+	if !keep && strings.ContainsAny(s, ":：") && passcodeLabel(s) {
+		s = rePasscodeInText.ReplaceAllString(s, "${1}[redacted]")
 	}
 	for _, sec := range secrets {
 		if len(sec) < 8 {
@@ -266,20 +303,45 @@ func hasPair(s string) bool {
 
 // redactPair takes one match of reCredentialInText apart by hand (not
 // with a second regex pass) and drops the value when the name is a
-// credential.
-func redactPair(m string) string {
+// credential (or, unless kept, a meeting passcode).
+func redactPair(m string, keep bool) string {
 	start := 0
 	if c := m[0]; c != '_' && (c < '0' || c > '9') && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') {
 		_, start = utf8.DecodeRuneInString(m) // the character before the name ("=" or "é" too)
 	}
 	eq := start + strings.IndexByte(m[start:], '=')
-	if !Credential(m[start:eq]) {
+	if name := m[start:eq]; !Credential(name) && (keep || !Passcode(name)) {
 		return m
 	}
 	return m[:eq+1] + "[redacted]"
 }
 
 var reURLInText = regexp.MustCompile(`https?://[^\s"'<>]+`)
+
+// passcodeLabel tells cheaply (no allocation) whether s may hold a
+// label of rePasscodeInText: "pass", "kenn", "pwd" or "zugang" in any
+// case.
+func passcodeLabel(s string) bool {
+	for i := 0; i+3 <= len(s); i++ {
+		switch s[i] | 0x20 {
+		case 'p', 'k', 'z':
+		default:
+			continue
+		}
+		for _, w := range [...]string{"pass", "kenn", "pwd", "zugang"} {
+			if i+len(w) <= len(s) && strings.EqualFold(s[i:i+len(w)], w) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// rePasscodeInText finds a passcode after its label in text ("Passcode:
+// 123", "Kenncode: 123", "Meeting-Passwort: abc"); group 1 is the label
+// and what follows it up to the value.
+var rePasscodeInText = regexp.MustCompile(`(?i)(\b(?:pass(?:code|wort|word)|kenn(?:code|wort)|pwd|zugangscode)\s*[:：]\s*)` +
+	`[^\s,;)\]]+`)
 
 // reCredentialInText finds name=value pairs in text: the name stands on
 // its own (not after a letter, digit, "_" or "-"), the value runs to a

@@ -26,6 +26,9 @@ type Sync struct {
 	now int64
 	err error
 	c   Counts
+	// counted are the nodes counted in c (a node written twice counts
+	// once).
+	counted map[string]bool
 }
 
 // Begin starts a sync at time now (Unix seconds; later than any sync
@@ -43,7 +46,7 @@ func (s *Store) Begin(ctx context.Context, now int64) (*Sync, error) {
 		_ = tx.Rollback()
 		return nil, err
 	}
-	return &Sync{s: s, ctx: ctx, tx: tx, now: max(now, last+1)}, nil
+	return &Sync{s: s, ctx: ctx, tx: tx, now: max(now, last+1), counted: map[string]bool{}}, nil
 }
 
 func (y *Sync) exec(q string, args ...any) int {
@@ -91,11 +94,14 @@ func (y *Sync) Node(n Node) {
 			last_seen = excluded.last_seen, stale = 0
 		RETURNING first_seen`,
 		n.ID, n.Kind, label, norm, course, n.URL, propsJSON(n.Props), src, y.now, y.now).Scan(&first)
-	if first == y.now {
+	switch {
+	case y.err != nil || y.counted[n.ID]:
+	case first == y.now:
 		y.c.Added++
-	} else {
+	default:
 		y.c.Seen++
 	}
+	y.counted[n.ID] = true
 }
 
 // Edge writes an edge read from Moodle or derived from it.
@@ -266,7 +272,9 @@ func (s *Store) Unlink(ctx context.Context, src, dst, kind string) (ok bool, err
 }
 
 // AddAlias adds the agent's name of a topic in German (de) or English
-// (en).
+// (en). A name that is another topic's (its key, or an alias of the
+// shipped list or the agent's for another topic) is refused
+// (ErrAliasTaken): the agent links the two with same_topic_as instead.
 func (s *Store) AddAlias(ctx context.Context, term, topicID, lang string) error {
 	if lang != "de" && lang != "en" {
 		return ErrLang
@@ -282,6 +290,17 @@ func (s *Store) AddAlias(ctx context.Context, term, topicID, lang string) error 
 	k := s.norm(term)
 	if k == "" {
 		return ErrTopic
+	}
+	if k == key {
+		return nil
+	}
+	var other int
+	if err := s.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM node WHERE kind = 'topic' AND norm = ? AND id != ?)
+		+ (SELECT COUNT(*) FROM alias WHERE norm = ? AND canon != ?)`, k, topicID, k, key).Scan(&other); err != nil {
+		return err
+	}
+	if other > 0 {
+		return ErrAliasTaken
 	}
 	_, err = s.db.ExecContext(ctx, `INSERT INTO alias(norm, canon, lang, source) VALUES (?, ?, ?, 'agent')
 		ON CONFLICT(norm) DO UPDATE SET canon = excluded.canon, lang = excluded.lang, source = 'agent'`, k, key, lang)

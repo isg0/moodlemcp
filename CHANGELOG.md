@@ -40,6 +40,28 @@ The first public release.
   for a PDF over 5 MB when the chosen pages fit into 5 MB, and the notes
   of a PDF name the pages with little text or mostly images.
 
+### Changed
+
+- Answers remove meeting passcodes (`pwd=` and similar link parameters,
+  "Passcode: ..." in text) by default; `moodle_course_resources` and
+  `moodle_recordings` keep them with `includePasscode: true`.
+- `moodle_call_readonly` also removes e-mail addresses inside text.
+- `moodle_download`: a `/` in a Moodle name becomes `-` instead of being
+  dropped (`WiSe 2026-27`), a file without an extension gets the one of
+  its MIME type, `limits` uses camelCase keys, and a plan over many files
+  lists at most 30 files and 20 links (`linksOmitted` counts the rest).
+  Folders and files whose names change this way are fetched again.
+- Course graph: derived topics skip code, sentences, subtask lines, point
+  labels and slide titles; an alias never takes another topic's name;
+  deadlines are times in your Moodle time zone; empty answers carry a
+  note; `material` names the other matches `otherMatches`, and `unlink`
+  answers `removed`.
+- The Obsidian export makes note names and links Obsidian resolves (no
+  `[ ] # ^ |`, suffix ` (id)`) and writes labels as text, never HTML.
+- `moodle_graph_sync` counts as `added` only the nodes it created.
+- `moodle_list_functions` names enrollment and messaging reads as areas
+  that are never reached, not as writes.
+
 ### Upgrading from a development build
 
 - A default token file now names its site on a second line, and its token

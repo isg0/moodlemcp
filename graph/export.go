@@ -47,9 +47,9 @@ func xmlText(s string) string {
 }
 
 // AsGraphML is the snapshot as GraphML (directed; node data label, kind,
-// course, source, stale, url, due; edge data kind, source, confidence,
-// stale).
-func AsGraphML(nodes []Node, edges []Edge) []byte {
+// course, source, stale, url, due in loc; edge data kind, source,
+// confidence, stale).
+func AsGraphML(nodes []Node, edges []Edge, loc *time.Location) []byte {
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>
 <graphml xmlns="http://graphml.graphdrawing.org/xmlns" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" ` +
@@ -81,7 +81,7 @@ func AsGraphML(nodes []Node, edges []Edge) []byte {
 			data("url", n.URL)
 		}
 		if d := due(n); d > 0 {
-			data("due", time.Unix(d, 0).UTC().Format(time.RFC3339))
+			data("due", FormatTime(d, loc))
 		}
 		b.WriteString("    </node>\n")
 	}
@@ -97,8 +97,8 @@ func AsGraphML(nodes []Node, edges []Edge) []byte {
 
 // AsCytoscape is the snapshot as Cytoscape.js elements JSON
 // ({"elements": {"nodes": [{"data": ...}], "edges": [...]}}), which
-// Cytoscape desktop imports too.
-func AsCytoscape(nodes []Node, edges []Edge) []byte {
+// Cytoscape desktop imports too; due times are in loc.
+func AsCytoscape(nodes []Node, edges []Edge, loc *time.Location) []byte {
 	type el struct {
 		Data map[string]any `json:"data"`
 	}
@@ -120,7 +120,7 @@ func AsCytoscape(nodes []Node, edges []Edge) []byte {
 			d["url"] = n.URL
 		}
 		if v := due(n); v > 0 {
-			d["due"] = time.Unix(v, 0).UTC().Format(time.RFC3339)
+			d["due"] = FormatTime(v, loc)
 		}
 		out.Elements.Nodes = append(out.Elements.Nodes, el{d})
 	}
@@ -170,7 +170,7 @@ func AsMermaid(nodes []Node, edges []Edge) []byte {
 		if c.Kind != KindCourse {
 			continue
 		}
-		fmt.Fprintf(&b, "\n## %s\n\n", c.Label)
+		fmt.Fprintf(&b, "\n## %s\n\n", mdText(c.Label))
 		ids := map[string]string{}
 		var decl, links []string
 		size := 0
@@ -241,6 +241,22 @@ var noteHeads = []struct{ kind, dir, head string }{
 	{EdgeDeadline, "in", "Deadline of"},
 }
 
+// mdText is a label as Markdown text: HTML, links and embeds from a
+// Moodle name stay text (character references, which Markdown and
+// Obsidian show as the characters and never parse).
+var mdText = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "[", "&#91;", "]", "&#93;", "`", "&#96;").Replace
+
+// linkText is a label as the text of a wikilink: no character that ends
+// the link or starts markup.
+var linkText = strings.NewReplacer("|", "-", "[", "(", "]", ")", "<", "‹", ">", "›", "`", "'", "\n", " ").Replace
+
+// noteName is a label as an Obsidian note name: a file name on every
+// system (datadir.CleanName) without the characters Obsidian refuses in
+// a link target ([ ] # ^ |).
+func noteName(label string) string {
+	return datadir.CleanName(strings.NewReplacer("[", "(", "]", ")", "#", "", "^", "-", "|", "-").Replace(label))
+}
+
 // yamlString is a YAML string (JSON's form is valid YAML).
 func yamlString(s string) string {
 	b, _ := json.Marshal(s) // a string
@@ -249,18 +265,28 @@ func yamlString(s string) string {
 
 // AsObsidian is the snapshot as an Obsidian vault: one note per node in a
 // folder per kind, frontmatter (id, kind, course, source, stale, the
-// Moodle link, due, tags) and the links as [[wikilinks]] in the body,
-// where graph view and backlinks see them.
-func AsObsidian(nodes []Node, edges []Edge) []Note {
-	names := datadir.NewNamer()
+// Moodle link, due in loc, tags) and the links as [[wikilinks]] in the
+// body, where graph view and backlinks see them. Note names hold no
+// character Obsidian refuses in a link; two notes of one name in a
+// folder are told apart by " (id)" (datadir.NewLinkNamer); a label is
+// text, never HTML or a link.
+func AsObsidian(nodes []Node, edges []Edge, loc *time.Location) []Note {
+	names := datadir.NewLinkNamer()
 	path := map[string]string{}
+	target := map[string]string{}
 	courses := map[int64]string{}
 	labels := map[string]string{}
 	for _, n := range nodes {
 		labels[n.ID] = n.Label
 		h := sha256.Sum256([]byte(n.ID))
-		name := names.Name(n.Kind, datadir.CleanName(strings.ReplaceAll(n.Label, "#", "")), hex.EncodeToString(h[:4]))
-		path[n.ID] = n.Kind + "/" + strings.TrimSuffix(name, ".md")
+		name := strings.TrimSuffix(names.Name(n.Kind, noteName(n.Label), hex.EncodeToString(h[:4])), ".md")
+		path[n.ID] = n.Kind + "/" + name
+		// A name with an extension of its own ("skript.pdf") links with
+		// .md, or Obsidian would open the file of that name.
+		target[n.ID] = path[n.ID]
+		if strings.Contains(name, ".") {
+			target[n.ID] += ".md"
+		}
 		if n.Kind == KindCourse {
 			courses[n.CourseID] = n.Label
 		}
@@ -272,8 +298,7 @@ func AsObsidian(nodes []Node, edges []Edge) []Note {
 		links[e.Dst] = append(links[e.Dst], link{e.Kind, "in", e.Src})
 	}
 	wiki := func(id string) string {
-		label := strings.NewReplacer("|", "-", "[", "(", "]", ")").Replace(clipRunes(labels[id], 120))
-		return "[[" + path[id] + "|" + label + "]]"
+		return "[[" + target[id] + "|" + linkText(clipRunes(labels[id], 120)) + "]]"
 	}
 	out := make([]Note, 0, len(nodes))
 	for _, n := range nodes {
@@ -288,9 +313,9 @@ func AsObsidian(nodes []Node, edges []Edge) []Note {
 			fmt.Fprintf(&b, "moodle: %s\n", yamlString(n.URL))
 		}
 		if d := due(n); d > 0 {
-			fmt.Fprintf(&b, "due: %s\n", time.Unix(d, 0).UTC().Format(time.RFC3339))
+			fmt.Fprintf(&b, "due: %s\n", yamlString(FormatTime(d, loc)))
 		}
-		fmt.Fprintf(&b, "tags: [moodlemcp/%s]\n---\n\n# %s\n", n.Kind, n.Label)
+		fmt.Fprintf(&b, "tags: [moodlemcp/%s]\n---\n\n# %s\n", n.Kind, mdText(strings.Join(strings.Fields(n.Label), " ")))
 		if n.Stale {
 			b.WriteString("\nNo longer in Moodle (stale).\n")
 		}

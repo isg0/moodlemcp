@@ -292,9 +292,18 @@ func DeniedReason(function string) string {
 	}
 	for _, w := range denyWords {
 		for part := range strings.SplitSeq(function, "_") {
-			if part == w {
-				return "writes, administrates or reaches private data (" + w + ")"
+			if part != w {
+				continue
 			}
+			switch w {
+			case "enrol", "unenrol", "message": //nolint:misspell // British on purpose: Moodle's words
+				// Enrollment and messaging are areas, not writes:
+				// "message_popup_get_popup_notifications" only reads.
+				return "area " + strings.TrimPrefix(w, "un") + " is never reached"
+			case "key", "token", "autologin":
+				return "reaches keys or credentials (" + w + ")"
+			}
+			return "writes, administrates or reaches private data (" + w + ")"
 		}
 	}
 	return "not on the read-only allowlist"
