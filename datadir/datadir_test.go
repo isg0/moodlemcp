@@ -25,7 +25,10 @@ func TestCleanNameTable(t *testing.T) {
 	long := strings.Repeat("ä", 100) + ".pdf"
 	for _, tc := range []struct{ in, want string }{
 		{"Blatt 1.pdf", "Blatt 1.pdf"},
-		{"a/b\\c:d*e?f\"g<h>i|j.txt", "abcdefghij.txt"},
+		{"a/b\\c:d*e?f\"g<h>i|j.txt", "a-b-cdefghij.txt"},
+		// A slash between two parts of a name stays visible.
+		{"WiSe 2026/27", "WiSe 2026-27"},
+		{"Tipps / Tools", "Tipps - Tools"},
 		{"..", "_"},
 		{".", "_"},
 		{"", "_"},
@@ -99,6 +102,38 @@ func TestNamerSuffixesCaseCollisions(t *testing.T) {
 	other := n.Name("c/t", "a.PDF", "x2")
 	if a != "A.pdf" || b != "a [x2].PDF" || again != "A.pdf" || other != "a.PDF" {
 		t.Errorf("names %q %q %q %q", a, b, again, other)
+	}
+}
+
+// A link namer suffixes a collision with " (id)", which Obsidian and
+// Markdown links take.
+func TestLinkNamerSuffix(t *testing.T) {
+	t.Parallel()
+	n := datadir.NewLinkNamer()
+	a := n.Name("topic", "Slide", "x1")
+	b := n.Name("topic", "slide", "x2")
+	if a != "Slide" || b != "slide (x2)" {
+		t.Errorf("names %q %q", a, b)
+	}
+}
+
+// A file name without an extension gets the one of its MIME type.
+func TestWithExt(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, mime, want string }{
+		{"Skript", "application/pdf", "Skript.pdf"},
+		{"Skript", "application/pdf; charset=binary", "Skript.pdf"},
+		{"Folien", "application/vnd.openxmlformats-officedocument.presentationml.presentation", "Folien.pptx"},
+		{"Notes", "text/plain", "Notes.txt"},
+		{"Skript.pdf", "application/pdf", "Skript.pdf"},
+		{"Version 1.2", "application/pdf", "Version 1.2.pdf"},
+		{"data", "application/x-unknown", "data"},
+		{"data", "", "data"},
+		{"bild.PNG", "image/png", "bild.PNG"},
+	} {
+		if got := datadir.WithExt(tc.name, tc.mime); got != tc.want {
+			t.Errorf("WithExt(%q, %q) = %q, want %q", tc.name, tc.mime, got, tc.want)
+		}
 	}
 }
 

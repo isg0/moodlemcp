@@ -337,7 +337,8 @@ func (d *Dir) place(tmp, rel string, mode Mode) error {
 // CleanName makes one part of a path from a name Moodle gives (a course,
 // section, activity or file name) that is valid on every system and stays
 // the same when cleaned again: invalid UTF-8, control characters and
-// <>:"/\|? and * are dropped, spaces at both ends and dots at the end go,
+// <>:"|? and * are dropped, / and \ become - ("WiSe 2026/27" is
+// "WiSe 2026-27"), spaces at both ends and dots at the end go,
 // an empty name or a dot name is "_", a reserved Windows name (CON, PRN,
 // AUX, NUL, COM0-9, LPT0-9, CONIN$, CONOUT$, also with an extension) and a
 // name of moodlemcp's own files get "_" in front, and a name longer than
@@ -345,7 +346,10 @@ func (d *Dir) place(tmp, rel string, mode Mode) error {
 func CleanName(s string) string {
 	s = strings.ToValidUTF8(s, "_")
 	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || strings.ContainsRune(`<>:"/\|?*`, r) {
+		switch {
+		case r == '/' || r == '\\':
+			return '-'
+		case unicode.IsControl(r) || strings.ContainsRune(`<>:"|?*`, r):
 			return -1
 		}
 		return r
@@ -474,10 +478,20 @@ func cleanCut(s string, n int) string {
 // tell A.pdf from a.PDF): the first keeps its name, a later one gets the
 // stable suffix " [id]" before its extension, so a second run maps every
 // file to the same path. It is not safe for concurrent use.
-type Namer struct{ taken map[string]map[string]string }
+type Namer struct {
+	taken       map[string]map[string]string
+	open, close string
+}
 
 // NewNamer returns an empty Namer.
-func NewNamer() *Namer { return &Namer{taken: map[string]map[string]string{}} }
+func NewNamer() *Namer { return &Namer{taken: map[string]map[string]string{}, open: " [", close: "]"} }
+
+// NewLinkNamer returns an empty Namer whose suffix is " (id)": names that
+// stand in links (Obsidian and Markdown refuse [ and ] in a link
+// target).
+func NewLinkNamer() *Namer {
+	return &Namer{taken: map[string]map[string]string{}, open: " (", close: ")"}
+}
 
 // Name returns the name of the entry id called name in folder dir.
 func (n *Namer) Name(dir, name, id string) string {
@@ -492,8 +506,51 @@ func (n *Namer) Name(dir, name, id string) string {
 		return name
 	}
 	stem, ext := splitExt(name)
-	suffix := " [" + id + "]"
+	suffix := n.open + id + n.close
 	name = trimName(cutBytes(stem, MaxNameBytes-len(ext)-len(suffix))) + suffix + ext
 	in[strings.ToLower(name)] = id
 	return name
+}
+
+// mimeExts are the extensions of the MIME types course files come in.
+var mimeExts = map[string]string{
+	"application/pdf":    ".pdf",
+	"application/msword": ".doc",
+	"application/vnd.openxmlformats-officedocument.wordprocessingml.document":   ".docx",
+	"application/vnd.ms-powerpoint":                                             ".ppt",
+	"application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+	"application/vnd.ms-excel":                                                  ".xls",
+	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":         ".xlsx",
+	"application/vnd.oasis.opendocument.text":                                   ".odt",
+	"application/vnd.oasis.opendocument.presentation":                           ".odp",
+	"application/vnd.oasis.opendocument.spreadsheet":                            ".ods",
+	"application/rtf": ".rtf", "text/rtf": ".rtf", "application/zip": ".zip", "application/x-zip-compressed": ".zip",
+	"application/gzip": ".gz", "application/x-tar": ".tar", "application/x-7z-compressed": ".7z", "application/vnd.rar": ".rar",
+	"application/json": ".json", "application/xml": ".xml", "text/xml": ".xml", "application/x-ipynb+json": ".ipynb",
+	"application/epub+zip": ".epub", "application/x-tex": ".tex", "text/x-tex": ".tex",
+	"text/plain": ".txt", "text/markdown": ".md", "text/csv": ".csv", "text/html": ".html", "text/x-python": ".py", "text/x-java": ".java",
+	"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp", "image/svg+xml": ".svg", "image/bmp": ".bmp",
+	"audio/mpeg": ".mp3", "audio/mp4": ".m4a", "audio/wav": ".wav", "video/mp4": ".mp4", "video/webm": ".webm", "video/quicktime": ".mov",
+}
+
+// WithExt gives a file name without an extension the one of its MIME
+// type ("Skript", application/pdf: "Skript.pdf"), so the system opens it.
+// A name with a known extension, or of an unknown type, stays as it is.
+func WithExt(name, mime string) string {
+	mime = strings.ToLower(strings.TrimSpace(strings.Split(mime, ";")[0]))
+	ext, ok := mimeExts[mime]
+	if !ok {
+		return name
+	}
+	_, have := splitExt(name)
+	have = strings.ToLower(have)
+	if have == ext || have == ".jpeg" && ext == ".jpg" || have == ".htm" && ext == ".html" {
+		return name
+	}
+	for _, e := range mimeExts {
+		if have == e {
+			return name
+		}
+	}
+	return name + ext
 }

@@ -41,11 +41,11 @@ const ToolDownload = "moodle_download"
 // default.
 type DownloadLimits struct {
 	// FileBytes caps one file, also on the stream (default 100 MB).
-	FileBytes int64
+	FileBytes int64 `json:"fileBytes"`
 	// Files caps the files fetched in one call (default 200).
-	Files int
+	Files int `json:"files"`
 	// TotalBytes caps the bytes fetched in one call (default 500 MB).
-	TotalBytes int64
+	TotalBytes int64 `json:"totalBytes"`
 }
 
 // Defaults of the download options.
@@ -61,8 +61,11 @@ const (
 	downloadTransfers = 2
 	// maxManifestBytes caps the manifest read.
 	maxManifestBytes = 32 << 20
-	// maxDownloadLines caps the file lines of an answer.
-	maxDownloadLines = 150
+	// maxDownloadLines caps the file and link lines of an answer with
+	// detail full; maxDownloadLinesConcise and maxDownloadLinks without.
+	maxDownloadLines        = 150
+	maxDownloadLinesConcise = 30
+	maxDownloadLinks        = 20
 )
 
 func (l DownloadLimits) withDefaults() DownloadLimits {
@@ -216,10 +219,14 @@ type downloadOut struct {
 	Bytes    downloadBytes    `json:"bytes"`
 	Files    []downloadFile   `json:"files"`
 	// FilesOmitted counts the file lines left out (unchanged ones without
-	// detail full, and those over maxDownloadLines).
+	// detail full, and those over the cap: 30, with detail full 150);
+	// Totals counts them all.
 	FilesOmitted int            `json:"filesOmitted,omitempty"`
 	Links        []downloadLink `json:"links,omitempty"`
-	Note         string         `json:"note,omitempty"`
+	// LinksOmitted counts the links left out (over 20, with detail full
+	// 150).
+	LinksOmitted int    `json:"linksOmitted,omitempty"`
+	Note         string `json:"note,omitempty"`
 }
 
 func (k *kit) downloadTool() *Tool {
@@ -536,7 +543,13 @@ func (c *call) download(k *kit, in downloadIn) (any, error) {
 		out.Courses[i].Subject = subjectBy
 		out.Courses[i].Folder = shown(out.Courses[i].Folder)
 	}
-	out.Links = links
+	full := wantsFull(in.Detail)
+	lines, linkCap := maxDownloadLinesConcise, maxDownloadLinks
+	if full {
+		lines, linkCap = maxDownloadLines, maxDownloadLines
+	}
+	out.Links = links[:min(len(links), linkCap)]
+	out.LinksOmitted = len(links) - len(out.Links)
 	man, manNote := readManifest(dl)
 	out.Note = manNote
 	limits := k.reg.opts.DownloadLimits.withDefaults()
@@ -566,11 +579,10 @@ func (c *call) download(k *kit, in downloadIn) (any, error) {
 			probs.note("the manifest could not be written: " + diskReason(err) + "; the next download may fetch these files again")
 		}
 	}
-	full := wantsFull(in.Detail)
 	for _, it := range items {
 		out.Totals[it.status]++
 		out.Bytes.Written += it.written
-		if it.status == dlUnchanged && !full || len(out.Files) >= maxDownloadLines {
+		if it.status == dlUnchanged && !full || len(out.Files) >= lines {
 			out.FilesOmitted++
 			continue
 		}
@@ -806,7 +818,7 @@ func (p *planCourse) module(mod moodle.Module, contextID int64, secName string, 
 				parts = append(parts, p.name(parts, sub, "dir"))
 			}
 		}
-		parts = append(parts, p.name(parts, cmp.Or(f.FileName, "file"), shortHash(path)))
+		parts = append(parts, p.name(parts, datadir.WithExt(cmp.Or(f.FileName, "file"), f.MimeType), shortHash(path)))
 		rel, ok := datadir.Join(parts...)
 		if !ok {
 			it.status, it.reason = dlFailed, "the path would be too long; use a shorter into"
