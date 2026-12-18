@@ -67,13 +67,17 @@ type dueCounts struct {
 	Teaching     int `json:"teaching"`
 	// OpenLater counts the listed quizzes open now whose deadline is
 	// after the window, or that have none (afterWindow): they are not
-	// due in the window, though they are in total.
+	// due in the window and counted here only, as moodle_overview does.
 	OpenLater int `json:"openLater"`
 }
 
 func countDue(items []dueItem) dueCounts {
 	var n dueCounts
 	for _, it := range items {
+		if it.AfterWindow {
+			n.OpenLater++
+			continue
+		}
 		n.Total++
 		switch it.Kind {
 		case "assignment":
@@ -88,9 +92,6 @@ func countDue(items []dueItem) dueCounts {
 		}
 		if it.Overdue {
 			n.Overdue++
-		}
-		if it.AfterWindow {
-			n.OpenLater++
 		}
 		switch it.Status {
 		case "not_submitted", "reopened", "not_attempted":

@@ -103,8 +103,9 @@ only.
 Quizzes that close after the window: in `moodle_overview`, a quiz open now
 that closes after the window (or never) is listed with `afterWindow` and
 counted in `counts.openLater`, not as due. A `note` names the `days` of
-`moodle_due` that reach it. `moodle_due` also counts the open quizzes due
-after the window in `counts.openLater`.
+`moodle_due` that reach it. `moodle_due` lists them too and counts them
+the same way: in `counts.openLater` only, not in `total` or
+`needsAction`, so both tools agree on what needs action in the window.
 
 ## Teacher and tutor tools
 

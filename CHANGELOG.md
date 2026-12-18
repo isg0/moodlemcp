@@ -54,6 +54,9 @@ The first public release.
   ending 30 September no longer takes in a course that starts on 1
   October at midnight. Only without a known zone does a date cover its
   day in every time zone.
+- `moodle_due` counts a quiz open now that closes after the window in
+  `openLater` only, as `moodle_overview` does, so the two agree on
+  `needsAction`.
 
 ### Upgrading from a development build
 

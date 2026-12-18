@@ -140,9 +140,9 @@ func (k *kit) overviewTool() *Tool {
 				oc.count(items)
 				out.Courses = append(out.Courses, oc)
 			}
-			n := countDue(slices.DeleteFunc(slices.Clone(items), func(it dueItem) bool { return it.AfterWindow }))
+			n := countDue(items)
 			out.Counts = overviewCounts{Courses: len(cs), Due: n.Total, NeedsAction: n.NeedsAction, Overdue: n.Overdue, Teaching: n.Teaching,
-				OpenLater: len(items) - n.Total}
+				OpenLater: n.OpenLater}
 			out.Note = joinNote(out.Note, c.openLaterNote(items, now))
 			for _, it := range items {
 				if !isFull && len(out.Next) >= maxNextItems {
