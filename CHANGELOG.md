@@ -49,8 +49,11 @@ The first public release.
   longer counts as a sheet and exam points no longer add to sheet points.
   Shares and gaps are per course, so courses on different point scales
   never pool their points; several courses are combined by averaging the
-  courses' shares. Shares come from recorded points only: ungraded tasks
-  and tasks of unknown points have none, and no task count stands in.
+  shares of the courses with both sheets and exams with points
+  (`averagedOver`, a note when there are none), so a course without
+  exams no longer changes the comparison. Shares come from recorded
+  points only: ungraded tasks and tasks of unknown points have none, and
+  no task count stands in.
   The answer is concise by default (shares, counts and gaps per course);
   `detail: "full"` adds topics and examples with each task's
   `pointsSource`, which node answers show too. A task's id follows its
@@ -289,6 +292,30 @@ The first public release.
 - A TeX math font whose ToUnicode map writes each code as its own ASCII
   character reads by its glyph names: AMS "⊊" no longer comes out as "&",
   nor "ℕ" as "N". Markdown sidecars are written again.
+- The glyph names of TeX's math fonts (cmsy, cmmi, cmex, msam, msbm) come
+  from a table generated from published TeX Live files (the fonts' AFM
+  files, LaTeX's symbol declarations, unicode-math's command table)
+  instead of a hand-made list, so every AMS name is known: msbm
+  "subsetornoteql" reads "⫋", not "&". Names that mean different
+  symbols in different fonts read by their font (AMS "triangle" is "▵",
+  cmsy's "△"), a ToUnicode entry that is a control character or space
+  gives way to the glyph name too, and `go generate ./doctext` rebuilds
+  the table.
+- Capital letters of TeX's symbol fonts (cmsy, lmsy, rsfs), which is how
+  `\mathcal` sets them, read as script capitals ("𝒢_n", "ℋ"). Markdown
+  sidecars are written again.
+- LaTeXiT payloads that figure programs write into a formula's label
+  (`<latexit sha1_base64="...">AAAB...</latexit>`) and other base64 runs
+  of 120 characters or more leave PDF text; invisible text, such as the
+  recognized text of a scanned page, stays.
+- `moodle_graph_query` `node` answers its links in groups by direction,
+  edge and kind of linked node, each with its total and a cap of its own
+  (`limit`, default 10; `more` counts the rest), so a file's tasks are no
+  longer hidden behind 30 headings.
+- Outline entries that repeat the one before them (the same title at the
+  same level or below, such as the parts of a long table of contents,
+  each titled "Contents") are one entry over all their pages. Markdown
+  sidecars and stored graphs are made again.
 
 ### Upgrading from a development build
 

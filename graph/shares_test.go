@@ -82,10 +82,9 @@ func typeIn(ct graph.CourseTypes, label string) graph.TaskType {
 
 // Shares and gaps are each course's own: adding courses of other point
 // scales to the question changes neither. Several courses combine by
-// averaging the courses' shares (over the courses with such documents),
-// never by pooling points, so old exams in one course and sheets in
-// another still show their gaps. A course without graded sheets has no
-// gaps of its own.
+// averaging the shares of the courses with both sheets and exams with
+// points, never by pooling points, and gaps stay per course. A course
+// without graded sheets has no gaps of its own.
 func TestTaskTypesPerCourse(t *testing.T) {
 	t.Parallel()
 	s, _ := open(t)
@@ -145,10 +144,12 @@ func TestTaskTypesPerCourse(t *testing.T) {
 		got.UnknownPoints != 0 {
 		t.Errorf("course 3 ungraded in-class task: %+v", got)
 	}
-	// Combined: sheets of courses 1 and 2, exams of courses 1 and 3.
+	// Combined: only course 1 has both sheets and exams with points, so
+	// the shares are its own; course 2's sheets and course 3's exam make
+	// up no gaps. Tasks and courses still count every course asked.
 	cb := three.Combined
-	if cb == nil {
-		t.Fatal("no combined answer")
+	if cb == nil || !slices.Equal(cb.AveragedOver, []int64{1}) || cb.Note != "" {
+		t.Fatalf("combined: %+v", cb)
 	}
 	byLabel := map[string]graph.CombinedType{}
 	for _, ty := range cb.Types {
@@ -160,19 +161,32 @@ func TestTaskTypesPerCourse(t *testing.T) {
 		tasks       int
 		courses     []int64
 	}{
-		{"Induktionsbeweis", 0.31, 0.17, 4, []int64{1, 2}},
-		{"Schubfachprinzip", 0.29, 0, 2, []int64{1}},
-		{"Rekursion auflösen", 0, 0.43, 2, []int64{1, 3}},
-		{"Solving recurrences", 0.4, 0.4, 4, []int64{2, 3}},
+		{"Induktionsbeweis", 0.42, 0.33, 4, []int64{1, 2}},
+		{"Schubfachprinzip", 0.58, 0, 2, []int64{1}},
+		{"Rekursion auflösen", 0, 0.67, 2, []int64{1, 3}},
+		{"Solving recurrences", 0, 0, 4, []int64{2, 3}},
 		{"Erwartungswert berechnen", 0, 0, 1, []int64{3}},
 	} {
 		got := byLabel[tc.label]
-		if got.SheetShare != tc.sheet || got.ExamShare != tc.exam || got.Tasks != tc.tasks || !slices.Equal(got.Courses, tc.courses) {
+		if got.SheetShare == nil || got.ExamShare == nil || *got.SheetShare != tc.sheet || *got.ExamShare != tc.exam ||
+			got.Tasks != tc.tasks || !slices.Equal(got.Courses, tc.courses) {
 			t.Errorf("combined %s: %+v", tc.label, got)
 		}
 	}
-	if len(cb.Gaps) != 1 || cb.Gaps[0].Label != "Rekursion auflösen" || cb.Gaps[0].ExamShare != 0.43 {
-		t.Errorf("combined gaps: %+v", cb.Gaps)
+	// A sheet-only and an exam-only course: no course has both, so no
+	// combined shares, and a note says why.
+	apart, err := s.TaskTypes(ctx, []int64{2, 3}, 10, false)
+	if err != nil || apart.Combined == nil || apart.Combined.Note == "" || len(apart.Combined.AveragedOver) != 0 ||
+		len(apart.Combined.Types) != 4 {
+		t.Fatalf("courses 2 and 3: %+v %v", apart.Combined, err)
+	}
+	for _, ty := range apart.Combined.Types {
+		if ty.SheetShare != nil || ty.ExamShare != nil {
+			t.Errorf("courses 2 and 3 share %+v", ty)
+		}
+	}
+	if lim, _ := s.TaskTypes(ctx, []int64{1, 2, 3}, 2, false); len(lim.Combined.Types) != 2 || lim.Combined.Types[0].Label != "Induktionsbeweis" {
+		t.Errorf("combined with limit 2: %+v", lim.Combined.Types)
 	}
 	// Exams without any graded sheet in the courses asked: no gaps.
 	if only, _ := s.TaskTypes(ctx, []int64{3}, 10, false); len(only.Courses[0].Gaps) != 0 {

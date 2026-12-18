@@ -85,7 +85,8 @@ func outline(d *Doc) []Section {
 	if len(hs) == 0 && d.Unit != UnitLine {
 		hs = unitHeadings(d)
 	}
-	if len(hs) == 0 {
+	blocks := len(hs) == 0 // entries cut by size, which split on purpose
+	if blocks {
 		hs = blockHeadings(d.lines)
 	}
 	slices.SortStableFunc(hs, func(a, b heading) int {
@@ -95,7 +96,33 @@ func outline(d *Doc) []Section {
 		return a.level - b.level
 	})
 	hs = slices.CompactFunc(hs, func(a, b heading) bool { return a.line == b.line && a.title == b.title })
-	return sections(d, splitLarge(d, hs))
+	hs = splitLarge(d, hs)
+	if !blocks {
+		hs = dropRepeated(hs)
+	}
+	return sections(d, hs)
+}
+
+// dropRepeated leaves out each heading that repeats the one kept before
+// it (repeated), so that the kept entry reaches over the pages of both.
+func dropRepeated(hs []heading) []heading {
+	out := hs[:0]
+	for _, h := range hs {
+		if n := len(out); n > 0 && repeated(out[n-1], h) {
+			continue
+		}
+		out = append(out, h)
+	}
+	return out
+}
+
+// repeated tells whether heading b, right after a, repeats it: the same
+// title at the same level or below (the parts of a long table of
+// contents, each titled "Contents", and the parts it is cut into by
+// size). A heading above a starts a new part and stays; entries named by
+// their pages are cut by size on purpose and stay apart.
+func repeated(a, b heading) bool {
+	return b.level >= a.level && a.title != pagesTitle && strings.EqualFold(strings.TrimSpace(a.title), strings.TrimSpace(b.title))
 }
 
 // splitLarge gives a part of a paged document that runs over
@@ -745,7 +772,8 @@ const flatTitle = 60
 
 // unitHeadings gives every page, slide or sheet an entry: its own title,
 // else its first line of text. Consecutive pages with the same title
-// share one entry, which reaches over all of them.
+// share one entry, which reaches over all of them; untitled pages (named
+// by their pages) do so up to maxRunRunes.
 func unitHeadings(d *Doc) []heading {
 	var hs []heading
 	var last string

@@ -30,6 +30,9 @@ const (
 const (
 	defaultGraphLimit = 30
 	maxGraphLimit     = 100
+	// nodeGroupLimit caps the links of each group a node answers
+	// (limit sets it).
+	nodeGroupLimit = 10
 )
 
 type graphQueryIn struct {
@@ -55,9 +58,10 @@ type graphQueryOut struct {
 	Overlap      []graph.Overlap `json:"overlap,omitempty"`
 	Practice     *graph.Practice `json:"practice,omitempty"`
 	Node         *graph.Item     `json:"node,omitempty"`
-	Links        []graph.Link    `json:"links,omitempty"`
-	Hits         []graph.Item    `json:"hits,omitempty"`
-	Stats        *graph.Stats    `json:"stats,omitempty"`
+	// Links are the node's links by direction, edge and node kind.
+	Links []graph.LinkGroup `json:"links,omitempty"`
+	Hits  []graph.Item      `json:"hits,omitempty"`
+	Stats *graph.Stats      `json:"stats,omitempty"`
 	// TaskTypes answers task_types: per course, and combined.
 	TaskTypes *graph.TaskTypes `json:"taskTypes,omitempty"`
 	Note      string           `json:"note,omitempty"`
@@ -73,7 +77,7 @@ func (k *kit) graphQueryTool() *Tool {
 		"topic":  strProp("topic id or name, German or English", 2, 200),
 		"id":     strProp("node id", 3, 400),
 		"text":   strProp("words (any)", 2, 200),
-		"limit":  intProp("most items (default 30)", 1, maxGraphLimit),
+		"limit":  intProp("most items (default 30; node: 10 a group)", 1, maxGraphLimit),
 		"detail": detailProp(),
 	}, "ask")
 	return graphTool(k, ToolGraphQuery, "Query the course graph",
@@ -121,9 +125,11 @@ func (o *graphQueryOut) dueAt(loc *time.Location) {
 			o.Node.DueAt = graph.FormatTime(o.Node.Due, loc)
 		}
 	}
-	for i := range o.Links {
-		if d := o.Links[i].Node.Due; d > 0 {
-			o.Links[i].Node.DueAt = graph.FormatTime(d, loc)
+	for _, g := range o.Links {
+		for i := range g.Links {
+			if d := g.Links[i].Node.Due; d > 0 {
+				g.Links[i].Node.DueAt = graph.FormatTime(d, loc)
+			}
 		}
 	}
 	if m := o.Material; m != nil {
@@ -185,12 +191,13 @@ func (c *call) graphQuery(st *graph.Store, in graphQueryIn, now int64) (*graphQu
 			return nil, errGraphNeeds(in.Ask, "id")
 		}
 		var n graph.Item
-		n, out.Links, err = st.Neighbors(c.ctx, in.ID, limit)
+		n, out.Links, err = st.Neighbors(c.ctx, in.ID, cmp.Or(in.Limit, nodeGroupLimit), func(course int64) bool {
+			return c.graphAllowed(graph.Item{CourseID: course})
+		})
 		if err == nil && !c.graphAllowed(n) {
-			err = graph.ErrNoNode
+			err, out.Links = graph.ErrNoNode, nil
 		}
 		out.Node = &n
-		out.Links = slices.DeleteFunc(out.Links, func(l graph.Link) bool { return !c.graphAllowed(l.Node) })
 	case askSearch:
 		if in.Text == "" {
 			return nil, errGraphNeeds(in.Ask, "text")

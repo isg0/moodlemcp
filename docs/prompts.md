@@ -86,9 +86,11 @@ the tasks by type, the method a task asks for rather than its wording.
   with another type moves to it, and op `remove` takes back a wrong one.
   `moodle_graph_query` with `ask: "task_types"` gives sheet and exam
   figures apart per type and course, with each type's share of a
-  document's points (from recorded points only) and the `gaps`; with
-  several courses, `combined` averages the courses' shares, so old exams
-  in one course and sheets in another still compare. The Obsidian export puts the types in `task_type/` with
+  document's points (from recorded points only) and the `gaps` per
+  course; with several courses, `combined` averages the shares of the
+  courses with both sheets and exams with points, and when old exams and
+  sheets are in different courses the prompt compares each course's own
+  shares. The Obsidian export puts the types in `task_type/` with
   the tag `moodlemcp/task_type`. Without a data folder the prompt names
   the graph tools as not offered.
 - **Formulas.** A drawn bar the reader could not place shows as

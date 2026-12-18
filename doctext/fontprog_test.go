@@ -435,7 +435,7 @@ func TestPDFMathFontBuiltinEncoding(t *testing.T) {
 				"BT /F5 10 Tf 72 660 Td (\\130\\060\\000) Tj /F3 10 Tf ( x) Tj ET\n" +
 				"BT /F3 10 Tf 72 640 Td (x \\075) Tj /F2 10 Tf (\\062) Tj /F3 10 Tf ( P) Tj ET\n"
 			got := readAll(t, extract(t, fontsPDF(t, p, content, fonts...)))
-			for _, want := range []string{"for all 0 ≤ n ≤ 6 and P,Q ∈ ℝ", "x ∉ ℕ φ → ℂ \\ {0}", "∑( x", "x ∉ P"} {
+			for _, want := range []string{"for all 0 ≤ n ≤ 6 and P,Q ∈ ℝ", "x ∉ ℕ ϕ → ℂ \\ {0}", "∑( x", "x ∉ P"} {
 				if !strings.Contains(got, want) {
 					t.Errorf("got %q, want %q", got, want)
 				}
@@ -662,7 +662,7 @@ func TestPDFTrueTypeGlyphNames(t *testing.T) {
 			}
 		})
 	}
-	for name, want := range map[string]rune{"coproductdisplay": '∐', "unionsqtext": '⊔', "nosuchbig": 0} {
+	for name, want := range map[string]rune{"coproductdisplay": '∐', "unionsqtext": '⨆', "nosuchbig": 0} {
 		if got := glyphRune(name); got != want {
 			t.Errorf("glyphRune(%q) = %q, want %q", name, got, want)
 		}

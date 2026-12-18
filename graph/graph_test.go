@@ -288,11 +288,12 @@ func TestQueries(t *testing.T) {
 	if p, _ := s.Practice(ctx, 1, 999_999, 20); len(p.Deadlines) != 0 {
 		t.Errorf("a past deadline to practice for: %+v", p.Deadlines)
 	}
-	n, links, err := s.Neighbors(ctx, "section:10", 50)
+	n, groups, err := s.Neighbors(ctx, "section:10", 50, nil)
+	links := flatLinks(groups)
 	if err != nil || n.ID != "section:10" || len(links) != 3 {
 		t.Fatalf("neighbors = %+v %+v %v", n, links, err)
 	}
-	if _, _, err := s.Neighbors(ctx, "nope", 5); !errors.Is(err, graph.ErrNoNode) {
+	if _, _, err := s.Neighbors(ctx, "nope", 5, nil); !errors.Is(err, graph.ErrNoNode) {
 		t.Errorf("neighbors of a missing node: %v", err)
 	}
 	hits, err := s.Search(ctx, "übungsblatt", 10)
@@ -488,7 +489,7 @@ func TestClosedStoreAnswersErrors(t *testing.T) {
 		"Material":  func() error { _, err := s.Material(ctx, "topic:eigenwerte", 5); return err },
 		"Overlap":   func() error { _, err := s.Overlap(ctx, nil, 5); return err },
 		"Practice":  func() error { _, err := s.Practice(ctx, 1, 0, 5); return err },
-		"Neighbors": func() error { _, _, err := s.Neighbors(ctx, "course:1", 5); return err },
+		"Neighbors": func() error { _, _, err := s.Neighbors(ctx, "course:1", 5, nil); return err },
 		"Search":    func() error { _, err := s.Search(ctx, "x y", 5); return err },
 		"Stats":     func() error { _, err := s.Stats(ctx); return err },
 		"Snapshot":  func() error { _, _, err := s.Snapshot(ctx, 0, false); return err },

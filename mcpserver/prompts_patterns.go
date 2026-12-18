@@ -117,8 +117,10 @@ func examPatterns(a map[string]string) string {
 			recordTypes("task (subtasks where the exam gives points per subtask)", `doc: "exam" for an old exam, "mock" for a mock exam`)+
 			fmt.Sprintf(" Compare with the exercise sheets: %s ask \"task_types\" with the courseIds gives sheet and exam "+
 				"figures apart per type and course (tasks, documents, points, and the share of each document's points, from "+
-				"recorded points only) and the gaps; when old exams and sheets are in different courses, read combined (the "+
-				"courses' shares averaged). Sheet types come from the exercise_patterns prompt, or record them now the same way.",
+				"recorded points only) and each course's gaps; combined averages the shares of the courses with both sheets "+
+				"and exams with points. When old exams and sheets are in different courses, compare each course's own "+
+				"shares (shares compare documents of different scales). Sheet types come from the exercise_patterns prompt, "+
+				"or record them now the same way.",
 				tools.ToolGraphQuery),
 		"Name the gaps: the answer's gaps (types exams weigh at least twice as much as the sheets: asked in exams, barely "+
 			"practiced), and sheet types the exams never asked.",

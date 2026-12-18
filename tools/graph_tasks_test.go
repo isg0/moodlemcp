@@ -157,9 +157,14 @@ func TestGraphTaskRetypeAndRemove(t *testing.T) {
 		t.Errorf("links of the removed task: %v", res[1])
 	}
 	n := graphCall(t, e, tools.ToolGraphQuery, `{"ask":"node","id":"file:902/blatt1.md"}`)
-	for _, l := range list(n["links"]) {
-		if strings.HasPrefix(obj(obj(l)["node"])["id"].(string), "task:") {
-			t.Errorf("the sheet still links the task: %v", l)
+	for _, g := range list(n["links"]) {
+		if obj(g)["nodeKind"] == "task" {
+			t.Errorf("the sheet still links the task: %v", g)
+		}
+		for _, l := range list(obj(g)["links"]) {
+			if strings.HasPrefix(obj(obj(l)["node"])["id"].(string), "task:") {
+				t.Errorf("the sheet still links the task: %v", l)
+			}
 		}
 	}
 	if h := graphCall(t, e, tools.ToolGraphQuery, `{"ask":"search","text":"Aufgabe"}`); len(list(h["hits"])) == 0 {
@@ -218,8 +223,8 @@ func courseTypes(q map[string]any, i int) []any {
 	return list(obj(list(obj(q["taskTypes"])["courses"])[i])["types"])
 }
 
-// task_types answers each course apart and, for several, their shares
-// averaged; concise (the default) leaves out the topics and examples,
+// task_types answers each course apart and, for several, the shares of
+// the courses with sheets and exams averaged; concise (the default) leaves out the topics and examples,
 // which full adds with each example's points source. The same task
 // written on its file and on a heading of it is one task that moves. A
 // derived node's refusal says it was derived, and a course without
@@ -256,16 +261,22 @@ func TestGraphTaskTypesPerCourseAndDetail(t *testing.T) {
 			}
 		}
 	}
-	// Course 13: Selektion 0.5 of the sheet; the other course's only
-	// task is a Verbund task now. Averaged over the two courses' sheets.
+	// Only course 13 has sheets and exams with points, so the combined
+	// shares are its own (Selektion 0.5 of the sheet); the other course's
+	// only task, a Verbund task now, counts in tasks but not in the
+	// shares, and gaps stay per course.
+	combined := obj(obj(concise["taskTypes"])["combined"])
+	if over := list(combined["averagedOver"]); len(over) != 1 || over[0] != float64(13) || combined["gaps"] != nil {
+		t.Errorf("combined: %v", combined)
+	}
 	comb := map[string]map[string]any{}
-	for _, ty := range list(obj(obj(concise["taskTypes"])["combined"])["types"]) {
+	for _, ty := range list(combined["types"]) {
 		comb[obj(ty)["label"].(string)] = obj(ty)
 	}
-	if sel := comb["Selektion auswerten"]; sel["sheetShare"] != 0.25 || len(list(sel["courses"])) != 1 {
+	if sel := comb["Selektion auswerten"]; sel["sheetShare"] != 0.5 || len(list(sel["courses"])) != 1 {
 		t.Errorf("combined Selektion: %v", sel)
 	}
-	if join := comb["Verbund bilden"]; join["sheetShare"] != 0.75 || join["examShare"] != 1.0 || join["tasks"] != float64(3) {
+	if join := comb["Verbund bilden"]; join["sheetShare"] != 0.5 || join["examShare"] != 1.0 || join["tasks"] != float64(3) {
 		t.Errorf("combined Verbund: %v", join)
 	}
 	full := graphCall(t, e, tools.ToolGraphQuery, `{"ask":"task_types","courseIds":[13,`+algo+`],"detail":"full"}`)
@@ -282,6 +293,23 @@ func TestGraphTaskTypesPerCourseAndDetail(t *testing.T) {
 	}
 	if a, b := len(mustJSON(t, concise)), len(mustJSON(t, full)); a >= b {
 		t.Errorf("concise answer %d bytes, full %d", a, b)
+	}
+	// The sheet's links by kind: its two tasks are one group, capped by
+	// limit with the rest counted in more.
+	sheet := graphCall(t, e, tools.ToolGraphQuery, `{"ask":"node","id":"file:902/blatt1.md","limit":1}`)
+	tasks := 0
+	for _, g := range list(sheet["links"]) {
+		if g := obj(g); g["nodeKind"] == "task" {
+			tasks++
+			if g["dir"] != "out" || g["kind"] != "contains" || g["total"] != float64(2) || g["more"] != float64(1) || len(list(g["links"])) != 1 {
+				t.Errorf("the sheet's tasks: %v", g)
+			}
+		} else if len(list(g["links"])) > 1 {
+			t.Errorf("a group over the limit: %v", g)
+		}
+	}
+	if tasks != 1 {
+		t.Errorf("the sheet's links: %v", sheet["links"])
 	}
 	n := graphCall(t, e, tools.ToolGraphQuery, `{"ask":"node","id":"`+obj(res[0])["id"].(string)+`"}`)
 	if obj(n["node"])["pointsSource"] != "assignment" || obj(n["node"])["points"] != float64(10) {
