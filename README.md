@@ -538,8 +538,8 @@ The full version, with every limit:
 - **Write results show Moodle's answer.** A write that Moodle accepted
   with warnings, or whose answer never came back, says so.
 - **Allowlists.** The generic call runs only allowlisted read functions,
-  only for your own user id, and strips e-mail addresses and other
-  people's user ids. Each tool may call only the Moodle functions it
+  only for your own user id, and strips e-mail addresses (also inside
+  text) and other people's user ids. Each tool may call only the Moodle functions it
   declares.
 - **Course files come only from the course.** A file must belong to the
   course you name. Files are read in memory with size limits and never
@@ -553,6 +553,9 @@ The full version, with every limit:
 - **Nothing is stored unless you choose a folder.** Every answer is read
   live. Only `moodle_download` and the graph tools write, and only into
   the data folder or a folder you approved.
+- **Meeting passcodes stay out.** Answers remove passcodes from meeting
+  links and text unless you ask for them (`includePasscode`, see
+  [tools.md](docs/tools.md#meeting-passcodes)).
 - **Teacher tools never widen access.** They rely on Moodle's own
   capability checks and show names only, no ids or e-mail addresses.
 

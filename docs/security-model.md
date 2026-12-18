@@ -13,6 +13,16 @@ The token is full Moodle access: whoever has it can act as you.
   parameters, `tokenpluginfile.php` links, credential fields such as
   `privatetoken` or `userprivateaccesskey`, and `token=...`-style
   credentials in plain text.
+
+## Meeting passcodes
+
+Every answer removes meeting passcodes by default: link parameters such as
+`pwd`, `passwd`, `pw` and `passcode`, `pwd=...` in text, and a value after
+a label such as "Passcode:", "Kenncode:" or "Passwort:". Anyone with a
+link and its passcode can join the meeting, and the answer goes to your AI
+provider. `moodle_course_resources` and `moodle_recordings` take
+`includePasscode: true` for an explicit request; only those answers keep
+the passcodes, and tokens still go.
 - The config file may not hold it.
 - It comes from a flag, the environment, a token file you name, the
   system keyring (through `secret-tool` or `security`, on stdin, never as
@@ -70,8 +80,10 @@ in or reads other people's data.
   every user.
 - The grade report functions (`gradereport_user_get_grade_items`,
   `gradereport_user_get_grades_table`) get your own id when none is given.
-- It strips e-mail addresses, profile picture links and other people's
-  user ids from its answers. Names stay, as Moodle shows them to you.
+- It strips e-mail addresses (fields such as `email`, and every address
+  inside a text, mailto links included), profile picture links and other
+  people's user ids from its answers. Names stay, as Moodle shows them to
+  you.
 - The `core_user_` functions (profiles and roles, including
   `core_user_get_course_user_profiles`) stay off the generic call; only
   the overview and my courses read your own role.

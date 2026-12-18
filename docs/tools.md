@@ -145,9 +145,9 @@ These are always on.
 | `moodle_forum_posts` | The posts of one discussion |
 | `moodle_course_participants` | Names and roles only. See below |
 | `moodle_quizzes` | Quizzes with your best grade |
-| `moodle_course_resources` | Pages, files, links and folders as activities, without the files' links (`moodle_course_contents` answers those); a kind the site does not offer says so in `pageError`, `resourceError`, `urlError` or `folderError` |
+| `moodle_course_resources` | Pages, files, links and folders as activities, without the files' links (`moodle_course_contents` answers those); a kind the site does not offer says so in `pageError`, `resourceError`, `urlError` or `folderError`; `includePasscode: true` keeps meeting passcodes in links and descriptions |
 | `moodle_my_groups` | Your groups per course |
-| `moodle_recordings` | BigBlueButton recordings |
+| `moodle_recordings` | BigBlueButton recordings; `includePasscode: true` keeps meeting passcodes in the links (see [Meeting passcodes](#meeting-passcodes)) |
 | `moodle_notifications` | Your own Moodle notifications (the bell). See below |
 
 ### `moodle_course_contents`
@@ -527,7 +527,11 @@ fetched.
 The answer lists each file with its path relative to the data folder, its
 status and why, the totals and the bytes. The status is one of `new`,
 `updated`, `unchanged`, `kept-local-edit`, `too-large`, `not-fetched` or
-`failed`. Unchanged files are listed only with `detail: "full"`.
+`failed`. Unchanged files are listed only with `detail: "full"`. The
+answer stays short over many files: it lists at most 30 files and 20
+links (150 each with `detail: "full"`), and `totals`, `filesOmitted` and
+`linksOmitted` count the rest. Over a limit, `limits` names them
+(`fileBytes`, `files`, `totalBytes`).
 
 ### How it decides
 
@@ -549,8 +553,12 @@ status and why, the totals and the bytes. The status is one of `new`,
   from there.
 - **Safe names and paths.** Names are cleaned for Windows, macOS and Linux
   (no reserved characters or device names such as `CON`, at most 120
-  bytes per part and 240 characters per path). Two names that differ only
-  in case get a stable suffix (`a [1f2e3d4c].PDF`). Every write goes
+  bytes per part and 240 characters per path). A `/` or `\` in a Moodle
+  name becomes `-` (`WiSe 2026/27` is saved as `WiSe 2026-27`); the other
+  reserved characters (`<>:"|?*`) are dropped. A file whose name has no
+  extension gets the one of its MIME type (`Skript` of type PDF is saved
+  as `Skript.pdf`). Two names that differ only in case get a stable
+  suffix (`a [1f2e3d4c].PDF`). Every write goes
   through Go's `os.Root` below the data folder, and any symbolic link
   inside it is refused. Each file is written to a temporary file and
   renamed into place when complete, so a cut download leaves nothing
@@ -587,9 +595,21 @@ Reads courses into the graph, only when asked:
 - sentences of the course's own texts that name the exam (Klausur,
   Prüfung, Zulassung, Bonus, Hilfsmittel, exam, admission).
 
-Topics come from section names and headings, cleaned of numbering
-("Woche 3:", "1.2") and generic words ("Einführung", "Literatur",
-"Blatt 2"), and folded the way `moodle_search` folds names.
+Topics come from section names and headings, folded the way
+`moodle_search` folds names. The rules:
+
+- Stripped in front: numbering and structure words ("Woche 3:", "1.2",
+  "Aufgabe 1", "Slide 4 -", "Folie 7"); at the end: a date ("(12.10.)")
+  and a task's points ("(3 Punkte)", "(10 points)").
+- Not a topic: only numbering and generic words ("Einführung",
+  "Literatur", "Heute", "Letztes Mal", "Slide 1"); a sheet's name
+  ("Blatt 2"); a subtask line ("(a) ...", "a) ..."); a line of code or a
+  formula (`f(x)`, `:-`, `=`, `[`, `]`, `|`, `{`, `}`, `;`, `->`); a
+  question ("...?"); and a sentence: more than 7 words, more than 80
+  characters, or a verb or pronoun of a sentence (German or English, such
+  as "is" or "we").
+
+`practice` ranks only what passes these rules.
 
 Courses are picked like the other tools (`courseId`, `term`, `semester`,
 `teacher`). `outlines: false` skips the files. At most 30 files' outlines
@@ -609,7 +629,11 @@ are read per call; the rest follow on the next sync.
 - `search`: words of labels (SQLite FTS5);
 - `stats`.
 
-It reads only the file.
+It reads only the file. Deadlines (`due`) are times in your Moodle time
+zone, which the last `moodle_graph_sync` read (`timezone` in the answer;
+UTC with a note before the first sync). An empty `topics`, `overlap`,
+`practice` or `search` answer carries a `note` on what to do next. For
+`material`, `otherMatches` lists the other topics the name matched.
 
 ### `moodle_graph_write`
 
@@ -618,8 +642,12 @@ The agent's own additions, written to the file only:
 - `topic`;
 - `link`: `covers` from material to a topic, or `prerequisite_of` and
   `same_topic_as` between topics, with a `confidence` and a `reason`;
-- `unlink`: only links added this way;
-- `alias`: another German or English name of a topic.
+- `unlink`: only links added this way (`removed` says whether there was
+  one);
+- `alias`: another German or English name of a topic; `lang` (`de` or
+  `en`) is required. A name that belongs to another topic (its own name or
+  an alias of the shipped list) is refused: link the two with
+  `same_topic_as` instead.
 
 A prerequisite that closes a cycle is refused.
 
@@ -629,14 +657,18 @@ Writes `graph/export`:
 
 - an Obsidian vault (`obsidian/<kind>/<name>.md`): one note per node,
   frontmatter with id, kind, course, source, stale, the Moodle link and
-  due date, and the links as `[[wikilinks]]` in the body;
+  due date, and the links as `[[wikilinks]]` in the body. Note names hold
+  none of `[ ] # ^ |`, which Obsidian refuses in a link; two notes of one
+  name get a stable suffix Obsidian links to (`Slide (1f2e3d4c)`). Labels
+  are text: HTML or links in a Moodle name never render;
 - `moodle.graphml` (Gephi, yEd, Cytoscape, NetworkX);
 - `moodle.cytoscape.json` (Cytoscape.js elements);
 - `moodle-mermaid.md`: one Mermaid diagram per course, at most 300 links
   and 40,000 characters each, below Mermaid's 500 and 50,000.
 
 `courseId` exports one course (`course-<id>.*`). `includeStale` adds what
-Moodle no longer has.
+Moodle no longer has. Due dates are in your Moodle time zone, as in the
+other answers.
 
 ### How the graph behaves
 
@@ -671,3 +703,14 @@ Moodle no longer has.
 moodlemcp graph sync --data-dir ~/Uni --semester "WiSe 2026/27"
 moodlemcp graph export --data-dir ~/Uni --format obsidian
 ```
+
+## Meeting passcodes
+
+Join links of video meetings often hold their passcode (`pwd=` and
+similar parameters), and descriptions name it ("Kenncode: 123456"). Every
+answer removes them by default, so they do not reach your AI provider
+unasked. When you ask for a meeting's link with its passcode,
+`moodle_course_resources` and `moodle_recordings` take
+`includePasscode: true` and answer the link and text with the passcode.
+Tokens and other credentials are removed either way.
+
