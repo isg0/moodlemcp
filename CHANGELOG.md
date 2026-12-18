@@ -123,6 +123,10 @@ The first public release.
 - A label's name keeps its paragraphs apart ("Hinweise zur Klausur
   Beachten Sie", not "KlausurBeachten"): Moodle strips the tags, so the
   space comes back where the label's text has a block break.
+- `moodle_read_file` reads the "ti" and "ft" ligatures of slide titles
+  ("Initialisierung", not "Ini>alisierung"): a title font that names them
+  as a sign or capital, and a kerned title that splits a word at the
+  ligature. A Wingdings arrow in a composite font reads "→", not "•".
 
 ### Upgrading from a development build
 

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"math"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -58,6 +59,9 @@ type pageText struct {
 	stopped      bool
 	glyphs       []glyph
 	visitedForms map[pref]bool
+	// pendLig is the ligature a glyph that ended the last string may
+	// stand for, pendRaw that glyph's text (pfont.ligatures).
+	pendLig, pendRaw string
 }
 
 func newPageText(f *pdfFile, fonts map[any]*pfont) *pageText {
@@ -194,7 +198,12 @@ func (p *pageText) show(s []byte) {
 	}
 	p.place()
 	p.glyphs = p.font.decode(s, p.glyphs[:0])
-	p.font.ligatures(p.glyphs, p.lastRune())
+	if p.pendLig != "" {
+		p.resolveLigature()
+	}
+	if lig := p.font.ligatures(p.glyphs, p.lastRune()); lig != "" {
+		p.pendLig, p.pendRaw = lig, p.glyphs[len(p.glyphs)-1].text
+	}
 	for _, g := range p.glyphs {
 		if g.known {
 			p.known++
@@ -209,6 +218,27 @@ func (p *pageText) show(s []byte) {
 		}
 		p.advance(w * p.th)
 	}
+}
+
+// resolveLigature reads the glyph that ended the last string as its
+// ligature when the line still ends with it and the new string goes on
+// with a lower-case letter.
+func (p *pageText) resolveLigature() {
+	lig, raw := p.pendLig, p.pendRaw
+	p.pendLig, p.pendRaw = "", ""
+	if len(p.glyphs) == 0 {
+		return
+	}
+	if r, _ := utf8.DecodeRuneInString(p.glyphs[0].text); !unicode.IsLower(r) {
+		return
+	}
+	s := p.cur.String()
+	if raw == "" || !strings.HasSuffix(s, raw) {
+		return
+	}
+	p.cur.Reset()
+	p.cur.WriteString(s[:len(s)-len(raw)])
+	p.cur.WriteString(lig)
 }
 
 // advance moves the text matrix by tx (text space).

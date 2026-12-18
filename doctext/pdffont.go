@@ -420,15 +420,25 @@ func (ft *pfont) decode(s []byte, out []glyph) []glyph {
 // symbol is the character of a code of a symbol font, 0 for a font
 // that is none or a code it shows as usual. A symbol font's ToUnicode
 // often names the code in the private use area (U+F0xx) or as the Latin
-// letter of its byte ("à" for the arrow at 0xE0): the table wins.
+// letter of its byte ("à" for the arrow at 0xE0): the table wins, by
+// that byte (a composite font's codes are glyph numbers). A ToUnicode
+// that names another character is taken as it is.
 func (ft *pfont) symbol(c uint32) rune {
 	if ft.sym == nil {
 		return 0
 	}
 	b := c
 	if t, ok := ft.toUni[c]; ok {
-		if r := []rune(t); len(r) == 1 && r[0] >= 0xf000 && r[0] <= 0xf0ff {
+		switch r := []rune(t); {
+		case len(r) != 1:
+		case r[0] >= 0xf000 && r[0] <= 0xf0ff:
 			b = uint32(r[0]) - 0xf000
+		case r[0] <= 0xff:
+			// The byte as a Latin letter; in a composite font the code
+			// is a glyph number, so this is the only byte there is.
+			b = uint32(r[0])
+		default:
+			return 0 // a real symbol: the ToUnicode is right
 		}
 	}
 	if b > 0xff {
@@ -445,10 +455,14 @@ func (ft *pfont) symbol(c uint32) rune {
 
 // ligatures reads the codes of ligs as their ligature: a sure one
 // always, else only between lower-case letters (prev is the letter
-// before the string, 0 for none).
-func (ft *pfont) ligatures(gs []glyph, prev rune) {
+// before the string, 0 for none). An unsure one that ends the string
+// after a lower-case letter waits for the next string (a kerned title
+// splits a word at its ligature): pending is its ligature, and the
+// caller reads it so when the next string goes on with a lower-case
+// letter.
+func (ft *pfont) ligatures(gs []glyph, prev rune) (pending string) {
 	if len(ft.ligs) == 0 {
-		return
+		return ""
 	}
 	for i := range gs {
 		g, ok := ft.ligs[gs[i].code]
@@ -463,10 +477,14 @@ func (ft *pfont) ligatures(gs []glyph, prev rune) {
 		if i+1 < len(gs) {
 			after, _ = utf8.DecodeRuneInString(gs[i+1].text)
 		}
-		if g.sure || unicode.IsLower(before) && unicode.IsLower(after) {
+		switch {
+		case g.sure || unicode.IsLower(before) && unicode.IsLower(after):
 			gs[i].text = g.text
+		case i == len(gs)-1 && unicode.IsLower(before):
+			pending = g.text
 		}
 	}
+	return pending
 }
 
 // ligatureTexts are the ligatures a glyph may stand for, most likely
@@ -474,9 +492,10 @@ func (ft *pfont) ligatures(gs []glyph, prev rune) {
 var ligatureTexts = []string{"ti", "tt", "fi", "fl", "ff", "ffi", "ffl", "ft", "fj", "tf"}
 
 // guessLigatures finds the codes that ToUnicode names as one capital
-// letter or digit while their width is that of a ligature of the
-// font's own letters (within 6 %): fonts exported by office programs
-// name the glyph of "ti" or "tt" so.
+// letter, digit or ASCII sign while their width is that of a ligature of
+// the font's own letters (within 6 %, the closest; on a tie the more
+// likely): fonts exported by office programs name the glyph of "ti",
+// "tt" or "ft" so (">", ":", "J" in title fonts).
 func (ft *pfont) guessLigatures() {
 	if len(ft.toUni) == 0 || len(ft.widths) == 0 {
 		return
@@ -498,7 +517,7 @@ func (ft *pfont) guessLigatures() {
 	}
 	for t, cs := range byText {
 		r, _ := utf8.DecodeRuneInString(t)
-		if (r < 'A' || r > 'Z') && (r < '0' || r > '9') {
+		if r <= ' ' || r > '~' || unicode.IsLower(r) {
 			continue
 		}
 		for _, c := range cs {
@@ -513,8 +532,8 @@ func (ft *pfont) guessLigatures() {
 					w, ok := width(string(lr))
 					sum, all = sum+w, all && ok
 				}
-				if all && math.Abs(wc-sum) <= diff*sum {
-					lig, diff = l, math.Abs(wc-sum)/sum
+				if d := math.Abs(wc-sum) / sum; all && (d < diff || lig == "" && d == diff) {
+					lig, diff = l, d
 				}
 			}
 			if lig == "" {
@@ -563,9 +582,11 @@ var wingdings = map[byte]rune{
 	0x4a: '☺', 0x4b: '😐', 0x4c: '☹', 0x46: '☞', 0x45: '☜',
 }
 
-// wingdingsOther: the check marks of Wingdings 2; their other codes
-// are shapes and arrows, shown as a bullet.
-var wingdingsOther = map[byte]rune{0x50: '✓', 0x4f: '✗', 0x51: '✗', 0x52: '☑', 0x53: '☒', 0x54: '☒'}
+// wingdingsOther: the check marks of Wingdings 2, and the arrows a
+// slide types as "à" and "è" in any Wingdings face (an office program
+// may name the face wrongly); their other codes are shapes and arrows,
+// shown as a bullet.
+var wingdingsOther = map[byte]rune{0x50: '✓', 0x4f: '✗', 0x51: '✗', 0x52: '☑', 0x53: '☒', 0x54: '☒', 0xe0: '→', 0xe8: '➔'}
 
 // zapfDingbats: the marks, bullets and arrows of ZapfDingbats.
 var zapfDingbats = map[byte]rune{
