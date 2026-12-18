@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/isg0/moodlemcp/datadir"
 	"github.com/isg0/moodlemcp/moodle"
@@ -455,6 +456,7 @@ type dlItem struct {
 	status  string
 	mode    datadir.Mode
 	sibling string // the path of the new version beside a changed file
+	legacy  string // the path older versions gave it, when it differs (plainName)
 	local   string // the SHA-256 of the user's file (kept-local-edit)
 	reason  string
 	written int64
@@ -693,11 +695,11 @@ func (c *call) downloadPlan(cs []moodle.Course, in downloadIn, into []string, te
 			}
 		}
 	}
-	names := datadir.NewNamer()
+	names, old := datadir.NewNamer(), datadir.NewNamer()
 	var items []*dlItem
 	var links []downloadLink
 	for i, co := range cs {
-		p := planCourse{c: c, co: co, in: in, terms: terms, since: since, due: due, names: names, probs: probs}
+		p := planCourse{c: c, co: co, in: in, terms: terms, since: since, due: due, names: names, old: old, probs: probs}
 		p.walk(res[i], into)
 		items = append(items, p.items...)
 		links = append(links, p.links...)
@@ -718,15 +720,43 @@ type planCourse struct {
 	since int64
 	due   map[int64]bool
 	names *datadir.Namer
+	// old names the parts as versions before plainName did, so a tree
+	// saved then stays in use.
+	old   *datadir.Namer
 	probs *problems
 	dir   string
 	items []*dlItem
 	links []downloadLink
 }
 
-// name is a cleaned, collision-free name of one part below parent.
-func (p *planCourse) name(parent []string, name, id string) string {
-	return p.names.Name(strings.Join(parent, "/"), datadir.CleanName(name), id)
+// dlDir is a folder of the plan: its parts, and the parts older
+// versions gave it.
+type dlDir struct{ cur, old []string }
+
+// sub is the folder (or file) called name below d, with a cleaned,
+// collision-free name.
+func (p *planCourse) sub(d dlDir, name, id string) dlDir {
+	return dlDir{
+		cur: append(slices.Clone(d.cur), p.names.Name(strings.Join(d.cur, "/"), datadir.CleanName(plainName(name)), id)),
+		old: append(slices.Clone(d.old), p.old.Name(strings.Join(d.old, "/"), datadir.CleanName(name), id)),
+	}
+}
+
+// plainName writes every Unicode space (no-break, narrow, em, ideographic
+// and the like) as a plain space, drops invisible format characters
+// (zero-width spaces and joiners, byte order marks, soft hyphens,
+// direction marks) and folds runs of spaces into one: a folder's name
+// reads as it is typed, so a path from an answer can be typed back.
+func plainName(s string) string {
+	return strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsSpace(r) || unicode.Is(unicode.Zs, r):
+			return ' '
+		case unicode.Is(unicode.Cf, r):
+			return -1
+		}
+		return r
+	}, s)), " ")
 }
 
 func (p *planCourse) walk(r moodle.Res, into []string) {
@@ -752,8 +782,8 @@ func (p *planCourse) walk(r moodle.Res, into []string) {
 			contexts[m.ID] = m.ContextID
 		}
 	}
-	courseDir := append(slices.Clone(into), p.name(into, label, "course "+strconv.FormatInt(p.co.ID, 10)))
-	p.dir = strings.Join(courseDir, "/")
+	courseDir := p.sub(dlDir{cur: into, old: into}, label, "course "+strconv.FormatInt(p.co.ID, 10))
+	p.dir = strings.Join(courseDir.cur, "/")
 	for _, s := range secs {
 		secName := strings.TrimSpace(s.Name)
 		if !p.wantSection(s, secName) {
@@ -763,7 +793,7 @@ func (p *planCourse) walk(r moodle.Res, into []string) {
 			continue
 		}
 		secPart := strings.TrimSpace(twoDigits(s.Section) + " " + secName)
-		secDir := append(slices.Clone(courseDir), p.name(courseDir, secPart, "section "+strconv.Itoa(s.Section)))
+		secDir := p.sub(courseDir, secPart, "section "+strconv.Itoa(s.Section))
 		for _, mod := range s.Modules {
 			if !mod.Open() || mod.ModName == "label" || mod.ModName == "page" {
 				continue
@@ -797,7 +827,7 @@ func (p *planCourse) wantSection(s moodle.Section, name string) bool {
 
 // module adds the files of one activity: course files only, links
 // listed.
-func (p *planCourse) module(mod moodle.Module, contextID int64, secName string, secDir []string) {
+func (p *planCourse) module(mod moodle.Module, contextID int64, secName string, secDir dlDir) {
 	var files []moodle.File
 	for _, f := range mod.Contents {
 		switch {
@@ -812,7 +842,7 @@ func (p *planCourse) module(mod moodle.Module, contextID int64, secName string, 
 	single := mod.ModName == "resource" && len(files) == 1
 	dir := secDir
 	if !single {
-		dir = append(slices.Clone(secDir), p.name(secDir, mod.Name, "cm "+strconv.FormatInt(mod.ID, 10)))
+		dir = p.sub(secDir, mod.Name, "cm "+strconv.FormatInt(mod.ID, 10))
 	}
 	for _, f := range files {
 		path, err := moodle.FilePath(p.c.ws.Base, f.FileURL)
@@ -834,19 +864,22 @@ func (p *planCourse) module(mod moodle.Module, contextID int64, secName string, 
 		if contextID > 0 && moodle.FileContext(path) != contextID {
 			it.status, it.reason = dlFailed, "the file is not one of its activity's; not fetched"
 		}
-		parts := slices.Clone(dir)
+		parts := dir
 		for sub := range strings.SplitSeq(strings.Trim(f.FilePath, "/"), "/") {
 			if sub != "" {
-				parts = append(parts, p.name(parts, sub, "dir"))
+				parts = p.sub(parts, sub, "dir")
 			}
 		}
-		parts = append(parts, p.name(parts, datadir.WithExt(cmp.Or(f.FileName, "file"), f.MimeType), shortHash(path)))
-		rel, ok := datadir.Join(parts...)
+		parts = p.sub(parts, datadir.WithExt(cmp.Or(f.FileName, "file"), f.MimeType), shortHash(path))
+		rel, ok := datadir.Join(parts.cur...)
 		if !ok {
 			it.status, it.reason = dlFailed, "the path would be too long; use a shorter into"
-			rel = strings.Join(parts, "/")
+			rel = strings.Join(parts.cur, "/")
 		}
 		it.rel = rel
+		if old, ok := datadir.Join(parts.old...); ok && old != rel {
+			it.legacy = old
+		}
 		p.items = append(p.items, it)
 	}
 }
@@ -895,6 +928,7 @@ func decide(dl *datadir.Dir, man *manifest, it *dlItem, limits DownloadLimits) {
 		it.status, it.reason = dlTooLarge, "larger than the "+strconv.FormatInt(limits.FileBytes>>20, 10)+" MB a file may have"
 		return
 	}
+	useLegacy(dl, man, it)
 	e, known := man.Files[it.rel]
 	exists, err := dl.Exists(it.rel)
 	switch {
@@ -914,6 +948,21 @@ func decide(dl *datadir.Dir, man *manifest, it *dlItem, limits DownloadLimits) {
 		default:
 			keepBeside(dl, man, it, h)
 		}
+	}
+}
+
+// useLegacy keeps a file where an older version saved it under the
+// name before plainName ("DB\u00a0W26"): the manifest has it there, it is
+// there, and nothing is at the new path. The tree is used as it is, so
+// nothing is fetched twice.
+func useLegacy(dl *datadir.Dir, man *manifest, it *dlItem) {
+	if _, known := man.Files[it.legacy]; it.legacy == "" || !known {
+		return
+	}
+	cur, err := dl.Exists(it.rel)
+	old, oldErr := dl.Exists(it.legacy)
+	if err == nil && oldErr == nil && !cur && old {
+		it.rel = it.legacy
 	}
 }
 

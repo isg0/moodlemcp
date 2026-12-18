@@ -628,7 +628,12 @@ over the limits write none.
   (no reserved characters or device names such as `CON`, at most 120
   bytes per part and 240 characters per path). A `/` or `\` in a Moodle
   name becomes `-` (`WiSe 2026/27` is saved as `WiSe 2026-27`); the other
-  reserved characters (`<>:"|?*`) are dropped. A file whose name has no
+  reserved characters (`<>:"|?*`) are dropped. Every Unicode space
+  (no-break, narrow, em space) is a plain space, runs of spaces become
+  one, and invisible characters (zero-width spaces, byte order marks,
+  soft hyphens) are dropped, so a path reads as it is typed. Files saved
+  under the old names by an earlier version stay where they are and are
+  not fetched again. A file whose name has no
   extension gets the one of its MIME type (`Skript` of type PDF is saved
   as `Skript.pdf`). Two names that differ only in case get a stable
   suffix (`a [1f2e3d4c].PDF`). Every write goes

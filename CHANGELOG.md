@@ -75,6 +75,10 @@ The first public release.
   its MIME type, `limits` uses camelCase keys, and a plan over many files
   lists at most 30 files and 20 links (`linksOmitted` counts the rest).
   Folders and files whose names change this way are fetched again.
+  No-break and other Unicode spaces in Moodle names become plain single
+  spaces and invisible characters are dropped, so a folder from a short
+  name such as "Algebra\u00a0I" can be typed as the answer shows
+  it; a tree saved under the old names stays in use.
 - Course graph: derived topics skip code, sentences, subtask lines, point
   labels and slide titles; an alias never takes another topic's name;
   deadlines are times in your Moodle time zone; empty answers carry a
