@@ -322,35 +322,80 @@ func (s *Store) Practice(ctx context.Context, courseID, now int64, limit int) (P
 	return p, err
 }
 
-// Link is a neighbor of a node.
+// Link is a neighbor of a node. Dir and Kind are its group's (LinkGroup).
 type Link struct {
 	// Dir is out (the node links to it) or in.
-	Dir    string  `json:"dir"`
-	Kind   string  `json:"kind"`
+	Dir    string  `json:"-"`
+	Kind   string  `json:"-"`
 	Source string  `json:"source"`
 	Reason string  `json:"reason,omitempty"`
 	Conf   float64 `json:"confidence"`
 	Node   Item    `json:"node"`
 }
 
-// Neighbors answers a node and its links (stale ones too).
-func (s *Store) Neighbors(ctx context.Context, id string, limit int) (Item, []Link, error) {
+// LinkGroup are the links of a node of one direction (Dir: out or in),
+// edge kind and kind of linked node, so that a file's tasks show beside
+// its many headings. Total counts them, Links holds the first of them
+// (live ones first) and More the rest.
+type LinkGroup struct {
+	Dir      string `json:"dir"`
+	Kind     string `json:"kind"`
+	NodeKind string `json:"nodeKind"`
+	Total    int    `json:"total"`
+	More     int    `json:"more,omitempty"`
+	Links    []Link `json:"links"`
+}
+
+// Neighbors answers a node and its links (stale ones too) in groups
+// (LinkGroup), at most perGroup links a group. keep, when set, tells
+// which courses' nodes count (a node of no course always does); the
+// others are left out of the links and the totals.
+func (s *Store) Neighbors(ctx context.Context, id string, perGroup int, keep func(courseID int64) bool) (Item, []LinkGroup, error) {
 	self, err := s.Get(ctx, id)
 	if err != nil {
 		return Item{}, nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT 'out', e.kind, e.source, e.reason, e.confidence, e.dst FROM edge e WHERE e.src = ?
-		UNION ALL SELECT 'in', e.kind, e.source, e.reason, e.confidence, e.src FROM edge e WHERE e.dst = ?
-		ORDER BY 1 DESC, 2, 6 LIMIT ?`, id, id, limit)
-	links, err := collect(rows, err, func(r *sql.Rows, l *Link) error {
-		return r.Scan(&l.Dir, &l.Kind, &l.Source, &l.Reason, &l.Conf, &l.Node.ID)
-	})
-	for i := range links {
-		if err == nil {
-			links[i].Node, err = s.Get(ctx, links[i].Node.ID)
-		}
+	type edgeRow struct {
+		link     Link
+		nodeKind string
+		courseID int64
 	}
-	return self, links, err
+	rows, err := s.db.QueryContext(ctx, `SELECT x.dir, x.kind, x.source, x.reason, x.confidence, x.other, COALESCE(n.kind, ''),
+		COALESCE(n.course_id, 0) FROM (
+			SELECT 'out' AS dir, e.kind, e.source, e.reason, e.confidence, e.dst AS other FROM edge e WHERE e.src = ?
+			UNION ALL SELECT 'in', e.kind, e.source, e.reason, e.confidence, e.src FROM edge e WHERE e.dst = ?) x
+		LEFT JOIN node n ON n.id = x.other
+		ORDER BY x.dir DESC, x.kind, 7, COALESCE(n.stale, 0), x.other`, id, id)
+	all, err := collect(rows, err, func(r *sql.Rows, e *edgeRow) error {
+		l := &e.link
+		return r.Scan(&l.Dir, &l.Kind, &l.Source, &l.Reason, &l.Conf, &l.Node.ID, &e.nodeKind, &e.courseID)
+	})
+	if err != nil {
+		return self, nil, err
+	}
+	var groups []LinkGroup
+	for _, e := range all {
+		if keep != nil && e.courseID != 0 && !keep(e.courseID) {
+			continue
+		}
+		n := len(groups)
+		if n == 0 || groups[n-1].Dir != e.link.Dir || groups[n-1].Kind != e.link.Kind || groups[n-1].NodeKind != e.nodeKind {
+			groups = append(groups, LinkGroup{Dir: e.link.Dir, Kind: e.link.Kind, NodeKind: e.nodeKind, Links: []Link{}})
+			n++
+		}
+		g := &groups[n-1]
+		g.Total++
+		if len(g.Links) >= perGroup {
+			g.More++
+			continue
+		}
+		l := e.link
+		if l.Node, err = s.Get(ctx, l.Node.ID); err != nil {
+			return self, nil, err
+		}
+		g.Links = append(g.Links, l)
+	}
+	return self, groups, nil
 }
 
 // Search finds nodes by any of the words of their labels (FTS5, word

@@ -31,12 +31,12 @@ func seedSheets(t *testing.T, s *graph.Store, now int64) {
 // anchorOf is the node a task is on.
 func anchorOf(t *testing.T, s *graph.Store, task string) string {
 	t.Helper()
-	_, links, err := s.Neighbors(t.Context(), task, 20)
+	_, groups, err := s.Neighbors(t.Context(), task, 20, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var in []string
-	for _, l := range links {
+	for _, l := range flatLinks(groups) {
 		if l.Dir == "in" && l.Kind == graph.EdgeContains {
 			in = append(in, l.Node.ID)
 		}
@@ -209,7 +209,7 @@ func TestTaskCopiesMerge(t *testing.T) {
 			t.Errorf("%s after the merge: %v", kept, err)
 		}
 	}
-	it, links, err := s.Neighbors(ctx, "task:old1", 20)
+	it, groups, err := s.Neighbors(ctx, "task:old1", 20, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +217,7 @@ func TestTaskCopiesMerge(t *testing.T) {
 		t.Errorf("the merged task keeps the newest properties: %+v", it)
 	}
 	var got []string
-	for _, l := range links {
+	for _, l := range flatLinks(groups) {
 		got = append(got, l.Dir+" "+l.Kind+" "+l.Node.ID)
 	}
 	slices.Sort(got)

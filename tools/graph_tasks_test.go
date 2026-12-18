@@ -157,9 +157,14 @@ func TestGraphTaskRetypeAndRemove(t *testing.T) {
 		t.Errorf("links of the removed task: %v", res[1])
 	}
 	n := graphCall(t, e, tools.ToolGraphQuery, `{"ask":"node","id":"file:902/blatt1.md"}`)
-	for _, l := range list(n["links"]) {
-		if strings.HasPrefix(obj(obj(l)["node"])["id"].(string), "task:") {
-			t.Errorf("the sheet still links the task: %v", l)
+	for _, g := range list(n["links"]) {
+		if obj(g)["nodeKind"] == "task" {
+			t.Errorf("the sheet still links the task: %v", g)
+		}
+		for _, l := range list(obj(g)["links"]) {
+			if strings.HasPrefix(obj(obj(l)["node"])["id"].(string), "task:") {
+				t.Errorf("the sheet still links the task: %v", l)
+			}
 		}
 	}
 	if h := graphCall(t, e, tools.ToolGraphQuery, `{"ask":"search","text":"Aufgabe"}`); len(list(h["hits"])) == 0 {
@@ -288,6 +293,23 @@ func TestGraphTaskTypesPerCourseAndDetail(t *testing.T) {
 	}
 	if a, b := len(mustJSON(t, concise)), len(mustJSON(t, full)); a >= b {
 		t.Errorf("concise answer %d bytes, full %d", a, b)
+	}
+	// The sheet's links by kind: its two tasks are one group, capped by
+	// limit with the rest counted in more.
+	sheet := graphCall(t, e, tools.ToolGraphQuery, `{"ask":"node","id":"file:902/blatt1.md","limit":1}`)
+	tasks := 0
+	for _, g := range list(sheet["links"]) {
+		if g := obj(g); g["nodeKind"] == "task" {
+			tasks++
+			if g["dir"] != "out" || g["kind"] != "contains" || g["total"] != float64(2) || g["more"] != float64(1) || len(list(g["links"])) != 1 {
+				t.Errorf("the sheet's tasks: %v", g)
+			}
+		} else if len(list(g["links"])) > 1 {
+			t.Errorf("a group over the limit: %v", g)
+		}
+	}
+	if tasks != 1 {
+		t.Errorf("the sheet's links: %v", sheet["links"])
 	}
 	n := graphCall(t, e, tools.ToolGraphQuery, `{"ask":"node","id":"`+obj(res[0])["id"].(string)+`"}`)
 	if obj(n["node"])["pointsSource"] != "assignment" || obj(n["node"])["points"] != float64(10) {

@@ -735,7 +735,10 @@ are read per call; the rest follow on the next sync.
 - `overlap`: topics two or more courses cover;
 - `practice`: a course's exam rules, open deadlines, and topics ranked by
   the exercises on them, with prerequisites;
-- `node`: one node and its links;
+- `node`: one node and its links in groups by direction, edge and kind
+  of linked node (`dir`, `kind`, `nodeKind`), each with its `total`, at
+  most `limit` links (default 10) and the rest counted in `more`, so a
+  file's tasks show beside its many headings;
 - `search`: words of labels (SQLite FTS5, word prefixes): any of the
   words matches, nodes with all of them come first (a lone letter or
   digit alone never matches);

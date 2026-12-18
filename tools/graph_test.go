@@ -432,7 +432,8 @@ func TestGraphSyncSkipsWhatItCannotRead(t *testing.T) {
 		t.Errorf("a level-3 heading: %v", q)
 	}
 	q = graphCall(t, e, tools.ToolGraphQuery, `{"ask":"node","id":"cm:932"}`)
-	if obj(q["node"])["kind"] != "activity" || len(list(q["links"])) != 1 {
+	if g := list(q["links"]); obj(q["node"])["kind"] != "activity" || len(g) != 1 || obj(g[0])["total"] != float64(1) ||
+		len(list(obj(g[0])["links"])) != 1 {
 		t.Errorf("a URL activity: %v", q)
 	}
 	// A course the user is not in; contents Moodle does not answer.

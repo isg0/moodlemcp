@@ -308,6 +308,10 @@ The first public release.
   (`<latexit sha1_base64="...">AAAB...</latexit>`) and other base64 runs
   of 120 characters or more leave PDF text; invisible text, such as the
   recognized text of a scanned page, stays.
+- `moodle_graph_query` `node` answers its links in groups by direction,
+  edge and kind of linked node, each with its total and a cap of its own
+  (`limit`, default 10; `more` counts the rest), so a file's tasks are no
+  longer hidden behind 30 headings.
 - Outline entries that repeat the one before them (the same title at the
   same level or below, such as the parts of a long table of contents,
   each titled "Contents") are one entry over all their pages. Markdown
