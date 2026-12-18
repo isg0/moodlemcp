@@ -545,7 +545,8 @@ Selection:
 - **`since`**: files changed since a date.
 
 Other arguments: `into` is a subfolder (never absolute, never `..`); `to`
-an absolute folder you approve; `dryRun` plans only.
+an absolute folder you approve; `dryRun` plans only; `markdown: false`
+writes no Markdown files.
 
 URL activities and files of other sites are listed in `links`, never
 fetched.
@@ -557,7 +558,37 @@ status and why, the totals and the bytes. The status is one of `new`,
 answer stays short over many files: it lists at most 30 files and 20
 links (150 each with `detail: "full"`), and `totals`, `filesOmitted` and
 `linksOmitted` count the rest. Over a limit, `limits` names them
-(`fileBytes`, `files`, `totalBytes`).
+(`fileBytes`, `files`, `totalBytes`). `markdown` counts the Markdown
+files (`written`, `unchanged`, `skipped`), and `markdownSkipped` lists
+the files without one and why (10, 150 with `detail: "full"`).
+
+### Markdown files
+
+Beside each PDF, pptx and docx file it keeps, the download writes the
+file's text as `<file>.md` (`Blatt03.pdf` gets `Blatt03.pdf.md`), so a
+client can search and read the text without parsing the file again. It
+is made by the same reader as `moodle_read_file`:
+
+- A header names the file, its SHA-256, its page or slide count, its
+  `courseId` and `fileUrl`, and says that it was generated from the file
+  and that the file is the source.
+- Each page or slide starts with a marker line, `<!-- page 4 -->` or
+  `<!-- slide 4 -->` (also for a page without text), so
+  `grep -n "<!-- page 4 -->"` finds it. The file's outline (bookmarks,
+  headings, slide titles, exercises) becomes Markdown headings.
+- A page that is mostly a figure gets a line under its marker that says
+  how to see it: `moodle_read_file` with `as: "original"` and `pages:
+  "4"` (for a pptx or docx, the file itself).
+
+The manifest records each Markdown file with the SHA-256 of the file it
+was made from. It is written again only when that file changed, when a
+newer moodlemcp makes Markdown differently, or when it is missing. It is
+never written over a file moodlemcp did not write (a `.md` you made or
+changed, a file from Moodle of that name, a symbolic link), and never
+from a file you changed. A file that cannot be read as text (damaged,
+encrypted, over the reader's 10 MB, or slower than 30 seconds) is listed
+in `markdownSkipped`; the download itself goes on. A dry run and a plan
+over the limits write none.
 
 ### How it decides
 
@@ -597,7 +628,8 @@ itself (without `--to`, into the data folder's `downloads` folder). The
 selection is given as flags: `--course`, `--term`, `--term-from`,
 `--term-to`, `--semester`, `--teacher`, `--subject`,
 `--kinds sheet,solution`, `--sections 1,3`, `--due week`, `--since`,
-`--into`, `--dry-run` and `--all` (list unchanged files too). It allows an
+`--into`, `--dry-run`, `--all` (list unchanged files too) and
+`--no-markdown` (no Markdown files). It allows an
 hour per run and exits with 1 when a file failed:
 
 ```sh

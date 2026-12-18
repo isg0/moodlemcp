@@ -144,7 +144,8 @@ Commands:
             folder), --dry-run, and the selection --course ID, --term, --term-from,
             --term-to, --semester, --teacher, --subject, --kinds sheet,solution,script,slides,other,
             --sections 1,3,"week 2", --due week, --since YYYY-MM-DD, --into SUBFOLDER.
-            Fetches only new or changed files and never overwrites a file you changed
+            Fetches only new or changed files and never overwrites a file you changed;
+            writes <file>.md text beside PDF, pptx and docx files (--no-markdown: not)
   graph sync
             read courses into the course graph in the data folder (graph/moodle.db):
             --course ID, --term, --term-from, --term-to, --semester, --teacher,

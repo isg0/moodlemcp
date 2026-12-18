@@ -158,13 +158,15 @@ func TestPrintDownload(t *testing.T) {
 	raw := []byte(`{"folder":"downloads","planOnly":true,"totals":{"kept-local-edit":1,"failed":1},"bytes":{"planned":10,"written":0},
 		"files":[{"path":"downloads/A/a.pdf","status":"kept-local-edit","savedAs":"downloads/A/a (moodle 2026-12-01).pdf","reason":"changed here"},
 		{"path":"downloads/A/b.pdf","status":"failed","reason":"too long"}],"links":[{"name":"Video","url":"https://video.example/x"}],
-		"errors":["A contents: refused"],"note":"Over the limits."}`)
+		"errors":["A contents: refused"],"note":"Over the limits.","markdown":{"written":2,"unchanged":3,"skipped":1},
+		"markdownSkipped":[{"path":"downloads/A/c.pdf","reason":"the file is damaged"}]}`)
 	var out, errs strings.Builder
 	if code := printDownload(&out, &errs, raw, "/data"); code != 1 {
 		t.Errorf("a failed file exits with %d", code)
 	}
 	for _, want := range []string{"-> downloads/A/a (moodle 2026-12-01).pdf (changed here)", "(too long)", "link             Video https://video.example/x",
-		"1 kept-local-edit, 1 failed (nothing fetched) in " + filepath.Join("/data", "downloads"), "Over the limits."} {
+		"1 kept-local-edit, 1 failed (nothing fetched) in " + filepath.Join("/data", "downloads"), "Over the limits.",
+		"markdown-skipped downloads/A/c.pdf (the file is damaged)", "Markdown files: 2 written, 3 unchanged, 1 skipped"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, out.String())
 		}
@@ -184,8 +186,9 @@ func TestPrintDownload(t *testing.T) {
 func TestDownloadFlagsToArguments(t *testing.T) {
 	t.Parallel()
 	d := downloadFlags{term: "all", termFrom: "2026-10-01", termTo: "2027-03-31", semester: "WS26", teacher: "Prof", subject: "logic",
-		kinds: "sheet,,solution", sections: " 1 , week 2", due: "week", since: "2026-12-01", into: "x", course: 12, dryRun: true, full: true}
-	want := `{"courseId":12,"detail":"full","dryRun":true,"due":"week","into":"x","kinds":["sheet","solution"],"sections":["1","week 2"],` +
+		kinds: "sheet,,solution", sections: " 1 , week 2", due: "week", since: "2026-12-01", into: "x", course: 12, dryRun: true, full: true,
+		noMarkdown: true}
+	want := `{"courseId":12,"detail":"full","dryRun":true,"due":"week","into":"x","kinds":["sheet","solution"],"markdown":false,"sections":["1","week 2"],` +
 		`"semester":"WS26","since":"2026-12-01","subject":"logic","teacher":"Prof","term":"all","termFrom":"2026-10-01","termTo":"2027-03-31"}`
 	if got := string(d.args()); got != want {
 		t.Errorf("args\n%s\nwant\n%s", got, want)
