@@ -148,7 +148,7 @@ These are always on.
 | `moodle_calendar_events` | Course, group and activity events around today; an activity's event carries its `cmid` (with `detail: "full"` also its `url`), so a deadline leads straight to the sheet |
 | `moodle_forum_discussions` | Forums of a course, or the discussions of one forum. See below |
 | `moodle_forum_posts` | The posts of one discussion |
-| `moodle_course_participants` | Names and roles only. See below |
+| `moodle_course_participants` | Names and roles; e-mail addresses only with `includeContacts`. See below |
 | `moodle_quizzes` | Quizzes with your best grade; `unlimitedAttempts` where the quiz sets no limit |
 | `moodle_course_resources` | Pages, files, links and folders as activities (one course, or this semester's courses by default), without the files' links (`moodle_course_contents` answers those); a kind the site does not offer says so in `pageError`, `resourceError`, `urlError` or `folderError`; `includePasscode: true` keeps meeting passcodes in links and descriptions |
 | `moodle_my_groups` | Your groups per course of the term (default current) |
@@ -188,6 +188,9 @@ With `moduleId` it answers only the section that holds that activity.
 
 `roles` picks roles. The concise answer lists everyone but the students
 and counts them in `studentCount`; `detail: "full"` lists all.
+`includeContacts: true`, for when you ask how to reach a tutor or
+teacher, adds each participant's `email` as Moodle shows it; without it
+no address is answered.
 
 Moodle answers at most 1000 members per read. With `roles` the tool reads
 further pages up to 5000 and filters them. Without `roles`, a `note` says
@@ -310,6 +313,8 @@ text). A few fields can appear in any answer:
 | `course` | Calendar events, quizzes, assignments, groups and recordings name the course by its short name next to `courseId` (write previews name it in their summary) |
 | `truncated`, `omitted` | A list hit a cap (for example 60 assignments or 60 courses) and counts what it left out |
 | `term.excluded`, `term.note` | How many of your courses the term left out (names with `detail: "full"`), and how to reach the others |
+| `emailNote` | People's addresses in the text were kept because the course's participant list could not be read. See [E-mail addresses](#e-mail-addresses) |
+| `[image: …]` | In a description, label, page or post, an image's alt text or file name stands where the image was |
 | `rolesOmitted`, `note` | `moodle_my_courses` reads the roles of at most 60 courses, the ones that started last; the others show role `unknown`, counted in `rolesOmitted` and explained in `note` |
 
 More on some of them:
@@ -404,14 +409,19 @@ have is `student` with a note instead of asking Moodle.
 - you: name and user id;
 - how many functions the token may call, and whether batching is on;
 - the setup (`setup`): your time zone, whether writes are on, how many
-  tools are offered, and where the token came from as `credentialSource`
+  tools are offered, the data folder's absolute path as `dataFolder`
+  (when there is one), and where the token came from as `credentialSource`
   (never the token).
 
-By default it then answers small: `counts` (`total`, `curated`,
-`readOnly`, `other`) and the names of the functions you can use,
-`curatedFunctions` (called by the curated tools offered to you) and
-`readOnlyFunctions` (the other read functions `moodle_call_readonly` may
-run; none when the generic call is off).
+Every answer has `byAccess`: the functions counted by their access
+(`read`, `write`, `curated`, `denied`, the values each function shows
+with `detail: "full"`). By default it then answers small: `counts` of
+how you can use them (`usedByTools`, `callReadonly`, `other`, adding up
+to `total`) and the names in `usedByTools` (called by the curated tools
+offered to you) and `callReadonly` (the other read functions
+`moodle_call_readonly` may run; none when the generic call is off). The
+two blocks count differently: a read function a curated tool calls is
+`read` in `byAccess` and `usedByTools` in `counts`.
 
 With `detail: "full"`, a `filter` (part of the name) or an `access` it
 lists the functions instead, each marked `read`, `write`, `curated` or
@@ -474,7 +484,7 @@ required unless marked; `detail` is `concise` or `full`.
 | `moodle_calendar_events` | `courseId` or `course`, `pastDays`, `futureDays`, `detail` |
 | `moodle_forum_discussions` | `courseId` or `course` (its forums), or `forumId` or `forum: "announcements"` (with the course) for discussions; `page`, `perPage` (default 20, at most 50), `unread`, `since`, `detail` |
 | `moodle_forum_posts` | `discussionId`, `detail` |
-| `moodle_course_participants` | `courseId` or `course`, `roles`, `detail` |
+| `moodle_course_participants` | `courseId` or `course`, `roles`, `detail`, `includeContacts` |
 | `moodle_quizzes`, `moodle_recordings` | `courseId` or `course`, `detail` |
 | `moodle_course_resources` | `courseId` or `course`, `kinds`, `includePasscode`, `term`, `termFrom`, `termTo`, `detail` |
 | `moodle_notifications` | `unread`, `since`, `limit`, `detail` |
@@ -556,8 +566,9 @@ writes no Markdown files.
 URL activities and files of other sites are listed in `links`, never
 fetched.
 
-The answer lists each file with its path relative to the data folder, its
-status and why, the totals and the bytes. The status is one of `new`,
+The answer lists each file with its path relative to the data folder
+(`dataFolder` gives that folder's absolute path, so a client can open a
+file or its sidecar there), its status and why, the totals and the bytes. The status is one of `new`,
 `updated`, `unchanged`, `kept-local-edit`, `too-large`, `not-fetched` or
 `failed`. Unchanged files are listed only with `detail: "full"`. The
 answer stays short over many files: it lists at most 30 files and 20
@@ -699,13 +710,17 @@ are read per call; the rest follow on the next sync.
 - `practice`: a course's exam rules, open deadlines, and topics ranked by
   the exercises on them, with prerequisites;
 - `node`: one node and its links;
-- `search`: words of labels (SQLite FTS5);
+- `search`: words of labels (SQLite FTS5, word prefixes): any of the
+  words matches, nodes with all of them come first (a lone letter or
+  digit alone never matches);
 - `stats`;
 - `task_types`: the task types of the tasks in `courseId` and `courseIds`
   (the same course in earlier semesters), the most frequent first. Each
   with `tasks`, `sheets`, `examTasks`, the summed `points`, the
   `courses`, the `topics` it covers and up to five `examples` (each with
-  its sheet in `in`).
+  its sheet in `in`). A task's sheet is the file or activity it is in,
+  also when it is anchored on a heading: two headings of one file count
+  as one sheet.
 
 It reads only the file. Deadlines (`due`) are times in your Moodle time
 zone, which the last `moodle_graph_sync` read (`timezone` in the answer;
@@ -725,7 +740,11 @@ The agent's own additions, written to the file only:
   activity or heading, `label` names the task ("Blatt 3, Aufgabe 2"),
   with `points` and `exam: true` for a task from an exam. The same sheet
   and label is the same task: written again, its points and exam mark are
-  updated;
+  updated. `type` (a task type id or name) links the task to its type
+  and `topics` (topic ids or names, at most 10, needs `type`) links the
+  type to its topics; a name creates the type or topic. Everything is
+  checked before anything is written, and the answer names the linked
+  ids in `type` and `topics`;
 - `link`: `covers` from material or a task type to a topic, `of_type`
   from a task to its task type, or `prerequisite_of` and `same_topic_as`
   between topics, with a `confidence` and a `reason`;
@@ -737,7 +756,8 @@ The agent's own additions, written to the file only:
   `same_topic_as` instead.
 
 A prerequisite that closes a cycle is refused. The prompts
-`exercise_patterns` and `exam_patterns` record task types this way:
+`exercise_patterns` and `exam_patterns` record task types this way, one
+`task` change per task with its `type` and `topics`:
 sheet → task (`contains`) → task type (`of_type`) → topic (`covers`).
 
 ### `moodle_graph_export`
@@ -796,6 +816,16 @@ other answers.
 moodlemcp graph sync --data-dir ~/Uni --semester "WiSe 2026/27"
 moodlemcp graph export --data-dir ~/Uni --format obsidian
 ```
+
+## E-mail addresses
+
+Address fields of people never reach an answer. In Moodle's free text an
+address is removed (`[e-mail removed]`) only when it is the address of a
+participant of that course, or of a person field of the same answer; an
+address an exercise or a lecture uses as an example stays. When the
+participant list cannot be read, the text keeps its addresses and
+`emailNote` says so. File contents are never changed. See the [security
+model](security-model.md#e-mail-addresses).
 
 ## Meeting passcodes
 

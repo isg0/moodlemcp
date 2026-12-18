@@ -36,3 +36,36 @@ func TestPDFScriptsNotCaptions(t *testing.T) {
 		})
 	}
 }
+
+// A symbol glyph (a lightning bolt on a loss diagram) is no base of a
+// script, and a script keeps no spaces inside its braces.
+func TestPDFScriptBaseAndSpaces(t *testing.T) {
+	t.Parallel()
+	widths := byChar(calibriWidths, "")
+	widths[0x80] = 600
+	tu := selfMap(widths)
+	tu[0x80] = '⚡'
+	for _, tc := range []struct {
+		name, content, want, notWant string
+		symbol                       bool
+	}{
+		{"symbol base", "BT /F1 12 Tf 72 700 Td (\\200) Tj /F1 8 Tf 7.2 3 Td (ac) Tj ET\n", "ac", "^{", true},
+		{"letter base stays", "BT /F1 12 Tf 72 700 Td (x) Tj /F1 8 Tf 5.2 4 Td (2) Tj ET\n", "x^{2}", "", true},
+		{"trailing spaces", "BT /F1 12 Tf 72 700 Td (RTT) Tj /F1 8 Tf 18 -3 Td (EST  ) Tj /F1 12 Tf 30 3 Td (= 5) Tj ET\n",
+			"RTT_{EST} = 5", "EST }", false},
+		{"leading spaces", "BT /F1 12 Tf 72 700 Td (RTT) Tj /F1 8 Tf 18 -3 Td ( SAMP) Tj ET\n", "RTT_{SAMP}", "{ ", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p := &pdfB{}
+			font := helv
+			if tc.symbol {
+				font = simpleTT(p, "Calibri", widths, tu)
+			}
+			got := readAll(t, extract(t, buildPDF(t, p, font, false, tc.content)))
+			if !strings.Contains(got, tc.want) || tc.notWant != "" && strings.Contains(got, tc.notWant) {
+				t.Errorf("got %q, want %q without %q", got, tc.want, tc.notWant)
+			}
+		})
+	}
+}

@@ -160,18 +160,18 @@ func TestGenericAnswerEdges(t *testing.T) {
 	pad := func(n int) json.RawMessage {
 		return json.RawMessage(`{"x":"` + strings.Repeat("a", n-8) + `"}`)
 	}
-	if _, err := genericAnswer("f", pad(maxCallRawBytes), "tok", 7, 2*maxCallRawBytes); err != nil {
+	if _, err := genericAnswer("f", pad(maxCallRawBytes), "tok", 7, 2*maxCallRawBytes, nil); err != nil {
 		t.Errorf("exactly the raw limit: %v", err)
 	}
-	if _, err := genericAnswer("f", pad(maxCallRawBytes+1), "tok", 7, 2*maxCallRawBytes); !errors.Is(err, errCallTooLarge) {
+	if _, err := genericAnswer("f", pad(maxCallRawBytes+1), "tok", 7, 2*maxCallRawBytes, nil); !errors.Is(err, errCallTooLarge) {
 		t.Errorf("one byte over the raw limit: %v", err)
 	}
 	raw := pad(5000)
-	out, err := genericAnswer("f", raw, "tok", 7, 5000+callHeadroom)
+	out, err := genericAnswer("f", raw, "tok", 7, 5000+callHeadroom, nil)
 	if err != nil || out["truncated"] != nil || out["result"] == nil {
 		t.Errorf("exactly the budget: %v %v", out["truncated"], err)
 	}
-	out, err = genericAnswer("f", raw, "tok", 7, 4999+callHeadroom)
+	out, err = genericAnswer("f", raw, "tok", 7, 4999+callHeadroom, nil)
 	if err != nil || out["truncated"] != true {
 		t.Errorf("one byte over the budget: %v %v", out["truncated"], err)
 	}

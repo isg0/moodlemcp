@@ -167,3 +167,80 @@ func TestTaskTypesExport(t *testing.T) {
 		t.Errorf("Mermaid lacks the task type:\n%s", md)
 	}
 }
+
+// Tasks anchored on headings count by their file: two headings of one
+// sheet are one sheet, and an example names the file, not the heading.
+func TestTaskTypesSheetIsTheFile(t *testing.T) {
+	t.Parallel()
+	s, _ := open(t)
+	ctx := t.Context()
+	seed(t, s, 1000, func(y *graph.Sync) {
+		for _, h := range []struct{ id, parent, label string }{
+			{"heading:file:100/blatt2.pdf#2", "file:100/blatt2.pdf", "Aufgabe 2 (4 Punkte)"},
+			{"heading:file:100/blatt2.pdf#3", "heading:file:100/blatt2.pdf#2", "(b) Zeigen Sie"},
+		} {
+			y.Node(graph.Node{ID: h.id, Kind: graph.KindHeading, Label: h.label, CourseID: 1})
+			y.Edge(h.parent, h.id, graph.EdgeContains)
+		}
+	})
+	ty, _, err := s.AddTaskType(ctx, "Eigenwerte berechnen", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, from := range []string{"heading:file:100/blatt2.pdf#1", "heading:file:100/blatt2.pdf#2", "heading:file:100/blatt2.pdf#3", "cm:100"} {
+		id, _, err := s.AddTask(ctx, from, "Aufgabe von "+from, 2, false, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Link(ctx, id, ty, graph.EdgeOfType, 1, "", 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.TaskTypes(ctx, []int64{1}, 10)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("TaskTypes = %+v %v", got, err)
+	}
+	// The three heading tasks are on blatt2.pdf, the fourth on its activity.
+	if got[0].Tasks != 4 || got[0].Sheets != 2 {
+		t.Errorf("tasks %d sheets %d, want 4 and 2", got[0].Tasks, got[0].Sheets)
+	}
+	for _, ex := range got[0].Examples {
+		if want := map[bool]string{true: "Übungsblatt 2", false: "blatt2.pdf"}[strings.HasSuffix(ex.Label, "cm:100")]; ex.In != want {
+			t.Errorf("example %q in %q, want %q", ex.Label, ex.In, want)
+		}
+	}
+}
+
+// Search finds a node by any of the words; nodes with all of them come
+// first.
+func TestSearchAnyWord(t *testing.T) {
+	t.Parallel()
+	s, _ := open(t)
+	ctx := t.Context()
+	seed(t, s, 1000, func(y *graph.Sync) {
+		y.Node(graph.Node{ID: "file:100/ha_1_l.pdf", Kind: graph.KindFile, Label: "ha_1_l.pdf", CourseID: 1})
+		y.Node(graph.Node{ID: "file:100/ha_2_l.pdf", Kind: graph.KindFile, Label: "ha_2_l.pdf", CourseID: 1})
+		y.Node(graph.Node{ID: "file:100/ha_1_l_2.pdf", Kind: graph.KindFile, Label: "ha_1_l ha_2_l.pdf", CourseID: 1})
+		for _, id := range []string{"file:100/ha_1_l.pdf", "file:100/ha_2_l.pdf", "file:100/ha_1_l_2.pdf"} {
+			y.Edge("cm:100", id, graph.EdgeContains)
+		}
+	})
+	got, err := s.Search(ctx, "ha_1_l ha_2_l", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, it := range got {
+		ids = append(ids, it.ID)
+	}
+	if len(ids) != 3 || ids[0] != "file:100/ha_1_l_2.pdf" {
+		t.Errorf("Search = %v, want the file with both words first, then the other two", ids)
+	}
+	if got, err := s.Search(ctx, "vektorräume nichtda", 10); err != nil || len(got) == 0 {
+		t.Errorf("one word of two: %v %v", got, err)
+	}
+	// Only lone letters and digits: all of them are needed.
+	if got, err := s.Search(ctx, "1 l", 10); err != nil || len(got) != 2 {
+		t.Errorf("lone letters and digits: %v %v", got, err)
+	}
+}

@@ -12,8 +12,9 @@ import (
 // marker line "<!-- page 4 -->" (also for one without text), the outline
 // entries as headings ("##" for level 1, down to "######"), and after the
 // marker of an image-heavy unit the line figure returns for it ("" adds
-// none). A line that would read as a heading or a marker is escaped. A
-// line document has no markers.
+// none). A heading's own line is not written again, also when it is the
+// last line of its unit. A line that would read as a heading or a marker
+// is escaped. A line document has no markers.
 func (d *Doc) Markdown(figure func(unit int) string) string {
 	heads := map[int][]Section{}
 	for _, s := range d.secs {
@@ -37,17 +38,30 @@ func (d *Doc) Markdown(figure func(unit int) string) string {
 			}
 		}
 	}
+	// A slide's title that the heading names, while the slide's text
+	// has it last (PDF exports put the title placeholder last): that
+	// last line is not written again.
+	pending := map[string]bool{}
 	for i, l := range d.lines {
 		if d.Unit != UnitLine {
 			markers(min(l.unit, len(infos)))
+		}
+		if i == 0 || l.unit != d.lines[i-1].unit {
+			clear(pending)
 		}
 		text := strings.TrimSpace(l.text)
 		said := false
 		for _, s := range heads[i] {
 			b.WriteString(strings.Repeat("#", min(s.Level+1, 6)) + " " + s.Title + "\n")
 			said = said || s.Title == text
+			pending[s.Title] = true
 		}
 		if said {
+			clear(pending)
+			continue
+		}
+		last := d.Unit != UnitLine && (i+1 == len(d.lines) || d.lines[i+1].unit != l.unit)
+		if last && pending[text] {
 			continue
 		}
 		if strings.HasPrefix(text, "#") || strings.HasPrefix(text, "<!--") {

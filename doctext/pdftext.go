@@ -137,7 +137,20 @@ func (p *pageText) closeScript() {
 			return
 		}
 	}
-	p.cur.WriteByte('}')
+	// No spaces inside the braces: "RTT_{EST  }" is "RTT_{EST}".
+	i := max(strings.LastIndex(s, "^{"), strings.LastIndex(s, "_{")) + 2
+	run := strings.TrimSpace(s[i:])
+	p.cur.Reset()
+	p.cur.WriteString(s[:i] + run + "}")
+	if strings.HasSuffix(s, " ") {
+		p.cur.WriteByte(' ')
+	}
+}
+
+// scriptBase is whether r can carry a script: not a symbol or emoji (a
+// lightning bolt beside a diagram label), nor a private-use glyph.
+func scriptBase(r rune) bool {
+	return !unicode.In(r, unicode.So, unicode.Sk, unicode.Sc, unicode.Co)
 }
 
 // Scripts: text set smaller (at most scriptSize of the line's height)
@@ -183,7 +196,7 @@ func (p *pageText) place() {
 	dy := d[5] - p.y
 	base := p.lineH
 	switch {
-	case base > 0 && h <= base*scriptSize && p.scriptAt(dy, d[4]-p.x, base):
+	case base > 0 && h <= base*scriptSize && (p.script != 0 || scriptBase(p.lastRune())) && p.scriptAt(dy, d[4]-p.x, base):
 		want := 1
 		if dy < 0 {
 			want = -1

@@ -207,6 +207,7 @@ type graphSyncCourse struct {
 type graphSyncOut struct {
 	zoned
 	answerMeta
+	dataFolderMeta
 	readErrors
 	// File is the graph file, relative to the data folder.
 	File     string            `json:"file"`
@@ -261,7 +262,7 @@ func (c *call) graphSync(k *kit, in graphSyncIn) (any, error) {
 		return nil, err
 	}
 	defer func() { _ = st.Close() }()
-	out := graphSyncOut{File: graphPath, Term: view, Courses: []graphSyncCourse{}}
+	out := graphSyncOut{File: graphPath, Term: view, Courses: []graphSyncCourse{}, dataFolderMeta: dataFolderMeta{k.dataFolder()}}
 	// Files that did not change keep their headings: under new topic
 	// rules their topics are derived again once.
 	if out.Recleaned, err = st.Reclean(c.ctx, now.Unix()); err != nil {

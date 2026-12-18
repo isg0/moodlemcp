@@ -4,12 +4,15 @@
 package graph
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // Item is a node as the queries answer it.
@@ -35,10 +38,23 @@ type Item struct {
 	Points float64 `json:"points,omitempty"`
 }
 
-// itemCols are the columns scanItems reads, from node n.
-const itemCols = `n.id, n.kind, n.label, COALESCE(n.course_id, 0), n.url, n.source, n.stale,
-	COALESCE((SELECT p.label FROM edge c JOIN node p ON p.id = c.src WHERE c.dst = n.id AND c.kind = 'contains'
-		AND p.kind IN ('file', 'activity', 'heading') LIMIT 1), ''),
+// sheetOf is the subquery of the file or activity node n is in: its
+// nearest container up through headings ("%s" is the column to read).
+const sheetOf = `(WITH RECURSIVE up(id, kind, label, d) AS (
+		SELECT p.id, p.kind, p.label, 0 FROM edge c JOIN node p ON p.id = c.src WHERE c.dst = n.id AND c.kind = 'contains' AND c.stale = 0
+		UNION SELECT p.id, p.kind, p.label, up.d + 1 FROM up JOIN edge c ON c.dst = up.id AND c.kind = 'contains' AND c.stale = 0
+			JOIN node p ON p.id = c.src WHERE up.kind = 'heading' AND up.d < ` + maxDepthSQL + `)
+	SELECT %s FROM up WHERE kind IN ('file', 'activity') ORDER BY d LIMIT 1)`
+
+// maxDepthSQL bounds the walk up through nested headings.
+const maxDepthSQL = "16"
+
+// itemCols are the columns scanItems reads, from node n. In is the file
+// or activity the node is in (through headings: a task anchored on a
+// heading names its sheet), else its heading.
+var itemCols = `n.id, n.kind, n.label, COALESCE(n.course_id, 0), n.url, n.source, n.stale,
+	COALESCE(` + fmt.Sprintf(sheetOf, "label") + `, (SELECT p.label FROM edge c JOIN node p ON p.id = c.src WHERE c.dst = n.id
+		AND c.kind = 'contains' AND p.kind = 'heading' LIMIT 1), ''),
 	COALESCE(json_extract(n.props, '$.due'), 0), COALESCE(json_extract(n.props, '$.points'), 0)`
 
 // collect reads every row of a query with scan.
@@ -334,15 +350,25 @@ func (s *Store) Neighbors(ctx context.Context, id string, limit int) (Item, []Li
 	return self, links, err
 }
 
-// Search finds nodes by the words of their labels (FTS5, word prefixes),
-// live ones first.
+// Search finds nodes by any of the words of their labels (FTS5, word
+// prefixes): those with all the words first, then live ones first.
 func (s *Store) Search(ctx context.Context, text string, limit int) ([]Item, error) {
-	q := ftsQuery(s.norm(text))
-	if q == "" {
+	all := ftsQuery(s.norm(text))
+	if all == "" {
 		return nil, nil
 	}
+	// Any word, but not a lone letter or digit ("ha_1_l" folds to "ha 1
+	// l"), which would match nearly every node.
+	var words []string
+	for w := range strings.FieldsSeq(s.norm(text)) {
+		if utf8.RuneCountInString(w) > 1 {
+			words = append(words, ftsQuery(w))
+		}
+	}
+	anyWord := cmp.Or(strings.Join(words, " OR "), all)
 	return s.list(ctx, `SELECT `+itemCols+` FROM node_fts f JOIN node n ON n.n = f.rowid
-		WHERE node_fts MATCH ? ORDER BY n.stale, f.rank LIMIT ?`, q, limit)
+		WHERE node_fts MATCH ? ORDER BY n.n NOT IN (SELECT rowid FROM node_fts WHERE node_fts MATCH ?), n.stale, f.rank LIMIT ?`,
+		anyWord, all, limit)
 }
 
 // Stats counts the live nodes by kind and the live edges by kind.

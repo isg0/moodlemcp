@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -137,10 +138,13 @@ func (s *Store) TaskTypes(ctx context.Context, courses []int64, limit int) ([]Ta
 		return nil, nil
 	}
 	in, args := courseList(courses)
-	tasks := `SELECT t.id, t.course_id, t.props,
-			(SELECT c.src FROM edge c WHERE c.dst = t.id AND c.kind = 'contains' AND c.stale = 0 LIMIT 1) AS sheet, o.dst AS type
-		FROM edge o JOIN node t ON t.id = o.src AND t.kind = 'task' AND t.stale = 0
-		WHERE o.kind = 'of_type' AND o.stale = 0 AND t.course_id IN (` + in + `)`
+	// The sheet of a task is the file or activity it is in, also when it
+	// is anchored on a heading (two headings of one file: one sheet).
+	tasks := `SELECT n.id, n.course_id, n.props,
+			COALESCE(` + fmt.Sprintf(sheetOf, "id") + `,
+				(SELECT c.src FROM edge c WHERE c.dst = n.id AND c.kind = 'contains' AND c.stale = 0 LIMIT 1)) AS sheet, o.dst AS type
+		FROM edge o JOIN node n ON n.id = o.src AND n.kind = 'task' AND n.stale = 0
+		WHERE o.kind = 'of_type' AND o.stale = 0 AND n.course_id IN (` + in + `)`
 	rows, err := s.db.QueryContext(ctx, `WITH tk AS (`+tasks+`)
 		SELECT tk.type, COUNT(*), COUNT(DISTINCT tk.sheet),
 			SUM(CASE WHEN json_extract(tk.props, '$.exam') THEN 1 ELSE 0 END),

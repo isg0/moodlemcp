@@ -59,7 +59,14 @@ The first public release.
 - Answers remove meeting passcodes (`pwd=` and similar link parameters,
   "Passcode: ..." in text) by default; `moodle_course_resources` and
   `moodle_recordings` keep them with `includePasscode: true`.
-- `moodle_call_readonly` also removes e-mail addresses inside text.
+- E-mail addresses: address fields of people are always removed; in
+  Moodle's free text (descriptions, pages, labels, forum posts,
+  `moodle_call_readonly`) an address is removed only when it is a
+  participant's of that course or a person field's of the same answer,
+  so example addresses of exercises and lectures stay. Without a readable
+  participant list the text keeps its addresses and `emailNote` says so;
+  file contents are never changed. `moodle_course_participants` takes
+  `includeContacts: true` to answer the participants' addresses.
 - `moodle_download`: a `/` in a Moodle name becomes `-` instead of being
   dropped (`WiSe 2026-27`), a file without an extension gets the one of
   its MIME type, `limits` uses camelCase keys, and a plan over many files
@@ -88,7 +95,10 @@ The first public release.
   activity's `cmid` (none for a course or group event).
 - `moodle_list_functions` answers small by default: counts and the names
   of the functions you can use; `detail: "full"`, `filter` or `access`
-  list every function with its access and reason.
+  list every function with its access and reason. Each count has one
+  name: `byAccess` counts by access (`read`, `write`, `curated`,
+  `denied`), `counts` by use (`usedByTools`, `callReadonly`, `other`,
+  `total`), with the names in `usedByTools` and `callReadonly`.
 
 ### Fixed
 
@@ -168,6 +178,36 @@ The first public release.
   page without a heading-like first line (a sentence going on, a figure
   caption, a contents line) is named by its pages ("pp. 2–4") and a
   contents page "Contents".
+- Course graph topics: stacked prefixes are all stripped ("Folie 4: Task
+  1" names no topic, "Folie 7: Task 3 (Central Limit Theorem)" names
+  "Central Limit Theorem"); table of contents page numbers ("Message
+  Definitions 129"), slide codes ("07-01"), animation step labels ("Byte
+  50 ms", "Bytes 876 bis 885"), cut sentences ("ein Prädikat add/3, so
+  dass"), dated sentences and labels made only of generic words
+  ("Exercise Sessions") no longer become topics. Stored graphs are
+  cleaned once.
+- Task types: `moodle_graph_query` `task_types` counts a task anchored
+  on a heading by its file, so two headings of one sheet are one sheet,
+  and an example's `in` names the file. `moodle_graph_write` op `task`
+  takes `type` and `topics` (ids or names) and writes the task, its type
+  and the links in one change; the pattern prompts record a course in one
+  call. The graph search matches any of the words, those with all first.
+- Markdown sidecars: a slide's table gets its separator row
+  (`| --- | --- |`), so it is a Markdown table; a PDF slide's title,
+  which the export puts last, is no longer written again under its
+  heading. A symbol glyph (a lightning bolt on a diagram) never carries a
+  sub- or superscript, and a script keeps no spaces inside its braces
+  (`RTT_{EST}`). Sidecars are written again.
+- A ligature glyph that a font names as a lower-case letter reads as its
+  ligature ("Multimedia", not "Mulhmedia") when the font proves it: the
+  letter has another code at its own, different width, and the glyph's
+  width is the ligature's. A normal letter never changes.
+- An image in a description, label, page or post leaves a mark with its
+  alt text or file name (`[image: image (1).png]`) instead of vanishing,
+  so a schedule set as a picture is not taken for missing text.
+- `moodle_download`, `moodle_graph_sync`, `moodle_graph_export` and the
+  setup of `moodle_list_functions` name the data folder's absolute path
+  as `dataFolder`; the pattern prompts point to it for the sidecars.
 
 ### Upgrading from a development build
 

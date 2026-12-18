@@ -50,9 +50,9 @@ func TestListFunctionsIsSmallByDefault(t *testing.T) {
 		if n["total"] != total || n["total"] != v["callable"] {
 			t.Errorf("%s: total %v, want %v", c.args, n["total"], total)
 		}
-		curated, readOnly := strList(v["curatedFunctions"]), strList(v["readOnlyFunctions"])
-		if n["curated"] != float64(len(curated)) || n["readOnly"] != float64(len(readOnly)) ||
-			n["curated"].(float64)+n["readOnly"].(float64)+n["other"].(float64) != total {
+		curated, readOnly := strList(v["usedByTools"]), strList(v["callReadonly"])
+		if n["usedByTools"] != float64(len(curated)) || n["callReadonly"] != float64(len(readOnly)) ||
+			n["usedByTools"].(float64)+n["callReadonly"].(float64)+n["other"].(float64) != total {
 			t.Errorf("%s: counts %v for %d curated, %d read-only", c.args, n, len(curated), len(readOnly))
 		}
 		for _, fn := range []string{moodle.FnCalendarEvents, moodle.FnModuleByInstance, moodle.FnNotifications} {
@@ -83,13 +83,13 @@ func TestListFunctionsUsableFollowsThePolicy(t *testing.T) {
 	e := newEnv(t)
 	e.pol.Courses = []int64{12}
 	v := e.ok(tools.ToolListFunctions, `{}`)
-	if obj(v["counts"])["readOnly"] != float64(0) || len(list(v["readOnlyFunctions"])) != 0 {
-		t.Errorf("without the generic call: %v %v", v["counts"], v["readOnlyFunctions"])
+	if obj(v["counts"])["callReadonly"] != float64(0) || len(list(v["callReadonly"])) != 0 {
+		t.Errorf("without the generic call: %v %v", v["counts"], v["callReadonly"])
 	}
 	e.pol.Courses = nil
 	e.pol.Write = true
-	if v := e.ok(tools.ToolListFunctions, `{}`); !slices.Contains(strList(v["curatedFunctions"]), moodle.FnSaveSubmission) {
-		t.Errorf("with writes: %v", v["curatedFunctions"])
+	if v := e.ok(tools.ToolListFunctions, `{}`); !slices.Contains(strList(v["usedByTools"]), moodle.FnSaveSubmission) {
+		t.Errorf("with writes: %v", v["usedByTools"])
 	}
 	e.fails(tools.ToolListFunctions, `{"detail":"some"}`, "detail")
 }

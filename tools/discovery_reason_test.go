@@ -60,8 +60,8 @@ func TestCuratedFunctionsAreNotDenied(t *testing.T) {
 			t.Errorf("%s: wrong reason %q", fn, got[fn])
 		}
 	}
-	if n := obj(v["totals"])["curated"]; n != float64(len(got)) {
-		t.Errorf("totals curated %v, listed %d", n, len(got))
+	if n := obj(v["byAccess"])["curated"]; n != float64(len(got)) {
+		t.Errorf("byAccess curated %v, listed %d", n, len(got))
 	}
 	for _, f := range list(e.ok(tools.ToolListFunctions, `{"access":"denied"}`)["functions"]) {
 		if _, ok := got[obj(f)["name"].(string)]; ok {

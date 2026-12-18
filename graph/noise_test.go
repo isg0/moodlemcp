@@ -99,3 +99,49 @@ func TestTaskTypeNamesSkipSlideStructure(t *testing.T) {
 		t.Errorf("task type %q = %+v %v, want label Induktionsbeweis", id, it, err)
 	}
 }
+
+// Labels found in real decks and manuals: stacked prefixes, table of
+// contents page numbers, animation step labels, sentence fragments and
+// generic words name no topic; the topic behind them is kept.
+func TestTopicKeysSkipDeckNoise(t *testing.T) {
+	t.Parallel()
+	s, _ := open(t)
+	ctx := t.Context()
+	for _, noise := range []string{
+		"Folie 4: Task 1", "Folie 5: Task 1", "Slide 3: Example 2", "Introduction 1", "Overview 3", "Summary 12",
+		"Byte 50 ms", "Byte: Bytes 876 bis 885", "Delay 20 ms", "Frame 3 (1500 Byte)", "Bits 8 to 15",
+		"Legende", "Informationen", "Antworten", "Einordnung", "Intuition", "Properties",
+		"Exercise Sessions", "Questions – Online Quiz", "Fragen und Antworten",
+		"ein Prädikat add/3, so dass", "Definiere append/3", "Schreiben Sie ein Programm, sodass",
+		"a function such that", "the list so that",
+		"November 2018 an Board der ISS", "im März 2024 gestartet",
+		"die Liste wird sortiert und dann ausgegeben", "sortieren von Listen nach Schlüssel", "Wir zeigen Konvergenz",
+	} {
+		if key, label, ok := s.TopicKey(ctx, noise); ok {
+			t.Errorf("TopicKey(%q) = %q (%q), want no topic", noise, key, label)
+		}
+	}
+	for _, tc := range []struct{ in, label string }{
+		{"Folie 7: Task 3 (Central Limit Theorem)", "Central Limit Theorem"},
+		{"Slide 2: Exercise: Correlation", "Correlation"},
+		{"Folie 9: Exercise: Correlation", "Correlation"},
+		{"Task 2 (Artificial Neural Networks )", "Artificial Neural Networks"},
+		{"Message Definitions 129", "Message Definitions"},
+		{"Building Simulation Programs 213", "Building Simulation Programs"},
+		{"Manipulation arithmetischer Terme 07-01", "Manipulation arithmetischer Terme"},
+	} {
+		if _, label, ok := s.TopicKey(ctx, tc.in); !ok || label != tc.label {
+			t.Errorf("TopicKey(%q) = %q %v, want %q", tc.in, label, ok, tc.label)
+		}
+	}
+	for _, name := range []string{
+		"HTTP/2", "HTTP/1.1", "TCP/IP", "Windows 10", "Java 17", "ISO 9001", "Web 2.0", "IEEE 802.11", "IPv6", "5G Networks",
+		"k-means", "t-Test", "iPhone Development", "eBPF Tracing", "Complexity", "Dictionary", "Selective Repeat", "Go-Back-N",
+		"Round Trip Time", "Byte Order", "Bit Manipulation", "Online Learning", "Exercise Physiology", "Quiz Design",
+		"Arithmetik in Prolog", "Listen in Prolog", "Windows Server 2019", "Release 2024 Features", "Unicode 15.1", "Normalverteilung",
+	} {
+		if _, label, ok := s.TopicKey(ctx, name); !ok || label != name {
+			t.Errorf("TopicKey(%q) = %q %v, want it kept", name, label, ok)
+		}
+	}
+}

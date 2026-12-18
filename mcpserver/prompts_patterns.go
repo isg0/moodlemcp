@@ -41,7 +41,8 @@ const ruleNoSolution = "Graded work: for an open graded sheet (an assignment not
 // sidecar is the step that reads a sheet's or exam's text.
 func sidecar() string {
 	return fmt.Sprintf("Read each one's tasks: where the user downloaded it with %s, the Markdown sidecar \"<file>.md\" next to "+
-		"the file comes first (the client reads it in the data folder); otherwise %s with mode outline, then the tasks' "+
+		"the file comes first (the client reads it in the data folder, whose absolute path the download answer gives as "+
+		"dataFolder); otherwise %s with mode outline, then the tasks' "+
 		"sections or pages. In the sidecar, \"<!-- page N -->\" lines give the page to cite, and a page marked as mostly a "+
 		"figure is read as PDF pages with %s. Quote task text exactly.", tools.ToolDownload, toolReadFile, toolReadFile)
 }
@@ -49,10 +50,10 @@ func sidecar() string {
 // recordTypes is the step that writes the task types into the graph.
 func recordTypes(exam string) string {
 	return fmt.Sprintf("Record the types in the course graph (a file in the user's data folder, not Moodle): %s with each "+
-		"courseId first, then %s ask \"search\" or \"node\" for the node ids of the sheets; then %s: op \"task_type\" per "+
-		"type (its method as the label), op \"task\" per task (from: the sheet's file, activity or heading id; label like "+
-		"\"Blatt 3, Aufgabe 2\"; points%s), link kind \"of_type\" from each task to its type and kind \"covers\" from each "+
-		"type to its topics. Say what was recorded.", tools.ToolGraphSync, tools.ToolGraphQuery, tools.ToolGraphWrite, exam)
+		"courseId first, then %s ask \"search\" or \"node\" for the node ids of the sheets; then one call of %s with op "+
+		"\"task\" per task (from: the sheet's file, activity or heading id; label like \"Blatt 3, Aufgabe 2\"; points%s; "+
+		"type: its method, the same name for the same type; topics: the type's topics), which creates the types and links. "+
+		"Say what was recorded.", tools.ToolGraphSync, tools.ToolGraphQuery, tools.ToolGraphWrite, exam)
 }
 
 func exercisePatterns(a map[string]string) string {

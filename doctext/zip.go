@@ -424,10 +424,11 @@ func pptxText(data []byte, stop func() bool) (paras []pptxPara, images int, skip
 	pic := false
 	var office officeXML
 	// A table's rows: the cells of the outermost table (tables counts
-	// the open ones), each row one paragraph "| a | b |".
+	// the open ones, rows its rows), each row one paragraph "| a | b |",
+	// the first followed by the separator row "| --- | --- |".
 	var row []string
 	var cell strings.Builder
-	tables := 0
+	tables, rows := 0, 0
 	err = xmlWalk(data, stop, func(t xml.Token) {
 		if text, taken := office.token(t); taken {
 			cur.WriteString(text)
@@ -441,7 +442,7 @@ func pptxText(data []byte, stop func() bool) (paras []pptxPara, images int, skip
 				title, noise = false, false
 			case "tbl":
 				if tables++; tables == 1 {
-					row = row[:0]
+					row, rows = row[:0], 0
 				}
 			case "tc":
 				if tables == 1 {
@@ -495,8 +496,8 @@ func pptxText(data []byte, stop func() bool) (paras []pptxPara, images int, skip
 				}
 			case "tr":
 				if tables == 1 && len(row) > 0 {
-					paras = append(paras, pptxPara{text: "| " + strings.Join(row, " | ") + " |"})
-					row = row[:0]
+					rows++
+					paras, row = pptxRow(paras, row, rows == 1), row[:0]
 				}
 			case "tbl":
 				tables = max(tables-1, 0)
@@ -508,6 +509,16 @@ func pptxText(data []byte, stop func() bool) (paras []pptxPara, images int, skip
 		}
 	})
 	return paras, images, skipped, err
+}
+
+// pptxRow adds a table row "| a | b |" to paras; the first row of a
+// table is followed by the separator row that makes it a Markdown table.
+func pptxRow(paras []pptxPara, row []string, first bool) []pptxPara {
+	paras = append(paras, pptxPara{text: "| " + strings.Join(row, " | ") + " |"})
+	if first {
+		paras = append(paras, pptxPara{text: "|" + strings.Repeat(" --- |", len(row))})
+	}
+	return paras
 }
 
 // pptxSlide adds one slide: its title first, its text, then its speaker

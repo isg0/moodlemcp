@@ -25,8 +25,10 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	_ "modernc.org/sqlite" // the database/sql driver "sqlite"
@@ -143,6 +145,8 @@ type Edge struct {
 type Store struct {
 	db   *sql.DB
 	norm func(string) string
+	// generic holds genericNames folded.
+	generic map[string]bool
 }
 
 const schema = `
@@ -213,7 +217,10 @@ func Open(ctx context.Context, path string, norm func(string) string) (*Store, e
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	s := &Store{db: db, norm: func(t string) string { return clipRunes(norm(t), MaxLabelRunes) }}
+	s := &Store{db: db, norm: func(t string) string { return clipRunes(norm(t), MaxLabelRunes) }, generic: map[string]bool{}}
+	for _, g := range genericNames {
+		s.generic[s.norm(g)] = true
+	}
 	if err := s.init(ctx); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -303,9 +310,36 @@ var topicDangling = regexp.MustCompile(`(?i)(?:\s*(?:[&,/:;\-–—|]|\b(?:und|a
 // topicPoints strips the points of a task: "(3 Punkte)", "(10 points)".
 var topicPoints = regexp.MustCompile(`(?i)\s*\(\s*[0-9]+(?:[.,][0-9]+)?\s*(?:punkte?|pkt\.?|p\.?|points?|pts\.?|marks?)\s*\)`)
 
-// topicCode marks a line of code or a formula: a call, a Prolog rule,
-// an assignment or comparison, list syntax, braces, semicolons, arrows.
-var topicCode = regexp.MustCompile(`[\p{L}\p{N}_]\(|:-|=|\[|\]|\||[{};]|->|=>`)
+// topicCode marks a line of code or a formula: a call, a Prolog rule
+// or predicate ("add/3"), an assignment or comparison, list syntax,
+// braces, semicolons, arrows.
+var topicCode = regexp.MustCompile(`[\p{L}\p{N}_]\(|:-|=|\[|\]|\||[{};]|->|=>|(?:^|[^\p{L}\p{N}_])\p{Ll}[\p{L}\p{N}_]*/[0-9]+\b`)
+
+// topicStep marks the label of an animation step or a measurement: a
+// number with a unit ("50 ms", "1500 Byte") or a range ("876 bis 885").
+var topicStep = regexp.MustCompile(`(?i)\b[0-9]+(?:[.,][0-9]+)?\s*(?:ms|µs|us|ns|s|sec|bytes?|bits?|kb|mb|gb|kbit|mbit|gbit|kib|mib)\b|` +
+	`\b[0-9]+\s+(?:bis|to)\s+[0-9]+\b`)
+
+// topicDated marks a sentence about an event: a month and a year
+// ("November 2018 an Board der ISS").
+var topicDated = regexp.MustCompile(`(?i)\b(?:januar|january|februar|february|märz|maerz|march|april|mai|may|juni|june|juli|july|` +
+	`august|september|oktober|october|november|dezember|december)\s+[0-9]{4}\b`)
+
+// topicTail marks a cut sentence: it ends with "so dass", "such that".
+var topicTail = regexp.MustCompile(`(?i)\b(?:so\s+dass|sodass|so\s+daß|such\s+that|so\s+that|damit|wobei|where)\s*$`)
+
+// topicPageNumber is a bare page or slide number at the end of a table
+// of contents line ("Message Definitions 129"); topicSlideCode a slide
+// code ("Terme 07-01").
+var (
+	topicPageNumber = regexp.MustCompile(`\s+([0-9]{1,4})$`)
+	topicSlideCode  = regexp.MustCompile(`\s+[0-9]{2}-[0-9]{2}$`)
+)
+
+// functionWords start a sentence fragment, never a topic's name, when
+// written in lower case: "ein Prädikat ...", "the list ...".
+var functionWords = []string{"ein", "eine", "einen", "einem", "einer", "der", "die", "das", "den", "dem", "des", "im", "am", "zum",
+	"zur", "mit", "für", "fuer", "und", "oder", "a", "an", "the", "of", "for", "with", "and", "or", "in", "on", "to"}
 
 // topicSubtask marks a subtask line: "(a) ...", "a) ...".
 var topicSubtask = regexp.MustCompile(`^\(?[a-z]\)\s`)
@@ -336,7 +370,8 @@ var genericNames = []string{
 	"slides", "folie", "seite", "page", "table of content", "tables of contents", "toc", "inhaltsübersicht", "foliennummer",
 	"slide number", "fortsetzung", "continued", "cont", "übungsaufgabe", "übungsaufgaben", "hausaufgabe", "hausaufgaben",
 	"zusatzaufgabe", "zusatzaufgaben", "bonusaufgabe", "teilaufgabe", "illustration", "illustrations", "remarks", "bemerkungen",
-	"und", "and", "oder", "or",
+	"und", "and", "oder", "or", "legende", "legend", "informationen", "information", "antworten", "answers", "einordnung",
+	"intuition", "properties", "eigenschaften", "session", "sessions", "quiz", "online",
 }
 
 // sheetWords start the name of an exercise sheet, never a topic.
@@ -344,13 +379,16 @@ var sheetWords = []string{"blatt", "übungsblatt", "sheet", "exercise sheet", "a
 
 // TopicKey is the topic a section name or heading names: its key (the
 // folded name, through the alias list) and the name to show. Numbering
-// and structure words in front ("Woche 3:", "Aufgabe 1", "Slide 4 -"),
-// a date at the end and a task's points ("(3 Punkte)") are stripped. ok
-// is false for what names no topic: only numbering and generic words
-// (genericNames, such as "Einführung" or "Heute"), a sheet's name, a
-// subtask line ("(a) ..."), a line of code or a formula (topicCode), a
-// question, or a sentence (more than maxTopicWords words, more than
-// maxTopicRunes runes, or a verb or pronoun of sentenceWords).
+// and structure words in front, stacked too ("Woche 3:", "Folie 4: Task
+// 1"), a date, a slide code or a table of contents page number at the
+// end and a task's points ("(3 Punkte)") are stripped. ok is false for
+// what names no topic: only numbering and generic words (genericNames,
+// such as "Einführung" or "Heute"), a sheet's name, a subtask line ("(a)
+// ..."), a line of code or a formula (topicCode), an animation step or
+// a measurement ("Byte 50 ms"), a question, or a sentence (more than
+// maxTopicWords words, more than maxTopicRunes runes, a verb or pronoun
+// of sentenceWords, a month and year, a lower-case start or a cut end
+// such as "so dass").
 func (s *Store) TopicKey(ctx context.Context, name string) (key, label string, ok bool) {
 	return s.topicKey(ctx, s.db, name)
 }
@@ -364,16 +402,19 @@ func (s *Store) topicKey(ctx context.Context, q querier, name string) (key, labe
 		return "", "", false
 	}
 	name = topicPoints.ReplaceAllString(name, "")
-	label = topicPrefix.ReplaceAllString(" "+name+" ", "")
+	if topicStep.MatchString(name) || topicDated.MatchString(name) || topicTail.MatchString(name) {
+		return "", "", false
+	}
+	label = stripTopicPrefix(name)
 	label = topicDangling.ReplaceAllString(topicCont.ReplaceAllString(topicDate.ReplaceAllString(label, ""), ""), "")
-	label = strings.Trim(label, " :.-–—|")
+	label = strings.Trim(topicSlideCode.ReplaceAllString(label, ""), " :.-–—|")
 	// "Task 3 (Central Limit Theorem)": the name in parentheses.
 	if in, ok := strings.CutPrefix(label, "("); ok && strings.HasSuffix(in, ")") && !strings.ContainsAny(in[:len(in)-1], "()") {
 		label = strings.TrimSpace(in[:len(in)-1])
 	}
 	k := s.norm(label)
 	if utf8.RuneCountInString(label) > maxTopicRunes || utf8.RuneCountInString(k) < 3 || strings.Trim(k, "0123456789 ") == "" ||
-		topicCode.MatchString(label) || len(strings.Fields(k)) > maxTopicWords {
+		topicCode.MatchString(label) || len(strings.Fields(k)) > maxTopicWords || s.fragment(label) {
 		return "", "", false
 	}
 	for w := range strings.FieldsSeq(k) {
@@ -383,10 +424,21 @@ func (s *Store) topicKey(ctx context.Context, q querier, name string) (key, labe
 			}
 		}
 	}
-	for _, g := range genericNames {
-		if k == s.norm(g) {
+	// "Introduction 1", "Message Definitions 129": a page number of a
+	// table of contents line.
+	if m := topicPageNumber.FindStringSubmatchIndex(label); m != nil {
+		base := label[:m[0]]
+		if s.allGeneric(s.norm(base)) {
 			return "", "", false
 		}
+		num := label[m[2]:m[3]]
+		year := len(num) == 4 && (strings.HasPrefix(num, "19") || strings.HasPrefix(num, "20"))
+		if len(strings.Fields(base)) >= 2 && len(num) >= 2 && !year {
+			label, k = base, s.norm(base)
+		}
+	}
+	if s.generic[k] || s.allGeneric(k) {
+		return "", "", false
 	}
 	for _, w := range sheetWords {
 		if f := s.norm(w); k == f || strings.HasPrefix(k, f+" ") {
@@ -394,6 +446,44 @@ func (s *Store) topicKey(ctx context.Context, q querier, name string) (key, labe
 		}
 	}
 	return s.canon(ctx, q, k), label, true
+}
+
+// stripTopicPrefix strips numbering and structure words in front of a
+// name until none is left: "Folie 4: Task 1" loses both.
+func stripTopicPrefix(name string) string {
+	label := name
+	for range 4 {
+		next := strings.TrimSpace(topicPrefix.ReplaceAllString(" "+label+" ", ""))
+		if next == label {
+			break
+		}
+		label = next
+	}
+	return label
+}
+
+// allGeneric is whether every word of the folded name k is a generic
+// name ("Exercise Sessions", "Questions Online Quiz").
+func (s *Store) allGeneric(k string) bool {
+	words := strings.Fields(k)
+	for _, w := range words {
+		if !s.generic[w] {
+			return false
+		}
+	}
+	return len(words) > 0
+}
+
+// fragment is whether label is a piece of a sentence: it starts with a
+// function word in lower case ("ein Prädikat ...", "the list ...") or
+// with a lower-case word and runs on for four words or more.
+func (s *Store) fragment(label string) bool {
+	words := strings.Fields(label)
+	first := words[0]
+	if r, _ := utf8.DecodeRuneInString(first); !unicode.IsLower(r) || strings.ContainsFunc(first, func(r rune) bool { return !unicode.IsLower(r) }) {
+		return false
+	}
+	return slices.Contains(functionWords, first) || len(words) >= 4
 }
 
 // querier is a *sql.DB or a *sql.Tx.

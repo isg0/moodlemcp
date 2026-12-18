@@ -438,11 +438,15 @@ type participantsIn struct {
 	Course   string   `json:"course,omitempty"`
 	Roles    []string `json:"roles,omitempty"`
 	Detail   string   `json:"detail,omitempty"`
+	// IncludeContacts: the user asks how to reach someone, so the
+	// answer gives the e-mail addresses Moodle shows.
+	IncludeContacts bool `json:"includeContacts,omitempty"`
 }
 
 type participantItem struct {
 	FullName string   `json:"fullName"`
 	Roles    []string `json:"roles"`
+	Email    string   `json:"email,omitempty"`
 }
 
 type participantsOut struct {
@@ -481,9 +485,15 @@ var (
 // participantPages reads a course's members: one page, or with a roles
 // filter up to maxFilteredParticipants in pages (the first alone, the
 // rest in one batch when the first was full). truncated: there are more.
-func (c *call) participantPages(courseID int64, filtered bool) ([]moodle.Participant, bool, error) {
+func (c *call) participantPages(courseID int64, filtered, emails bool) ([]moodle.Participant, bool, error) {
+	ask := func(r moodle.Req) moodle.Req {
+		if emails {
+			return moodle.WithEmails(r)
+		}
+		return r
+	}
 	// One more than the cap: a course with more says truncated.
-	res, err := c.one(moodle.ParticipantsUpToReq(courseID, moodle.MaxParticipants+1))
+	res, err := c.one(ask(moodle.ParticipantsUpToReq(courseID, moodle.MaxParticipants+1)))
 	if err != nil {
 		return nil, false, err
 	}
@@ -504,7 +514,7 @@ func (c *call) participantPages(courseID int64, filtered bool) ([]moodle.Partici
 		if from+limit >= maxFilteredParticipants {
 			limit++ // the last page tells a course with more
 		}
-		reqs = append(reqs, moodle.ParticipantsPageReq(courseID, from, limit))
+		reqs = append(reqs, ask(moodle.ParticipantsPageReq(courseID, from, limit)))
 	}
 	pages, err := c.batch(reqs)
 	if err != nil {
@@ -528,15 +538,16 @@ func (c *call) participantPages(courseID int64, filtered bool) ([]moodle.Partici
 
 func (k *kit) participantsTool() *Tool {
 	t := readTool(k, ToolParticipants, "Course participants",
-		"The participants of a course with full name and roles only (student, tutor = non-editing teacher, teacher; other roles "+
-			"by their name), for questions such as who the tutors are. Concise lists everyone but the students and counts them; "+
-			"full lists all; roles filters. Never e-mail addresses or profiles.",
+		"The participants of a course with full name and roles (student, tutor = non-editing teacher, teacher; other roles "+
+			"by their name), e.g. who the tutors are. Concise lists everyone but the students and counts them; "+
+			"full lists all; roles filters. E-mail only with includeContacts; never profiles.",
 		obj(map[string]any{
 			"courseId": courseIDProp,
 			"course":   courseNameProp,
 			"roles": map[string]any{"type": "array", "maxItems": 10, "description": "only these roles, e.g. [\"tutor\",\"teacher\"]",
 				"items": map[string]any{"type": "string", "minLength": 1, "maxLength": 60}},
-			"detail": detailProp(),
+			"detail":          detailProp(),
+			"includeContacts": boolProp("user asks how to reach someone"),
 		}),
 		[]string{moodle.FnUsersCourses, moodle.FnParticipants},
 		func(c *call, in participantsIn) (any, error) {
@@ -556,7 +567,8 @@ func (k *kit) participantsTool() *Tool {
 			for _, r := range in.Roles {
 				want[strings.ToLower(strings.TrimSpace(r))] = true
 			}
-			ps, truncated, err := c.participantPages(in.CourseID, len(want) > 0)
+			c.contacts.keep = in.IncludeContacts
+			ps, truncated, err := c.participantPages(in.CourseID, len(want) > 0, in.IncludeContacts)
 			if err != nil {
 				return nil, err
 			}
@@ -587,7 +599,11 @@ func (k *kit) participantsTool() *Tool {
 				if !match || student && !isFull && !want[moodle.RoleStudent] {
 					continue
 				}
-				out.Participants = append(out.Participants, participantItem{FullName: moodle.Clip(p.FullName, 200), Roles: roles})
+				item := participantItem{FullName: moodle.Clip(p.FullName, 200), Roles: roles}
+				if in.IncludeContacts {
+					item.Email = moodle.Clip(p.Email, 200)
+				}
+				out.Participants = append(out.Participants, item)
 			}
 			out.Count = len(out.Participants)
 			return out, nil

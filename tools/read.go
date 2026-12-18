@@ -116,6 +116,10 @@ func readTool[In any](k *kit, name, title, desc string, schema map[string]any, f
 		if err != nil {
 			return &Result{Requests: c.ws.Requests}, err
 		}
+		if name != ToolReadFile {
+			// File contents are never changed (contacts.go).
+			v = c.contactsAnswer(v)
+		}
 		if c.late != nil {
 			// What was read before the deadline, with the timeout:
 			// the registry answers it marked incomplete.
