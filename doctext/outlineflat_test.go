@@ -6,12 +6,12 @@ package doctext
 import (
 	"fmt"
 	"testing"
-	"unicode/utf8"
 )
 
 // A flat outline (one entry per page) gives consecutive pages with the
-// same title one entry over their range, and clips long first lines.
-func TestFlatOutlineMergesPagesAndClipsTitles(t *testing.T) {
+// same title one entry over their range; pages whose first line is too
+// long for a title share one entry named by its pages.
+func TestFlatOutlineMergesPagesAndNamesUntitled(t *testing.T) {
 	t.Parallel()
 	body := func(n int) string { return fmt.Sprintf("Body text %d on the page.", n*7) }
 	long := "This first line is much longer than a title in an outline should ever be, really"
@@ -20,7 +20,6 @@ func TestFlatOutlineMergesPagesAndClipsTitles(t *testing.T) {
 		textOps("Shortest paths", body(2)), textOps("Shortest paths", body(3)), textOps("Shortest paths", body(4)),
 		textOps("Trees", body(5)),
 		textOps("Shortest paths", body(6)),
-		// Two titles that differ only after the clip stay two entries.
 		textOps(long+" one", body(7)), textOps(long+" two", body(8)),
 		textOps("Heaps", body(9)), textOps("Hashing", body(10)), textOps("Sorting", body(11)), textOps("Summary", body(12)),
 	}
@@ -35,15 +34,11 @@ func TestFlatOutlineMergesPagesAndClipsTitles(t *testing.T) {
 	}
 	want := []entry{
 		{"Introduction", 1, 1}, {"Shortest paths", 2, 4}, {"Trees", 5, 5}, {"Shortest paths", 6, 6},
-		{"This first line is much longer than a title in an outline s…", 7, 7},
-		{"This first line is much longer than a title in an outline s…", 8, 8},
+		{"pp. 7–8", 7, 8},
 		{"Heaps", 9, 9}, {"Hashing", 10, 10}, {"Sorting", 11, 11}, {"Summary", 12, 12},
 	}
 	if cut || fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("outline %v (cut %v), want %v", got, cut, want)
-	}
-	if n := utf8.RuneCountInString(got[4].title); n != flatTitle {
-		t.Errorf("clipped title has %d runes", n)
 	}
 }
 

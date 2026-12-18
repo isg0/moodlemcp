@@ -152,8 +152,16 @@ The first public release.
   or named in the table of contents, and appendices ("Appendix A",
   "Anhang B", "A.1", "A.1.2"), become headings at their levels instead of
   one entry per page. Numbered steps, table rows, dates and equations
-  stay text. Stored graphs are cleaned once and Markdown sidecars written
-  again.
+  stay text. A table of contents (dot leaders, spaced or not, and numbers
+  glued to their titles) names headings too, and places the chapters it
+  lists on their printed pages. Stored graphs are cleaned once and
+  Markdown sidecars written again.
+- Long manuals: entries split from the front matter take the level of
+  the first heading and no longer reach over the rest of the document; a
+  cut outline keeps the parts of an entry too large to read at once; a
+  page without a heading-like first line (a sentence going on, a figure
+  caption, a contents line) is named by its pages ("pp. 2–4") and a
+  contents page "Contents".
 
 ### Upgrading from a development build
 

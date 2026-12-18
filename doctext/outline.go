@@ -101,8 +101,10 @@ func outline(d *Doc) []Section {
 // splitLarge gives a part of a paged document that runs over
 // maxRunRunes before the next heading (front matter, a long appendix
 // after the last heading found) entries of its own, one per run of pages
-// up to that size, a level below its heading (level 1 before the first
-// heading). hs is sorted and stays so.
+// up to that size, a level below its heading (before the first heading:
+// that heading's level), and never above the heading that follows, so
+// that a part never reaches over later headings. hs is sorted and stays
+// so.
 func splitLarge(d *Doc, hs []heading) []heading {
 	if d.Unit == UnitLine || len(hs) == 0 {
 		return hs
@@ -121,14 +123,14 @@ func splitLarge(d *Doc, hs []heading) []heading {
 			acc += utf8.RuneCountInString(d.lines[k].text) + 1
 		}
 	}
-	split(0, hs[0].line, 1)
+	split(0, hs[0].line, hs[0].level)
 	for i, h := range hs {
 		out = append(out, h)
-		end := len(d.lines)
+		end, lv := len(d.lines), h.level+1
 		if i+1 < len(hs) {
-			end = hs[i+1].line
+			end, lv = hs[i+1].line, max(lv, hs[i+1].level)
 		}
-		split(h.line, end, h.level+1)
+		split(h.line, end, lv)
 	}
 	return out
 }
@@ -214,6 +216,9 @@ func withPages(d *Doc, hs []heading) []heading {
 			continue
 		}
 		lv := 1
+		if len(sorted) > 0 && !slides {
+			lv = sorted[0].level // before the first heading
+		}
 		for _, s := range sorted {
 			if s.line > h.line || slides {
 				break
@@ -321,7 +326,7 @@ func numberedHeadings(d *Doc) []heading {
 	toc := tocEntries(d)
 	var cs []numCand
 	for i, l := range d.lines {
-		t := strings.TrimSpace(l.text)
+		t := unglue(strings.TrimSpace(l.text))
 		m := reNumbered.FindStringSubmatch(t)
 		if m == nil || !headingShape(d, t) {
 			continue
@@ -347,8 +352,97 @@ func numberedHeadings(d *Doc) []heading {
 		hs = append(hs, app...)
 		slices.SortStableFunc(hs, func(a, b heading) int { return a.line - b.line })
 	}
+	return contentsHeadings(d, hs)
+}
+
+// contentsHeadings adds the numbered entries of a table of contents
+// that hs lacks (a chapter set as "Chapter 1" over "Introduction"), each
+// on the page its printed page number names: printed and real pages are
+// offset by what most headings of hs agree on (at least two). An entry
+// goes on the line of that page that holds its title, with or without
+// its number; without such a line it is left out.
+func contentsHeadings(d *Doc, hs []heading) []heading {
+	if d.Unit != UnitPage || len(hs) < 2 {
+		return hs
+	}
+	type entry struct {
+		title, name string
+		page, level int
+	}
+	var es []entry
+	pages := map[string]int{}
+	for _, l := range d.lines {
+		t := unglue(strings.TrimSpace(l.text))
+		if !reTOCLine.MatchString(t) {
+			continue
+		}
+		page, _ := strconv.Atoi(rePageNum.FindString(t))
+		e := entry{title: strings.TrimSpace(reTOCTail.ReplaceAllString(t, "")), page: page}
+		if m := reNumbered.FindStringSubmatch(e.title); m != nil {
+			e.level, e.name = strings.Count(m[1], ".")+1, e.title[len(m[1]):]
+		} else if m := reLettered.FindStringSubmatch(e.title); m != nil {
+			e.level, e.name = strings.Count(m[2], ".")+1, e.title[len(m[1])+len(m[2]):]
+		} else if reAppendix.MatchString(e.title) {
+			e.level = 1
+		}
+		if e.level == 0 || page == 0 {
+			continue
+		}
+		es = append(es, e)
+		pages[tocKey(e.title)] = page
+	}
+	votes := map[int]int{}
+	have := map[string]bool{}
+	for _, h := range hs {
+		k := tocKey(h.title)
+		have[k] = true
+		if p, ok := pages[k]; ok {
+			votes[d.lines[h.line].unit-p]++
+		}
+	}
+	off, best := 0, 1
+	for o, n := range votes {
+		if n > best || n == best && best > 1 && o < off {
+			off, best = o, n
+		}
+	}
+	if best < 2 {
+		return hs
+	}
+	added := false
+	for _, e := range es {
+		k := tocKey(e.title)
+		if have[k] {
+			continue
+		}
+		u, name := e.page+off, tocKey(strings.TrimLeft(e.name, ". "))
+		for i, l := range d.lines {
+			if l.unit != u {
+				continue
+			}
+			if lk := tocKey(unglue(strings.TrimSpace(l.text))); lk == k || name != "" && lk == name {
+				hs = append(hs, heading{line: i, level: e.level, title: e.title})
+				have[k], added = true, true
+				break
+			}
+		}
+	}
+	if added {
+		slices.SortStableFunc(hs, func(a, b heading) int { return a.line - b.line })
+	}
 	return hs
 }
+
+var (
+	// reGlued: a section number glued to its title ("11.4.3Using").
+	reGlued = regexp.MustCompile(`^((?:\d{1,2}|[A-Z])(?:\.\d{1,2})+)(\p{Lu})`)
+	// rePageNum is the page number at the end of a contents line.
+	rePageNum = regexp.MustCompile(`\d{1,4}$`)
+)
+
+// unglue puts a space between a section number and its title where the
+// text has none ("11.4.3Using" gives "11.4.3 Using").
+func unglue(s string) string { return reGlued.ReplaceAllString(s, "$1 $2") }
 
 // numCand is a numbered line that may be a heading: n is its first
 // number, dot tells "N." from "N", strong that it stands out or the
@@ -484,7 +578,7 @@ func appendixHeadings(d *Doc, toc map[string]bool) []heading {
 	var hs []heading
 	letter, opened := "", map[int]bool{}
 	for i, l := range d.lines {
-		t := strings.TrimSpace(l.text)
+		t := unglue(strings.TrimSpace(l.text))
 		if t == "" || d.isRunning(t) {
 			continue
 		}
@@ -524,7 +618,7 @@ func tocEntries(d *Doc) map[string]bool {
 // tocKey is a heading's text for matching it with a line of the table
 // of contents: lower case, single spaces, no dot after its number.
 func tocKey(s string) string {
-	f := strings.Fields(strings.ToLower(s))
+	f := strings.Fields(strings.ToLower(unglue(s)))
 	if len(f) > 0 {
 		f[0] = strings.TrimSuffix(f[0], ".")
 	}
@@ -556,7 +650,7 @@ const maxNumberedPerUnit = 3
 
 // reTOCLine is a line of a table of contents: its title ends in a page
 // number, or dot leaders lead to one.
-var reTOCLine = regexp.MustCompile(`(?:\p{L}[)]?\s+\d{1,4}|\.{3,}\s*\d{1,4}|…\s*\d{1,4})$`)
+var reTOCLine = regexp.MustCompile(`(?:\p{L}[)]?\s+\d{1,4}|\.{3,}\s*\d{1,4}|(?:\.\s+){2,}\d{1,4}|…\s*\d{1,4})$`)
 
 // unitWords are units of measure: "50 ms", "16 Bit", "1 RTT" are
 // quantities, not numbered headings.
@@ -603,6 +697,9 @@ func unitHeadings(d *Doc) []heading {
 // title, else its largest line, else its first line, leaving out the
 // book's running headers and footers.
 func (d *Doc) unitTitle(i int) string {
+	if d.Kind == KindPDF && d.Unit == UnitPage && d.landscape*2 <= len(d.units) {
+		return d.pageTitle(i)
+	}
 	u := d.lines[i].unit
 	var cands []string
 	if u >= 1 && u <= len(d.units) {
@@ -618,6 +715,69 @@ func (d *Doc) unitTitle(i int) string {
 	}
 	return strings.TrimSpace(d.lines[i].text)
 }
+
+// pageTitle is the title of a PDF page (not a slide) whose first line
+// is i: its largest line or its first line when that looks like a
+// heading, else "Contents" for a page of a table of contents, else
+// pagesTitle (the entry is then named by its pages).
+func (d *Doc) pageTitle(i int) string {
+	u := d.lines[i].unit
+	first, toc, n := "", 0, 0
+	for k := i; k < len(d.lines) && d.lines[k].unit == u; k++ {
+		t := strings.TrimSpace(d.lines[k].text)
+		if t == "" || d.isRunning(t) {
+			continue
+		}
+		if first == "" {
+			first = t
+		}
+		n++
+		if reTOCLine.MatchString(t) {
+			toc++
+		}
+	}
+	var head string
+	if u >= 1 && u <= len(d.units) {
+		head = strings.TrimSpace(d.units[u-1].head)
+	}
+	for _, c := range []string{head, first} {
+		if d.headingLike(c) {
+			return c
+		}
+	}
+	if toc >= 3 && toc*2 >= n {
+		return contentsTitle
+	}
+	return pagesTitle
+}
+
+// headingLike tells whether a line may title a page: short, starting
+// with a capital or a digit, and not a sentence going on, a figure or
+// table caption, a numbered step ("13.To add"), a line of a table of
+// contents or a running header.
+func (d *Doc) headingLike(s string) bool {
+	if s == "" || utf8.RuneCountInString(s) > flatTitle || d.isRunning(s) || reTOCLine.MatchString(s) ||
+		reCaption.MatchString(s) || reStep.MatchString(s) || strings.ContainsAny(s[len(s)-1:], ",;-") {
+		return false
+	}
+	r, _ := utf8.DecodeRuneInString(s)
+	return unicode.IsUpper(r) || unicode.IsDigit(r)
+}
+
+var (
+	// reCaption: "Figure 2.3.", "Abb. 4", "Tabelle 1:".
+	reCaption = regexp.MustCompile(`^(?i:figure|fig\.|abbildung|abb\.|table|tabelle|tab\.|listing)\s*\d`)
+	// reStep: a numbered step glued to its text ("13.To add").
+	reStep = regexp.MustCompile(`^\d+\.\p{L}`)
+)
+
+const (
+	// contentsTitle names a page of a table of contents.
+	contentsTitle = "Contents"
+	// pagesTitle stands for a title made of the entry's pages ("p. 4",
+	// "pp. 4–7"); sections puts them in.
+	pagesTitle = "\x00pages"
+)
 
 // maxRunRunes: pages of one title share an entry up to about 4,000
 // tokens; then the next page starts an entry of its own.
@@ -673,8 +833,19 @@ func sections(d *Doc, hs []heading) []Section {
 	}
 	for i := range out {
 		out[i].Index = i + 1
+		if out[i].Title == pagesTitle {
+			out[i].Title = pagesName(out[i].From, out[i].To)
+		}
 	}
 	return out
+}
+
+// pagesName names an entry by its pages: "p. 4", "pp. 4–7".
+func pagesName(from, to int) string {
+	if from == to {
+		return "p. " + strconv.Itoa(from)
+	}
+	return "pp. " + strconv.Itoa(from) + "–" + strconv.Itoa(to)
 }
 
 func (d *Doc) section(title string, level, start, end int) Section {
@@ -778,10 +949,61 @@ func (d *Doc) OutlinePart(sel OutlineSelection, limit int) (secs []Section, cut 
 	for lv := maxLevel(secs) - 1; lv >= 1; lv-- {
 		kept := slices.DeleteFunc(slices.Clone(secs), func(s Section) bool { return s.Level > lv })
 		if len(kept) <= limit {
-			return kept, true, 0
+			return d.withParts(secs, kept, limit), true, 0
 		}
 	}
 	return secs[:limit], true, secs[limit].Index
+}
+
+// maxEntryTokens is the most text an entry of a cut outline should hold
+// up to the next entry listed (about one Read).
+const maxEntryTokens = 4_500
+
+// withParts adds to a cut outline the entries a level below a kept entry
+// whose own text (up to the next kept entry) runs over maxEntryTokens,
+// the largest first, as long as the outline stays within limit; so a
+// large part's sub-entries and split pages stay visible.
+func (d *Doc) withParts(all, kept []Section, limit int) []Section {
+	in := map[int]bool{}
+	for _, s := range kept {
+		in[s.Index] = true
+	}
+	for {
+		type big struct{ at, own int }
+		var bigs []big
+		for i, s := range kept {
+			own := s.end
+			if i+1 < len(kept) && kept[i+1].start < own {
+				own = kept[i+1].start
+			}
+			if tok := EstimateTokens(textRunes(d.lines[s.start:own])); tok > maxEntryTokens {
+				bigs = append(bigs, big{i, tok})
+			}
+		}
+		slices.SortStableFunc(bigs, func(a, b big) int { return b.own - a.own })
+		added := false
+		for _, b := range bigs {
+			p := kept[b.at]
+			var kids []int
+			for _, s := range all {
+				if !in[s.Index] && s.Level == p.Level+1 && s.start >= p.start && s.start < p.end {
+					kids = append(kids, s.Index)
+				}
+			}
+			if len(kids) == 0 || len(kept)+len(kids) > limit {
+				continue
+			}
+			for _, k := range kids {
+				in[k] = true
+			}
+			added = true
+			break
+		}
+		if !added {
+			return kept
+		}
+		kept = slices.DeleteFunc(slices.Clone(all), func(s Section) bool { return !in[s.Index] })
+	}
 }
 
 func maxLevel(secs []Section) int {
