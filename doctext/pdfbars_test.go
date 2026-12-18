@@ -39,6 +39,9 @@ func TestPDFFractionBars(t *testing.T) {
 		{"stroked and scaled", "BT /F1 10 Tf 72 700 Td (x = ) Tj ET\nBT /F1 10 Tf 95 707 Td (a + b) Tj ET\n" +
 			"q 0.1 0 0 0.1 0 0 cm 5 w 940 7025 m 1210 7025 l S Q\n" +
 			"BT /F1 10 Tf 100 693 Td (n+1) Tj ET\nBT /F1 10 Tf 123 700 Td (+ 1) Tj ET\n", "x = (a + b)/(n+1) + 1"},
+		{"two displayed fractions", "BT /F1 10 Tf 95 707 Td (a) Tj ET\n94 702.3 7 0.5 re f\nBT /F1 10 Tf 95 693 Td (b) Tj ET\n" +
+			"BT /F1 10 Tf 105 700 Td (+) Tj ET\nBT /F1 10 Tf 116 707 Td (c) Tj ET\n115 702.3 7 0.5 re f\n" +
+			"BT /F1 10 Tf 116 693 Td (d) Tj ET\n", "a/b + c/d"},
 		{"two fractions", "BT /F1 10 Tf 72 700 Td (so ) Tj ET\nBT /F1 7 Tf 88 704 Td (a) Tj ET\n87.5 701.5 4.5 0.4 re f\n" +
 			"BT /F1 7 Tf 88 696.5 Td (b) Tj ET\nBT /F1 10 Tf 94 700 Td ( and ) Tj ET\n" +
 			"BT /F1 7 Tf 120 704 Td (c) Tj ET\n119.5 701.5 4.5 0.4 re f\nBT /F1 7 Tf 120 696.5 Td (d) Tj ET\n" +
@@ -99,6 +102,10 @@ func TestPDFBarsThatStayDrawings(t *testing.T) {
 		{"table header rule", "BT /F1 10 Tf 72 700 Td (Name) Tj ET\nBT /F1 10 Tf 200 700 Td (Value) Tj ET\n" +
 			"72 695 180 0.5 re f\nBT /F1 10 Tf 72 684 Td (Alice) Tj ET\nBT /F1 10 Tf 200 684 Td (42) Tj ET\n",
 			[]string{"Name Value", "Alice 42"}},
+		// A rule under one header cell of a table: it reaches past the
+		// cell's text by the cell's padding.
+		{"rule under one table cell", "BT /F1 10 Tf 72 700 Td (Results) Tj ET\n66 696 47 0.4 re f\n" +
+			"BT /F1 10 Tf 88 686 Td (A) Tj ET\nBT /F1 10 Tf 130 686 Td (B) Tj ET\n", []string{"Results", "A B"}},
 		{"box", "0.5 w 70 696 30 13 re S\nBT /F1 10 Tf 72 700 Td (Note) Tj ET\n" +
 			"BT /F1 10 Tf 72 686 Td (Body) Tj ET\n", []string{"Note", "Body"}},
 		{"separator", "BT /F1 10 Tf 72 700 Td (end of one part) Tj ET\n72 694 468 0.5 re f\n" +
@@ -196,7 +203,7 @@ func TestApplyBarsSteps(t *testing.T) {
 			run(1, 0, "b", 102, 693)), []bar{{103, 702.5, 104, 702.6}}, []string{"a", "b"}},
 		{"empty run and far text", barsOn([]string{"a", "b", "far"}, []float64{707, 693, 600},
 			textRun{line: 0, at: 0, text: "a", x0: 102, x1: 102, y: 707, h: 10}, run(1, 0, "b", 102, 693), run(2, 0, "far", 100, 600)),
-			[]bar{{100, 702.3, 108, 702.8}}, []string{"a", "b", "far"}},
+			[]bar{{100, 702.3, 115, 702.8}}, []string{"a", "b", "far"}},
 		{"flush left lines", barsOn([]string{"abcd", "abc"}, []float64{707, 693},
 			run(0, 0, "abcd", 100, 707), textRun{line: 1, at: 0, text: "abc", x0: 100, x1: 116, y: 693, h: 10}),
 			[]bar{{100, 702.3, 120, 702.8}}, []string{"abcd", "abc"}},

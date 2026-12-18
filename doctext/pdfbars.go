@@ -55,8 +55,10 @@ const (
 // of its own size above the bar).
 // The text above and below lies within barSlack·h of the bar's ends,
 // centered on it within barCenter of its length (plus barSlack·h), and
-// the wider part spans at least barCover (barOverCover for an overline)
-// of it. A part of a fraction has no text of its own baseline within
+// the wider part spans it but for at most barSlack·h at each end: a
+// fraction bar or an overline is as long as its text (TeX's and the
+// usual equation editors'), while a rule of a table reaches past its
+// cells by their padding. A part of a fraction has no text of its own baseline within
 // barNear·h of the bar's ends; the parts of an overlined text are at most
 // barGap·h apart.
 const (
@@ -64,7 +66,7 @@ const (
 	barAbove, barBelowMin, barBelowMax   = 1.5, 0.35, 1.6
 	barAboveMin                          = 0.16
 	barOverMax, barSlack, barCenter      = 1.2, 0.3, 0.05
-	barCover, barOverCover, barNear      = 0.6, 0.7, 0.5
+	barNear                              = 0.5
 	barGap, barBaseline, barMinLenHeight = 0.6, 0.3, 0.3
 )
 
@@ -223,7 +225,7 @@ func (p *pageText) applyBars() {
 			// Text above that is part of a longer line, or reaches past
 			// the bar, is the line before (at the usual leading its
 			// baseline lies just above an overline), not a numerator.
-			if !p.fraction(b, above, below) && (p.crowded(b, above) || !p.fits(b, above, 0)) {
+			if !p.fraction(b, above, below) && (p.crowded(b, above) || !p.fits(b, above, false)) {
 				p.overline(b, below)
 			}
 		case len(below) > 0:
@@ -314,13 +316,13 @@ func (p *pageText) span(is []int) (x0, x1, ylo, yhi, h float64) {
 	return x0, x1, ylo, yhi, h
 }
 
-// fits tells whether runs sit on one baseline within a bar's reach,
-// centered on it and spanning at least cover of it.
-func (p *pageText) fits(b bar, is []int, cover float64) bool {
+// fits tells whether runs sit on one baseline within a bar's reach and
+// centered on it; spanning: they also span it (but for its ends).
+func (p *pageText) fits(b bar, is []int, spanning bool) bool {
 	x0, x1, ylo, yhi, h := p.span(is)
 	slack := barSlack * h
-	return yhi-ylo <= barBaseline*h && x0 >= b.x0-slack && x1 <= b.x1+slack && x1-x0 >= cover*b.width() &&
-		math.Abs((x0+x1)/2-(b.x0+b.x1)/2) <= barCenter*b.width()+slack
+	return yhi-ylo <= barBaseline*h && x0 >= b.x0-slack && x1 <= b.x1+slack &&
+		(!spanning || x1-x0 >= b.width()-2*slack) && math.Abs((x0+x1)/2-(b.x0+b.x1)/2) <= barCenter*b.width()+slack
 }
 
 // tight tells whether runs follow each other at most barGap·h apart:
@@ -339,7 +341,7 @@ func (p *pageText) tight(is []int) bool {
 
 // crowded tells whether text of the runs' baseline, other than them,
 // comes within barNear of the bar's ends: the runs are part of a line
-// (an underlined word, a table row), not of a fraction.
+// (an underlined word), not of a fraction.
 func (p *pageText) crowded(b bar, is []int) bool {
 	_, _, ylo, yhi, h := p.span(is)
 	y := (ylo + yhi) / 2
@@ -357,10 +359,10 @@ func (p *pageText) crowded(b bar, is []int) bool {
 // fraction writes the runs above and below a bar as "above/below" and
 // tells whether it did.
 func (p *pageText) fraction(b bar, above, below []int) bool {
-	if !p.fits(b, above, barCover) && !p.fits(b, below, barCover) {
+	if !p.fits(b, above, true) && !p.fits(b, below, true) {
 		return false
 	}
-	if !p.fits(b, above, 0) || !p.fits(b, below, 0) || !p.tight(above) || !p.tight(below) ||
+	if !p.fits(b, above, false) || !p.fits(b, below, false) || !p.tight(above) || !p.tight(below) ||
 		p.crowded(b, above) || p.crowded(b, below) {
 		return false
 	}
@@ -398,6 +400,10 @@ func (p *pageText) fraction(b bar, above, below []int) bool {
 	p.edit(lb, sb, eb, "")
 	p.edit(la, sa, ea, frac)
 	if strings.TrimSpace(p.lines[la]) == frac {
+		// The fraction stands on the line between its parts.
+		if la < len(p.ys) {
+			p.ys[la] = (yNum + yDen) / 2
+		}
 		p.joinAround(la, yDen, yNum)
 	}
 	return true
@@ -407,7 +413,7 @@ func (p *pageText) fraction(b bar, above, below []int) bool {
 func (p *pageText) overline(b bar, below []int) {
 	_, _, ylo, _, h := p.span(below)
 	mid := (b.y0 + b.y1) / 2
-	if b.width() > barOverLen*h || mid-ylo > barOverMax*h || !p.fits(b, below, barOverCover) || !p.tight(below) {
+	if b.width() > barOverLen*h || mid-ylo > barOverMax*h || !p.fits(b, below, true) || !p.tight(below) {
 		return
 	}
 	l, s, e, ok := p.findRuns(below)

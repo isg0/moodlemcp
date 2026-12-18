@@ -229,8 +229,9 @@ The first public release.
   text above and below a short drawn bar reads "n/m" ("(a + b)/2" for
   more than one token, joined back into its line), and text under a short
   bar with no numerator above it (a line of text at the usual leading is
-  none) reads "‾A" ("‾(A ∪ B)"). Table and box edges, long rules,
-  underlines, strikes and lines set flush left stay as they were.
+  none) reads "‾A" ("‾(A ∪ B)"). Table and box edges, a rule under one
+  table cell (it reaches past the text by the cell's padding), long
+  rules, underlines, strikes and lines set flush left stay as they were.
 - A table of contents whose chapter numbers lost their gap to the title
   ("10Configuring Simulations 221") places those chapters again: on a
   contents line a number of one to three digits glued to a capitalized
