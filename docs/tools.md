@@ -150,7 +150,7 @@ These are always on.
 | `moodle_forum_posts` | The posts of one discussion |
 | `moodle_course_participants` | Names and roles only. See below |
 | `moodle_quizzes` | Quizzes with your best grade; `unlimitedAttempts` where the quiz sets no limit |
-| `moodle_course_resources` | Pages, files, links and folders as activities, without the files' links (`moodle_course_contents` answers those); a kind the site does not offer says so in `pageError`, `resourceError`, `urlError` or `folderError`; `includePasscode: true` keeps meeting passcodes in links and descriptions |
+| `moodle_course_resources` | Pages, files, links and folders as activities (one course, or this semester's courses by default), without the files' links (`moodle_course_contents` answers those); a kind the site does not offer says so in `pageError`, `resourceError`, `urlError` or `folderError`; `includePasscode: true` keeps meeting passcodes in links and descriptions |
 | `moodle_my_groups` | Your groups per course of the term (default current) |
 | `moodle_recordings` | BigBlueButton recordings; `includePasscode: true` keeps meeting passcodes in the links (see [Meeting passcodes](#meeting-passcodes)) |
 | `moodle_notifications` | Your own Moodle notifications (the bell). See below |
@@ -472,7 +472,8 @@ required unless marked; `detail` is `concise` or `full`.
 | `moodle_forum_discussions` | `courseId` or `course` (its forums), or `forumId` or `forum: "announcements"` (with the course) for discussions; `page`, `perPage` (default 20, at most 50), `unread`, `since`, `detail` |
 | `moodle_forum_posts` | `discussionId`, `detail` |
 | `moodle_course_participants` | `courseId` or `course`, `roles`, `detail` |
-| `moodle_quizzes`, `moodle_course_resources` (also `kinds`), `moodle_recordings` | `courseId` or `course`, `detail` |
+| `moodle_quizzes`, `moodle_recordings` | `courseId` or `course`, `detail` |
+| `moodle_course_resources` | `courseId` or `course`, `kinds`, `includePasscode`, `term`, `termFrom`, `termTo`, `detail` |
 | `moodle_notifications` | `unread`, `since`, `limit`, `detail` |
 | `moodle_grading_queue` | `courseId` or `course`, `groupId` or `group`, `term`, `termFrom`, `termTo`, `detail` |
 | `moodle_assignment_submissions` | `courseId` or `course`, `assignmentId` or `assignment`, `groupId` or `group`, `only`, `detail` |
