@@ -230,6 +230,39 @@ The first public release.
 - `moodle_download`, `moodle_graph_sync`, `moodle_graph_export` and the
   setup of `moodle_list_functions` name the data folder's absolute path
   as `dataFolder`; the pattern prompts point to it for the sidecars.
+- PDFs from LaTeX in Type 1 math fonts without a ToUnicode map keep
+  their symbols ("0 ≤ n ≤ 6", "P ∈ ℝ^{n}", "x ∉ {0}", Greek letters, "∑"),
+  not "0 n 6" or "P 2 R": a simple font without its own encoding reads
+  its codes through the encoding of its embedded font program (Type 1,
+  CFF or TrueType) by glyph name, with Adobe's glyph list and the names
+  of TeX's math fonts; blackboard and Fraktur fonts give "ℝ" and "𝔤", a
+  slash set over a relation (TeX's negation slash, LaTeX's "\notin")
+  negates it, and a glyph the program names as a ligature ("f_t",
+  "uniFB01") reads as its letters. Markdown sidecars and graphs are made
+  again.
+- Ligature stand-ins in slide titles are found in any font, not only by
+  widths measured in Calibri: the glyph names of the embedded font
+  program decide ("t_i", "f_t", "uniFB01" read as their letters, a glyph
+  named as the character it reads as stays it), and without names the
+  width is compared with the font's own letters (or Calibri's and Arial's
+  published letter widths), taking a ligature only when its letters are
+  at least as wide as the glyph ("Eigenschaften", not "Eigenschaffen").
+- Fractions and overlines drawn as lines no longer vanish from PDF text:
+  text above and below a short drawn bar reads "n/m" ("(a + b)/2" for
+  more than one token, joined back into its line), and text under a short
+  bar with no numerator above it (a line of text at the usual leading is
+  none) reads "‾A" ("‾(A ∪ B)"). Table and box edges, a rule under one
+  table cell (it reaches past the text by the cell's padding), long
+  rules, underlines, strikes and lines set flush left stay as they were.
+- A table of contents whose chapter numbers lost their gap to the title
+  ("10Configuring Simulations 221") places those chapters again: on a
+  contents line a number of one to three digits glued to a capitalized
+  word is read as number and title; elsewhere "3D" or "10Gbit" stay.
+- Appendices numbered only by their letter ("A Glossary", "B. Tables")
+  get outline entries in any language: after the numbered chapters,
+  headings whose letters run A, B, ... (or a single one with parts such
+  as "A.1") are appendices; a word before the letter ("Appendix A") is
+  still enough on its own.
 
 ### Upgrading from a development build
 
