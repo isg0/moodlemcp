@@ -305,6 +305,10 @@ The first public release.
   (`<latexit sha1_base64="...">AAAB...</latexit>`) and other base64 runs
   of 120 characters or more leave PDF text; invisible text, such as the
   recognized text of a scanned page, stays.
+- Outline entries that repeat the one before them (the same title at the
+  same level or below, such as the parts of a long table of contents,
+  each titled "Contents") are one entry over all their pages. Markdown
+  sidecars and stored graphs are made again.
 
 ### Upgrading from a development build
 

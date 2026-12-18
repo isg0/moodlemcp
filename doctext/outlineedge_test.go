@@ -356,3 +356,65 @@ func TestSectionImageHeavy(t *testing.T) {
 		t.Errorf("last page not counted: %+v", secs)
 	}
 }
+
+// Consecutive entries with the same title and level are one entry over
+// the pages of all of them; the same title after another entry stays its
+// own entry.
+func TestOutlineMergesRepeatedEntries(t *testing.T) {
+	t.Parallel()
+	page := func(s string) string { return "BT /F1 12 Tf 72 700 Td (" + s + ") Tj ET\n" }
+	pages := []string{page("Contents one"), page("Contents two"), page("Contents three"), page("Intro text"), page("More text"),
+		page("Contents again")}
+	d := extract(t, markedPDF(t, pages, bookmark{"Contents", 1}, bookmark{"Contents", 2}, bookmark{"contents ", 3},
+		bookmark{"Introduction", 4}, bookmark{"Introduction", 5}, bookmark{"Contents", 6}))
+	secs, _ := d.Outline(0)
+	type entry struct {
+		title    string
+		from, to int
+	}
+	var got []entry
+	for _, s := range secs {
+		got = append(got, entry{s.Title, s.From, s.To})
+	}
+	want := []entry{{"Contents", 1, 3}, {"Introduction", 4, 5}, {"Contents", 6, 6}}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("outline %v, want %v", got, want)
+	}
+	if repeated(heading{level: 2, title: "A"}, heading{level: 1, title: "A"}) ||
+		repeated(heading{level: 1, title: pagesTitle}, heading{level: 1, title: pagesTitle}) ||
+		!repeated(heading{level: 1, title: "A"}, heading{level: 2, title: "A"}) {
+		t.Error("a heading above or entries named by their pages stay apart; one below with the same title repeats")
+	}
+}
+
+// A long table of contents cut by size into parts that are each titled
+// "Contents" is one entry over all its pages.
+func TestOutlineMergesContentsParts(t *testing.T) {
+	t.Parallel()
+	var pages []string
+	for pg := 1; pg <= 12; pg++ {
+		var b strings.Builder
+		b.WriteString("BT /F1 10 Tf 12 TL 72 750 Td ")
+		for i := 1; i <= 60; i++ {
+			fmt.Fprintf(&b, "(Section %d.%d about some topic here . . . . . . . %d) Tj T* ", pg, i, pg*10+i)
+		}
+		pages = append(pages, b.String()+"ET\n")
+	}
+	pages = append(pages, "BT /F1 12 Tf 72 700 Td (The introduction starts here.) Tj ET\n")
+	d := extract(t, markedPDF(t, pages, bookmark{"Introduction", 13}))
+	secs, _ := d.Outline(0)
+	var titles []string
+	contents := 0
+	for _, s := range secs {
+		titles = append(titles, s.Title)
+		if s.Title == contentsTitle {
+			contents++
+			if s.To != 12 {
+				t.Errorf("contents reaches pages %d-%d, want up to 12", s.From, s.To)
+			}
+		}
+	}
+	if contents != 1 || titles[len(titles)-1] != "Introduction" {
+		t.Errorf("outline %q, want one Contents entry before Introduction", titles)
+	}
+}
