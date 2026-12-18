@@ -168,6 +168,14 @@ The first public release.
   page without a heading-like first line (a sentence going on, a figure
   caption, a contents line) is named by its pages ("pp. 2–4") and a
   contents page "Contents".
+- Course graph topics: stacked prefixes are all stripped ("Folie 4: Task
+  1" names no topic, "Folie 7: Task 3 (Central Limit Theorem)" names
+  "Central Limit Theorem"); table of contents page numbers ("Message
+  Definitions 129"), slide codes ("07-01"), animation step labels ("Byte
+  50 ms", "Bytes 876 bis 885"), cut sentences ("ein Prädikat add/3, so
+  dass"), dated sentences and labels made only of generic words
+  ("Exercise Sessions") no longer become topics. Stored graphs are
+  cleaned once.
 
 ### Upgrading from a development build
 
