@@ -699,13 +699,17 @@ are read per call; the rest follow on the next sync.
 - `practice`: a course's exam rules, open deadlines, and topics ranked by
   the exercises on them, with prerequisites;
 - `node`: one node and its links;
-- `search`: words of labels (SQLite FTS5);
+- `search`: words of labels (SQLite FTS5, word prefixes): any of the
+  words matches, nodes with all of them come first (a lone letter or
+  digit alone never matches);
 - `stats`;
 - `task_types`: the task types of the tasks in `courseId` and `courseIds`
   (the same course in earlier semesters), the most frequent first. Each
   with `tasks`, `sheets`, `examTasks`, the summed `points`, the
   `courses`, the `topics` it covers and up to five `examples` (each with
-  its sheet in `in`).
+  its sheet in `in`). A task's sheet is the file or activity it is in,
+  also when it is anchored on a heading: two headings of one file count
+  as one sheet.
 
 It reads only the file. Deadlines (`due`) are times in your Moodle time
 zone, which the last `moodle_graph_sync` read (`timezone` in the answer;
@@ -725,7 +729,11 @@ The agent's own additions, written to the file only:
   activity or heading, `label` names the task ("Blatt 3, Aufgabe 2"),
   with `points` and `exam: true` for a task from an exam. The same sheet
   and label is the same task: written again, its points and exam mark are
-  updated;
+  updated. `type` (a task type id or name) links the task to its type
+  and `topics` (topic ids or names, at most 10, needs `type`) links the
+  type to its topics; a name creates the type or topic. Everything is
+  checked before anything is written, and the answer names the linked
+  ids in `type` and `topics`;
 - `link`: `covers` from material or a task type to a topic, `of_type`
   from a task to its task type, or `prerequisite_of` and `same_topic_as`
   between topics, with a `confidence` and a `reason`;
@@ -737,7 +745,8 @@ The agent's own additions, written to the file only:
   `same_topic_as` instead.
 
 A prerequisite that closes a cycle is refused. The prompts
-`exercise_patterns` and `exam_patterns` record task types this way:
+`exercise_patterns` and `exam_patterns` record task types this way, one
+`task` change per task with its `type` and `topics`:
 sheet → task (`contains`) → task type (`of_type`) → topic (`covers`).
 
 ### `moodle_graph_export`

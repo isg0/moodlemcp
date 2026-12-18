@@ -49,10 +49,10 @@ func sidecar() string {
 // recordTypes is the step that writes the task types into the graph.
 func recordTypes(exam string) string {
 	return fmt.Sprintf("Record the types in the course graph (a file in the user's data folder, not Moodle): %s with each "+
-		"courseId first, then %s ask \"search\" or \"node\" for the node ids of the sheets; then %s: op \"task_type\" per "+
-		"type (its method as the label), op \"task\" per task (from: the sheet's file, activity or heading id; label like "+
-		"\"Blatt 3, Aufgabe 2\"; points%s), link kind \"of_type\" from each task to its type and kind \"covers\" from each "+
-		"type to its topics. Say what was recorded.", tools.ToolGraphSync, tools.ToolGraphQuery, tools.ToolGraphWrite, exam)
+		"courseId first, then %s ask \"search\" or \"node\" for the node ids of the sheets; then one call of %s with op "+
+		"\"task\" per task (from: the sheet's file, activity or heading id; label like \"Blatt 3, Aufgabe 2\"; points%s; "+
+		"type: its method, the same name for the same type; topics: the type's topics), which creates the types and links. "+
+		"Say what was recorded.", tools.ToolGraphSync, tools.ToolGraphQuery, tools.ToolGraphWrite, exam)
 }
 
 func exercisePatterns(a map[string]string) string {

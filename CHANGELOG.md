@@ -176,6 +176,12 @@ The first public release.
   dass"), dated sentences and labels made only of generic words
   ("Exercise Sessions") no longer become topics. Stored graphs are
   cleaned once.
+- Task types: `moodle_graph_query` `task_types` counts a task anchored
+  on a heading by its file, so two headings of one sheet are one sheet,
+  and an example's `in` names the file. `moodle_graph_write` op `task`
+  takes `type` and `topics` (ids or names) and writes the task, its type
+  and the links in one change; the pattern prompts record a course in one
+  call. The graph search matches any of the words, those with all first.
 
 ### Upgrading from a development build
 

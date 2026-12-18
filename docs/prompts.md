@@ -71,11 +71,11 @@ the tasks by type, the method a task asks for rather than its wording.
   (duration, allowed aids, points), the types weighted by exam frequency
   against the sheets, the gaps (asked in exams, barely practiced), a mock
   exam with time and points, and a study plan up to `examDate`.
-- **The graph.** Both record the types with `moodle_graph_write`: op
-  `task_type` per method, op `task` per task (from its sheet's file,
-  activity or heading, with points and `exam: true` for an exam's task),
-  `of_type` links from tasks to types and `covers` links from types to
-  topics. `moodle_graph_query` with `ask: "task_types"` counts them per
+- **The graph.** Both record the types with one `moodle_graph_write`
+  call: op `task` per task (from its sheet's file, activity or heading,
+  with points and `exam: true` for an exam's task), its `type` (the
+  method) and `topics`, which creates the task types and the `of_type`
+  and `covers` links. `moodle_graph_query` with `ask: "task_types"` counts them per
   course and semester; the Obsidian export puts them in `task_type/` with
   the tag `moodlemcp/task_type`. Without a data folder the prompt names
   the graph tools as not offered.

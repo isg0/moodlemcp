@@ -22,7 +22,7 @@ func TestExercisePatternsRecipe(t *testing.T) {
 		"method card", "when it appears", "steps", "typical traps", "worked example", "from the lecture material",
 		"practice plan", "drill", "understanding",
 		"open graded sheet", "never a finished solution",
-		"moodle_graph_sync", "moodle_graph_query", "moodle_graph_write", `op "task_type"`, `op "task"`, "of_type", "covers",
+		"moodle_graph_sync", "moodle_graph_query", "moodle_graph_write", `op "task"`, `type: its method`, `topics:`, "one call",
 		"this term only",
 	} {
 		if !strings.Contains(text, want) {
