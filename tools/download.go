@@ -197,6 +197,8 @@ type downloadCourse struct {
 	// Subject says how the subject picked the course: its name, or the
 	// names of its files, activities and sections.
 	Subject string `json:"subject,omitempty"`
+	// dir is Folder's parts, and as older versions named them.
+	dir dlDir
 }
 
 type downloadBytes struct {
@@ -457,6 +459,7 @@ type dlItem struct {
 	mode    datadir.Mode
 	sibling string // the path of the new version beside a changed file
 	legacy  string // the path older versions gave it, when it differs (plainName)
+	parts   dlDir  // its folders and name, and as older versions named them
 	local   string // the SHA-256 of the user's file (kept-local-edit)
 	reason  string
 	written int64
@@ -554,9 +557,15 @@ func (c *call) download(k *kit, in downloadIn) (any, error) {
 	} else {
 		out.DataFolder = k.dataFolder()
 	}
+	man, manNote := readManifest(dl)
+	out.Note = manNote
+	disk := legacyDirs(dl, man)
 	for i := range out.Courses {
 		out.Courses[i].Subject = subjectBy
-		out.Courses[i].Folder = shown(out.Courses[i].Folder)
+		out.Courses[i].Folder = shown(strings.Join(disk.resolve(out.Courses[i].dir), "/"))
+	}
+	for _, it := range items {
+		disk.place(it)
 	}
 	full := wantsFull(in.Detail)
 	lines, linkCap := maxDownloadLinesConcise, maxDownloadLinks
@@ -565,8 +574,6 @@ func (c *call) download(k *kit, in downloadIn) (any, error) {
 	}
 	out.Links = links[:min(len(links), linkCap)]
 	out.LinksOmitted = len(links) - len(out.Links)
-	man, manNote := readManifest(dl)
-	out.Note = manNote
 	limits := k.reg.opts.DownloadLimits.withDefaults()
 	over := false
 	files := 0
@@ -705,7 +712,7 @@ func (c *call) downloadPlan(cs []moodle.Course, in downloadIn, into []string, te
 		links = append(links, p.links...)
 		if p.dir != "" {
 			out.Courses = append(out.Courses, downloadCourse{CourseID: co.ID, Course: cmp.Or(co.ShortName, co.FullName), Folder: p.dir,
-				Files: len(p.items)})
+				Files: len(p.items), dir: p.parts})
 		}
 	}
 	return items, links
@@ -725,6 +732,7 @@ type planCourse struct {
 	old   *datadir.Namer
 	probs *problems
 	dir   string
+	parts dlDir
 	items []*dlItem
 	links []downloadLink
 }
@@ -783,7 +791,7 @@ func (p *planCourse) walk(r moodle.Res, into []string) {
 		}
 	}
 	courseDir := p.sub(dlDir{cur: into, old: into}, label, "course "+strconv.FormatInt(p.co.ID, 10))
-	p.dir = strings.Join(courseDir.cur, "/")
+	p.dir, p.parts = strings.Join(courseDir.cur, "/"), courseDir
 	for _, s := range secs {
 		secName := strings.TrimSpace(s.Name)
 		if !p.wantSection(s, secName) {
@@ -876,7 +884,7 @@ func (p *planCourse) module(mod moodle.Module, contextID int64, secName string, 
 			it.status, it.reason = dlFailed, "the path would be too long; use a shorter into"
 			rel = strings.Join(parts.cur, "/")
 		}
-		it.rel = rel
+		it.rel, it.parts = rel, parts
 		if old, ok := datadir.Join(parts.old...); ok && old != rel {
 			it.legacy = old
 		}
@@ -948,6 +956,76 @@ func decide(dl *datadir.Dir, man *manifest, it *dlItem, limits DownloadLimits) {
 		default:
 			keepBeside(dl, man, it, h)
 		}
+	}
+}
+
+// diskDirs names folders as they are on disk (legacyDirs).
+type diskDirs struct {
+	dl *datadir.Dir
+	// below are the manifest's files below each folder of it.
+	below map[string][]string
+	kept  map[string]bool
+}
+
+// legacyDirs reads which folders of the manifest an older version named
+// before plainName ("DB\u00a0W26"): such a folder stays in use when the
+// manifest has files below its old name, one of them is there, and the
+// manifest has none below the new name. New files of a course saved
+// then go into that tree, and the answer names the folders that exist.
+func legacyDirs(dl *datadir.Dir, man *manifest) *diskDirs {
+	d := &diskDirs{dl: dl, below: map[string][]string{}, kept: map[string]bool{}}
+	for rel := range man.Files {
+		for i := range len(rel) {
+			if rel[i] == '/' {
+				d.below[rel[:i]] = append(d.below[rel[:i]], rel)
+			}
+		}
+	}
+	return d
+}
+
+// resolve names the parts of a folder as they are on disk: each by its
+// new name, or by its old one where that tree is in use.
+func (d *diskDirs) resolve(dir dlDir) []string {
+	out := make([]string, 0, len(dir.cur))
+	for i, name := range dir.cur {
+		in := func(n string) string { return strings.Join(append(slices.Clone(out), n), "/") }
+		if i < len(dir.old) && dir.old[i] != name && len(d.below[in(name)]) == 0 && d.inUse(in(dir.old[i])) {
+			name = dir.old[i]
+		}
+		out = append(out, name)
+	}
+	return out
+}
+
+// inUse tells whether one of the manifest's files below a folder is on
+// disk.
+func (d *diskDirs) inUse(folder string) bool {
+	v, seen := d.kept[folder]
+	if !seen {
+		for _, rel := range d.below[folder] {
+			if ok, err := d.dl.Exists(rel); ok && err == nil {
+				v = true
+				break
+			}
+		}
+		d.kept[folder] = v
+	}
+	return v
+}
+
+// place puts an item into the folders on disk (resolve).
+func (d *diskDirs) place(it *dlItem) {
+	n := len(it.parts.cur) - 1
+	if it.status != "" || n < 0 {
+		return
+	}
+	dirs := d.resolve(dlDir{cur: it.parts.cur[:n], old: it.parts.old[:min(n, len(it.parts.old))]})
+	if rel, ok := datadir.Join(append(dirs, it.parts.cur[n])...); ok {
+		it.rel = rel
+	}
+	if it.legacy == it.rel {
+		it.legacy = ""
 	}
 }
 

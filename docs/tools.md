@@ -633,7 +633,10 @@ over the limits write none.
   one, and invisible characters (zero-width spaces, byte order marks,
   soft hyphens) are dropped, so a path reads as it is typed. Files saved
   under the old names by an earlier version stay where they are and are
-  not fetched again. A file whose name has no
+  not fetched again: while the manifest has files below a folder's old
+  name and none below its new one, that folder keeps its old name, new
+  files of the course go into it too, and the answer and the manifest
+  name the folders as they are on disk. A file whose name has no
   extension gets the one of its MIME type (`Skript` of type PDF is saved
   as `Skript.pdf`). Two names that differ only in case get a stable
   suffix (`a [1f2e3d4c].PDF`). Every write goes

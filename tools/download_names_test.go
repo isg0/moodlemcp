@@ -68,4 +68,62 @@ func TestDownloadFolderNamesHavePlainSpaces(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dl, "DB W26")); !os.IsNotExist(err) {
 		t.Errorf("a second tree beside the old one: %v", err)
 	}
+	// The answer names the folder on disk, and a file new on Moodle goes
+	// into the old tree too.
+	if c := v["courses"].([]any)[0].(map[string]any); c["folder"] != "downloads/"+oldCourse {
+		t.Errorf("course folder %q, want the one on disk", c["folder"])
+	}
+	e.f.AddFile(dlCourse, 990, "Blatt 9.pdf", "application/pdf", []byte("sheet nine"))
+	v = download(t, e, ``)
+	var added string
+	for p, s := range statuses(v) {
+		if s == "new" {
+			added = p
+		}
+	}
+	if !strings.HasPrefix(added, "downloads/"+oldCourse+"/") || !strings.HasSuffix(added, "Blatt 9.pdf") || readOn(t, root, added) != "sheet nine" {
+		t.Errorf("the new file: %q in %v", added, statuses(v))
+	}
+	if _, err := os.Stat(filepath.Join(dl, "DB W26")); !os.IsNotExist(err) {
+		t.Errorf("a new file opened a second tree: %v", err)
+	}
+	if man, _ := os.ReadFile(manPath); !strings.Contains(string(man), oldCourse+"/") || strings.Contains(string(man), `"DB W26/`) { //nolint:gosec // the test's own temporary folder
+		t.Errorf("manifest paths:\n%s", man)
+	}
+}
+
+// A fresh tree under the plain names wins over an old one: the old names
+// are used only while the manifest has nothing under the new ones.
+func TestDownloadPlainTreeWinsOverAnOldOne(t *testing.T) {
+	t.Parallel()
+	e, root := dlEnv(t, tools.Options{})
+	e.f.Lock(func() {
+		for _, c := range e.f.Courses {
+			if c["id"] == int64(dlCourse) || c["id"] == dlCourse {
+				c["shortname"] = "OS\u00a0W26"
+			}
+		}
+	})
+	v := download(t, e, ``)
+	if c := v["courses"].([]any)[0].(map[string]any); c["folder"] != "downloads/OS W26" {
+		t.Errorf("course folder %q", c["folder"])
+	}
+	// A folder of the old name with a file of the user's (not in the
+	// manifest) does not take over.
+	if err := os.MkdirAll(filepath.Join(root, "downloads", "OS\u00a0W26"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "downloads", "OS\u00a0W26", "mine.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.f.AddFile(dlCourse, 991, "Blatt 10.pdf", "application/pdf", []byte("ten"))
+	st := statuses(download(t, e, ``))
+	for p, s := range st {
+		if s == "new" && !strings.HasPrefix(p, "downloads/OS W26/") {
+			t.Errorf("new file outside the plain tree: %s", p)
+		}
+	}
+	if len(st) == 0 {
+		t.Error("no new file listed")
+	}
 }
