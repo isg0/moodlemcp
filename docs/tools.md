@@ -657,17 +657,27 @@ Topics come from section names and headings, folded the way
 `moodle_search` folds names. The rules:
 
 - Stripped in front: numbering and structure words ("Woche 3:", "1.2",
-  "Aufgabe 1", "Slide 4 -", "Folie 7"); at the end: a date ("(12.10.)")
-  and a task's points ("(3 Punkte)", "(10 points)").
+  "Aufgabe 1", "Übungsaufgabe 3:", "Example 2:", "Slide 4 -", "Folie 7",
+  "Foliennummer 2"); at the end: a date ("(12.10.)"), a task's points
+  ("(3 Punkte)", "(10 points)"), a continuation mark ("(continued)",
+  "cont.", "(Fortsetzung)") and a dangling "&", "und", "and", ":", "-"
+  or ",". "Task 3 (Central Limit Theorem)" becomes the name in
+  parentheses.
 - Not a topic: only numbering and generic words ("Einführung",
-  "Literatur", "Heute", "Letztes Mal", "Slide 1"); a sheet's name
+  "Literatur", "Heute", "Letztes Mal", "Slide 1", "Table of Contents",
+  "TOC", "Foliennummer 1", "Example continued", "Task 1",
+  "Übungsaufgabe", "Remarks"); a sheet's name
   ("Blatt 2"); a subtask line ("(a) ...", "a) ..."); a line of code or a
   formula (`f(x)`, `:-`, `=`, `[`, `]`, `|`, `{`, `}`, `;`, `->`); a
   question ("...?"); and a sentence: more than 7 words, more than 80
   characters, or a verb or pronoun of a sentence (German or English, such
   as "is" or "we").
 
-`practice` ranks only what passes these rules.
+`practice` ranks only what passes these rules. When a server update
+changes them, the next sync runs the stored section names and headings
+through the new rules once (files are not read again): topics they no
+longer give turn stale, trimmed names are renamed, and `recleaned` in the
+answer counts both. The agent's topics, task types, tasks and links stay.
 
 Courses are picked like the other tools (`courseId`, `term`, `semester`,
 `teacher`). `outlines: false` skips the files. At most 30 files' outlines

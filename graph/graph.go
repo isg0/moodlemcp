@@ -286,7 +286,19 @@ var topicPrefix = regexp.MustCompile(`(?i)^\s*(?:(?:` + structureWords + `)\s*(?
 
 // structureWords name a part of a course or a sheet, not a topic.
 const structureWords = `woche|week|kapitel|chapter|lecture|vorlesung|vl|teil|part|lektion|lesson|einheit|unit|thema|topic|abschnitt|` +
-	`section|sitzung|session|termin|modul|module|aufgabe|exercise|task|problem|übung|frage|question|slide|folie|seite|page`
+	`section|sitzung|session|termin|modul|module|übungsaufgabe|hausaufgabe|zusatzaufgabe|bonusaufgabe|teilaufgabe|aufgabe|exercise|` +
+	`task|problem|übung|frage|question|example|beispiel|slide number|slide|foliennummer|folie|seite|page|fortsetzung|continued`
+
+// topicCont strips a continuation mark at the end: "(continued)",
+// " cont.", "(Fortsetzung)", " - Fortsetzung". A bare "Fortsetzung" stays:
+// "Analytische Fortsetzung" is a topic.
+var topicCont = regexp.MustCompile(`(?i)(?:\s*[(\[]\s*(?:continued|cont\.?|fortsetzung|forts\.?|fortgesetzt)\s*[)\]]|` +
+	`\s*[,:\-–—]\s*(?:fortsetzung|fortgesetzt)|\s+(?:continued|cont\.|forts\.))\s*$`)
+
+// topicDangling strips what dangles at the end of a cut title: a
+// connector ("&", "und", "and", "oder", "or") or a separator (":", "-",
+// ",", "/"; not "+", which ends "C++").
+var topicDangling = regexp.MustCompile(`(?i)(?:\s*(?:[&,/:;\-–—|]|\b(?:und|and|oder|or|sowie|bzw\.?)))+\s*$`)
 
 // topicPoints strips the points of a task: "(3 Punkte)", "(10 points)".
 var topicPoints = regexp.MustCompile(`(?i)\s*\(\s*[0-9]+(?:[.,][0-9]+)?\s*(?:punkte?|pkt\.?|p\.?|points?|pts\.?|marks?)\s*\)`)
@@ -321,7 +333,10 @@ var genericNames = []string{
 	"bemerkung", "remark", "notation", "abbildung", "figure", "tabelle", "table", "hinweise", "notes", "aktuelles", "topic", "thema",
 	"woche", "week", "kapitel", "chapter", "abschnitt", "section", "teil", "part", "start", "willkommen", "welcome", "ende", "end",
 	"heute", "today", "letztes mal", "last time", "naechstes mal", "next time", "rueckblick", "diese woche", "this week", "slide",
-	"slides", "folie", "seite", "page",
+	"slides", "folie", "seite", "page", "table of content", "tables of contents", "toc", "inhaltsübersicht", "foliennummer",
+	"slide number", "fortsetzung", "continued", "cont", "übungsaufgabe", "übungsaufgaben", "hausaufgabe", "hausaufgaben",
+	"zusatzaufgabe", "zusatzaufgaben", "bonusaufgabe", "teilaufgabe", "illustration", "illustrations", "remarks", "bemerkungen",
+	"und", "and", "oder", "or",
 }
 
 // sheetWords start the name of an exercise sheet, never a topic.
@@ -343,13 +358,19 @@ func (s *Store) TopicKey(ctx context.Context, name string) (key, label string, o
 // topicKey is TopicKey through q (a sync's transaction holds the one
 // connection).
 func (s *Store) topicKey(ctx context.Context, q querier, name string) (key, label string, ok bool) {
-	name = strings.TrimSpace(name)
+	// Any space (a PDF's no-break space too) counts as one plain space.
+	name = strings.Join(strings.Fields(name), " ")
 	if topicSubtask.MatchString(name) || strings.HasSuffix(name, "?") {
 		return "", "", false
 	}
 	name = topicPoints.ReplaceAllString(name, "")
-	label = strings.TrimSpace(topicDate.ReplaceAllString(topicPrefix.ReplaceAllString(" "+strings.TrimSpace(name)+" ", ""), ""))
+	label = topicPrefix.ReplaceAllString(" "+name+" ", "")
+	label = topicDangling.ReplaceAllString(topicCont.ReplaceAllString(topicDate.ReplaceAllString(label, ""), ""), "")
 	label = strings.Trim(label, " :.-–—|")
+	// "Task 3 (Central Limit Theorem)": the name in parentheses.
+	if in, ok := strings.CutPrefix(label, "("); ok && strings.HasSuffix(in, ")") && !strings.ContainsAny(in[:len(in)-1], "()") {
+		label = strings.TrimSpace(in[:len(in)-1])
+	}
 	k := s.norm(label)
 	if utf8.RuneCountInString(label) > maxTopicRunes || utf8.RuneCountInString(k) < 3 || strings.Trim(k, "0123456789 ") == "" ||
 		topicCode.MatchString(label) || len(strings.Fields(k)) > maxTopicWords {
