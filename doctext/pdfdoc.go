@@ -55,6 +55,7 @@ func readPDF(ctx context.Context, data []byte, lim Limits) (*Doc, error) {
 		p := newPageText(f, fonts)
 		p.run(f.contents(pg.d), pg.res, 0)
 		p.newline()
+		p.applyBars()
 		st := &b.d.units[u-1]
 		st.images, st.drawings, st.head = p.images, p.paths, largestLine(p.lines, p.heights)
 		if w, h, ok := f.boxSize(pg.box); ok && w > h {

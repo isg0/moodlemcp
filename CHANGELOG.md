@@ -224,6 +224,12 @@ The first public release.
   width is compared with the font's own letters (or Calibri's and Arial's
   published letter widths), taking a ligature only when its letters are
   at least as wide as the glyph ("Eigenschaften", not "Eigenschaffen").
+- Fractions and overlines drawn as lines no longer vanish from PDF text:
+  text above and below a short drawn bar reads "n/m" ("(a + b)/2" for
+  more than one token, joined back into its line), and text under a short
+  bar with nothing right above it reads "‾A" ("‾(A ∪ B)"). Table and box
+  edges, long rules, underlines, strikes and lines set flush left stay as
+  they were.
 
 ### Upgrading from a development build
 

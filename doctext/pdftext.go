@@ -66,10 +66,21 @@ type pageText struct {
 	// pendLig is the ligature a glyph that ended the last string may
 	// stand for, pendRaw that glyph's text (pfont.ligatures).
 	pendLig, pendRaw string
+	// runs are the strings shown, bars the thin lines drawn, path the
+	// path being built and lw the line width, savedLW the widths q
+	// saved (fraction bars and overlines: applyBars).
+	runs    []textRun
+	bars    []bar
+	path    pathState
+	lw      float64
+	savedLW []float64
+	// edited are the lines a bar changed (their spaces are made
+	// single).
+	edited map[int]bool
 }
 
 func newPageText(f *pdfFile, fonts map[any]*pfont) *pageText {
-	return &pageText{f: f, fonts: fonts, th: 1, size: 1, ctm: identity, visitedForms: map[pref]bool{}}
+	return &pageText{f: f, fonts: fonts, th: 1, size: 1, ctm: identity, lw: 1, visitedForms: map[pref]bool{}}
 }
 
 var identity = [6]float64{1, 0, 0, 1, 0, 0}
@@ -100,7 +111,8 @@ func (p *pageText) fontHeight() float64 {
 // newline ends the current line.
 func (p *pageText) newline() {
 	p.closeScript()
-	t := strings.TrimSpace(negate(p.cur.String()))
+	raw := negate(p.cur.String())
+	t := strings.TrimSpace(raw)
 	p.cur.Reset()
 	if t != "" {
 		p.lines = append(p.lines, t)
@@ -108,6 +120,7 @@ func (p *pageText) newline() {
 		p.ys = append(p.ys, p.y)
 		p.bolds = append(p.bolds, !p.thin)
 	}
+	p.endRuns(len(raw)-len(strings.TrimLeftFunc(raw, unicode.IsSpace)), t != "")
 	p.lineH, p.thin = 0, false
 }
 
@@ -246,6 +259,7 @@ func (p *pageText) show(s []byte) {
 		p.font = &pfont{codeLen: 1, dw: 0.5, spaceCode: 32}
 	}
 	p.place()
+	start, at, h := p.cur.Len(), p.onPage(p.tm), p.fontHeight()
 	p.glyphs = p.font.decode(s, p.glyphs[:0])
 	if p.pendLig != "" {
 		p.resolveLigature()
@@ -269,6 +283,9 @@ func (p *pageText) show(s []byte) {
 			w += p.tw
 		}
 		p.advance(w * p.th)
+	}
+	if upright(at) {
+		p.addRun(start, at[4], at[5], h)
 	}
 }
 
@@ -355,19 +372,9 @@ func (p *pageText) op(op string, st []any, res pdict, depth int, l *lexer) {
 	case "BT":
 		p.tm, p.tlm = identity, identity
 	case "q":
-		if len(p.saved) < maxSaveDepth {
-			p.saved = append(p.saved, p.ctm)
-		} else {
-			p.over++
-		}
+		p.save()
 	case "Q":
-		switch {
-		case p.over > 0:
-			p.over--
-		case len(p.saved) > 0:
-			p.ctm = p.saved[len(p.saved)-1]
-			p.saved = p.saved[:len(p.saved)-1]
-		}
+		p.restore()
 	case "cm":
 		if n, ok := nums(st, 6); ok {
 			p.ctm = mul([6]float64{n[0], n[1], n[2], n[3], n[4], n[5]}, p.ctm)
@@ -441,15 +448,44 @@ func (p *pageText) op(op string, st []any, res pdict, depth int, l *lexer) {
 	case "BI":
 		p.images++
 		skipInlineImage(l)
+	case "w":
+		if n, ok := nums(st, 1); ok {
+			p.lw = n[0]
+		}
 	case "m", "l", "c", "v", "y", "re":
 		p.segs++
+		p.pathOp(op, st)
 	case "S", "s", "f", "F", "f*", "B", "B*", "b", "b*":
 		if p.segs > 0 {
 			p.paths++
 		}
 		p.segs = 0
+		p.paint(op != "S" && op != "s", strings.ContainsAny(op, "SsBb"))
 	case "n":
 		p.segs = 0
+		p.path.segs, p.path.rects = p.path.segs[:0], p.path.rects[:0]
+	}
+}
+
+// save is q: it saves the transformation matrix and the line width.
+func (p *pageText) save() {
+	if len(p.saved) < maxSaveDepth {
+		p.saved = append(p.saved, p.ctm)
+		p.savedLW = append(p.savedLW, p.lw)
+	} else {
+		p.over++
+	}
+}
+
+// restore is Q: it restores what the matching q saved.
+func (p *pageText) restore() {
+	switch {
+	case p.over > 0:
+		p.over--
+	case len(p.saved) > 0:
+		n := len(p.saved) - 1
+		p.ctm, p.saved = p.saved[n], p.saved[:n]
+		p.lw, p.savedLW = p.savedLW[n], p.savedLW[:n]
 	}
 }
 
@@ -519,8 +555,8 @@ func (p *pageText) xobject(v any, res pdict, depth int) {
 		// A form runs in a saved graphics state, with its /Matrix
 		// added to the transformation matrix.
 		saveTm, saveTlm := p.tm, p.tlm
-		saveCtm, saved, over := p.ctm, p.saved, p.over
-		p.saved, p.over = nil, 0
+		saveCtm, saved, over, savedLW, lw := p.ctm, p.saved, p.over, p.savedLW, p.lw
+		p.saved, p.over, p.savedLW = nil, 0, nil
 		if a := p.f.array(s.dict["Matrix"]); len(a) == 6 {
 			if m, ok := nums(a, 6); ok {
 				p.ctm = mul([6]float64{m[0], m[1], m[2], m[3], m[4], m[5]}, p.ctm)
@@ -528,7 +564,7 @@ func (p *pageText) xobject(v any, res pdict, depth int) {
 		}
 		p.run(data, fres, depth+1)
 		p.tm, p.tlm = saveTm, saveTlm
-		p.ctm, p.saved, p.over = saveCtm, saved, over
+		p.ctm, p.saved, p.over, p.savedLW, p.lw = saveCtm, saved, over, savedLW, lw
 	}
 }
 
