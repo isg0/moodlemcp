@@ -86,7 +86,10 @@ The first public release.
 - `moodle_grade_summary` adds up points on a site that hides the range
   column: an assignment's or quiz's maximum comes from the activity.
   `leftOut` names each item with its reason, and a course total that is
-  no number (such as "No") moves to `totalText`.
+  no number (such as "No") moves to `totalText`. Without the range
+  column, a grade shown as words ("not ok") counts as a scale: reason
+  `scale` and no `points`, since its raw value is a position on the
+  scale.
 - `moodle_whats_new` counts a new grade once, not once per Moodle area;
   an empty submission record Moodle created on an old sheet is no longer
   "your submission", and attachment areas read as files.
