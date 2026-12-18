@@ -127,6 +127,9 @@ The first public release.
   ("Initialisierung", not "Ini>alisierung"): a title font that names them
   as a sign or capital, and a kerned title that splits a word at the
   ligature. A Wingdings arrow in a composite font reads "→", not "•".
+- PDF sub- and superscripts need short text right after its base and
+  within the line: a caption under a table cell no longer turns a whole
+  row into one subscript (`CWR_{...}`).
 
 ### Upgrading from a development build
 

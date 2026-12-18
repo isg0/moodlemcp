@@ -121,13 +121,32 @@ func (p *pageText) closeScript() {
 		}
 		return
 	}
+	// A long run of several words is no script but text set smaller
+	// (a note, a caption): it stays plain text after a space.
+	if i := max(strings.LastIndex(s, "^{"), strings.LastIndex(s, "_{")); i >= 0 {
+		if run := strings.TrimSpace(s[i+2:]); utf8.RuneCountInString(run) > maxScriptRunes && strings.Contains(run, " ") {
+			p.cur.Reset()
+			p.cur.WriteString(strings.TrimRight(s[:i], " "))
+			p.cur.WriteByte(' ')
+			p.cur.WriteString(s[i+2:])
+			return
+		}
+	}
 	p.cur.WriteByte('}')
 }
 
 // Scripts: text set smaller (at most scriptSize of the line's height)
-// and raised or lowered by scriptMin to scriptMax of it is a superscript
-// or a subscript of the line.
-const scriptSize, scriptMin, scriptMax = 0.85, 0.12, 0.75
+// and raised by scriptMin to scriptMax of it, or lowered by scriptMin to
+// subMax, is a superscript or a subscript of the line when it starts
+// right after the text before it (at most scriptGap of the line's height
+// away, or overlapping by a little). Deeper lowered text lies below the
+// line (a caption under a table cell), and a run of several words over
+// maxScriptRunes characters is plain text set smaller.
+const (
+	scriptSize, scriptMin, scriptMax, subMax = 0.85, 0.12, 0.75, 0.45
+	scriptGap                                = 0.3
+	maxScriptRunes                           = 4
+)
 
 func (p *pageText) space() {
 	s := p.cur.String()
@@ -159,7 +178,7 @@ func (p *pageText) place() {
 	dy := d[5] - p.y
 	base := p.lineH
 	switch {
-	case base > 0 && h <= base*scriptSize && math.Abs(dy) >= base*scriptMin && math.Abs(dy) <= base*scriptMax:
+	case base > 0 && h <= base*scriptSize && p.scriptAt(dy, d[4]-p.x, base):
 		want := 1
 		if dy < 0 {
 			want = -1
@@ -189,6 +208,18 @@ func (p *pageText) place() {
 	if moved && (d[4]-p.x > h*0.15 || p.x-d[4] > h) {
 		p.space()
 	}
+}
+
+// scriptAt tells whether smaller text dy above the line's baseline
+// (below when negative) and gap after the text before it is a script of
+// a line of height base. Inside a script only the height counts: its
+// text goes on where the script's last glyph ended.
+func (p *pageText) scriptAt(dy, gap, base float64) bool {
+	up := math.Abs(dy)
+	if up < base*scriptMin || dy > 0 && up > base*scriptMax || dy < 0 && up > base*subMax {
+		return false
+	}
+	return p.script != 0 || gap >= -base*0.1 && gap <= base*scriptGap
 }
 
 // show adds the text of a string and moves past it.
