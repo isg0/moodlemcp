@@ -124,7 +124,7 @@ func (k *kit) notificationsTool() *Tool {
 				}
 				it := notificationItem{Subject: moodle.Clip(n.Subject, 255), Link: moodle.RedactURL(n.ContextURL),
 					LinkName: moodle.Clip(n.ContextURLName, 255), At: c.at(n.TimeCreated), Read: n.TimeRead != nil}
-				body, most := notificationText(n.Text, n.Subject), 500
+				body, most := notificationText(n.Text, n.FullHTML, n.Subject), 500
 				if isFull {
 					most = 2000
 					it.ID, it.Component, it.EventType = n.ID, n.Component, n.EventType
@@ -165,16 +165,24 @@ func readAll(ns moodle.Notifications, unread bool, since int64) bool {
 
 // rePrefsLink is the link to the notification preferences Moodle puts
 // into the footer of a notification's mail text; reDashLine is the line
-// of dashes before a plain mail footer.
+// of dashes before a plain mail footer; rePrefsSentence is that link's
+// text (English and German) at the end of the stripped text Moodle
+// sends as the short message, where the link itself is gone.
 var (
-	rePrefsLink = regexp.MustCompile(`(?i)<a\b[^>]*notificationpreferences\.php`)
-	reDashLine  = regexp.MustCompile(`(?m)^\s*-{10,}\s*$`)
+	rePrefsLink     = regexp.MustCompile(`(?i)<a\b[^>]*notificationpreferences\.php`)
+	reDashLine      = regexp.MustCompile(`(?m)^\s*-{10,}\s*$`)
+	rePrefsSentence = regexp.MustCompile(`(?i)\s*(?:change your notification preferences|ändern sie ihre benachrichtigungseinstellungen)\s*$`)
 )
 
 // notificationText is a notification's text for the answer: without the
 // mail footer (from the preferences link, or from a line of dashes, to
-// the end), and "" when it only repeats the subject.
-func notificationText(html, subject string) string {
+// the end; in stripped text, the footer's link text as fullHTML shows it
+// or as Moodle words it), and "" when it only repeats the subject.
+func notificationText(html, fullHTML, subject string) string {
+	footer := ""
+	if loc := rePrefsLink.FindStringIndex(fullHTML); loc != nil {
+		footer = moodle.HTMLText(fullHTML[loc[0]:])
+	}
 	if loc := rePrefsLink.FindStringIndex(html); loc != nil {
 		html = html[:loc[0]]
 	}
@@ -182,6 +190,10 @@ func notificationText(html, subject string) string {
 	if loc := reDashLine.FindStringIndex(t); loc != nil {
 		t = strings.TrimSpace(t[:loc[0]])
 	}
+	if footer != "" && strings.HasSuffix(t, footer) {
+		t = strings.TrimSpace(strings.TrimSuffix(t, footer))
+	}
+	t = rePrefsSentence.ReplaceAllString(t, "")
 	if strings.EqualFold(t, strings.TrimSpace(moodle.HTMLText(subject))) {
 		return ""
 	}

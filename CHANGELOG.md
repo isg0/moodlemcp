@@ -99,7 +99,10 @@ The first public release.
 - `moodle_grade_summary` adds up points on a site that hides the range
   column: an assignment's or quiz's maximum comes from the activity.
   `leftOut` names each item with its reason, and a course total that is
-  no number (such as "No") moves to `totalText`.
+  no number (such as "No") moves to `totalText`. Without the range
+  column, a grade shown as words ("not ok") counts as a scale: reason
+  `scale` and no `points`, since its raw value is a position on the
+  scale.
 - `moodle_whats_new` counts a new grade once, not once per Moodle area;
   an empty submission record Moodle created on an old sheet is no longer
   "your submission", and attachment areas read as files.
@@ -121,8 +124,29 @@ The first public release.
 - `moodle_my_courses` and `moodle_my_groups` take `term`, `termFrom` and
   `termTo` like the other tools, current by default; concise
   `moodle_my_courses` leaves out the course summaries.
+  `moodle_course_resources` takes them too: without a course it lists
+  this semester's activities, not those of every course ever taken.
 - `moodle_notifications` leaves out a text that only repeats the subject
-  and cuts off the mail footer glued to it.
+  and cuts off the mail footer glued to it, also from the stripped text
+  of a content change, where only the words of the preferences link are
+  left.
+- Removing a meeting passcode from HTML keeps the markup after it: the
+  value ends at a tag, quote or entity, and a second pass leaves
+  `[redacted]` alone instead of adding a stray `]`.
+- A label's name keeps its paragraphs apart ("Hinweise zur Klausur
+  Beachten Sie", not "KlausurBeachten"): Moodle strips the tags, so the
+  space comes back where the label's text has a block break.
+- `moodle_read_file` reads the "ti" and "ft" ligatures of slide titles
+  ("Initialisierung", not "Ini>alisierung"): a title font that names them
+  as a sign or capital, and a kerned title that splits a word at the
+  ligature. A Wingdings arrow in a composite font reads "→", not "•".
+- PDF sub- and superscripts need short text right after its base and
+  within the line: a caption under a table cell no longer turns a whole
+  row into one subscript (`CWR_{...}`).
+- Long manuals: a part of over about 4,000 tokens before the next
+  heading gets entries per run of pages instead of one giant entry, a
+  book's running header and a roman page number no longer title pages,
+  and `removed` names a header without words as such instead of `...`.
 
 ### Upgrading from a development build
 

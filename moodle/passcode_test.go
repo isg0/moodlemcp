@@ -51,6 +51,21 @@ func TestPasscodesAreRedactedByDefault(t *testing.T) {
 	if _, ok := m["token"]; ok || strings.Contains(m["u"].(string), "SECRETSECRET") || !strings.Contains(m["u"].(string), "pwd=a1") {
 		t.Errorf("the keeping variant: %v", m)
 	}
+	// In HTML the value ends at a tag, quote or entity: the markup after
+	// it stays whole.
+	for _, tc := range []struct{ in, want string }{
+		{"<div><span>Passwort: abc</span></div>", "<div><span>Passwort: [redacted]</span></div>"},
+		{`<p>Kenncode: 4829&nbsp;bis Freitag</p>`, `<p>Kenncode: [redacted]&nbsp;bis Freitag</p>`},
+		{`<a title="Passcode: x1y2">link</a>`, `<a title="Passcode: [redacted]">link</a>`},
+		{"Passcode: q9'w", "Passcode: [redacted]'w"},
+	} {
+		if got := moodle.RedactString(tc.in); got != tc.want {
+			t.Errorf("RedactString(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+		if got := moodle.RedactString(tc.want); got != tc.want {
+			t.Errorf("a second pass changes %q to %q", tc.want, got)
+		}
+	}
 	// Words that only look like the labels stay.
 	for _, s := range []string{"Passwort vergessen?", "the password policy", "https://m.example/mod/url/view.php?id=4"} {
 		if got := moodle.RedactString(s); got != s {

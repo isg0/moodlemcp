@@ -24,7 +24,7 @@ func init() {
 		"courses.customfields.type", "courses.customfields.value", "courses.contacts", "courses.contacts.fullname", "courses.format", "courses.startdate",
 		"courses.marker"}
 	declared[FnNotifications] = []string{"notifications", "notifications.id", "notifications.useridto",
-		"notifications.subject", "notifications.text", "notifications.contexturl", "notifications.contexturlname",
+		"notifications.subject", "notifications.text", "notifications.fullmessagehtml", "notifications.contexturl", "notifications.contexturlname",
 		"notifications.timecreated", "notifications.timeread", "notifications.component", "notifications.eventtype",
 		"unreadcount"}
 	declared[FnCategories] = []string{"id", "name", "path"}

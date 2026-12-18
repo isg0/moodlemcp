@@ -339,9 +339,11 @@ func passcodeLabel(s string) bool {
 
 // rePasscodeInText finds a passcode after its label in text ("Passcode:
 // 123", "Kenncode: 123", "Meeting-Passwort: abc"); group 1 is the label
-// and what follows it up to the value.
+// and what follows it up to the value. The value stops at a tag, quote
+// or entity, so the markup after it in HTML stays whole, and never
+// starts with "[", so "[redacted]" is left as it is on a second pass.
 var rePasscodeInText = regexp.MustCompile(`(?i)(\b(?:pass(?:code|wort|word)|kenn(?:code|wort)|pwd|zugangscode)\s*[:：]\s*)` +
-	`[^\s,;)\]]+`)
+	`[^\s,;)\[\]<>"'&]+`)
 
 // reCredentialInText finds name=value pairs in text: the name stands on
 // its own (not after a letter, digit, "_" or "-"), the value runs to a

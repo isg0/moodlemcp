@@ -212,6 +212,11 @@ type Doc struct {
 	sheets []grid
 	// landscape counts the PDF pages wider than high.
 	landscape int
+	// running holds the headers and footers (edgeKey) that recur in the
+	// top or bottom tenth of several pages of a book without being on
+	// most of them, such as a chapter's name atop each of its pages:
+	// never a page's title.
+	running map[string]bool
 }
 
 // Units is the number of pages, slides or sheets; for a line document the
@@ -407,8 +412,9 @@ func (b *builder) finish() *Doc {
 	return d
 }
 
-// rePageNumber is a line that only numbers its page or slide.
-var rePageNumber = regexp.MustCompile(`(?i)^(?:seite|page|folie|slide|s\.|p\.)?\s*\d{1,4}(?:\s*(?:/|of|von|aus)\s*\d{1,4})?$`)
+// rePageNumber is a line that only numbers its page or slide, also in
+// lower-case roman numerals (front matter).
+var rePageNumber = regexp.MustCompile(`(?i)^(?:(?:seite|page|folie|slide|s\.|p\.)?\s*\d{1,4}(?:\s*(?:/|of|von|aus)\s*\d{1,4})?|(?-i:[ivxlc]{1,7}))$`)
 
 // reDigits are the numbers a repeated header or footer changes per page.
 var reDigits = regexp.MustCompile(`\d+`)
@@ -420,6 +426,27 @@ const edgeTop, edgeBottom = 2, 3
 // reTrailingNumber is the page number at the end of a header or footer
 // ("... · 12", "... 3/40").
 var reTrailingNumber = regexp.MustCompile(`[\s\-–—·•|:,.]*\d+(?:\s*(?:/|of|von)\s*\d+)?[\s\-–—·•|]*$`)
+
+// runningPages: a header or footer on this many pages (and fewer than
+// most) is a book's running header.
+const runningPages = 3
+
+// edgeKey is how a header or footer line is compared across pages: folded,
+// and at the bottom without its numbers and trailing separators (a footer
+// with and without its page number is one).
+func edgeKey(s string, bottom bool) string {
+	s = fold(s)
+	if bottom {
+		s = strings.TrimRight(reDigits.ReplaceAllString(s, ""), " \t-–—·•|:,./")
+	}
+	return "b" + strconv.FormatBool(bottom) + strings.Join(strings.Fields(s), " ")
+}
+
+// isRunning tells whether a line is one of the document's running
+// headers or footers.
+func (d *Doc) isRunning(s string) bool {
+	return len(d.running) > 0 && (d.running[edgeKey(s, false)] || d.running[edgeKey(s, true)])
+}
 
 // dropRepeats removes the headers and footers of pages and slides: a line
 // at the top or bottom of most units, and bare page numbers there.
@@ -434,15 +461,7 @@ func (d *Doc) dropRepeats() {
 	if d.Unit == UnitLine || len(d.units) < 2 {
 		return
 	}
-	norm := func(s string, bottom bool) string {
-		s = fold(s)
-		if bottom {
-			// Numbers left out, separators at the end too: a footer
-			// with and without its page number is one.
-			s = strings.TrimRight(reDigits.ReplaceAllString(s, ""), " \t-–—·•|:,./")
-		}
-		return "b" + strconv.FormatBool(bottom) + strings.Join(strings.Fields(s), " ")
-	}
+	norm := edgeKey
 	byUnit := map[int][]int{}
 	for i, l := range d.lines {
 		if strings.TrimSpace(l.text) != "" {
@@ -450,7 +469,9 @@ func (d *Doc) dropRepeats() {
 		}
 	}
 	edges := map[int]string{}
-	count := map[string]int{}
+	// count: on how many units a header or footer is; placed: on how
+	// many it lies in the page's top or bottom tenth.
+	count, placed := map[string]int{}, map[string]int{}
 	for _, idx := range byUnit {
 		seen := map[string]bool{}
 		for k, i := range idx {
@@ -473,10 +494,14 @@ func (d *Doc) dropRepeats() {
 			if !seen[n] {
 				seen[n] = true
 				count[n]++
+				if d.lines[i].region != regionUnknown {
+					placed[n]++
+				}
 			}
 		}
 	}
 	need := max(3, len(byUnit)*6/10)
+	d.markRunning(count, placed, need)
 	out := d.lines[:0]
 	named := map[string]bool{}
 	for i, l := range d.lines {
@@ -490,15 +515,7 @@ func (d *Doc) dropRepeats() {
 				}
 				if !named[n] {
 					named[n] = true
-					if pageNo {
-						d.Removed = append(d.Removed, "page numbers")
-					} else {
-						shown := t
-						if strings.HasPrefix(n, "btrue") {
-							shown = cmpOr(strings.TrimSpace(reTrailingNumber.ReplaceAllString(t, "")), t)
-						}
-						d.Removed = append(d.Removed, "repeated header or footer: "+clip(shown, 80))
-					}
+					d.Removed = append(d.Removed, removedEdge(t, n, pageNo))
 				}
 				if l.unit >= 1 && l.unit <= len(d.units) {
 					d.units[l.unit-1].chars -= utf8.RuneCountInString(t)
@@ -509,6 +526,40 @@ func (d *Doc) dropRepeats() {
 		out = append(out, l)
 	}
 	d.lines = out
+}
+
+// markRunning keeps the running headers and footers of a PDF book
+// (portrait pages): those placed at a page edge on at least runningPages
+// pages and found on fewer than need, the share dropRepeats removes.
+func (d *Doc) markRunning(count, placed map[string]int, need int) {
+	if d.Kind != KindPDF || d.landscape*2 > len(d.units) {
+		return
+	}
+	for n, c := range placed {
+		if c >= runningPages && count[n] < need {
+			if d.running == nil {
+				d.running = map[string]bool{}
+			}
+			d.running[n] = true
+		}
+	}
+}
+
+// removedEdge names a removed header or footer t (its edgeKey n) for
+// Removed: page numbers, the text without a footer's page number, or a
+// line without words as such.
+func removedEdge(t, n string, pageNo bool) string {
+	if pageNo {
+		return "page numbers"
+	}
+	shown := t
+	if strings.HasPrefix(n, "btrue") {
+		shown = cmpOr(strings.TrimSpace(reTrailingNumber.ReplaceAllString(t, "")), t)
+	}
+	if strings.IndexFunc(shown, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) < 0 {
+		return "repeated header or footer without words"
+	}
+	return "repeated header or footer: " + clip(shown, 80)
 }
 
 // collapseOverlays shows the text of consecutive pages that repeat it

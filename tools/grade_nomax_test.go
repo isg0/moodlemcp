@@ -49,3 +49,44 @@ func TestGradeSummaryWithoutRangeColumn(t *testing.T) {
 	}
 	e.conforms(tools.ToolGradeSum, `{"courseId":12,"detail":"full"}`)
 }
+
+// Without the range column a grade shown as words ("not ok") is a scale:
+// its raw grade is a position on the scale, so it is left out as a scale
+// and its line carries no points. A number without a maximum and a
+// letter for a known maximum keep their old handling.
+func TestGradeSummaryTextGradeIsScale(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		item      map[string]any
+		reason    string // "" when not left out
+		hasPoints bool
+	}{
+		{"words", map[string]any{"graderaw": 1.0, "gradeformatted": "not ok"}, "scale", false},
+		{"words in html", map[string]any{"graderaw": 2.0, "gradeformatted": "<span>bestanden</span>"}, "scale", false},
+		{"number", map[string]any{"graderaw": 1.0, "gradeformatted": "1,00"}, "no maximum shown by the course", true},
+		{"letter with maximum", map[string]any{"graderaw": 8.0, "gradeformatted": "B", "grademin": 0.0, "grademax": 10.0}, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t)
+			item := map[string]any{"id": 4, "itemname": "Attendance", "itemtype": "manual"}
+			for k, v := range tc.item {
+				item[k] = v
+			}
+			e.f.Lock(func() { e.f.GradeItems[testmoodle.CourseAlgo] = []map[string]any{item} })
+			c := items(e.ok(tools.ToolGradeSum, `{"courseId":12,"detail":"full"}`), "courses")[0]
+			left, reason := list(c["leftOut"]), ""
+			if len(left) == 1 {
+				reason, _ = obj(left[0])["reason"].(string)
+			}
+			if len(left) > 1 || reason != tc.reason {
+				t.Errorf("leftOut %v, want reason %q", left, tc.reason)
+			}
+			lines := items(c, "lines")
+			if len(lines) != 1 || (lines[0]["points"] != nil) != tc.hasPoints {
+				t.Errorf("lines %v, want points %v", lines, tc.hasPoints)
+			}
+		})
+	}
+}

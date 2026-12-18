@@ -521,6 +521,9 @@ func lineOf(g moodle.GradeItem, loc *time.Location) gradeLine {
 	l := gradeLine{Name: g.ItemName, Type: g.ItemType, Module: g.ItemModule, CMID: g.CMID, Grade: moodle.HTMLText(g.GradeFormatted),
 		Points: g.GradeRaw, Min: g.GradeMin, Max: g.GradeMax, Range: g.RangeFormatted, Percentage: g.Percentage, Letter: g.Letter,
 		Weight: g.WeightRaw, Average: g.Average, Rank: g.Rank, Users: g.NumUsers, Role: admission.GradeItemRole(g.ItemName)}
+	if isScale(g) {
+		l.Points = nil // a position on the scale, not points
+	}
 	l.Feedback, l.FeedbackTruncated = clipText(g.Feedback, 2000)
 	if g.GradeDateGraded != nil {
 		l.GradedAt = minuteAt(*g.GradeDateGraded, loc)

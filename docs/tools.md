@@ -96,7 +96,7 @@ only.
 | --- | --- |
 | `moodle_overview` | How many courses am I in this semester, what is coming up: courses with your role, due and open counts, grade, the next deadlines; with `detail: "full"` each course's teachers |
 | `moodle_due` | What do I have to hand in this week: assignments (sheets) and quizzes with my state (not submitted, draft, submitted, graded), overdue work, quizzes open now, the maximum points (`maxPoints`); every item with an activity carries its `cmid` |
-| `moodle_grade_summary` | My points per course so far against the maximum, course total and rank; with `detail: "full"` every grade item with range, letter, weight, average, rank, feedback and graded date. When the course hides the range column, an assignment's or quiz's maximum comes from the activity; items whose points do not add up are in `leftOut` with a reason, and a total that is no number is `totalText` |
+| `moodle_grade_summary` | My points per course so far against the maximum, course total and rank; with `detail: "full"` every grade item with range, letter, weight, average, rank, feedback and graded date. When the course hides the range column, an assignment's or quiz's maximum comes from the activity; items whose points do not add up are in `leftOut` with a reason (a grade shown as words, such as "not ok", is a scale without points), and a total that is no number is `totalText` |
 | `moodle_admission_progress` | How many points I still need for the exam admission, under the rule you state (or the host app's saved rule; never an invented one). A sheet closed without a submission is `not_handed_in`; it is `fail` only under a per-sheet minimum or allowed fails |
 | `moodle_whats_new` | What changed since yesterday (or any time): files, settings, my new grades, my (or my group's) submissions, new forum discussions; each change counted once per activity. An empty submission record Moodle created itself (on grading an old sheet) is left out |
 
@@ -150,7 +150,7 @@ These are always on.
 | `moodle_forum_posts` | The posts of one discussion |
 | `moodle_course_participants` | Names and roles only. See below |
 | `moodle_quizzes` | Quizzes with your best grade; `unlimitedAttempts` where the quiz sets no limit |
-| `moodle_course_resources` | Pages, files, links and folders as activities, without the files' links (`moodle_course_contents` answers those); a kind the site does not offer says so in `pageError`, `resourceError`, `urlError` or `folderError`; `includePasscode: true` keeps meeting passcodes in links and descriptions |
+| `moodle_course_resources` | Pages, files, links and folders as activities (one course, or this semester's courses by default), without the files' links (`moodle_course_contents` answers those); a kind the site does not offer says so in `pageError`, `resourceError`, `urlError` or `folderError`; `includePasscode: true` keeps meeting passcodes in links and descriptions |
 | `moodle_my_groups` | Your groups per course of the term (default current) |
 | `moodle_recordings` | BigBlueButton recordings; `includePasscode: true` keeps meeting passcodes in the links (see [Meeting passcodes](#meeting-passcodes)) |
 | `moodle_notifications` | Your own Moodle notifications (the bell). See below |
@@ -198,7 +198,8 @@ only the first 1000 (in Moodle's order) were read.
 Subject, text, link, time and read state, newest first, with Moodle's
 unread count. `unread`, `since` and `limit` (default 20, at most 50)
 filter. The text leaves out the mail footer (the link to the notification
-preferences) and is missing when it only repeats the subject. Reading
+preferences, or its words "Change your notification preferences" at the
+end of a stripped text) and is missing when it only repeats the subject. Reading
 marks nothing read. The tool is not offered under a course
 limit (`--courses`), since notifications span every course.
 
@@ -221,7 +222,10 @@ file link from a moodlemcp answer.
 - Small files come whole. Larger ones answer an outline with ranges and
   token estimates. Then ask for a `section`, `pages`, `cells` or the hits
   of `mode: "find"`, with `continue` for the rest.
-- An outline of one entry per page joins pages of the same title. An
+- An outline of one entry per page joins pages of the same title; a
+  book's running header or a page number never titles a page. A part
+  of over about 4,000 tokens before the next heading (front matter, a
+  long appendix) gets entries per run of pages. An
   outline whose first level has more than 120 entries goes on with
   `continue`. `mode: "outline"` takes `pages` too.
 - `as` sends something other than text:
@@ -471,7 +475,8 @@ required unless marked; `detail` is `concise` or `full`.
 | `moodle_forum_discussions` | `courseId` or `course` (its forums), or `forumId` or `forum: "announcements"` (with the course) for discussions; `page`, `perPage` (default 20, at most 50), `unread`, `since`, `detail` |
 | `moodle_forum_posts` | `discussionId`, `detail` |
 | `moodle_course_participants` | `courseId` or `course`, `roles`, `detail` |
-| `moodle_quizzes`, `moodle_course_resources` (also `kinds`), `moodle_recordings` | `courseId` or `course`, `detail` |
+| `moodle_quizzes`, `moodle_recordings` | `courseId` or `course`, `detail` |
+| `moodle_course_resources` | `courseId` or `course`, `kinds`, `includePasscode`, `term`, `termFrom`, `termTo`, `detail` |
 | `moodle_notifications` | `unread`, `since`, `limit`, `detail` |
 | `moodle_grading_queue` | `courseId` or `course`, `groupId` or `group`, `term`, `termFrom`, `termTo`, `detail` |
 | `moodle_assignment_submissions` | `courseId` or `course`, `assignmentId` or `assignment`, `groupId` or `group`, `only`, `detail` |

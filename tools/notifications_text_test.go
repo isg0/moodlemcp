@@ -44,3 +44,37 @@ func TestNotificationTextWithoutRepeatsAndFooter(t *testing.T) {
 		}
 	}
 }
+
+// Moodle's popup text is the stripped mail (smallmessage =
+// strip_tags(fullmessagehtml)): the preferences link is gone, so the
+// footer is found through fullmessagehtml, or by its known German or
+// English wording at the end of the plain text.
+func TestNotificationFooterInStrippedText(t *testing.T) {
+	t.Parallel()
+	prefs := `<p><a href="https://moodle.invalid/message/notificationpreferences.php?userid=2">`
+	for _, tc := range []struct{ name, small, html, want string }{
+		{"html footer", "Sheet 3 in ALGO was changed.Change your notification preferences",
+			"<p>Sheet 3 in ALGO was changed.</p>" + prefs + "Change your notification preferences</a></p>", "Sheet 3 in ALGO was changed."},
+		{"german plain", "Blatt 3 im Kurs ALGO wurde geändert.Ändern Sie Ihre Benachrichtigungseinstellungen", "",
+			"Blatt 3 im Kurs ALGO wurde geändert."},
+		{"english plain", "Sheet 3 was added.\nChange your notification preferences ", "", "Sheet 3 was added."},
+		{"other footer wording", "Neu: Blatt 4.Hier abbestellen", "<p>Neu: Blatt 4.</p>" + prefs + "Hier abbestellen</a></p>",
+			"Neu: Blatt 4."},
+		{"sentence in the middle kept", "Change your notification preferences to get fewer mails. Sheet 5 is out.", "",
+			"Change your notification preferences to get fewer mails. Sheet 5 is out."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t)
+			e.f.Lock(func() {
+				e.f.Filter.Notifications = []map[string]any{{"id": 721, "useridfrom": 7, "subject": "Content changed",
+					"smallmessage": tc.small, "fullmessagehtml": tc.html, "fullmessageformat": 1, "timecreated": testmoodle.Now - 60,
+					"timeread": nil, "component": "core", "eventtype": "coursecontentupdated"}}
+			})
+			ns := items(e.ok(tools.ToolNotifications, `{}`), "notifications")
+			if len(ns) != 1 || ns[0]["text"] != tc.want {
+				t.Errorf("got %v, want text %q", ns, tc.want)
+			}
+		})
+	}
+}

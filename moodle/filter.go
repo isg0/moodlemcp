@@ -215,12 +215,14 @@ func TrackedDiscussions(r Res) ([]TrackedDiscussion, error) {
 
 // Notification is one of the user's popup notifications
 // (message_popup_get_popup_notifications): Text is Moodle's formatted
-// text (message_format_message_text), TimeRead nil while unread.
+// text (message_format_message_text), FullHTML the mail's HTML (which
+// still holds the footer's preferences link), TimeRead nil while unread.
 type Notification struct {
 	ID             int64  `json:"id"`
 	UserIDTo       int64  `json:"useridto"`
 	Subject        string `json:"subject"`
 	Text           string `json:"text"`
+	FullHTML       string `json:"fullmessagehtml"`
 	ContextURL     string `json:"contexturl"`
 	ContextURLName string `json:"contexturlname"`
 	TimeCreated    int64  `json:"timecreated"`

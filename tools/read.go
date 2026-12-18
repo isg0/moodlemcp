@@ -958,6 +958,7 @@ func activityCourses(acts []moodle.Activity) []int64 {
 // moodle_course_resources
 
 type resourcesIn struct {
+	termIn
 	CourseID        int64    `json:"courseId,omitempty"`
 	Course          string   `json:"course,omitempty"`
 	Kinds           []string `json:"kinds,omitempty"`
@@ -1003,6 +1004,7 @@ type resourcesOut struct {
 	answerMeta
 	keepPasscodes
 	readErrors
+	Term          termView        `json:"term"`
 	Pages         *[]resourceItem `json:"pages,omitempty"`
 	Resources     *[]resourceItem `json:"resources,omitempty"`
 	URLs          *[]resourceItem `json:"urls,omitempty"`
@@ -1035,15 +1037,15 @@ var resourceKinds = map[string]string{"page": moodle.FnPages, "resource": moodle
 
 func (k *kit) resourcesTool() *Tool {
 	t := readTool(k, ToolResources, "Pages, files and links",
-		"The page, file (resource), link (url) and folder activities of one course or every course: name, cmid, description, a page's content as text, a link's target; detail full adds the last change. File links: moodle_course_contents.",
-		obj(map[string]any{
+		"Page, file (resource), link (url) and folder activities of one course or the term's: name, cmid, description, page text, link target; full adds the last change. File links: moodle_course_contents.",
+		obj(termProps(termCurrent, map[string]any{
 			"courseId": optionalCourseProp,
 			"course":   courseNameProp,
 			"kinds": map[string]any{"type": "array", "description": "which kinds (default all)", "uniqueItems": true,
 				"items": map[string]any{"type": "string", "enum": []string{"page", "resource", "url", "folder"}}},
 			"detail":          detailProp(),
 			"includePasscode": passcodeProp,
-		}),
+		})),
 		[]string{moodle.FnUsersCourses, moodle.FnPages, moodle.FnResources, moodle.FnURLs, moodle.FnFolders},
 		func(c *call, in resourcesIn) (any, error) {
 			id, err := c.courseByName(in.CourseID, in.Course)
@@ -1056,13 +1058,13 @@ func (k *kit) resourcesTool() *Tool {
 			if len(kinds) == 0 {
 				kinds = []string{"page", "resource", "url", "folder"}
 			}
-			cs, err := c.courses(in.CourseID)
+			cs, view, err := c.termCourses(in.CourseID, in.termIn, k.now().UTC(), termCurrent, isFull)
 			if err != nil {
 				return nil, err
 			}
 			var reqs []moodle.Req
 			var names []string
-			out := resourcesOut{keepPasscodes: keepPasscodes{in.IncludePasscode}}
+			out := resourcesOut{keepPasscodes: keepPasscodes{in.IncludePasscode}, Term: view}
 			for _, kind := range kinds {
 				fn, ok := resourceKinds[kind]
 				if !ok {
