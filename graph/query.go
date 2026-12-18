@@ -19,7 +19,8 @@ type Item struct {
 	Label    string `json:"label"`
 	CourseID int64  `json:"courseId,omitempty"`
 	URL      string `json:"url,omitempty"`
-	// In is the label of the node that contains it (a heading's file).
+	// In is the label of the node that contains it (a heading's file, a
+	// task's sheet).
 	In     string `json:"in,omitempty"`
 	Source string `json:"source,omitempty"`
 	// Score counts what links to it (topics: the material covering it).
@@ -30,13 +31,15 @@ type Item struct {
 	// DueAt is Due in the user's time zone (FormatTime), set by the
 	// caller that knows the zone.
 	DueAt string `json:"due,omitempty"`
+	// Points are a task's points.
+	Points float64 `json:"points,omitempty"`
 }
 
 // itemCols are the columns scanItems reads, from node n.
 const itemCols = `n.id, n.kind, n.label, COALESCE(n.course_id, 0), n.url, n.source, n.stale,
 	COALESCE((SELECT p.label FROM edge c JOIN node p ON p.id = c.src WHERE c.dst = n.id AND c.kind = 'contains'
-		AND p.kind IN ('file', 'activity') LIMIT 1), ''),
-	COALESCE(json_extract(n.props, '$.due'), 0)`
+		AND p.kind IN ('file', 'activity', 'heading') LIMIT 1), ''),
+	COALESCE(json_extract(n.props, '$.due'), 0), COALESCE(json_extract(n.props, '$.points'), 0)`
 
 // collect reads every row of a query with scan.
 func collect[T any](rows *sql.Rows, err error, scan func(*sql.Rows, *T) error) ([]T, error) {
@@ -58,7 +61,7 @@ func collect[T any](rows *sql.Rows, err error, scan func(*sql.Rows, *T) error) (
 // scanItems reads rows of itemCols and, with score, a last score column.
 func scanItems(rows *sql.Rows, err error, score bool) ([]Item, error) {
 	return collect(rows, err, func(r *sql.Rows, it *Item) error {
-		dest := []any{&it.ID, &it.Kind, &it.Label, &it.CourseID, &it.URL, &it.Source, &it.Stale, &it.In, &it.Due}
+		dest := []any{&it.ID, &it.Kind, &it.Label, &it.CourseID, &it.URL, &it.Source, &it.Stale, &it.In, &it.Due, &it.Points}
 		if score {
 			dest = append(dest, &it.Score)
 		}
@@ -393,7 +396,10 @@ func (s *Store) Snapshot(ctx context.Context, courseID int64, stale bool) ([]Nod
 	args := []any{}
 	if courseID > 0 {
 		q = `WITH RECURSIVE under(id) AS (SELECT ? UNION SELECT e.dst FROM edge e JOIN under u ON e.src = u.id WHERE e.kind = 'contains'),
-			keep(id) AS (SELECT id FROM under UNION SELECT e.dst FROM edge e JOIN under u ON e.src = u.id WHERE e.kind IN ('covers', 'has_deadline'))
+			near(id) AS (SELECT id FROM under UNION SELECT e.dst FROM edge e JOIN under u ON e.src = u.id
+				WHERE e.kind IN ('covers', 'has_deadline', 'of_type')),
+			keep(id) AS (SELECT id FROM near UNION SELECT e.dst FROM edge e JOIN near t ON e.src = t.id JOIN node n ON n.id = t.id
+				WHERE n.kind = 'task_type' AND e.kind = 'covers')
 			SELECT n.id, n.kind, n.label, n.norm, COALESCE(n.course_id, 0), n.url, n.props, n.source, n.first_seen, n.last_seen, n.stale
 			FROM node n JOIN keep k ON k.id = n.id WHERE 1 = 1` + live + ` ORDER BY n.kind, n.course_id, n.label, n.id`
 		args = append(args, "course:"+strconv.FormatInt(courseID, 10))

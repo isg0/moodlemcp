@@ -210,8 +210,8 @@ func (s *Store) AddTopic(ctx context.Context, name string, now int64) (id string
 	return id, n == 1, nil
 }
 
-// Link adds the agent's link: covers (material or a course to a topic),
-// prerequisite_of or same_topic_as (two topics). created is false when
+// Link adds the agent's link: covers (material, a course or a task type
+// to a topic), of_type (a task to its task type), prerequisite_of or same_topic_as (two topics). created is false when
 // the link was there.
 func (s *Store) Link(ctx context.Context, src, dst, kind string, confidence float64, reason string, now int64) (created bool, err error) {
 	if src == dst {
@@ -227,6 +227,7 @@ func (s *Store) Link(ctx context.Context, src, dst, kind string, confidence floa
 	}
 	switch {
 	case kind == EdgeCovers && sk != KindTopic && dk == KindTopic:
+	case kind == EdgeOfType && sk == KindTask && dk == KindTaskType:
 	case (kind == EdgePrereq || kind == EdgeSame) && sk == KindTopic && dk == KindTopic:
 	default:
 		return false, ErrKind

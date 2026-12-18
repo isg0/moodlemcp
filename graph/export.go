@@ -139,9 +139,10 @@ func mermaidLabel(s string) string {
 }
 
 // AsMermaid is Markdown with one flowchart per course: the course, its
-// sections, activities, deadlines and exam rules, and the topics they
-// cover (files and headings count as their activity). A diagram stops
-// below MermaidMaxEdges and MermaidMaxChars and says what it left out.
+// sections, activities, deadlines and exam rules, the task types of its
+// tasks (a hexagon) and the topics they cover (files, headings and tasks
+// count as their activity). A diagram stops below MermaidMaxEdges and
+// MermaidMaxChars and says what it left out.
 func AsMermaid(nodes []Node, edges []Edge) []byte {
 	byID := map[string]Node{}
 	parent := map[string]string{}
@@ -153,11 +154,11 @@ func AsMermaid(nodes []Node, edges []Edge) []byte {
 			parent[e.Dst] = e.Src
 		}
 	}
-	// lift maps a file or heading to its activity.
+	// lift maps a file, heading or task to its activity.
 	lift := func(id string) string {
 		for range 4 {
 			k := byID[id].Kind
-			if k != KindFile && k != KindHeading || parent[id] == "" {
+			if k != KindFile && k != KindHeading && k != KindTask || parent[id] == "" {
 				return id
 			}
 			id = parent[id]
@@ -172,6 +173,14 @@ func AsMermaid(nodes []Node, edges []Edge) []byte {
 		}
 		fmt.Fprintf(&b, "\n## %s\n\n", mdText(c.Label))
 		ids := map[string]string{}
+		// types are the task types of the course's tasks (they belong to
+		// no course).
+		types := map[string]bool{}
+		for _, e := range edges {
+			if e.Kind == EdgeOfType && byID[e.Src].CourseID == c.CourseID {
+				types[e.Dst] = true
+			}
+		}
 		var decl, links []string
 		size := 0
 		name := func(id string) string {
@@ -182,8 +191,11 @@ func AsMermaid(nodes []Node, edges []Edge) []byte {
 			ids[id] = v
 			n := byID[id]
 			d := v + `["` + mermaidLabel(n.Label) + `"]`
-			if n.Kind == KindTopic {
+			switch n.Kind {
+			case KindTopic:
 				d = v + `(["` + mermaidLabel(n.Label) + `"])`
+			case KindTaskType:
+				d = v + `{{"` + mermaidLabel(n.Label) + `"}}`
 			}
 			decl = append(decl, "  "+d)
 			size += len(d) + 3
@@ -191,10 +203,10 @@ func AsMermaid(nodes []Node, edges []Edge) []byte {
 		}
 		seen := map[string]bool{}
 		left := 0
-		for _, kind := range []string{EdgeContains, EdgeDeadline, EdgeCovers} {
+		for _, kind := range []string{EdgeContains, EdgeDeadline, EdgeOfType, EdgeCovers} {
 			for _, e := range edges {
 				src, dst := lift(e.Src), lift(e.Dst)
-				if e.Kind != kind || src == dst || byID[src].CourseID != c.CourseID || seen[src+">"+dst] {
+				if e.Kind != kind || src == dst || byID[src].CourseID != c.CourseID && !types[src] || seen[src+">"+dst] {
 					continue
 				}
 				seen[src+">"+dst] = true
@@ -239,6 +251,8 @@ var noteHeads = []struct{ kind, dir, head string }{
 	{EdgeSame, "in", "Same topic as (marked from there)"},
 	{EdgeDeadline, "out", "Deadline"},
 	{EdgeDeadline, "in", "Deadline of"},
+	{EdgeOfType, "out", "Task type"},
+	{EdgeOfType, "in", "Tasks"},
 }
 
 // mdText is a label as Markdown text: HTML, links and embeds from a
@@ -314,6 +328,12 @@ func AsObsidian(nodes []Node, edges []Edge, loc *time.Location) []Note {
 		}
 		if d := due(n); d > 0 {
 			fmt.Fprintf(&b, "due: %s\n", yamlString(FormatTime(d, loc)))
+		}
+		if p, ok := n.Props["points"].(float64); ok && p > 0 {
+			fmt.Fprintf(&b, "points: %s\n", strconv.FormatFloat(p, 'f', -1, 64))
+		}
+		if n.Props["exam"] == true {
+			b.WriteString("exam: true\n")
 		}
 		fmt.Fprintf(&b, "tags: [moodlemcp/%s]\n---\n\n# %s\n", n.Kind, mdText(strings.Join(strings.Fields(n.Label), " ")))
 		if n.Stale {

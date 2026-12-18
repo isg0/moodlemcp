@@ -646,12 +646,17 @@ are read per call; the rest follow on the next sync.
   the exercises on them, with prerequisites;
 - `node`: one node and its links;
 - `search`: words of labels (SQLite FTS5);
-- `stats`.
+- `stats`;
+- `task_types`: the task types of the tasks in `courseId` and `courseIds`
+  (the same course in earlier semesters), the most frequent first. Each
+  with `tasks`, `sheets`, `examTasks`, the summed `points`, the
+  `courses`, the `topics` it covers and up to five `examples` (each with
+  its sheet in `in`).
 
 It reads only the file. Deadlines (`due`) are times in your Moodle time
 zone, which the last `moodle_graph_sync` read (`timezone` in the answer;
 UTC with a note before the first sync). An empty `topics`, `overlap`,
-`practice` or `search` answer carries a `note` on what to do next. For
+`practice`, `search` or `task_types` answer carries a `note` on what to do next. For
 `material`, `otherMatches` lists the other topics the name matched.
 
 ### `moodle_graph_write`
@@ -659,8 +664,17 @@ UTC with a note before the first sync). An empty `topics`, `overlap`,
 The agent's own additions, written to the file only:
 
 - `topic`;
-- `link`: `covers` from material to a topic, or `prerequisite_of` and
-  `same_topic_as` between topics, with a `confidence` and a `reason`;
+- `task_type`: the method a task asks for, not its wording
+  ("Induktionsbeweis", "Gauß-Elimination"). Its name goes through the
+  topics' rules above: "Aufgabe 2", "Beweis" or a sentence are refused;
+- `task`: one task of a sheet or an exam. `from` is the sheet's file,
+  activity or heading, `label` names the task ("Blatt 3, Aufgabe 2"),
+  with `points` and `exam: true` for a task from an exam. The same sheet
+  and label is the same task: written again, its points and exam mark are
+  updated;
+- `link`: `covers` from material or a task type to a topic, `of_type`
+  from a task to its task type, or `prerequisite_of` and `same_topic_as`
+  between topics, with a `confidence` and a `reason`;
 - `unlink`: only links added this way (`removed` says whether there was
   one);
 - `alias`: another German or English name of a topic; `lang` (`de` or
@@ -668,21 +682,26 @@ The agent's own additions, written to the file only:
   an alias of the shipped list) is refused: link the two with
   `same_topic_as` instead.
 
-A prerequisite that closes a cycle is refused.
+A prerequisite that closes a cycle is refused. The prompts
+`exercise_patterns` and `exam_patterns` record task types this way:
+sheet → task (`contains`) → task type (`of_type`) → topic (`covers`).
 
 ### `moodle_graph_export`
 
 Writes `graph/export`:
 
 - an Obsidian vault (`obsidian/<kind>/<name>.md`): one note per node,
-  frontmatter with id, kind, course, source, stale, the Moodle link and
-  due date, and the links as `[[wikilinks]]` in the body. Note names hold
+  frontmatter with id, kind, course, source, stale, the Moodle link, due
+  date and a task's points and exam mark, and the links as `[[wikilinks]]` in the body. Note names hold
   none of `[ ] # ^ |`, which Obsidian refuses in a link; two notes of one
   name get a stable suffix Obsidian links to (`Slide (1f2e3d4c)`). Labels
-  are text: HTML or links in a Moodle name never render;
+  are text: HTML or links in a Moodle name never render. Task types are in
+  `obsidian/task_type/` with the tag `moodlemcp/task_type`, linked to their
+  tasks and topics;
 - `moodle.graphml` (Gephi, yEd, Cytoscape, NetworkX);
 - `moodle.cytoscape.json` (Cytoscape.js elements);
-- `moodle-mermaid.md`: one Mermaid diagram per course, at most 300 links
+- `moodle-mermaid.md`: one Mermaid diagram per course (task types as
+  hexagons, tasks drawn as their sheet's activity), at most 300 links
   and 40,000 characters each, below Mermaid's 500 and 50,000.
 
 `courseId` exports one course (`course-<id>.*`). `includeStale` adds what
@@ -693,7 +712,8 @@ other answers.
 
 - **What Moodle drops is marked stale.** What a sync does not see again
   in Moodle is marked stale (`stale: true` in answers and exports), never
-  removed. Topics and links the agent added survive every sync.
+  removed. Topics, task types, tasks and links the agent added survive
+  every sync.
 - **Topics match across courses and languages.** A topic's key is its
   folded name. A German and English alias list ships with the server
   ("Lineare Algebra" and "Linear Algebra", "Ableitung" and "Derivative",

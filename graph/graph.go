@@ -4,8 +4,9 @@
 // Package graph keeps the course knowledge graph: one SQLite file in the
 // data folder the user allows (modernc.org/sqlite, pure Go, so builds
 // stay without cgo). Tables: node (courses, sections, activities, files,
-// their headings, deadlines, exam rules and topics), edge (contains,
-// covers, prerequisite_of, same_topic_as, has_deadline) and alias
+// their headings, deadlines, exam rules, topics, and the tasks of sheets
+// and exams with their task types), edge (contains, covers,
+// prerequisite_of, same_topic_as, has_deadline, of_type) and alias
 // (German and English names of a topic). Queries walk it with recursive
 // common table expressions; node labels are in an FTS5 index.
 //
@@ -41,10 +42,16 @@ const (
 	KindDeadline = "deadline"
 	KindExamRule = "exam_rule"
 	KindTopic    = "topic"
+	// KindTask is one task of a sheet or an exam (the agent's).
+	KindTask = "task"
+	// KindTaskType is the method a task asks for, not its wording
+	// (the agent's).
+	KindTaskType = "task_type"
 )
 
 // Kinds lists the node kinds.
-var Kinds = []string{KindCourse, KindSection, KindActivity, KindFile, KindHeading, KindDeadline, KindExamRule, KindTopic}
+var Kinds = []string{KindCourse, KindSection, KindActivity, KindFile, KindHeading, KindDeadline, KindExamRule, KindTopic, KindTask,
+	KindTaskType}
 
 // Edge kinds.
 const (
@@ -53,6 +60,8 @@ const (
 	EdgePrereq   = "prerequisite_of"
 	EdgeSame     = "same_topic_as"
 	EdgeDeadline = "has_deadline"
+	// EdgeOfType joins a task to its task type.
+	EdgeOfType = "of_type"
 )
 
 // Sources of a node or edge.
@@ -88,12 +97,18 @@ const (
 var (
 	ErrPath   = errors.New("the graph file's path holds a character SQLite cannot take in a file name (?)")
 	ErrNoNode = errors.New("no node of that id in the graph")
-	ErrKind   = errors.New("that link does not fit these nodes: covers goes from material to a topic, prerequisite_of and same_topic_as join two topics")
+	ErrKind   = errors.New("that link does not fit these nodes: covers goes from material or a task type to a topic, of_type from a task " +
+		"to a task type, prerequisite_of and same_topic_as join two topics")
 	ErrSelf   = errors.New("a node cannot be linked to itself")
 	ErrCycle  = errors.New("that prerequisite would close a cycle")
 	ErrNotOwn = errors.New("only links the agent or the user added can be removed; what a sync read from Moodle stays")
 	ErrTopic  = errors.New("the topic name is empty or only numbering and generic words")
 	ErrLang   = errors.New("lang must be de or en")
+	// ErrTaskType: a task type names a method, as a topic names a
+	// subject; the same noise filter applies.
+	ErrTaskType = errors.New("the task type name is empty, generic or a sentence: name the method, such as \"Induktionsbeweis\"")
+	ErrTask     = errors.New("the task name is empty")
+	ErrSheet    = errors.New("a task belongs to a sheet or an exam: from must be a file, activity or heading")
 	// ErrAliasTaken: the name is another topic's (its own name or one
 	// of the shipped list); an alias never takes it over.
 	ErrAliasTaken = errors.New("that name belongs to another topic; to say the two are the same, link them with same_topic_as instead")
