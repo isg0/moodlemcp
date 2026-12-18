@@ -22,6 +22,11 @@ The first public release.
   files as text (PDF, Word, slides, spreadsheets and more).
 - `moodle_download` saves course files into a data folder or a folder you
   approve; a file you changed is never overwritten.
+- `moodle_download` writes the text of each PDF, pptx and docx it keeps
+  as `<file>.md` beside it, with a `<!-- page N -->` marker per page, the
+  outline as headings and a hint to fetch figure pages as PDF; it is
+  rewritten only when the file changes, and `markdown: false` or
+  `--no-markdown` turns it off.
 - A course knowledge graph in SQLite (`moodle_graph_*`).
 - MCP prompts for study work: exam rules and preparation, lecture
   preparation and review, exercise help, solutions and new exercises

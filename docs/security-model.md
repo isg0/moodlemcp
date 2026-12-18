@@ -188,7 +188,9 @@ approved in your client for this session, through `os.Root`, and refuses
 every symbolic link in it. It never overwrites a file you changed and
 fetches only the course's own files (from `webservice/pluginfile.php`,
 the token in the POST body). Links to other sites are listed, never
-fetched.
+fetched. The text it writes beside PDF, pptx and docx files (`<file>.md`)
+follows the same rules, and never replaces a file moodlemcp did not
+write.
 
 **The course graph stays local.** The graph tools exist only with a data
 folder and only over stdio. The file holds structure, names, headings,

@@ -450,7 +450,10 @@ pick them by course, semester, subject, kind (`sheet`, `solution`,
 `script`, `slides`, `other`), section, `due: "week"` or `since`. A
 manifest records what was saved, so only changed files are fetched again,
 and a file you edited is never overwritten: the new version is saved next
-to it. The same works from the command line:
+to it. Beside each PDF, pptx and docx it writes the text as `<file>.md`
+(`Blatt03.pdf.md`) with a `<!-- page N -->` marker per page; `markdown:
+false` (`--no-markdown`) turns that off. The same works from the command
+line:
 
 ```sh
 moodlemcp download --to ~/Uni --semester "WiSe 2026/27" --kinds sheet,solution --dry-run
