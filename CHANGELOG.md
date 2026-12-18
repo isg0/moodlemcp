@@ -33,6 +33,12 @@ The first public release.
 - A Claude Code plugin whose launcher downloads a release from GitHub
   Releases and checks it, plus release binaries for Linux, macOS and
   Windows with `SHA256SUMS`.
+- `moodle_read_file` with `as: "original"` and `pages` (`"7"`, `"3-5"`,
+  `"4,9,12-14"`, at most 10) sends only those pages of a PDF, as a new
+  small PDF without links, forms, bookmarks, JavaScript or embedded
+  files, so a client can show slides whose content is a diagram. It works
+  for a PDF over 5 MB when the chosen pages fit into 5 MB, and the notes
+  of a PDF name the pages with little text or mostly images.
 
 ### Upgrading from a development build
 

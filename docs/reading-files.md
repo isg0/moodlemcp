@@ -154,6 +154,21 @@ answer comes first and states what the rest costs:
   render. For a PDF
   the answer counts its pages and estimates the cost (about 2,500 to 4,600
   tokens per page as text and images), so the model can ask you first.
+- `as: "original"` with `pages` sends only those pages of a PDF, as a new
+  small PDF: `"pages": "7"`, `"3-5"` or a list, `"4,9,12-14"`, at most 10
+  pages. Use it for slides whose content is a diagram, a formula or a
+  scan, which text extraction misses; the outline and every answer on a
+  PDF name such pages in `notes` (those in `littleText` and
+  `imageHeavy`). The new PDF holds each page with its size, rotation,
+  content and the fonts, images and drawings its content names, and
+  nothing else: no links or other annotations, no form fields, no
+  bookmarks, no actions or JavaScript, no embedded files, no metadata. A
+  PDF that opens without a password but is encrypted comes out
+  decrypted. The answer says which pages were sent and how large the PDF
+  is (`sentPages`, `sentBytes` and a note), and estimates its cost. The
+  original may be larger than 5 MB (up to the 10 MB read limit) as long
+  as the chosen pages fit into 5 MB. The file is read with the same
+  limits as for its text (objects, unpacked bytes, nesting).
 - `as: "image"` sends an image scaled down to at most 1,024 pixels on the
   long side (a box filter, in memory), after the estimate of its cost. Only
   images: an SVG drawing is never turned into pixels, and other files are
@@ -165,7 +180,8 @@ answer comes first and states what the rest costs:
 
 One answer carries at most 5 MB of file or image; a larger file is
 refused with "the file is larger than 5 MB, the most sent as a file or
-image; read its text instead". The file name goes through the same
+image; read its text instead" (for a PDF, send some of its pages
+instead). The file name goes through the same
 redaction as every answer; the bytes are passed on as they are.
 
 ## When something goes wrong
@@ -186,6 +202,7 @@ The answers are fixed texts; none quotes Moodle's message or your input.
 | `the archive has no entry of this name; ask for the outline to see its entries` / `entry works only for zip and tar archives` | `entry` takes a name from the archive's list |
 | `mode find needs a query` / `pages must look like 3, 3-10 or 3-` | Fix the argument |
 | `only images can be sent as an image; …` / `an SVG drawing is never sent as an image; …` / `as "source" works for SVG drawings and spreadsheets (formulas)` | `as` does not fit the file's type |
+| `at most 10 pages are sent at once; choose fewer` / `the chosen pages make a PDF larger than 5 MB, …` / `pages with as "original" work only for PDFs; …` | `as: "original"` with `pages` asked for too much or for a file that is not a PDF |
 | `this image format cannot be downscaled; only PNG, JPEG and GIF images can` | A BMP or WebP image with `as: "image"`; use `as: "original"` |
 | `other file reads use this server's budget for files at the moment; try again in a minute` | Other reads of the same server hold the file budget, or another picture is being scaled down; try again shortly |
 
