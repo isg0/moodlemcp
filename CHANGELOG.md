@@ -147,6 +147,13 @@ The first public release.
   heading gets entries per run of pages instead of one giant entry, a
   book's running header and a roman page number no longer title pages,
   and `removed` names a header without words as such instead of `...`.
+- Long manuals without bookmarks get a real outline: numbered chapters
+  and sections ("3 Operation", "3.2 Setup") set in a larger or bold font
+  or named in the table of contents, and appendices ("Appendix A",
+  "Anhang B", "A.1", "A.1.2"), become headings at their levels instead of
+  one entry per page. Numbered steps, table rows, dates and equations
+  stay text. Stored graphs are cleaned once and Markdown sidecars written
+  again.
 
 ### Upgrading from a development build
 

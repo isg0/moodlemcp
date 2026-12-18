@@ -306,46 +306,124 @@ func mergeExercises(hs, ex []heading) []heading {
 }
 
 // numberedHeadings finds short numbered lines ("2.3 Linear maps") that
-// make a plausible outline: not a quantity ("50 ms", "16 Bit"), not a
-// line of a table of contents ("4 Simple Modules 47"), at most
-// maxNumberedPerUnit on a page, and chapter numbers that mostly rise.
-// Numbered list items ("1.", "2.", "1." again) are no headings beside
-// such chapters; numbers with a dot make the outline when they rise and
-// there are no others.
+// make a plausible outline: not a quantity ("50 ms", "16 Bit"), a date
+// or an equation, not a line of a table of contents ("4 Simple Modules
+// 47"), and chapter numbers that mostly rise. Lines that stand out (a
+// larger or bold font in a PDF) or that the table of contents names are
+// strong: when they make an outline of their own (numbers that rise and
+// chapters that do not repeat), they are the outline, and the plain
+// numbered lines beside them (steps, table rows) are not. Otherwise at
+// most maxNumberedPerUnit lines a page count, and numbered list items
+// ("1.", "2.", "1." again) are no headings beside such chapters; numbers
+// with a dot make the outline when they rise and there are no others.
+// Appendices ("Appendix A", "A.1") are added either way.
 func numberedHeadings(d *Doc) []heading {
-	type cand struct {
-		heading
-		n    int
-		dot  bool
-		unit int
-	}
-	var cs []cand
+	toc := tocEntries(d)
+	var cs []numCand
 	for i, l := range d.lines {
 		t := strings.TrimSpace(l.text)
 		m := reNumbered.FindStringSubmatch(t)
-		if m == nil || utf8.RuneCountInString(t) > 80 || strings.ContainsAny(t[len(t)-1:], ".,;:") ||
-			len(strings.Fields(t)) > 12 || reTOCLine.MatchString(t) || d.isRunning(t) {
+		if m == nil || !headingShape(d, t) {
 			continue
 		}
 		rest := t[len(m[1]):]
 		dot := strings.HasPrefix(rest, ".")
-		word := strings.ToLower(strings.TrimFunc(strings.Fields(strings.TrimPrefix(rest, "."))[0], func(r rune) bool {
+		words := strings.Fields(strings.TrimPrefix(rest, "."))
+		word := strings.ToLower(strings.TrimFunc(words[0], func(r rune) bool {
 			return !unicode.IsLetter(r)
 		}))
-		if unitWords[word] {
+		if unitWords[word] || isDate(words) || reEquation.MatchString(t) {
 			continue
 		}
 		first, _, _ := strings.Cut(m[1], ".")
 		n, _ := strconv.Atoi(first)
-		cs = append(cs, cand{heading{line: i, level: strings.Count(m[1], ".") + 1, title: t}, n, dot, l.unit})
+		cs = append(cs, numCand{heading{line: i, level: strings.Count(m[1], ".") + 1, title: t}, n, dot, l.unit, l.emph || toc[tocKey(t)]})
 	}
+	hs := strongHeadings(d, cs)
+	if hs == nil {
+		hs = plainNumbered(d, cs)
+	}
+	if app := appendixHeadings(d, toc); len(app) > 0 {
+		hs = append(hs, app...)
+		slices.SortStableFunc(hs, func(a, b heading) int { return a.line - b.line })
+	}
+	return hs
+}
+
+// numCand is a numbered line that may be a heading: n is its first
+// number, dot tells "N." from "N", strong that it stands out or the
+// table of contents names it.
+type numCand struct {
+	heading
+	n      int
+	dot    bool
+	unit   int
+	strong bool
+}
+
+// headingShape tells whether t is short enough for a heading and no
+// sentence, line of a table of contents or running header.
+func headingShape(d *Doc, t string) bool {
+	return utf8.RuneCountInString(t) <= 80 && !strings.ContainsAny(t[len(t)-1:], ".,;:") &&
+		len(strings.Fields(t)) <= 12 && !reTOCLine.MatchString(t) && !d.isRunning(t)
+}
+
+// strongHeadings are the strong candidates when they make an outline:
+// at least two, at most maxStrongPerUnit a page, chapter numbers that
+// do not repeat, and numbers that mostly go on (a chapter's number
+// rises, a section's first number stays its chapter's). Else nil.
+func strongHeadings(d *Doc, cs []numCand) []heading {
+	var st []numCand
+	per := map[int]int{}
+	for _, c := range cs {
+		if c.strong {
+			st = append(st, c)
+			per[c.unit]++
+		}
+	}
+	if d.Unit != UnitLine {
+		st = slices.DeleteFunc(st, func(c numCand) bool { return per[c.unit] > maxStrongPerUnit })
+	}
+	if len(st) < 2 {
+		return nil
+	}
+	goesOn, chapters := 0, map[int]bool{}
+	repeats, top := 0, 0
+	for i, c := range st {
+		if c.level == 1 {
+			top++
+			if chapters[c.n] {
+				repeats++
+			}
+			chapters[c.n] = true
+		}
+		if i > 0 && (c.n > st[i-1].n || c.n == st[i-1].n && c.level > 1) {
+			goesOn++
+		}
+	}
+	if goesOn*10 < (len(st)-1)*8 || repeats*10 > top {
+		return nil
+	}
+	hs := make([]heading, len(st))
+	for i, c := range st {
+		hs[i] = c.heading
+	}
+	return hs
+}
+
+// maxStrongPerUnit is the most strong numbered headings a page may have.
+const maxStrongPerUnit = 8
+
+// plainNumbered is the outline of numbered lines without strong ones
+// (see numberedHeadings), or nil.
+func plainNumbered(d *Doc, cs []numCand) []heading {
 	if d.Unit != UnitLine {
 		// A page with many numbered lines holds a list or a diagram.
 		per := map[int]int{}
 		for _, c := range cs {
 			per[c.unit]++
 		}
-		cs = slices.DeleteFunc(cs, func(c cand) bool { return per[c.unit] > maxNumberedPerUnit })
+		cs = slices.DeleteFunc(cs, func(c numCand) bool { return per[c.unit] > maxNumberedPerUnit })
 	}
 	rising := func(dot bool) (bool, bool) {
 		var ns []int
@@ -382,6 +460,96 @@ func numberedHeadings(d *Doc) []heading {
 	}
 	return hs
 }
+
+var (
+	// reAppendix: "Appendix A", "Anhang B: Tabellen", "Annex C – Data".
+	reAppendix = regexp.MustCompile(`^(?i:appendix|anhang|annex|anlage)\s+([A-Z])(?:\s*[:.–—-]?\s+\p{L}.*)?$`)
+	// reLettered: "A.1 Terms", "B.2.3 Units".
+	reLettered = regexp.MustCompile(`^([A-Z])((?:\.\d{1,2}){1,3})\.?\s+\p{L}`)
+	// reEquation: a line with an equals sign or an operator between
+	// spaces ("2 x + 3 = 7") is a formula.
+	reEquation = regexp.MustCompile(`[=≤≥≠]|\s[+*/<>×·−]\s`)
+	// reTOCTail is the page number of a line of a table of contents,
+	// with its dot leaders.
+	reTOCTail = regexp.MustCompile(`[\s.…]*\d{1,4}$`)
+)
+
+// appendixHeadings finds appendices (level 1: "Appendix A", "Anhang B")
+// and their numbered parts ("A.1", level 2; "A.1.2", level 3). An
+// appendix line stands out, the table of contents names it, or it opens
+// its page; a part stands out or the table of contents names it, and
+// its letter is the appendix it falls in or the table of contents names
+// it.
+func appendixHeadings(d *Doc, toc map[string]bool) []heading {
+	var hs []heading
+	letter, opened := "", map[int]bool{}
+	for i, l := range d.lines {
+		t := strings.TrimSpace(l.text)
+		if t == "" || d.isRunning(t) {
+			continue
+		}
+		opens := d.Unit != UnitLine && !opened[l.unit]
+		opened[l.unit] = true
+		if !headingShape(d, t) {
+			continue
+		}
+		strong := l.emph || toc[tocKey(t)]
+		if m := reAppendix.FindStringSubmatch(t); m != nil && (strong || opens) {
+			letter = m[1]
+			hs = append(hs, heading{line: i, level: 1, title: t})
+			continue
+		}
+		if m := reLettered.FindStringSubmatch(t); m != nil && strong && (m[1] == letter || toc[tocKey(t)]) {
+			hs = append(hs, heading{line: i, level: strings.Count(m[2], ".") + 1, title: t})
+		}
+	}
+	return hs
+}
+
+// tocEntries are the lines of a table of contents, without their page
+// numbers, as tocKey gives them.
+func tocEntries(d *Doc) map[string]bool {
+	toc := map[string]bool{}
+	for _, l := range d.lines {
+		t := strings.TrimSpace(l.text)
+		if reTOCLine.MatchString(t) {
+			if k := tocKey(reTOCTail.ReplaceAllString(t, "")); k != "" {
+				toc[k] = true
+			}
+		}
+	}
+	return toc
+}
+
+// tocKey is a heading's text for matching it with a line of the table
+// of contents: lower case, single spaces, no dot after its number.
+func tocKey(s string) string {
+	f := strings.Fields(strings.ToLower(s))
+	if len(f) > 0 {
+		f[0] = strings.TrimSuffix(f[0], ".")
+	}
+	return strings.Join(f, " ")
+}
+
+// isDate tells whether the words after a number make a date ("12 March
+// 2024", "3. Mai").
+func isDate(words []string) bool {
+	if len(words) == 0 || !months[strings.ToLower(strings.TrimSuffix(words[0], "."))] {
+		return false
+	}
+	return len(words) == 1 || len(words[1]) == 4 && strings.Trim(words[1], "0123456789") == ""
+}
+
+// months are the names of the months in English and German, also
+// abbreviated.
+var months = func() map[string]bool {
+	m := map[string]bool{}
+	for _, w := range strings.Fields("january february march april may june july august september october november december " +
+		"januar februar märz mai juni juli oktober dezember jan feb mar mär apr jun jul aug sep sept oct okt nov dec dez") {
+		m[w] = true
+	}
+	return m
+}()
 
 // maxNumberedPerUnit is the most numbered headings a page may have.
 const maxNumberedPerUnit = 3

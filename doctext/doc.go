@@ -138,6 +138,9 @@ type line struct {
 	level int
 	// region is where on its page the line is, if known.
 	region region
+	// emph: the line stands out from its page's body text (a larger
+	// font, or bold where the body is not), as headings do in a PDF.
+	emph bool
 }
 
 // region is the part of a page a line is in.

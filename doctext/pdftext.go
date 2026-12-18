@@ -50,6 +50,10 @@ type pageText struct {
 	moved  bool
 	// heights holds the lineH of each line of lines, ys its baseline.
 	heights, ys []float64
+	// bolds tells for each line of lines whether all of its text is set
+	// in a bold face; thin: the current line has text in another face.
+	bolds []bool
+	thin  bool
 	// paths counts the painted paths, segs the segments of the path
 	// being built (vector drawings).
 	paths, segs  int
@@ -102,8 +106,9 @@ func (p *pageText) newline() {
 		p.lines = append(p.lines, t)
 		p.heights = append(p.heights, p.lineH)
 		p.ys = append(p.ys, p.y)
+		p.bolds = append(p.bolds, !p.thin)
 	}
-	p.lineH = 0
+	p.lineH, p.thin = 0, false
 }
 
 // closeScript ends a superscript or subscript (an empty one is dropped).
@@ -239,6 +244,9 @@ func (p *pageText) show(s []byte) {
 		if g.known {
 			p.known++
 			p.cur.WriteString(g.text)
+			if !p.font.bold && strings.TrimSpace(g.text) != "" {
+				p.thin = true
+			}
 		} else {
 			p.unkn++
 		}
