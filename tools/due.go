@@ -478,7 +478,7 @@ func (c *call) eventItems(d *dueRead) []dueItem {
 		if _, ok := d.byID[e.Course.ID]; !ok {
 			continue
 		}
-		it := dueItem{Kind: "other", ID: e.ID, CourseID: e.Course.ID, Course: d.byID[e.Course.ID], Name: e.Name,
+		it := dueItem{Kind: "other", ID: e.ID, CMID: e.CMID(), CourseID: e.Course.ID, Course: d.byID[e.Course.ID], Name: e.Name,
 			Due: c.at(e.TimeStart), Status: "open", NeedsAction: e.Action == nil || bool(e.Action.Actionable),
 			Overdue: bool(e.Overdue)}
 		if d.q.full {

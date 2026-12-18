@@ -61,6 +61,9 @@ The first public release.
 - `moodle_graph_sync` counts as `added` only the nodes it created.
 - `moodle_list_functions` names enrollment and messaging reads as areas
   that are never reached, not as writes.
+- Calendar events link to their activity: `moodle_calendar_events` and
+  the timeline activities of `moodle_due` and `moodle_overview` carry the
+  activity's `cmid` (none for a course or group event).
 
 ### Fixed
 

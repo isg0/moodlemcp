@@ -449,6 +449,26 @@ type ActionEvent struct {
 	} `json:"action"`
 }
 
+// reActivityView is the path of an activity's own page, whose id is its
+// course module id (a site may live below a path of its own).
+var reActivityView = regexp.MustCompile(`/mod/[a-z][a-z0-9_]*/view\.php$`)
+
+// CMID is the course module id of the activity the event belongs to, read
+// from its url (Moodle's event exporter links /mod/<module>/view.php?id=
+// <cmid>, the same in 4.5 and 5.3, and has no field of its own for it);
+// 0 when the url names no activity.
+func (e ActionEvent) CMID() int64 {
+	u, err := url.Parse(e.URL)
+	if err != nil || !reActivityView.MatchString(u.Path) {
+		return 0
+	}
+	id, err := strconv.ParseInt(u.Query().Get("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return 0
+	}
+	return id
+}
+
 // ActionEvents decodes one page of action events.
 func ActionEvents(r Res) ([]ActionEvent, error) {
 	var out struct {
