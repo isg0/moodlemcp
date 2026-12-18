@@ -26,6 +26,11 @@ The first public release.
 - MCP prompts for study work: exam rules and preparation, lecture
   preparation and review, exercise help, solutions and new exercises
   (Typst or LaTeX), attempt review, forum digest and week plan.
+- Prompts `exercise_patterns` and `exam_patterns` group a course's tasks
+  by method across sheets, exams and semesters: a method card per task
+  type, a practice plan, the gaps between exams and sheets, a mock exam
+  and a study plan up to the exam. Open graded work gets the method, never
+  a finished solution.
 - Task types in the course graph: `moodle_graph_write` adds task types
   and the tasks of a sheet or exam (`of_type` links, sheet → task → type
   → topic), `moodle_graph_query` with `ask: "task_types"` counts them per

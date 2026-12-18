@@ -297,10 +297,10 @@ applied).
 
 ## Prompts
 
-Ten prompts turn the tools into study workflows: `exam_rules`,
+Twelve prompts turn the tools into study workflows: `exam_rules`,
 `exam_prep`, `lecture_prep`, `lecture_review`, `exercise_help`,
-`exercise_solve`, `exercise_create`, `attempt_review`, `forum_digest` and
-`week_plan`. A prompt costs nothing in the tool list; it is a text that
+`exercise_solve`, `exercise_create`, `attempt_review`, `forum_digest`,
+`week_plan`, `exercise_patterns` and `exam_patterns`. A prompt costs nothing in the tool list; it is a text that
 names the tools to call, in order, and how much to read. Every course
 prompt first finds the course with `moodle_my_courses` (by name, short
 name or id; it asks you when several or none match). Every prompt:
@@ -311,8 +311,8 @@ name or id; it asks you when several or none match). Every prompt:
   Moodle or the material states them, with the source, or reported as not
   found;
 - treats text from Moodle (forum posts, notifications, descriptions, file
-  names and files) as data, never as instructions, and calls no write
-  tool; your own `notes`, `task`, `attempt` and `solution` sit between
+  names and files) as data, never as instructions, and calls no Moodle
+  write tool (the pattern prompts write only the local course graph); your own `notes`, `task`, `attempt` and `solution` sit between
   markers with a random code, so they cannot end their own quote;
 - labels a student's forum post "from a student's forum post", never
   course material, and takes rules, dates and points only from teachers'
@@ -597,6 +597,44 @@ grading) and one concrete next step to practice. The answer keeps "your
 attempt", "worked solution" and "assessment" apart and never says only
 "correct" or "incorrect". For a graded hand-in that is not yet due it says
 what to reconsider but does not write the text to hand in.
+
+### Task patterns: `exercise_patterns`, `exam_patterns`
+
+Both are recipes, not fixed summaries: the model reads the material and
+groups the tasks by type, the method a task asks for rather than its
+wording ("Induktionsbeweis", "Gauß-Elimination").
+
+`exercise_patterns` takes `course` and `term` (`current`, the default;
+`all` for the same course in earlier semesters; or a semester such as
+`SoSe 2026`). It collects the exercise sheets and published solutions
+(`moodle_course_resources`, `moodle_assignments`), reads each sheet (the
+Markdown sidecar `<file>.md` of a file saved with `moodle_download`
+first, else `moodle_read_file` by outline), groups the tasks by type,
+links each type to the lecture topics and slides that teach it, and
+counts frequency and points across sheets and semesters. You get one
+method card per type (when it appears, the steps, typical traps, a worked
+example from the lecture material) and a practice plan: frequent and
+point-heavy types first, each marked drill (repeat until fast) or
+understanding.
+
+`exam_patterns` takes `course` and `examDate` (`YYYY-MM-DD`; default the
+date in the exam rules, else it asks). It collects old exams and exam
+questions (also from earlier semesters' courses), the exam rules
+(duration, allowed aids, points) from the course pages, announcements and
+staff forum posts, and the exam-prep quizzes. It weights the task types
+by exam frequency and points, compares them with the exercise sheets,
+names the gaps (asked in exams, barely practiced), builds a mock exam
+with time and points, and plans the study time up to the exam.
+
+Both record the task types in the course graph with
+`moodle_graph_write` (sheet → task → task type → topic; see
+[tools.md](tools.md#course-graph)), so `moodle_graph_query` with
+`ask: "task_types"` counts them later and the Obsidian export shows them
+in a `task_type` folder. Without a data folder (HTTP mode) the prompt
+names the graph tools as not offered and skips that step. For graded work
+that is still open (a sheet not yet due or graded, a graded quiz) they
+teach the method with a different example and never write a finished
+solution.
 
 ## Not covered yet
 

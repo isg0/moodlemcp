@@ -160,7 +160,7 @@ func TestPromptMissingToolsLine(t *testing.T) {
 // a short caution.
 func TestExamSignalRulePerPrompt(t *testing.T) {
 	t.Parallel()
-	weigh := []string{"exam_prep", "exam_rules", "lecture_prep", "lecture_review", "exercise_create"}
+	weigh := []string{"exam_prep", "exam_rules", "lecture_prep", "lecture_review", "exercise_create", "exam_patterns"}
 	for _, d := range prompts() {
 		args := map[string]string{}
 		for _, a := range d.args {
