@@ -67,6 +67,7 @@ func (f *pdfFile) font(v any, cache map[any]*pfont) *pfont {
 	d := f.dict(v)
 	ft := &pfont{codeLen: 1, dw: 0.5, spaceCode: 32}
 	sub := f.name(d["Subtype"])
+	var se simpleEnc
 	if sub == "Type0" {
 		ft.codeLen, ft.dw, ft.spaceCode = 2, 1, 0xffffffff
 		if desc := f.array(d["DescendantFonts"]); len(desc) > 0 {
@@ -82,7 +83,8 @@ func (f *pdfFile) font(v any, cache map[any]*pfont) *pfont {
 			ft.codeLen = 2
 		}
 	} else {
-		ft.enc, ft.multi, ft.named = f.simpleEncoding(d)
+		se = f.simpleEncoding(d)
+		ft.enc, ft.multi, ft.named = se.enc, se.multi, se.named
 		scale := 0.001
 		if sub == "Type3" {
 			if m := f.array(d["FontMatrix"]); len(m) > 0 {
@@ -106,6 +108,7 @@ func (f *pdfFile) font(v any, cache map[any]*pfont) *pfont {
 			ft.toUni, ft.codeLen = parseCMap(data, ft.codeLen)
 		}
 	}
+	ft.preferGlyphNames(se)
 	bf := string(f.name(d["BaseFont"]))
 	if sub == "Type0" {
 		if desc := f.array(d["DescendantFonts"]); len(desc) > 0 && bf == "" {
@@ -159,15 +162,35 @@ var reBoldFont = regexp.MustCompile(`(?i)bold|black|heavy|semibold|demi|^(?:[A-Z
 // built-in (OT1) encoding.
 var reTeXText = regexp.MustCompile(`^(?:[A-Z]{6}\+)?(?:CM|LM)(?:R|BX|TI|SL|SS|SSBX|SSI|TT|CSC|B|BXTI|DUNH|FIB|FF|U|VTT|ITT|SLTT|TEX|SSDC|SSQ|SSQI)\d+$`)
 
+// simpleEnc is how a simple font's codes read by its encoding.
+type simpleEnc struct {
+	// enc is the code-to-character table.
+	enc *[256]rune
+	// multi are the codes whose glyph is a ligature by its name, from
+	// /Differences or the font program; named the codes whose glyph the
+	// font program names as one character (no ligature, whatever its
+	// width).
+	multi map[uint32]string
+	named map[uint32]bool
+	// byName are the characters of the codes whose glyph the PDF's
+	// /Differences or the font program's own encoding names.
+	byName map[uint32]rune
+	// texMath: a math font of TeX (by its name or by a glyph name only
+	// TeX's math fonts use).
+	texMath bool
+}
+
 // simpleEncoding is the code-to-character table of a simple font: its
 // /Encoding (a name, or a base with /Differences), else the encoding of
 // its embedded font program (glyph names: TeX's math fonts keep "≤" and
-// "∈" there), else a guess from its type and name. multi are the codes
-// whose glyph is a ligature by its name, from /Differences or the font
-// program; named the codes whose glyph the font program names as one
-// character (no ligature, whatever its width).
-func (f *pdfFile) simpleEncoding(d pdict) (enc *[256]rune, multi map[uint32]string, named map[uint32]bool) {
-	enc = new([256]rune)
+// "∈" there), else a guess from its type and name.
+func (f *pdfFile) simpleEncoding(d pdict) simpleEnc {
+	enc := new([256]rune)
+	var (
+		multi  map[uint32]string
+		named  map[uint32]bool
+		byName = map[uint32]rune{}
+	)
 	base := "StandardEncoding"
 	if f.name(d["Subtype"]) == "TrueType" {
 		base = "WinAnsiEncoding"
@@ -212,6 +235,15 @@ func (f *pdfFile) simpleEncoding(d pdict) (enc *[256]rune, multi map[uint32]stri
 		}
 	}
 	alpha := fontAlphabet(bf)
+	texMath := reTeXMath.MatchString(bf)
+	noteName := func(c int, name string, r rune) {
+		if _, tex := texGlyphs[name]; tex {
+			texMath = true
+		}
+		if r != 0 {
+			byName[uint32(c)] = r //nolint:gosec // G115: codes are one byte.
+		}
+	}
 	addMulti := func(c int, name string) {
 		if t := ligatureName(name); t != "" {
 			if multi == nil {
@@ -235,17 +267,21 @@ func (f *pdfFile) simpleEncoding(d pdict) (enc *[256]rune, multi map[uint32]stri
 				if m := reCodeName.FindStringSubmatch(string(x)); m != nil && m[1] == strconv.Itoa(code) {
 					enc[code] = t1Rune(code)
 				}
+				noteName(code, string(x), enc[code])
 				addMulti(code, string(x))
 			}
 			code++
 		}
 	}
+	done := func() simpleEnc {
+		return simpleEnc{enc: enc, multi: multi, named: named, byName: byName, texMath: texMath}
+	}
 	if f.name(d["Subtype"]) == "Type3" {
-		return enc, multi, named
+		return done()
 	}
 	pn := f.programNames(d, enc)
 	if pn == nil {
-		return enc, multi, named
+		return done()
 	}
 	for c, name := range pn.names {
 		if name == "" || diffed[c] {
@@ -262,6 +298,7 @@ func (f *pdfFile) simpleEncoding(d pdict) (enc *[256]rune, multi map[uint32]stri
 		if !pn.builtin || !ownBase {
 			continue
 		}
+		noteName(c, name, r)
 		switch {
 		case r != 0:
 			enc[c] = r
@@ -269,7 +306,32 @@ func (f *pdfFile) simpleEncoding(d pdict) (enc *[256]rune, multi map[uint32]stri
 			enc[c] = 0
 		}
 	}
-	return enc, multi, named
+	return done()
+}
+
+// reTeXMath: the math and symbol fonts of TeX (Computer Modern, Latin
+// Modern, the AMS fonts and the usual symbol packages), a subset prefix
+// aside.
+var reTeXMath = regexp.MustCompile(`(?i)^(?:[A-Z]{6}\+)?(?:cm(?:sy|bsy|mi|mib|ex)|lm(?:sy|bsy|mi|mib|ex)|msam|msbm|eufm|eufb|` +
+	`rsfs|stmary|wasy|esint|bbm|bbold|dsrom|txsy|pxsy|txex|pxex)`)
+
+// preferGlyphNames reads the codes of a TeX math font by their glyph
+// names where its ToUnicode gives a plain ASCII letter, digit or sign
+// that the glyph name contradicts: producers that write the code itself
+// as its character read AMS "⊊" (code 0x26) as "&" and the blackboard
+// "ℕ" as "N".
+func (ft *pfont) preferGlyphNames(se simpleEnc) {
+	if !se.texMath {
+		return
+	}
+	for c, t := range ft.toUni {
+		if len(t) != 1 || t[0] <= ' ' || t[0] > '~' {
+			continue
+		}
+		if r, ok := se.byName[c]; ok && r != rune(t[0]) {
+			ft.toUni[c] = string(r)
+		}
+	}
 }
 
 // reCodeName: glyph names that are their code ("a228"), as the bitmap

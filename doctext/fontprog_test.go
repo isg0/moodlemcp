@@ -692,3 +692,47 @@ func TestFontProgramsTruncated(t *testing.T) {
 		t.Errorf("truncated post names: %q", names)
 	}
 }
+
+// A TeX math font whose ToUnicode writes each code as its own ASCII
+// character reads by its glyph names instead ("&" is AMS "⊊", "N" the
+// blackboard "ℕ"), whether the font is known by its name or by a glyph
+// name only TeX's math fonts use; a ToUnicode entry that names a real
+// symbol, the same letter, or any font that is no TeX math font keeps
+// what ToUnicode says.
+func TestPDFTeXMathFontIdentityToUnicode(t *testing.T) {
+	t.Parallel()
+	identity := "begincmap\n1 begincodespacerange <00> <FF> endcodespacerange\n4 beginbfchar <26> <0026> <4E> <004E> " +
+		"<5A> <005A> <78> <0078> endbfchar\nendcmap\n"
+	ams := map[int]string{0x26: "subsetnoteql", 0x4e: "N", 0x5a: "Z", 0x78: "x"}
+	for _, tc := range []struct {
+		name, font, cmap string
+		enc              map[int]string
+		extra, want      string
+	}{
+		{"msbm by name", "ABCDEF+MSBM10", identity, ams, "", " ⊊ ℕ ℤ"},
+		{"by a tex glyph name", "ABCDEF+Foo", identity, ams, "", "x ⊊ N Z"},
+		{"differences", "ABCDEF+MSBM7", identity, nil, "/Encoding << /Differences [38 /subsetnoteql 78 /N 90 /Z 120 /x] >>",
+			" ⊊ ℕ ℤ"},
+		{"real symbol kept", "ABCDEF+MSBM10", strings.Replace(identity, "<26> <0026>", "<26> <228A>", 1), ams, "", " ⊊ ℕ ℤ"},
+		{"no tex font", "ABCDEF+Foo", identity, map[int]string{0x26: "ampersand", 0x4e: "N", 0x5a: "Z", 0x78: "endash"}, "",
+			"x & N Z"},
+		{"text font", "ABCDEF+CMR10", identity, map[int]string{0x26: "ampersand", 0x4e: "Eta", 0x5a: "Z", 0x78: "x"}, "",
+			"x & N Z"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p := &pdfB{}
+			enc := tc.enc
+			if enc == nil {
+				enc = map[int]string{0x41: "A"}
+			}
+			prog, l1 := type1Prog(tc.font, enc)
+			extra := fmt.Sprintf("/ToUnicode %d 0 R %s", p.stream("", []byte(tc.cmap), false), tc.extra)
+			font := embedded(p, "Type1", tc.font, "FontFile", prog, 4, extra, fmt.Sprintf("/Length1 %d", l1))
+			got := readAll(t, extract(t, fontsPDF(t, p, "BT /F1 10 Tf 72 700 Td (x & N Z) Tj ET\n", font)))
+			if !strings.Contains(got, tc.want) {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

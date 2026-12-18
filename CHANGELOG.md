@@ -263,6 +263,9 @@ The first public release.
   headings whose letters run A, B, ... (or a single one with parts such
   as "A.1") are appendices; a word before the letter ("Appendix A") is
   still enough on its own.
+- A TeX math font whose ToUnicode map writes each code as its own ASCII
+  character reads by its glyph names: AMS "⊊" no longer comes out as "&",
+  nor "ℕ" as "N". Markdown sidecars are written again.
 
 ### Upgrading from a development build
 
