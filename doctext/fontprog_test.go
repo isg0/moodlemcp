@@ -322,7 +322,8 @@ func TestNegate(t *testing.T) {
 	n := string(negation)
 	for in, want := range map[string]string{
 		"x " + n + "∈ A": "x ∉ A", "a " + n + " = b": "a ≠ b", n + "q": "q" + n, "end " + n: "end /", n + n + "=": "/≠",
-		"plain": "plain",
+		"plain": "plain", "x /∈ A": "x ∉ A", "A /⊆ B": "A ⊈ B", "a /= b": "a /= b", "<br/>": "<br/>", "1/2": "1/2",
+		"end /": "end /",
 	} {
 		if got := negate(in); got != want {
 			t.Errorf("negate(%q) = %q, want %q", in, got, want)
@@ -364,11 +365,12 @@ var cmsy = map[int]string{
 // cmmi is the part of TeX's math italic font (cmmi10) a formula uses.
 var cmmi = map[int]string{
 	0x0b: "alpha", 0x1e: "phi", 0x27: "phi1", 0x3b: "comma", 0x3a: "period", 0x50: "P", 0x51: "Q", 0x6e: "n", 0x78: "x",
-	0x3c: "less",
+	0x3c: "less", 0x3d: "slash",
 }
 
 // A LaTeX formula set in Type 1 math fonts without ToUnicode or an
-// /Encoding keeps its symbols: the codes read through the encoding
+// /Encoding keeps its symbols (a slash over a relation negates it, as
+// LaTeX sets "∉"): the codes read through the encoding
 // vector of each embedded font program (Type 1, CFF and TrueType), as
 // the PDF viewer draws them.
 func TestPDFMathFontBuiltinEncoding(t *testing.T) {
@@ -430,9 +432,10 @@ func TestPDFMathFontBuiltinEncoding(t *testing.T) {
 				"/F1 10 Tf ( 6 and ) Tj /F3 10 Tf (P\\073Q ) Tj /F2 10 Tf (\\062) Tj /F4 10 Tf ( R) Tj ET\n" +
 				"BT /F3 10 Tf 72 680 Td (x ) Tj /F2 10 Tf (\\066\\062) Tj /F4 10 Tf ( N) Tj /F3 10 Tf ( \\036 ) Tj " +
 				"/F2 10 Tf (\\041) Tj /F4 10 Tf ( C ) Tj /F2 10 Tf (\\156 \\146) Tj /F1 10 Tf (0) Tj /F2 10 Tf (\\147) Tj ET\n" +
-				"BT /F5 10 Tf 72 660 Td (\\130\\060\\000) Tj /F3 10 Tf ( x) Tj ET\n"
+				"BT /F5 10 Tf 72 660 Td (\\130\\060\\000) Tj /F3 10 Tf ( x) Tj ET\n" +
+				"BT /F3 10 Tf 72 640 Td (x \\075) Tj /F2 10 Tf (\\062) Tj /F3 10 Tf ( P) Tj ET\n"
 			got := readAll(t, extract(t, fontsPDF(t, p, content, fonts...)))
-			for _, want := range []string{"for all 0 ≤ n ≤ 6 and P,Q ∈ ℝ", "x ∉ ℕ φ → ℂ \\ {0}", "∑( x"} {
+			for _, want := range []string{"for all 0 ≤ n ≤ 6 and P,Q ∈ ℝ", "x ∉ ℕ φ → ℂ \\ {0}", "∑( x", "x ∉ P"} {
 				if !strings.Contains(got, want) {
 					t.Errorf("got %q, want %q", got, want)
 				}

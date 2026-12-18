@@ -214,9 +214,10 @@ The first public release.
   its codes through the encoding of its embedded font program (Type 1,
   CFF or TrueType) by glyph name, with Adobe's glyph list and the names
   of TeX's math fonts; blackboard and Fraktur fonts give "ℝ" and "𝔤", a
-  slash glyph negates the relation after it, and a glyph the program
-  names as a ligature ("f_t", "uniFB01") reads as its letters. Markdown
-  sidecars and graphs are made again.
+  slash set over a relation (TeX's negation slash, LaTeX's "\notin")
+  negates it, and a glyph the program names as a ligature ("f_t",
+  "uniFB01") reads as its letters. Markdown sidecars and graphs are made
+  again.
 - Ligature stand-ins in slide titles are found in any font, not only by
   widths measured in Calibri: the glyph names of the embedded font
   program decide ("t_i", "f_t", "uniFB01" read as their letters, a glyph

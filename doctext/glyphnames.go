@@ -127,16 +127,27 @@ var negated = map[rune]rune{
 	'→': '↛', '←': '↚', '↔': '↮', '⇒': '⇏', '⇐': '⇍', '⇔': '⇎', '⊢': '⊬', '⊨': '⊭',
 }
 
+// slashNegated are the relations LaTeX negates by setting a plain slash
+// over them ("\\notin" is "/" over "∈"); "/" right before one of them
+// is its negation. ASCII signs are left out: "/=" and "/>" are code.
+const slashNegated = "∈∋⊂⊃⊆⊇≤≥≡∼≈≃≅∃∣∥≺≻⊢⊨"
+
 // negate joins each negation slash with the character after it: the
 // negated relation where there is one, else the character followed by
-// the combining slash (its place in Unicode).
+// the combining slash (its place in Unicode). A plain slash right before
+// a relation of slashNegated negates it too.
 func negate(s string) string {
-	if !strings.ContainsRune(s, negation) {
+	if !strings.ContainsRune(s, negation) && !strings.Contains(s, "/") {
 		return s
 	}
 	rs := []rune(s)
 	var b strings.Builder
 	for i := 0; i < len(rs); i++ {
+		if rs[i] == '/' && i+1 < len(rs) && strings.ContainsRune(slashNegated, rs[i+1]) {
+			b.WriteRune(negated[rs[i+1]])
+			i++
+			continue
+		}
 		if rs[i] != negation {
 			b.WriteRune(rs[i])
 			continue
