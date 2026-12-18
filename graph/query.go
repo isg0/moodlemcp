@@ -34,8 +34,10 @@ type Item struct {
 	// DueAt is Due in the user's time zone (FormatTime), set by the
 	// caller that knows the zone.
 	DueAt string `json:"due,omitempty"`
-	// Points are a task's points.
-	Points float64 `json:"points,omitempty"`
+	// Points are a task's points; PointsSource where they were read
+	// (TaskInfo.PointsSource).
+	Points       float64 `json:"points,omitempty"`
+	PointsSource string  `json:"pointsSource,omitempty"`
 }
 
 // sheetOf is the subquery of the file or activity node n is in: its
@@ -55,7 +57,8 @@ const maxDepthSQL = "16"
 var itemCols = `n.id, n.kind, n.label, COALESCE(n.course_id, 0), n.url, n.source, n.stale,
 	COALESCE(` + fmt.Sprintf(sheetOf, "label") + `, (SELECT p.label FROM edge c JOIN node p ON p.id = c.src WHERE c.dst = n.id
 		AND c.kind = 'contains' AND p.kind = 'heading' LIMIT 1), ''),
-	COALESCE(json_extract(n.props, '$.due'), 0), COALESCE(json_extract(n.props, '$.points'), 0)`
+	COALESCE(json_extract(n.props, '$.due'), 0), COALESCE(json_extract(n.props, '$.points'), 0),
+	COALESCE(json_extract(n.props, '$.pointsSource'), '')`
 
 // collect reads every row of a query with scan.
 func collect[T any](rows *sql.Rows, err error, scan func(*sql.Rows, *T) error) ([]T, error) {
@@ -77,7 +80,7 @@ func collect[T any](rows *sql.Rows, err error, scan func(*sql.Rows, *T) error) (
 // scanItems reads rows of itemCols and, with score, a last score column.
 func scanItems(rows *sql.Rows, err error, score bool) ([]Item, error) {
 	return collect(rows, err, func(r *sql.Rows, it *Item) error {
-		dest := []any{&it.ID, &it.Kind, &it.Label, &it.CourseID, &it.URL, &it.Source, &it.Stale, &it.In, &it.Due, &it.Points}
+		dest := []any{&it.ID, &it.Kind, &it.Label, &it.CourseID, &it.URL, &it.Source, &it.Stale, &it.In, &it.Due, &it.Points, &it.PointsSource}
 		if score {
 			dest = append(dest, &it.Score)
 		}

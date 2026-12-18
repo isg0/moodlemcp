@@ -11,7 +11,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"math"
 	"slices"
 	"strings"
@@ -104,50 +103,196 @@ func (t TaskInfo) props() map[string]any {
 	return props
 }
 
-// AddTask adds a task of a sheet or an exam (sheetID: a file, activity
-// or heading) with what the agent knows of it (TaskInfo). The id follows
-// from the sheet and the folded name, so the same task written again is
-// the same node (its properties are replaced, created is false).
-func (s *Store) AddTask(ctx context.Context, sheetID, name string, info TaskInfo, now int64) (id string, created bool, err error) {
+// TaskWrite is what AddTask did.
+type TaskWrite struct {
+	// ID is the task's id; Created is true for a new task.
+	ID      string
+	Created bool
+	// Moved: the task was anchored elsewhere (another heading of its
+	// file, or the file) and now is on the anchor written.
+	Moved bool
+	// Merged counts the copies of the task (the same name in the same
+	// file under other anchors) merged into it.
+	Merged int
+}
+
+// homeUp and homeEnd frame the subquery of the file or activity an
+// anchor (an SQL expression of a node id, written between them and once
+// more before the closing parentheses) is or is in, up through headings,
+// stale links too: a heading's file stays its file after a re-read drops
+// the heading. Without one, the anchor itself.
+const (
+	homeUp = `(WITH RECURSIVE up(id, kind, d) AS (
+		SELECT a.id, a.kind, 0 FROM node a WHERE a.id = `
+	homeEnd = `
+		UNION SELECT p.id, p.kind, up.d + 1 FROM up JOIN edge c ON c.dst = up.id AND c.kind = 'contains'
+			JOIN node p ON p.id = c.src WHERE up.kind = 'heading' AND up.d < ` + maxDepthSQL + `)
+	SELECT COALESCE((SELECT id FROM up WHERE kind IN ('file', 'activity') ORDER BY d LIMIT 1), `
+)
+
+// taskAnchor is the SQL expression of the anchor of task n: the node
+// its agent's or user's contains link comes from, the newest one.
+const taskAnchor = `(SELECT c.src FROM edge c WHERE c.dst = n.id AND c.kind = 'contains' AND c.source IN ('agent', 'user')
+	ORDER BY c.last_seen DESC, c.rowid DESC LIMIT 1)`
+
+// taskHome is the SQL expression of the file or activity of task n;
+// anchorHome that of the anchor ?1.
+const (
+	taskHome   = homeUp + taskAnchor + homeEnd + taskAnchor + `))`
+	anchorHome = homeUp + `?1` + homeEnd + `?1))`
+)
+
+// TaskID is the id of the task named key (folded) in the file or
+// activity home.
+func TaskID(home, key string) string {
+	h := sha256.Sum256([]byte(home + "\x00" + key))
+	return KindTask + ":" + hex.EncodeToString(h[:8])
+}
+
+// AddTask adds a task of a sheet or an exam with what the agent knows of
+// it (TaskInfo). anchor is the node it is on: a file, an activity or a
+// heading of a file. The task is the file's (or activity's) task of
+// that folded name: its id follows from the file and the name, not from
+// the anchor, so the same task written again, anchored on the file once
+// and on a heading of it once, is the same node. Written again, its
+// label and properties are replaced and it moves to the anchor written
+// (Moved); a stale heading hands the anchor to its file. Copies of it
+// from before (the same file and name under other ids) are merged into
+// the oldest one, whose id it keeps (Merged).
+func (s *Store) AddTask(ctx context.Context, anchor, name string, info TaskInfo, now int64) (TaskWrite, error) {
 	var kind string
 	var course sql.NullInt64
-	err = s.db.QueryRowContext(ctx, `SELECT kind, course_id FROM node WHERE id = ?`, sheetID).Scan(&kind, &course)
+	var stale bool
+	err := s.db.QueryRowContext(ctx, `SELECT kind, course_id, stale FROM node WHERE id = ?`, anchor).Scan(&kind, &course, &stale)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return "", false, ErrNoNode
+		return TaskWrite{}, ErrNoNode
 	case err != nil:
-		return "", false, err
+		return TaskWrite{}, err
 	case !slices.Contains(sheetKinds, kind):
-		return "", false, ErrSheet
+		return TaskWrite{}, ErrSheet
 	}
 	label := clipRunes(strings.Join(strings.Fields(name), " "), MaxLabelRunes)
 	key := s.norm(label)
 	if key == "" {
-		return "", false, ErrTask
+		return TaskWrite{}, ErrTask
 	}
-	h := sha256.Sum256([]byte(sheetID + "\x00" + key))
-	id = KindTask + ":" + hex.EncodeToString(h[:8])
-	props := info.props()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return "", false, err
+		return TaskWrite{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	var had int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM node WHERE id = ?`, id).Scan(&had); err != nil {
-		return "", false, err
+	var home string
+	if err := tx.QueryRowContext(ctx, `SELECT `+anchorHome, anchor).Scan(&home); err != nil {
+		return TaskWrite{}, err
+	}
+	if stale && kind == KindHeading && home != anchor {
+		anchor = home
+	}
+	w := TaskWrite{ID: TaskID(home, key)}
+	rows, err := tx.QueryContext(ctx, `SELECT n.id FROM node n WHERE n.kind = 'task' AND n.norm = ? AND (n.id = ? OR `+taskHome+` = ?)
+		ORDER BY n.first_seen, n.n`, key, w.ID, home)
+	same, err := collect(rows, err, func(r *sql.Rows, id *string) error { return r.Scan(id) })
+	if err != nil {
+		return TaskWrite{}, err
+	}
+	w.Created = len(same) == 0
+	if !w.Created {
+		w.ID = same[0]
+		for _, dup := range same[1:] {
+			if err := mergeTask(ctx, tx, w.ID, dup); err != nil {
+				return TaskWrite{}, err
+			}
+			w.Merged++
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO node(id, kind, label, norm, course_id, props, source, first_seen, last_seen)
 		VALUES (?, ?, ?, ?, ?, ?, 'agent', ?, ?)
-		ON CONFLICT(id) DO UPDATE SET props = excluded.props, last_seen = excluded.last_seen, stale = 0`,
-		id, KindTask, label, key, course, propsJSON(props), now, now); err != nil {
-		return "", false, err
+		ON CONFLICT(id) DO UPDATE SET label = excluded.label, props = excluded.props, last_seen = excluded.last_seen, stale = 0`,
+		w.ID, KindTask, label, key, course, propsJSON(info.props()), now, now); err != nil {
+		return TaskWrite{}, err
+	}
+	r, err := tx.ExecContext(ctx, `DELETE FROM edge WHERE dst = ? AND kind = 'contains' AND src != ? AND source IN ('agent', 'user')`, w.ID, anchor)
+	if err != nil {
+		return TaskWrite{}, err
+	}
+	if n, _ := r.RowsAffected(); n > 0 && !w.Created {
+		w.Moved = true
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO edge(src, dst, kind, source, first_seen, last_seen) VALUES (?, ?, 'contains', 'agent', ?, ?)
-		ON CONFLICT(src, dst, kind) DO UPDATE SET last_seen = excluded.last_seen, stale = 0`, sheetID, id, now, now); err != nil {
-		return "", false, err
+		ON CONFLICT(src, dst, kind) DO UPDATE SET last_seen = excluded.last_seen, stale = 0`, anchor, w.ID, now, now); err != nil {
+		return TaskWrite{}, err
 	}
-	return id, had == 0, tx.Commit()
+	return w, tx.Commit()
+}
+
+// mergeTask merges task dup into task keep: dup's links move to keep,
+// keep takes dup's label and properties when dup was written later, and
+// dup goes. Then keep holds one anchor and one type: the newest.
+func mergeTask(ctx context.Context, q querier, keep, dup string) error {
+	for _, stmt := range []string{
+		`INSERT INTO edge(src, dst, kind, source, confidence, reason, first_seen, last_seen)
+			SELECT CASE WHEN src = ?2 THEN ?1 ELSE src END, CASE WHEN dst = ?2 THEN ?1 ELSE dst END, kind, source, confidence, reason,
+				first_seen, last_seen
+			FROM edge WHERE (src = ?2 OR dst = ?2) AND src != ?1 AND dst != ?1 ORDER BY rowid
+			ON CONFLICT(src, dst, kind) DO UPDATE SET last_seen = MAX(edge.last_seen, excluded.last_seen),
+				first_seen = MIN(edge.first_seen, excluded.first_seen)`,
+		`DELETE FROM edge WHERE src = ?2 OR dst = ?2`,
+		`UPDATE node SET label = d.label, props = d.props, last_seen = d.last_seen FROM (SELECT label, props, last_seen FROM node WHERE id = ?2) d
+			WHERE node.id = ?1 AND d.last_seen > node.last_seen`,
+		`DELETE FROM node WHERE id = ?2`,
+		`DELETE FROM edge WHERE rowid IN (SELECT rowid FROM edge WHERE dst = ?1 AND kind = 'contains' AND source IN ('agent', 'user')
+			ORDER BY last_seen DESC, rowid DESC LIMIT -1 OFFSET 1)`,
+		`DELETE FROM edge WHERE rowid IN (SELECT rowid FROM edge WHERE src = ?1 AND kind = 'of_type' AND source IN ('agent', 'user')
+			ORDER BY last_seen DESC, rowid DESC LIMIT -1 OFFSET 1)`,
+	} {
+		if _, err := q.ExecContext(ctx, stmt, keep, dup); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// metaTasks is the graph file's key of the task identity version: "2"
+// once the tasks written before ids followed the file are merged.
+const metaTasks = "tasks"
+
+// mergeTasks merges the copies of each task (the same folded name in
+// the same file or activity) into the oldest, once per graph file.
+func (s *Store) mergeTasks(ctx context.Context) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var done string
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT value FROM meta WHERE key = ?), '')`, metaTasks).Scan(&done); err != nil || done == "2" {
+		return err
+	}
+	type task struct{ id, group string }
+	keep := map[string]string{}
+	// A task without an anchor is a group of its own.
+	rows, err := tx.QueryContext(ctx, `SELECT n.id, COALESCE(`+taskHome+` || char(0) || n.norm, n.id) FROM node n WHERE n.kind = 'task'
+		ORDER BY n.first_seen, n.n`)
+	all, err := collect(rows, err, func(r *sql.Rows, t *task) error { return r.Scan(&t.id, &t.group) })
+	if err != nil {
+		return err
+	}
+	for _, t := range all {
+		k, ok := keep[t.group]
+		if !ok {
+			keep[t.group] = t.id
+			continue
+		}
+		if err := mergeTask(ctx, tx, k, t.id); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, '2') ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+		metaTasks); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // SetType links a task to its task type as its one type: the agent's
@@ -167,7 +312,7 @@ func (s *Store) SetType(ctx context.Context, taskID, typeID, reason string, now 
 
 // Remove removes a node the agent or the user wrote (a topic, a task
 // type, a task) with every link to and from it; a node a sync read or
-// derived is refused (ErrNotOwn). A topic a sync derives as well stays
+// derived is refused (ErrNotOwn, ErrDerived). A topic a sync derives as well stays
 // as the sync's: only the agent's and the user's links go. removed is
 // false when there was no such node; links counts the links removed.
 func (s *Store) Remove(ctx context.Context, id string) (removed bool, links int, err error) {
@@ -179,7 +324,7 @@ func (s *Store) Remove(ctx context.Context, id string) (removed bool, links int,
 	case err != nil:
 		return false, 0, err
 	case source != SourceAgent && source != SourceUser:
-		return false, 0, ErrNotOwn
+		return false, 0, notOwn(source)
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -207,39 +352,65 @@ func (s *Store) Remove(ctx context.Context, id string) (removed bool, links int,
 	return true, int(n), tx.Commit()
 }
 
-// TaskType is one task type with what the tasks of the asked courses
-// say about it.
+// TaskTypes is the task_types answer: each asked course on its own, and
+// with two or more courses their shares combined.
+type TaskTypes struct {
+	Courses []CourseTypes `json:"courses"`
+	// Combined averages the courses' shares (two or more courses).
+	Combined *Combined `json:"combined,omitempty"`
+}
+
+// CourseTypes are the task types of one course. Shares and gaps are the
+// course's own: courses count points on different scales, so their
+// points never add up.
+type CourseTypes struct {
+	CourseID int64 `json:"courseId"`
+	// Sheets and Exams count the course's documents with recorded points,
+	// which the shares are taken over; NoPoints those with tasks but no
+	// points, which have no share.
+	Sheets   int `json:"sheets"`
+	Exams    int `json:"exams"`
+	NoPoints int `json:"noPoints,omitempty"`
+	// Types are the most frequent first, then by points.
+	Types []TaskType `json:"types"`
+	// Gaps are the types its exams weigh at least twice as much as its
+	// sheets (only with sheets with points).
+	Gaps []Gap `json:"gaps,omitempty"`
+}
+
+// TaskType is one task type with what the tasks of one course say about
+// it.
 type TaskType struct {
-	Type Item `json:"type"`
+	ID    string `json:"id"`
+	Label string `json:"label"`
 	// Tasks counts its tasks; Sheet and Exam split them by the document
 	// they are on (an exam and a mock exam count as exams, practice
 	// material as a sheet).
 	Tasks int     `json:"tasks"`
 	Sheet Figures `json:"sheet"`
 	Exam  Figures `json:"exam"`
-	// Ungraded counts its tasks that earn no grade; UnknownPoints those
-	// whose points nobody recorded (0 points with a source is a known 0).
+	// Ungraded counts its tasks that earn no grade; UnknownPoints its
+	// graded (or maybe graded) tasks whose points nobody recorded (0
+	// points with a source is a known 0). Both have no share.
 	Ungraded      int `json:"ungraded,omitempty"`
 	UnknownPoints int `json:"unknownPoints,omitempty"`
-	// Courses are the courses (semesters) its tasks are in.
-	Courses []int64 `json:"courses"`
-	// Topics are the topics it covers.
-	Topics []Item `json:"topics"`
-	// Examples are some of its tasks, each with its sheet (In).
-	Examples []Item `json:"examples"`
+	// Topics are the topics it covers, Examples some of its tasks, each
+	// with its sheet (In) and points (full detail only).
+	Topics   []Item `json:"topics,omitempty"`
+	Examples []Item `json:"examples,omitempty"`
 }
 
 // Figures are a task type's tasks on one kind of document.
 type Figures struct {
 	// Tasks counts them, Docs the documents they are on, Points adds up
-	// their points.
+	// the points of those with a share.
 	Tasks  int     `json:"tasks"`
 	Docs   int     `json:"docs"`
 	Points float64 `json:"points"`
-	// Share is the type's mean share of a document of this kind (0 to
-	// 1, over every such document of the asked courses): of its points,
-	// or of its tasks when the document has no points. It compares
-	// courses and documents of different scales.
+	// Share is the type's mean share of a document's points (0 to 1, over
+	// the course's documents of this kind with points), from graded tasks
+	// with recorded points only. It compares documents of different
+	// scales.
 	Share float64 `json:"share"`
 }
 
@@ -249,6 +420,26 @@ type Gap struct {
 	Label      string  `json:"label"`
 	ExamShare  float64 `json:"examShare"`
 	SheetShare float64 `json:"sheetShare"`
+}
+
+// Combined are the task types of several courses (the same course in
+// several semesters): each share is the mean of the courses' shares over
+// the courses with documents of that kind with points, never a share of
+// pooled points. Old exams in one course and sheets in another compare
+// this way.
+type Combined struct {
+	Types []CombinedType `json:"types"`
+	Gaps  []Gap          `json:"gaps,omitempty"`
+}
+
+// CombinedType is one task type across the asked courses.
+type CombinedType struct {
+	ID         string  `json:"id"`
+	Label      string  `json:"label"`
+	Tasks      int     `json:"tasks"`
+	Courses    []int64 `json:"courses"`
+	SheetShare float64 `json:"sheetShare"`
+	ExamShare  float64 `json:"examShare"`
 }
 
 // maxExamples caps the tasks a task type answers.
@@ -283,160 +474,236 @@ type taskProps struct {
 // exam is whether the task is on an exam (or a mock exam).
 func (p taskProps) exam() bool { return p.Doc == DocExam || p.Doc == DocMock || p.Doc == "" && p.Exam }
 
-// typeTally adds up one task type.
+// ungraded is whether the task earns no grade.
+func (p taskProps) ungraded() bool { return p.Graded != nil && !*p.Graded }
+
+// scored is whether the task's points count for shares: graded (or not
+// known to be ungraded) with recorded points.
+func (p taskProps) scored() bool { return p.Points != nil && !p.ungraded() }
+
+// typeTally adds up one task type in one course.
 type typeTally struct {
-	tt      TaskType
-	label   string
-	courses map[int64]bool
-	docs    [2]map[string]bool
-	// in are its points (or tasks) per document.
-	in map[string]float64
+	tt   TaskType
+	docs [2]map[string]bool
+	// share are the unrounded sums of its share per document kind.
+	share [2]float64
 }
 
-// TaskTypes answers the task types of the tasks in courses, the most
-// frequent first, then by points, and the gaps: types whose share of the
-// exams is at least twice their share of the sheets.
-func (s *Store) TaskTypes(ctx context.Context, courses []int64, limit int) ([]TaskType, []Gap, error) {
-	if len(courses) == 0 {
-		return nil, nil, nil
+// TaskTypes answers the task types of the tasks in courses, each course
+// apart (CourseTypes, at most limit types each), and with two or more
+// courses their shares combined by averaging. full adds each type's
+// topics and examples.
+func (s *Store) TaskTypes(ctx context.Context, courses []int64, limit int, full bool) (TaskTypes, error) {
+	var ids []int64
+	for _, c := range courses {
+		if !slices.Contains(ids, c) {
+			ids = append(ids, c)
+		}
 	}
-	rows, err := s.taskRows(ctx, courses)
+	out := TaskTypes{Courses: []CourseTypes{}}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.taskRows(ctx, ids)
 	if err != nil {
-		return nil, nil, err
+		return out, err
 	}
-	// A document's total: its points, else its tasks (each task once).
+	labels := map[string]string{}
+	comb := map[string]*CombinedType{}
+	// with counts the courses with documents of each kind with points.
+	var with [2]int
+	sums := map[string]*[2]float64{}
+	for _, c := range ids {
+		ct, tallies := courseTypes(c, rows)
+		with[0] += min(ct.Sheets, 1)
+		with[1] += min(ct.Exams, 1)
+		for _, t := range tallies {
+			if labels[t.tt.ID] == "" {
+				it, err := s.Get(ctx, t.tt.ID)
+				if err != nil {
+					return out, err
+				}
+				labels[t.tt.ID] = it.Label
+			}
+			t.tt.Label = labels[t.tt.ID]
+			for g, n := range []int{ct.Sheets, ct.Exams} {
+				if n > 0 {
+					t.share[g] /= float64(n)
+				}
+			}
+			t.tt.Sheet.Share, t.tt.Exam.Share = round2(t.share[0]), round2(t.share[1])
+			cb := comb[t.tt.ID]
+			if cb == nil {
+				cb = &CombinedType{ID: t.tt.ID, Label: t.tt.Label}
+				comb[t.tt.ID], sums[t.tt.ID] = cb, &[2]float64{}
+			}
+			cb.Tasks += t.tt.Tasks
+			cb.Courses = append(cb.Courses, c)
+			sums[t.tt.ID][0] += t.share[0]
+			sums[t.tt.ID][1] += t.share[1]
+		}
+		slices.SortFunc(tallies, func(a, b *typeTally) int {
+			return cmp.Or(cmp.Compare(b.tt.Tasks, a.tt.Tasks), cmp.Compare(b.tt.Sheet.Points+b.tt.Exam.Points, a.tt.Sheet.Points+a.tt.Exam.Points),
+				cmp.Compare(a.tt.Label, b.tt.Label))
+		})
+		ct.Types = make([]TaskType, 0, min(limit, len(tallies)))
+		for _, t := range tallies {
+			if ct.Sheets > 0 {
+				ct.Gaps = addGap(ct.Gaps, t.tt.ID, t.tt.Label, t.tt.Sheet.Share, t.tt.Exam.Share)
+			}
+			if len(ct.Types) == limit {
+				continue
+			}
+			if full {
+				if err := s.typeDetail(ctx, c, &t.tt); err != nil {
+					return out, err
+				}
+			}
+			ct.Types = append(ct.Types, t.tt)
+		}
+		sortGaps(ct.Gaps)
+		out.Courses = append(out.Courses, ct)
+	}
+	if len(ids) < 2 {
+		return out, nil
+	}
+	cs := &Combined{Types: []CombinedType{}}
+	all := make([]*CombinedType, 0, len(comb))
+	for id, cb := range comb {
+		for g, f := range []*float64{&cb.SheetShare, &cb.ExamShare} {
+			if with[g] > 0 {
+				*f = round2(sums[id][g] / float64(with[g]))
+			}
+		}
+		all = append(all, cb)
+	}
+	slices.SortFunc(all, func(a, b *CombinedType) int {
+		return cmp.Or(cmp.Compare(b.Tasks, a.Tasks), cmp.Compare(b.SheetShare+b.ExamShare, a.SheetShare+a.ExamShare), cmp.Compare(a.Label, b.Label))
+	})
+	for _, cb := range all {
+		if with[0] > 0 {
+			cs.Gaps = addGap(cs.Gaps, cb.ID, cb.Label, cb.SheetShare, cb.ExamShare)
+		}
+		if len(cs.Types) < limit {
+			cs.Types = append(cs.Types, *cb)
+		}
+	}
+	sortGaps(cs.Gaps)
+	out.Combined = cs
+	return out, nil
+}
+
+// courseTypes adds up the typed tasks of course c among rows (labels
+// and shares per document still to finish: the shares are sums).
+func courseTypes(c int64, rows []taskRow) (CourseTypes, []*typeTally) {
+	ct := CourseTypes{CourseID: c, Types: []TaskType{}}
+	// A document's points: of its scored tasks (each task once).
 	type docTotal struct {
-		points, tasks float64
-		exam          bool
+		points float64
+		exam   bool
 	}
 	docs := map[string]*docTotal{}
 	seen := map[string]bool{}
 	for _, r := range rows {
+		if r.course != c {
+			continue
+		}
 		d := docs[r.sheet]
 		if d == nil {
 			d = &docTotal{}
 			docs[r.sheet] = d
 		}
 		d.exam = d.exam || r.info.exam()
-		if !seen[r.id] {
-			seen[r.id] = true
-			d.tasks++
-			if r.info.Points != nil {
-				d.points += *r.info.Points
-			}
+		if !seen[r.id] && r.info.scored() {
+			d.points += *r.info.Points
 		}
+		seen[r.id] = true
 	}
-	weight := func(r taskRow) float64 {
-		if d := docs[r.sheet]; d.points > 0 {
-			if r.info.Points == nil {
-				return 0
-			}
-			return *r.info.Points / d.points
-		}
-		return 1 / docs[r.sheet].tasks
-	}
-	var groupDocs [2]int
 	for _, d := range docs {
-		groupDocs[b2i(d.exam)]++
+		switch {
+		case d.points <= 0:
+			ct.NoPoints++
+		case d.exam:
+			ct.Exams++
+		default:
+			ct.Sheets++
+		}
 	}
 	tallies := map[string]*typeTally{}
+	var list []*typeTally
 	for _, r := range rows {
-		if r.typ == "" {
+		if r.course != c || r.typ == "" {
 			continue
 		}
 		t := tallies[r.typ]
 		if t == nil {
-			t = &typeTally{courses: map[int64]bool{}, docs: [2]map[string]bool{{}, {}}, in: map[string]float64{}}
-			t.tt.Type.ID = r.typ
+			t = &typeTally{docs: [2]map[string]bool{{}, {}}}
+			t.tt.ID = r.typ
 			tallies[r.typ] = t
+			list = append(list, t)
 		}
-		g := b2i(docs[r.sheet].exam)
-		f := &t.tt.Sheet
-		if g == 1 {
-			f = &t.tt.Exam
-		}
+		d := docs[r.sheet]
+		g := b2i(d.exam)
+		f := []*Figures{&t.tt.Sheet, &t.tt.Exam}[g]
 		t.tt.Tasks++
 		f.Tasks++
 		t.docs[g][r.sheet] = true
-		if r.info.Points != nil {
-			f.Points += *r.info.Points
-		}
-		if r.info.Points == nil {
-			t.tt.UnknownPoints++
-		}
-		if r.info.Graded != nil && !*r.info.Graded {
+		f.Docs = len(t.docs[g])
+		switch {
+		case r.info.ungraded():
 			t.tt.Ungraded++
-		}
-		t.in[r.sheet] += weight(r)
-		t.courses[r.course] = true
-	}
-	all := make([]*typeTally, 0, len(tallies))
-	for _, t := range tallies {
-		for sheet, w := range t.in {
-			f := &t.tt.Sheet
-			if docs[sheet].exam {
-				f = &t.tt.Exam
-			}
-			f.Share += w
-		}
-		for g, f := range []*Figures{&t.tt.Sheet, &t.tt.Exam} {
-			f.Docs = len(t.docs[g])
-			if groupDocs[g] > 0 {
-				f.Share = math.Round(f.Share/float64(groupDocs[g])*100) / 100
+		case r.info.Points == nil:
+			t.tt.UnknownPoints++
+		default:
+			f.Points += *r.info.Points
+			if d.points > 0 {
+				t.share[g] += *r.info.Points / d.points
 			}
 		}
-		for c := range t.courses {
-			t.tt.Courses = append(t.tt.Courses, c)
-		}
-		slices.Sort(t.tt.Courses)
-		it, err := s.Get(ctx, t.tt.Type.ID)
-		if err != nil {
-			return nil, nil, err
-		}
-		t.tt.Type, t.label = it, it.Label
-		all = append(all, t)
 	}
-	slices.SortFunc(all, func(a, b *typeTally) int {
-		return cmp.Or(cmp.Compare(b.tt.Tasks, a.tt.Tasks), cmp.Compare(b.tt.Sheet.Points+b.tt.Exam.Points, a.tt.Sheet.Points+a.tt.Exam.Points),
-			cmp.Compare(a.label, b.label))
-	})
-	var gaps []Gap
-	for _, t := range all {
-		if e, sh := t.tt.Exam.Share, t.tt.Sheet.Share; e > 0 && sh*2 <= e {
-			gaps = append(gaps, Gap{Type: t.tt.Type.ID, Label: t.label, ExamShare: e, SheetShare: sh})
-		}
-	}
-	slices.SortStableFunc(gaps, func(a, b Gap) int { return cmp.Compare(b.ExamShare, a.ExamShare) })
-	in, args := courseList(courses)
-	out := make([]TaskType, 0, min(limit, len(all)))
-	for _, t := range all[:min(limit, len(all))] {
-		tt := t.tt
-		tt.Topics, err = s.list(ctx, `SELECT `+itemCols+` FROM edge e JOIN node n ON n.id = e.dst
-			WHERE e.src = ? AND e.kind = 'covers' AND e.stale = 0 AND n.kind = 'topic' AND n.stale = 0 ORDER BY n.label`, tt.Type.ID)
-		if err == nil {
-			tt.Examples, err = s.list(ctx, `SELECT `+itemCols+` FROM edge o JOIN node n ON n.id = o.src
-				WHERE o.dst = ? AND o.kind = 'of_type' AND o.stale = 0 AND n.kind = 'task' AND n.stale = 0 AND n.course_id IN (`+in+`)
-				ORDER BY n.course_id DESC, n.label LIMIT ?`, append(append([]any{tt.Type.ID}, args...), maxExamples)...)
-		}
-		if err != nil {
-			return nil, nil, err
-		}
-		tt.Topics, tt.Examples = nonNilItems(tt.Topics), nonNilItems(tt.Examples)
-		out = append(out, tt)
-	}
-	return out, gaps, nil
+	return ct, list
 }
+
+// typeDetail adds a task type's topics and examples in course c.
+func (s *Store) typeDetail(ctx context.Context, c int64, tt *TaskType) error {
+	var err error
+	tt.Topics, err = s.list(ctx, `SELECT `+itemCols+` FROM edge e JOIN node n ON n.id = e.dst
+		WHERE e.src = ? AND e.kind = 'covers' AND e.stale = 0 AND n.kind = 'topic' AND n.stale = 0 ORDER BY n.label`, tt.ID)
+	if err == nil {
+		tt.Examples, err = s.list(ctx, `SELECT `+itemCols+` FROM edge o JOIN node n ON n.id = o.src
+			WHERE o.dst = ? AND o.kind = 'of_type' AND o.stale = 0 AND n.kind = 'task' AND n.stale = 0 AND n.course_id = ?
+			ORDER BY n.label LIMIT ?`, tt.ID, c, maxExamples)
+	}
+	tt.Topics, tt.Examples = nonNilItems(tt.Topics), nonNilItems(tt.Examples)
+	return err
+}
+
+// addGap adds a type to gaps when the exams weigh it at least twice as
+// much as the sheets.
+func addGap(gaps []Gap, id, label string, sheet, exam float64) []Gap {
+	if exam > 0 && sheet*2 <= exam {
+		gaps = append(gaps, Gap{Type: id, Label: label, ExamShare: exam, SheetShare: sheet})
+	}
+	return gaps
+}
+
+// sortGaps puts the gaps the exams weigh most first.
+func sortGaps(gaps []Gap) {
+	slices.SortStableFunc(gaps, func(a, b Gap) int { return cmp.Compare(b.ExamShare, a.ExamShare) })
+}
+
+// round2 rounds to two decimals.
+func round2(f float64) float64 { return math.Round(f*100) / 100 }
 
 // taskRows reads the live tasks of courses with their sheet and their
 // live type. The sheet of a task is the file or activity it is in, also
 // when it is anchored on a heading (two headings of one file: one
-// sheet).
+// sheet; taskHome).
 func (s *Store) taskRows(ctx context.Context, courses []int64) ([]taskRow, error) {
 	in, args := courseList(courses)
 	//nolint:gosec // in holds only "?" placeholders, the ids go in args
 	q := `SELECT n.id, n.course_id, n.props,
-			COALESCE(` + fmt.Sprintf(sheetOf, "id") + `,
-				(SELECT c.src FROM edge c WHERE c.dst = n.id AND c.kind = 'contains' AND c.stale = 0 LIMIT 1), ''),
+			COALESCE(` + taskHome + `, ''),
 			COALESCE(ty.id, '')
 		FROM node n LEFT JOIN edge o ON o.src = n.id AND o.kind = 'of_type' AND o.stale = 0
 			LEFT JOIN node ty ON ty.id = o.dst AND ty.kind = 'task_type' AND ty.stale = 0

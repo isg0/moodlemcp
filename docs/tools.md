@@ -633,7 +633,10 @@ over the limits write none.
   one, and invisible characters (zero-width spaces, byte order marks,
   soft hyphens) are dropped, so a path reads as it is typed. Files saved
   under the old names by an earlier version stay where they are and are
-  not fetched again. A file whose name has no
+  not fetched again: while the manifest has files below a folder's old
+  name and none below its new one, that folder keeps its old name, new
+  files of the course go into it too, and the answer and the manifest
+  name the folders as they are on disk. A file whose name has no
   extension gets the one of its MIME type (`Skript` of type PDF is saved
   as `Skript.pdf`). Two names that differ only in case get a stable
   suffix (`a [1f2e3d4c].PDF`). Every write goes
@@ -738,19 +741,34 @@ are read per call; the rest follow on the next sync.
   digit alone never matches);
 - `stats`;
 - `task_types`: the task types of the tasks in `courseId` and `courseIds`
-  (the same course in earlier semesters), the most frequent first. Each
-  with `tasks` and the figures of sheets and exams apart: `sheet` (sheets
-  and practice material) and `exam` (exams and mock exams), each with
-  `tasks`, `docs` (the documents they are on), the summed `points` and
-  `share`, the type's mean share of such a document (of its points, or
-  of its tasks when it has none recorded), which compares courses and
-  documents of different scales. `ungraded` counts tasks that earn no
-  grade, `unknownPoints` tasks whose points nobody recorded. Then the
-  `courses`, the `topics` it covers and up to five `examples` (each with
-  its sheet in `in`). `gaps` lists the types exams weigh at least twice
-  as much as the sheets (`examShare`, `sheetShare`). A task's sheet is
-  the file or activity it is in, also when it is anchored on a heading:
-  two headings of one file count as one sheet.
+  (the same course in earlier semesters), answered per course in
+  `taskTypes.courses`, because courses count points on different scales
+  and their points never add up. Each course has `sheets` and `exams`,
+  its documents with recorded points (the shares are taken over these),
+  `noPoints`, its documents with tasks but no points, its `types` (the
+  most frequent first) and its `gaps`. Each type has `tasks` and the
+  figures of sheets and exams apart: `sheet` (sheets and practice
+  material) and `exam` (exams and mock exams), each with `tasks`, `docs`
+  (the documents they are on), the summed `points` and `share`, the
+  type's mean share of such a document's points, which compares
+  documents of different scales. Shares come from points only: a task
+  that earns no grade (`ungraded`) or whose points nobody recorded
+  (`unknownPoints`) has no share and adds nothing to its document's
+  points, and a document without points has no share at all; no task
+  count stands in. `gaps` lists the types the course's exams weigh at
+  least twice as much as its sheets (`examShare`, `sheetShare`), only in
+  a course with sheets with points. With two or more courses,
+  `taskTypes.combined` averages the courses' shares per type: `sheetShare`
+  is the mean of the courses' sheet shares over the courses with sheets
+  with points, `examShare` likewise over those with exams with points, so
+  old exams in one course and sheets in another compare; its `gaps` use
+  these means, and each type lists its `tasks` and `courses`. The
+  default `detail: "concise"` stops there; with `detail: "full"`, each
+  type of a course adds the `topics` it covers and
+  up to five `examples` (each with its sheet in `in`, its `points` and
+  `pointsSource`). A task's sheet is the file or activity it is in, also
+  when it is anchored on a heading: two headings of one file count as
+  one sheet.
 
 It reads only the file. Deadlines (`due`) are times in your Moodle time
 zone, which the last `moodle_graph_sync` read (`timezone` in the answer;
@@ -772,8 +790,14 @@ The agent's own additions, written to the file only:
   `mock` or `practice`), `graded: false` for a task that earns no grade
   and `pointsSource` (`document` or `assignment`: where the points were
   read; with it, 0 points is a known 0, without it and without points
-  the points are unknown). The same sheet and label is the same task:
-  written again, these are replaced. `type` (a task type id or name) links the task to its type
+  the points are unknown). A task is its file's (or activity's) task of
+  that label: written again, anchored on the file once and on a heading
+  of it once, it is the same task, its label and properties are
+  replaced, and it moves to the anchor written (`moved`). Copies that
+  older versions made of one task under different anchors are merged
+  into the oldest, whose id stays (`merged` counts them on a write; the
+  graph file merges the rest once when it opens). A stale heading hands
+  the task to its file. `type` (a task type id or name) links the task to its type
   and `topics` (topic ids or names, at most 10, needs `type`) links the
   type to its topics; a name creates the type or topic. A task has one
   type: written again with another `type`, it moves there, and
@@ -789,7 +813,8 @@ The agent's own additions, written to the file only:
   links (`links` counts them): `from` names it by id, or `label` by the
   name of a task type, else of a topic. Only the local file changes, a
   second `remove` answers `removed: false`, and a node a sync read from
-  Moodle is refused. A topic that a sync derives too stays as the sync's;
+  Moodle or derived from what it read (such as a topic of a heading) is
+  refused, the refusal saying which. A topic that a sync derives too stays as the sync's;
   only the links added this way go;
 - `alias`: another German or English name of a topic; `lang` (`de` or
   `en`) is required. A name that belongs to another topic (its own name or

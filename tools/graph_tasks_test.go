@@ -40,19 +40,19 @@ func TestGraphTaskTypes(t *testing.T) {
 	if w["applied"].(float64) != 3 {
 		t.Fatalf("links: %v", w)
 	}
-	q := graphCall(t, e, tools.ToolGraphQuery, `{"ask":"task_types","courseId":13}`)
-	types := list(q["taskTypes"])
+	q := graphCall(t, e, tools.ToolGraphQuery, `{"ask":"task_types","courseId":13,"detail":"full"}`)
+	types := courseTypes(q, 0)
 	if len(types) != 1 {
 		t.Fatalf("task types: %v", q)
 	}
 	ty := obj(types[0])
-	if obj(ty["type"])["label"] != "Selektion auswerten" || ty["tasks"].(float64) != 2 || obj(ty["sheet"])["points"].(float64) != 4 ||
+	if ty["label"] != "Selektion auswerten" || ty["tasks"].(float64) != 2 || obj(ty["sheet"])["points"].(float64) != 4 ||
 		obj(ty["exam"])["tasks"].(float64) != 1 || obj(ty["exam"])["points"].(float64) != 6 || len(list(ty["topics"])) != 1 ||
 		len(list(ty["examples"])) != 2 {
 		t.Errorf("task type: %v", ty)
 	}
 	q = graphCall(t, e, tools.ToolGraphQuery, `{"ask":"task_types","courseIds":[`+itoa(testmoodle.CourseAlgo)+`]}`)
-	if len(list(q["taskTypes"])) != 0 || q["note"] == nil {
+	if len(courseTypes(q, 0)) != 0 || q["note"] == nil {
 		t.Errorf("a course without tasks: %v", q)
 	}
 	e.fails(tools.ToolGraphQuery, `{"ask":"task_types"}`, "courseId")
@@ -102,8 +102,8 @@ func TestGraphTaskWithTypeAndTopics(t *testing.T) {
 			t.Errorf("change %d: %v, want an error with %q", i+1, r, want)
 		}
 	}
-	q := graphCall(t, e, tools.ToolGraphQuery, `{"ask":"task_types","courseId":13}`)
-	types := list(q["taskTypes"])
+	q := graphCall(t, e, tools.ToolGraphQuery, `{"ask":"task_types","courseId":13,"detail":"full"}`)
+	types := courseTypes(q, 0)
 	if len(types) != 1 {
 		t.Fatalf("task types: %v", q)
 	}
@@ -134,7 +134,7 @@ func TestGraphTaskRetypeAndRemove(t *testing.T) {
 		t.Errorf("the same type again: %v", r)
 	}
 	q := graphCall(t, e, tools.ToolGraphQuery, `{"ask":"task_types","courseId":13}`)
-	if types := list(q["taskTypes"]); len(types) != 1 || obj(obj(types[0])["type"])["id"] != "task_type:induction proof" {
+	if types := courseTypes(q, 0); len(types) != 1 || obj(types[0])["id"] != "task_type:induction proof" {
 		t.Fatalf("types after the retype: %v", q)
 	}
 	w = graphCall(t, e, tools.ToolGraphWrite, `{"changes":[
@@ -175,8 +175,8 @@ func TestGraphTaskRetypeAndRemove(t *testing.T) {
 
 // A task records its document (a mock exam is no sheet), whether it is
 // graded and where its points come from; task_types answers sheet and
-// exam figures apart and the gaps, and a document or points source
-// outside the lists is refused.
+// exam figures apart and the gaps, from recorded points only, and a
+// document or points source outside the lists is refused.
 func TestGraphTaskDocumentsAndGaps(t *testing.T) {
 	t.Parallel()
 	e, _ := graphEnv(t, testmoodle.DefaultLine())
@@ -184,28 +184,120 @@ func TestGraphTaskDocumentsAndGaps(t *testing.T) {
 	w := graphCall(t, e, tools.ToolGraphWrite, `{"changes":[
 		{"op":"task","from":"file:902/blatt1.md","label":"Aufgabe 1","type":"Selektion auswerten","points":0,"pointsSource":"assignment"},
 		{"op":"task","from":"file:902/blatt1.md","label":"Aufgabe 2","type":"Selektion auswerten","graded":false},
+		{"op":"task","from":"file:902/blatt1.md","label":"Aufgabe 3","type":"Selektion auswerten","points":10},
+		{"op":"task","from":"file:902/blatt1.md","label":"Aufgabe 4","type":"Selektion auswerten"},
 		{"op":"task","from":"file:901/folien.md","label":"Probeklausur 1","type":"Verbund bilden","points":12,"doc":"mock"},
 		{"op":"task","from":"file:901/folien.md","label":"Probeklausur 2","type":"Selektion auswerten","points":4,"doc":"mock"}]}`)
-	if w["applied"] != float64(4) {
+	if w["applied"] != float64(6) {
 		t.Fatalf("write: %v", w)
 	}
 	e.fails(tools.ToolGraphWrite, `{"changes":[{"op":"task","from":"cm:902","label":"Aufgabe 3","doc":"quiz"}]}`, "doc")
 	e.fails(tools.ToolGraphWrite, `{"changes":[{"op":"task","from":"cm:902","label":"Aufgabe 3","pointsSource":"guess"}]}`, "pointsSource")
 	q := graphCall(t, e, tools.ToolGraphQuery, `{"ask":"task_types","courseId":13}`)
 	by := map[string]map[string]any{}
-	for _, ty := range list(q["taskTypes"]) {
-		by[obj(obj(ty)["type"])["label"].(string)] = obj(ty)
+	for _, ty := range courseTypes(q, 0) {
+		by[obj(ty)["label"].(string)] = obj(ty)
 	}
 	sel, join := by["Selektion auswerten"], by["Verbund bilden"]
-	if obj(sel["sheet"])["tasks"] != float64(2) || obj(sel["sheet"])["docs"] != float64(1) || obj(sel["exam"])["share"] != 0.25 ||
-		sel["ungraded"] != float64(1) || sel["unknownPoints"] != float64(1) {
+	if obj(sel["sheet"])["tasks"] != float64(4) || obj(sel["sheet"])["docs"] != float64(1) || obj(sel["sheet"])["share"] != 1.0 ||
+		obj(sel["exam"])["share"] != 0.25 || sel["ungraded"] != float64(1) || sel["unknownPoints"] != float64(1) || sel["topics"] != nil {
 		t.Errorf("Selektion auswerten: %v", sel)
 	}
 	if obj(join["sheet"])["tasks"] != float64(0) || obj(join["exam"])["share"] != 0.75 {
 		t.Errorf("Verbund bilden: %v", join)
 	}
-	gaps := list(q["gaps"])
+	gaps := list(obj(list(obj(q["taskTypes"])["courses"])[0])["gaps"])
 	if len(gaps) != 1 || obj(gaps[0])["label"] != "Verbund bilden" {
-		t.Errorf("gaps: %v", q["gaps"])
+		t.Errorf("gaps: %v", q["taskTypes"])
+	}
+}
+
+// courseTypes are the task types of the i-th course of a task_types
+// answer.
+func courseTypes(q map[string]any, i int) []any {
+	return list(obj(list(obj(q["taskTypes"])["courses"])[i])["types"])
+}
+
+// task_types answers each course apart and, for several, their shares
+// averaged; concise (the default) leaves out the topics and examples,
+// which full adds with each example's points source. The same task
+// written on its file and on a heading of it is one task that moves. A
+// derived node's refusal says it was derived, and a course without
+// recorded points gets a note that shares need points.
+func TestGraphTaskTypesPerCourseAndDetail(t *testing.T) {
+	t.Parallel()
+	e, _ := graphEnv(t, testmoodle.DefaultLine())
+	seedGraphEdges(e.f)
+	algo := itoa(testmoodle.CourseAlgo)
+	graphCall(t, e, tools.ToolGraphSync, `{"courseId":13}`)
+	graphCall(t, e, tools.ToolGraphSync, `{"courseId":`+algo+`}`)
+	w := graphCall(t, e, tools.ToolGraphWrite, `{"changes":[
+		{"op":"task","from":"file:902/blatt1.md","label":"Aufgabe 1","type":"Selektion auswerten","topics":["topic:selektion"],
+			"points":10,"pointsSource":"assignment"},
+		{"op":"task","from":"file:902/blatt1.md","label":"Aufgabe 2","type":"Verbund bilden","points":10},
+		{"op":"task","from":"file:901/folien.md","label":"Altklausur 1","type":"Verbund bilden","points":30,"doc":"exam"},
+		{"op":"task","from":"file:931/notes.md","label":"Sheet 1, Problem 1","type":"Selektion auswerten","points":100},
+		{"op":"task","from":"heading:file:931/notes.md#1","label":"sheet 1, problem 1","type":"Verbund bilden","points":100}]}`)
+	res := list(w["results"])
+	if w["applied"] != float64(5) || obj(res[4])["id"] != obj(res[3])["id"] || obj(res[4])["moved"] != true ||
+		obj(res[4])["created"] != nil || len(list(obj(res[4])["replaced"])) != 1 {
+		t.Fatalf("write: %v", w)
+	}
+	concise := graphCall(t, e, tools.ToolGraphQuery, `{"ask":"task_types","courseIds":[13,`+algo+`]}`)
+	courses := list(obj(concise["taskTypes"])["courses"])
+	if len(courses) != 2 || obj(courses[0])["courseId"] != float64(13) || obj(courses[0])["sheets"] != float64(1) ||
+		obj(courses[0])["exams"] != float64(1) || len(list(obj(courses[0])["gaps"])) != 1 || obj(courses[1])["exams"] != float64(0) {
+		t.Fatalf("courses: %v", concise)
+	}
+	for i := range courses {
+		for _, ty := range courseTypes(concise, i) {
+			if obj(ty)["topics"] != nil || obj(ty)["examples"] != nil {
+				t.Errorf("concise lists topics or examples: %v", ty)
+			}
+		}
+	}
+	// Course 13: Selektion 0.5 of the sheet; the other course's only
+	// task is a Verbund task now. Averaged over the two courses' sheets.
+	comb := map[string]map[string]any{}
+	for _, ty := range list(obj(obj(concise["taskTypes"])["combined"])["types"]) {
+		comb[obj(ty)["label"].(string)] = obj(ty)
+	}
+	if sel := comb["Selektion auswerten"]; sel["sheetShare"] != 0.25 || len(list(sel["courses"])) != 1 {
+		t.Errorf("combined Selektion: %v", sel)
+	}
+	if join := comb["Verbund bilden"]; join["sheetShare"] != 0.75 || join["examShare"] != 1.0 || join["tasks"] != float64(3) {
+		t.Errorf("combined Verbund: %v", join)
+	}
+	full := graphCall(t, e, tools.ToolGraphQuery, `{"ask":"task_types","courseIds":[13,`+algo+`],"detail":"full"}`)
+	var sources []string
+	for _, ty := range courseTypes(full, 0) {
+		for _, ex := range list(obj(ty)["examples"]) {
+			if s, ok := obj(ex)["pointsSource"].(string); ok {
+				sources = append(sources, s)
+			}
+		}
+	}
+	if len(sources) != 1 || sources[0] != "assignment" {
+		t.Errorf("full: points sources %v", sources)
+	}
+	if a, b := len(mustJSON(t, concise)), len(mustJSON(t, full)); a >= b {
+		t.Errorf("concise answer %d bytes, full %d", a, b)
+	}
+	n := graphCall(t, e, tools.ToolGraphQuery, `{"ask":"node","id":"`+obj(res[0])["id"].(string)+`"}`)
+	if obj(n["node"])["pointsSource"] != "assignment" || obj(n["node"])["points"] != float64(10) {
+		t.Errorf("node: %v", n["node"])
+	}
+	w = graphCall(t, e, tools.ToolGraphWrite, `{"changes":[{"op":"remove","from":"topic:selektion"},{"op":"remove","from":"file:902/blatt1.md"}]}`)
+	if r := list(w["results"]); !strings.Contains(obj(r[0])["error"].(string), "derived") ||
+		!strings.Contains(obj(r[1])["error"].(string), "read from Moodle") {
+		t.Errorf("refusals: %v", w)
+	}
+	// Tasks without points: no shares, and a note says why.
+	e2, _ := graphEnv(t, testmoodle.DefaultLine())
+	graphCall(t, e2, tools.ToolGraphSync, `{"courseId":13}`)
+	graphCall(t, e2, tools.ToolGraphWrite, `{"changes":[{"op":"task","from":"file:902/blatt1.md","label":"Aufgabe 1","type":"Verbund bilden"}]}`)
+	q := graphCall(t, e2, tools.ToolGraphQuery, `{"ask":"task_types","courseId":13}`)
+	if note, _ := q["note"].(string); !strings.Contains(note, "points only") || obj(courseTypes(q, 0)[0])["unknownPoints"] != float64(1) {
+		t.Errorf("without points: %v", q)
 	}
 }

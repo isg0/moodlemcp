@@ -85,8 +85,10 @@ the tasks by type, the method a task asks for rather than its wording.
   `graded: false` marks a task that earns no grade. A task written again
   with another type moves to it, and op `remove` takes back a wrong one.
   `moodle_graph_query` with `ask: "task_types"` gives sheet and exam
-  figures apart per type, with each type's share of a document's points
-  and the `gaps`; the Obsidian export puts the types in `task_type/` with
+  figures apart per type and course, with each type's share of a
+  document's points (from recorded points only) and the `gaps`; with
+  several courses, `combined` averages the courses' shares, so old exams
+  in one course and sheets in another still compare. The Obsidian export puts the types in `task_type/` with
   the tag `moodlemcp/task_type`. Without a data folder the prompt names
   the graph tools as not offered.
 - **Formulas.** Text extraction can lose drawn bars, fraction lines and

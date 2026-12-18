@@ -47,6 +47,17 @@ The first public release.
   `task_types` answers sheet and exam figures apart (tasks, documents,
   points, share of a document's points) with `gaps`, so a mock exam no
   longer counts as a sheet and exam points no longer add to sheet points.
+  Shares and gaps are per course, so courses on different point scales
+  never pool their points; several courses are combined by averaging the
+  courses' shares. Shares come from recorded points only: ungraded tasks
+  and tasks of unknown points have none, and no task count stands in.
+  The answer is concise by default (shares, counts and gaps per course);
+  `detail: "full"` adds topics and examples with each task's
+  `pointsSource`, which node answers show too. A task's id follows its
+  file and label, not the heading it is anchored on: written on the file
+  once and on a heading once, it is one task that moves to the new
+  anchor, and copies older versions made are merged. Removing a node a
+  sync derived says so instead of calling it read from Moodle.
   The pattern prompts reuse recorded type names, record sheets per task
   and exams per subtask, take points from assignments when a sheet has
   none, and check a formula's PDF page before quoting it.
@@ -85,7 +96,9 @@ The first public release.
   No-break and other Unicode spaces in Moodle names become plain single
   spaces and invisible characters are dropped, so a folder from a short
   name such as "Algebra\u00a0I" can be typed as the answer shows
-  it; a tree saved under the old names stays in use.
+  it; a tree saved under the old names stays in use: new files of the
+  course go into it, and the answer and manifest name its folders as
+  they are on disk.
 - Course graph: derived topics skip code, sentences, subtask lines, point
   labels and slide titles; an alias never takes another topic's name;
   deadlines are times in your Moodle time zone; empty answers carry a
