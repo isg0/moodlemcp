@@ -38,6 +38,8 @@ type pfont struct {
 	// ligs are the codes that ToUnicode names as one letter while their
 	// width is that of a ligature (ligGuess).
 	ligs map[uint32]ligGuess
+	// bold: the font's name says it is a bold face.
+	bold bool
 }
 
 // ligGuess is a ligature read from a glyph's width: sure when another
@@ -108,6 +110,7 @@ func (f *pdfFile) font(v any, cache map[any]*pfont) *pfont {
 		}
 	}
 	ft.sym, ft.symOther = symbolFont(bf)
+	ft.bold = reBoldFont.MatchString(bf)
 	ft.guessLigatures(familyMetrics(bf))
 	if key != nil {
 		cache[key] = ft
@@ -144,6 +147,10 @@ func (f *pdfFile) cidWidths(w []any) map[uint32]float64 {
 	}
 	return out
 }
+
+// reBoldFont: the name of a bold face ("Helvetica-Bold", "ABCDEF+Arial,Bold",
+// "Roboto-Black", "LMRomanDemi10", TeX's "CMBX12").
+var reBoldFont = regexp.MustCompile(`(?i)bold|black|heavy|semibold|demi|^(?:[A-Z]{6}\+)?(?:CM|LM)(?:BX|SSBX|B)\d+$`)
 
 // reTeXText: the text fonts of Computer Modern and Latin Modern in their
 // built-in (OT1) encoding.

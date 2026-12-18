@@ -219,7 +219,7 @@ func (k *kit) listFunctionsTool() *Tool {
 			"batching, the setup (time zone, writes on or off, tools offered, credentialSource; never the token), and counts of the " +
 			"web service functions the token may call, with the names of those you can use: called by the curated tools, or read-only " +
 			"for moodle_call_readonly. detail full, filter (part of the name) or access lists the functions, each marked read, write, " +
-			"curated (only the tools named or the server call it) or denied, with the reason.",
+			"curated (only via the tools) or denied, with the reason.",
 		InputSchema: obj(map[string]any{
 			"filter": strProp("part of the function name, such as forum or grade", 0, 100),
 			"access": map[string]any{"type": "string", "enum": []string{"all", "read", "write", "curated", "denied"}, "description": "only this access (default all)"},
@@ -344,11 +344,11 @@ func (k *kit) callReadOnlyTool() *Tool {
 		Name: ToolCallReadOnly, Title: "Call a read-only Moodle function", Group: GroupDiscovery,
 		Description: "Call one allowlisted read-only Moodle web service function (core_*_get_*, mod_*_get_*, " +
 			"gradereport_*, core_calendar_get_*) with JSON arguments, for example gradereport_user_get_grades_table " +
-			"{courseid: 12} or core_completion_get_activities_completion_status {courseid: 12, userid: <your id>}. " +
+			"{courseid: 12}. " +
 			"moodle_list_functions shows what is allowed and your user id. Write, administration, messaging and " +
 			"user lookup functions are refused before Moodle is asked, and so is any user id argument other than " +
 			"your own user id (0 and null too); a missing user id of the grade report is filled with yours. Answers lose tokens, meeting passcodes, e-mail addresses (fields and in text), profile pictures and other people's user ids; " +
-			"names and what else Moodle shows you stay. Answers above the output cap are cut; curated tools answer shorter.",
+			"names and what else Moodle shows you stay. Long answers are cut; curated tools answer shorter.",
 		InputSchema: obj(map[string]any{
 			"function":  map[string]any{"type": "string", "description": "web service function name", "pattern": "^[a-z0-9_]{3,100}$"},
 			"arguments": map[string]any{"type": "object", "description": "the function's parameters as JSON (lists and objects allowed)"},

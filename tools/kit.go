@@ -274,9 +274,9 @@ func boolProp(desc string) map[string]any {
 	return map[string]any{"type": "boolean", "description": desc}
 }
 
-var courseIDProp = intProp("Moodle course id (from moodle_overview)", 1, 0)
+var courseIDProp = intProp("Moodle course id", 1, 0)
 
-var optionalCourseProp = intProp("Moodle course id (from moodle_overview); leave out for every course", 1, 0)
+var optionalCourseProp = intProp("Moodle course id; leave out for all courses", 1, 0)
 
 // readAnn are the annotations of a read tool: nothing changes, the world
 // (a Moodle site) is open.

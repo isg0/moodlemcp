@@ -61,12 +61,20 @@ func readPDF(ctx context.Context, data []byte, lim Limits) (*Doc, error) {
 			b.d.landscape++
 		}
 		box, hasBox := f.box(pg.box)
-		lines, tags := joinHyphensTagged(p.lines, pageRegions(p.ys, box, hasBox))
+		regions, emph := pageRegions(p.ys, box, hasBox), emphasized(p.lines, p.heights, p.bolds)
+		tags := make([]lineTag, len(p.lines))
+		for i := range tags {
+			if i < len(regions) {
+				tags[i].region = regions[i]
+			}
+			tags[i].emph = emph[i]
+		}
+		lines, tags := joinHyphensTagged(p.lines, tags)
 		for i, t := range lines {
 			from := len(b.d.lines)
 			b.add(t, u, 0)
 			for k := from; k < len(b.d.lines); k++ {
-				b.d.lines[k].region = tags[i]
+				b.d.lines[k].region, b.d.lines[k].emph = tags[i].region, tags[i].emph
 			}
 		}
 		unknown += p.unkn
@@ -153,6 +161,46 @@ func largestLine(lines []string, heights []float64) string {
 
 // titleScale: a title is set at least this much larger than the body.
 const titleScale = 1.25
+
+// emphasized tells for each line of a page whether it stands out from
+// the page's body text: set at least emphScale larger, or all in a bold
+// face while most of the page's text is not.
+func emphasized(lines []string, heights []float64, bolds []bool) []bool {
+	out := make([]bool, len(lines))
+	if len(heights) != len(lines) || len(bolds) != len(lines) {
+		return out
+	}
+	weight := map[float64]int{}
+	boldChars, all := 0, 0
+	for i, l := range lines {
+		n := utf8.RuneCountInString(l)
+		weight[math.Round(heights[i]*2)/2] += n
+		all += n
+		if bolds[i] {
+			boldChars += n
+		}
+	}
+	body, most := 0.0, -1
+	for h, n := range weight {
+		if n > most || n == most && h < body {
+			body, most = h, n
+		}
+	}
+	for i := range lines {
+		out[i] = body > 0 && heights[i] >= body*emphScale || bolds[i] && boldChars*2 < all
+	}
+	return out
+}
+
+// emphScale: a line set at least this much larger than the body text
+// stands out (a heading in a larger font).
+const emphScale = 1.15
+
+// lineTag is what a line of a PDF page carries besides its text.
+type lineTag struct {
+	region region
+	emph   bool
+}
 
 // pages walks the page tree in order; refs maps page object numbers to
 // page numbers (for bookmarks). Without a usable tree, every /Type /Page
@@ -370,21 +418,22 @@ var reHyphenEnd = regexp.MustCompile(`\p{Ll}-$`)
 // rest on the next line when that starts in lower case ("Lösun-" and
 // "gen finden" make "Lösungen" and "finden").
 func joinHyphens(ls []string) []string {
-	out, _ := joinHyphensTagged(ls, nil)
+	out, _ := joinHyphensTagged[lineTag](ls, nil)
 	return out
 }
 
 // joinHyphensTagged is joinHyphens of lines with a tag each (nil: none):
 // a joined line keeps the tag of its first part, the rest of a line its
 // own.
-func joinHyphensTagged(ls []string, tags []region) ([]string, []region) {
+func joinHyphensTagged[T any](ls []string, tags []T) ([]string, []T) {
 	out := make([]string, 0, len(ls))
-	var outTags []region
-	tag := func(i int) region {
+	var outTags []T
+	tag := func(i int) T {
 		if i < len(tags) {
 			return tags[i]
 		}
-		return 0
+		var zero T
+		return zero
 	}
 	for i := 0; i < len(ls); i++ {
 		l, t := ls[i], tag(i)

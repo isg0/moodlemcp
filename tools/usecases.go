@@ -96,8 +96,8 @@ const (
 func termProps(def string, props map[string]any) map[string]any {
 	props["term"] = map[string]any{"type": "string", "enum": []string{termCurrent, termPast, termFuture, termAll},
 		"description": "which courses (default " + def + ")"}
-	props["termFrom"] = map[string]any{"type": "string", "pattern": datePattern, "description": "YYYY-MM-DD in user's zone; starts from"}
-	props["termTo"] = map[string]any{"type": "string", "pattern": datePattern, "description": "YYYY-MM-DD in user's zone; starts until"}
+	props["termFrom"] = map[string]any{"type": "string", "pattern": datePattern, "description": "YYYY-MM-DD; courses starting from"}
+	props["termTo"] = map[string]any{"type": "string", "pattern": datePattern, "description": "YYYY-MM-DD; courses starting until"}
 	return props
 }
 
@@ -469,7 +469,7 @@ func (p problems) any() bool { return len(p) > 0 }
 
 // courseNameProp takes a course by its short name, as users name it
 // ("ALGO"), so no call to moodle_overview is needed for the id.
-var courseNameProp = strProp("course short name (ALGO) instead of courseId", 1, 100)
+var courseNameProp = strProp("short name (ALGO) instead of courseId", 1, 100)
 
 // errNoCourse is the refusal of a course argument that is missing where
 // a tool needs one course.
