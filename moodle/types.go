@@ -753,6 +753,9 @@ type Participant struct {
 		ShortName string `json:"shortname"`
 		Name      string `json:"name"`
 	} `json:"roles"`
+	// Email is read only when asked for (ParticipantEmailsReq, or
+	// ParticipantsUpToReq with emails).
+	Email string `json:"email"`
 }
 
 // MaxParticipants caps one participants read.
@@ -783,6 +786,21 @@ func ParticipantsUpToReq(courseID int64, limit int) Req {
 		"options[1][name]":  {"limitnumber"},
 		"options[1][value]": {strconv.Itoa(limit)},
 	}}
+}
+
+// ParticipantEmailsReq lists the addresses of a course's members (and
+// nothing else), at most MaxParticipants: the server removes exactly
+// these from the course's free text.
+func ParticipantEmailsReq(courseID int64) Req {
+	r := ParticipantsReq(courseID)
+	r.Params.Set("options[0][value]", "email")
+	return r
+}
+
+// WithEmails asks a participants request for the members' addresses too.
+func WithEmails(r Req) Req {
+	r.Params.Set("options[0][value]", "fullname,roles,email")
+	return r
 }
 
 // Participants decodes the members.

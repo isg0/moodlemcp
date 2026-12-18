@@ -21,6 +21,8 @@ type kit struct {
 	client *moodle.Client
 	now    func() time.Time
 	reg    *Registry
+	// contacts keeps the participants' addresses per course (contacts.go).
+	contacts contactBook
 }
 
 // call is one handler run: the opened Moodle session and the policy.
@@ -39,6 +41,12 @@ type call struct {
 	zone     zoneState
 	// req is the call's request (confirmation and roots).
 	req Request
+	// full is the session without the tool's function limit: only the
+	// participant lists of contacts.go use it. book keeps those lists,
+	// contacts is the call's part.
+	full     *moodle.WS
+	book     *contactBook
+	contacts contactState
 }
 
 // partialTools answer what they read before the tool budget ran out:
@@ -71,7 +79,7 @@ func (k *kit) openUnrestricted(ctx context.Context, s Session, p Policy) (*call,
 	if err != nil {
 		return nil, err
 	}
-	return &call{ctx: ctx, ws: ws, p: p, s: s}, nil
+	return &call{ctx: ctx, ws: ws, p: p, s: s, full: ws, book: &k.contacts}, nil
 }
 
 // result wraps a value with the request count.
@@ -124,19 +132,21 @@ func (c *call) allowed(courseID int64) error {
 // CourseFilter call when the policy has one (CourseFilterPolicy), else
 // CourseAllowed per id. A failing filter is errCourseCheck.
 func (c *call) allowedCourses(ids []int64) ([]int64, error) {
+	var out []int64
 	if f, ok := policyExtension[CourseFilterPolicy](c.p); ok {
 		got, err := f.CourseFilter(c.ctx, slices.Clone(ids))
 		if err != nil {
 			return nil, errCourseCheck
 		}
-		return slices.DeleteFunc(slices.Clone(ids), func(id int64) bool { return !slices.Contains(got, id) }), nil
-	}
-	var out []int64
-	for _, id := range ids {
-		if c.p.CourseAllowed(c.ctx, id) {
-			out = append(out, id)
+		out = slices.DeleteFunc(slices.Clone(ids), func(id int64) bool { return !slices.Contains(got, id) })
+	} else {
+		for _, id := range ids {
+			if c.p.CourseAllowed(c.ctx, id) {
+				out = append(out, id)
+			}
 		}
 	}
+	c.touch(out...)
 	return out, nil
 }
 

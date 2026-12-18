@@ -68,7 +68,7 @@ var declared = map[string][]string{
 	FnPosts: {"posts", "posts.id", "posts.subject", "posts.message", "posts.discussionid", "posts.parentid", "posts.hasparent",
 		"posts.timecreated", "posts.timemodified", "posts.author", "posts.author.id", "posts.author.fullname", "posts.attachments",
 		"posts.attachments.filename", "posts.attachments.filesize", "posts.attachments.url", "forumid", "courseid"},
-	FnParticipants:  {"fullname", "roles", "roles.shortname", "roles.name"},
+	FnParticipants:  {"fullname", "roles", "roles.shortname", "roles.name", "email"},
 	FnQuizBestGrade: {"hasgrade", "grade"},
 	FnUserGroups:    {"groups", "groups.id", "groups.name", "groups.description", "groups.courseid"},
 	// group_description, the same structure as the user's groups.

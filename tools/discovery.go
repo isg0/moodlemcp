@@ -347,7 +347,7 @@ func (k *kit) callReadOnlyTool() *Tool {
 			"{courseid: 12}. " +
 			"moodle_list_functions shows what is allowed and your user id. Write, administration, messaging and " +
 			"user lookup functions are refused before Moodle is asked, and so is any user id argument other than " +
-			"your own user id (0 and null too); a missing user id of the grade report is filled with yours. Answers lose tokens, meeting passcodes, e-mail addresses (fields and in text), profile pictures and other people's user ids; " +
+			"your own user id (0 and null too); a missing user id of the grade report is filled with yours. Answers lose tokens, meeting passcodes, e-mail fields and course members' addresses in text, profile pictures and other people's user ids; " +
 			"names and what else Moodle shows you stay. Long answers are cut; curated tools answer shorter.",
 		InputSchema: obj(map[string]any{
 			"function":  map[string]any{"type": "string", "description": "web service function name", "pattern": "^[a-z0-9_]{3,100}$"},
@@ -393,13 +393,34 @@ func (k *kit) callReadOnlyTool() *Tool {
 			if err != nil {
 				return &Result{Requests: c.ws.Requests}, err
 			}
-			out, err := genericAnswer(fn, res.Raw, c.ws.Token(), c.ws.Info.UserID, k.reg.opts.MaxOutputBytes)
+			c.touch(paramCourses(params)...)
+			out, err := genericAnswer(fn, res.Raw, c.ws.Token(), c.ws.Info.UserID, k.reg.opts.MaxOutputBytes, c)
 			if err != nil {
 				return &Result{Requests: c.ws.Requests}, err
 			}
 			return c.result(out), nil
 		},
 	}
+}
+
+// reCourseParam is a course id parameter of a web service call:
+// courseid, courseids[0], options[ids][0] is not one.
+var reCourseParam = regexp.MustCompile(`^course(?:id|ids\[\d*\])$`)
+
+// paramCourses are the course ids of a call's parameters.
+func paramCourses(params url.Values) []int64 {
+	var out []int64
+	for name, vals := range params {
+		if !reCourseParam.MatchString(strings.ToLower(name)) {
+			continue
+		}
+		for _, v := range vals {
+			if id, err := strconv.ParseInt(v, 10, 64); err == nil {
+				out = append(out, id)
+			}
+		}
+	}
+	return out
 }
 
 // everyoneWhenAbsent are the allowlisted read functions whose user id
@@ -554,26 +575,25 @@ func stripPeople(raw json.RawMessage, own int64) (json.RawMessage, error) {
 	if err := dec.Decode(&v); err != nil {
 		return nil, err
 	}
-	return marshalPlain(stripPeopleValue(v, own))
+	return marshalPlain(stripPeopleValue(v, own, func(string) {}))
 }
 
 // stripPeopleValue removes from a decoded generic answer (numbers as
-// json.Number): e-mail addresses and profile pictures everywhere (keys
-// with email, profileimage or pictureurl, such as userpictureurl, and
-// every address inside a text, mailto links included), other
+// json.Number): e-mail address fields and profile pictures everywhere
+// (keys with email, profileimage or pictureurl, such as userpictureurl;
+// person gets each address, whose copies in text contacts.go removes),
+// other
 // people's user ids (userIDKey anywhere, the id of a person object, see
 // isPerson), the urls object of a person (profile page and picture), and
 // any field whose key or text links another user's profile page
 // (user/view.php?id=N, user/profile.php?id=N). Names stay: Moodle shows
 // them to the user too. Courses keep their ids.
-func stripPeopleValue(v any, own int64) any {
+func stripPeopleValue(v any, own int64, person func(addr string)) any {
 	me := strconv.FormatInt(own, 10)
 	isMe := func(e any) bool { n, ok := e.(json.Number); return ok && n.String() == me }
 	var walk func(x any, parent string) any
 	walk = func(x any, parent string) any {
 		switch t := x.(type) {
-		case string:
-			return maskAddresses(t)
 		case []any:
 			out := t[:0]
 			for _, e := range t {
@@ -584,14 +604,19 @@ func stripPeopleValue(v any, own int64) any {
 			}
 			return out
 		case map[string]any:
-			person := isPerson(t, parent)
+			isP := isPerson(t, parent)
 			for k, e := range t {
 				lk := strings.ToLower(k)
 				switch {
-				case lk == "email" || strings.Contains(lk, "profileimage") || strings.Contains(lk, "pictureurl"),
-					person && lk == "urls", otherProfile(k, me):
+				case lk == "email":
+					if s, ok := e.(string); ok {
+						person(s)
+					}
 					delete(t, k)
-				case userIDKey(lk) || (person && lk == "id"):
+				case strings.Contains(lk, "profileimage") || strings.Contains(lk, "pictureurl"),
+					isP && lk == "urls", otherProfile(k, me):
+					delete(t, k)
+				case userIDKey(lk) || (isP && lk == "id"):
 					if l, ok := e.([]any); ok {
 						t[k] = slices.DeleteFunc(l, func(x any) bool { return !isMe(x) })
 					} else if !isMe(e) {
@@ -616,14 +641,6 @@ var reAddress = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-
 
 // addressRemoved stands for an address taken out of a text.
 const addressRemoved = "[e-mail removed]"
-
-// maskAddresses replaces the e-mail addresses in s.
-func maskAddresses(s string) string {
-	if !strings.Contains(s, "@") {
-		return s
-	}
-	return reAddress.ReplaceAllString(s, addressRemoved)
-}
 
 // credentialKeys counts the keys of a decoded answer that name a
 // credential (moodle.Credential): Redact drops them, and the generic
@@ -700,7 +717,7 @@ const callHeadroom = 1024
 // that does not fit the output cap (limit bytes) is cut to a text whose
 // JSON form, escaping included, fits below it, with truncated: true,
 // omittedBytes and a note.
-func genericAnswer(fn string, raw json.RawMessage, token string, own int64, limit int) (map[string]any, error) {
+func genericAnswer(fn string, raw json.RawMessage, token string, own int64, limit int, c *call) (map[string]any, error) {
 	if len(raw) > maxCallRawBytes {
 		// Cleaning megabytes to show a few kilobytes costs more than the
 		// call is worth.
@@ -714,11 +731,22 @@ func genericAnswer(fn string, raw json.RawMessage, token string, own int64, limi
 		return nil, unreadable
 	}
 	dropped := credentialKeys(v)
-	clean, err := marshalPlain(stripPeopleValue(moodle.RedactValue(v, token), own))
+	person, note := func(string) {}, ""
+	if c != nil {
+		person = c.notePerson
+	}
+	v = stripPeopleValue(moodle.RedactValue(v, token), own, person)
+	if c != nil {
+		v, note, _ = c.maskContacts(v)
+	}
+	clean, err := marshalPlain(v)
 	if err != nil {
 		return nil, unreadable
 	}
 	out := map[string]any{"function": fn, "bytes": len(clean), "stored": false}
+	if note != "" {
+		out["emailNote"] = note
+	}
 	if dropped > 0 {
 		out["redactedKeys"] = dropped
 	}

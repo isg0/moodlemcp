@@ -35,6 +35,32 @@ the passcodes, and tokens still go.
   gets them. `stty`, which hides your typing, comes from `/bin` or
   `/usr/bin` only and runs without them too.
 
+## E-mail addresses
+
+People's e-mail addresses stay out of answers, while addresses that only
+serve as examples stay in the text:
+
+- **Fields.** The address fields of people (users, authors, participants,
+  teachers) are always removed, in the curated tools and in
+  `moodle_call_readonly`.
+- **Free text** (course and activity descriptions, pages, labels, forum
+  posts, `moodle_call_readonly` answers): an address is removed only when
+  it equals, case aside, an address the server saw in such a field for
+  that course: the answer's own person fields, or the course's
+  participant list (`core_enrol_get_enrolled_users`, read once per course
+  while the server runs, and only when the text holds an address). There
+  is no matching by name or local part, no domain rule and no list of
+  providers: `alice@mail.com`, `bob@flow.org` or `bob@hu-berlin.de` used
+  in an exercise or a lecture stay, and so does an address a lecturer
+  uses as an example when it is not a participant's.
+- **When in doubt it stays.** If the participant list cannot be read, the
+  text keeps its addresses and the answer says so in `emailNote`.
+- **File contents are never changed** (`moodle_read_file`, Markdown
+  sidecars, downloads).
+- **On request.** `moodle_course_participants` with
+  `includeContacts: true` answers each participant's address as Moodle
+  shows it, for "how do I reach my tutor"; that answer keeps them.
+
 ## Writes
 
 **Read-only by default.** The write tools exist only when you allow writes
@@ -80,8 +106,9 @@ in or reads other people's data.
   every user.
 - The grade report functions (`gradereport_user_get_grade_items`,
   `gradereport_user_get_grades_table`) get your own id when none is given.
-- It strips e-mail addresses (fields such as `email`, and every address
-  inside a text, mailto links included), profile picture links and other
+- It strips e-mail address fields (such as `email`) and, inside a text,
+  the addresses of the course's people (see [E-mail
+  addresses](#e-mail-addresses)), profile picture links and other
   people's user ids from its answers. Names stay, as Moodle shows them to
   you.
 - The `core_user_` functions (profiles and roles, including

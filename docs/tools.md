@@ -148,7 +148,7 @@ These are always on.
 | `moodle_calendar_events` | Course, group and activity events around today; an activity's event carries its `cmid` (with `detail: "full"` also its `url`), so a deadline leads straight to the sheet |
 | `moodle_forum_discussions` | Forums of a course, or the discussions of one forum. See below |
 | `moodle_forum_posts` | The posts of one discussion |
-| `moodle_course_participants` | Names and roles only. See below |
+| `moodle_course_participants` | Names and roles; e-mail addresses only with `includeContacts`. See below |
 | `moodle_quizzes` | Quizzes with your best grade; `unlimitedAttempts` where the quiz sets no limit |
 | `moodle_course_resources` | Pages, files, links and folders as activities (one course, or this semester's courses by default), without the files' links (`moodle_course_contents` answers those); a kind the site does not offer says so in `pageError`, `resourceError`, `urlError` or `folderError`; `includePasscode: true` keeps meeting passcodes in links and descriptions |
 | `moodle_my_groups` | Your groups per course of the term (default current) |
@@ -188,6 +188,9 @@ With `moduleId` it answers only the section that holds that activity.
 
 `roles` picks roles. The concise answer lists everyone but the students
 and counts them in `studentCount`; `detail: "full"` lists all.
+`includeContacts: true`, for when you ask how to reach a tutor or
+teacher, adds each participant's `email` as Moodle shows it; without it
+no address is answered.
 
 Moodle answers at most 1000 members per read. With `roles` the tool reads
 further pages up to 5000 and filters them. Without `roles`, a `note` says
@@ -474,7 +477,7 @@ required unless marked; `detail` is `concise` or `full`.
 | `moodle_calendar_events` | `courseId` or `course`, `pastDays`, `futureDays`, `detail` |
 | `moodle_forum_discussions` | `courseId` or `course` (its forums), or `forumId` or `forum: "announcements"` (with the course) for discussions; `page`, `perPage` (default 20, at most 50), `unread`, `since`, `detail` |
 | `moodle_forum_posts` | `discussionId`, `detail` |
-| `moodle_course_participants` | `courseId` or `course`, `roles`, `detail` |
+| `moodle_course_participants` | `courseId` or `course`, `roles`, `detail`, `includeContacts` |
 | `moodle_quizzes`, `moodle_recordings` | `courseId` or `course`, `detail` |
 | `moodle_course_resources` | `courseId` or `course`, `kinds`, `includePasscode`, `term`, `termFrom`, `termTo`, `detail` |
 | `moodle_notifications` | `unread`, `since`, `limit`, `detail` |
@@ -805,6 +808,16 @@ other answers.
 moodlemcp graph sync --data-dir ~/Uni --semester "WiSe 2026/27"
 moodlemcp graph export --data-dir ~/Uni --format obsidian
 ```
+
+## E-mail addresses
+
+Address fields of people never reach an answer. In Moodle's free text an
+address is removed (`[e-mail removed]`) only when it is the address of a
+participant of that course, or of a person field of the same answer; an
+address an exercise or a lecture uses as an example stays. When the
+participant list cannot be read, the text keeps its addresses and
+`emailNote` says so. File contents are never changed. See the [security
+model](security-model.md#e-mail-addresses).
 
 ## Meeting passcodes
 

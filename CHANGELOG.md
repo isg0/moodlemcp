@@ -59,7 +59,14 @@ The first public release.
 - Answers remove meeting passcodes (`pwd=` and similar link parameters,
   "Passcode: ..." in text) by default; `moodle_course_resources` and
   `moodle_recordings` keep them with `includePasscode: true`.
-- `moodle_call_readonly` also removes e-mail addresses inside text.
+- E-mail addresses: address fields of people are always removed; in
+  Moodle's free text (descriptions, pages, labels, forum posts,
+  `moodle_call_readonly`) an address is removed only when it is a
+  participant's of that course or a person field's of the same answer,
+  so example addresses of exercises and lectures stay. Without a readable
+  participant list the text keeps its addresses and `emailNote` says so;
+  file contents are never changed. `moodle_course_participants` takes
+  `includeContacts: true` to answer the participants' addresses.
 - `moodle_download`: a `/` in a Moodle name becomes `-` instead of being
   dropped (`WiSe 2026-27`), a file without an extension gets the one of
   its MIME type, `limits` uses camelCase keys, and a plan over many files

@@ -79,19 +79,22 @@ func TestDownloadNamesKeepSlashAndGetExtension(t *testing.T) {
 	}
 }
 
-// The generic call removes e-mail addresses inside free text too.
+// The generic call removes a participant's address inside free text
+// too; another address stays (it may be an example).
 func TestCallReadOnlyRemovesAddressesInText(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	e.f.Lock(func() {
+		e.f.Participants[testmoodle.CourseAlgo] = append(e.f.Participants[testmoodle.CourseAlgo],
+			map[string]any{"id": 9, "fullname": "Tutor Name", "email": "tutor.name@uni.example"})
 		e.f.Contents[testmoodle.CourseAlgo] = []map[string]any{{"id": 70, "name": "Kontakt", "section": 0,
 			"summary": `<p>Fragen an <a href="mailto:tutor.name@uni.example">tutor.name@uni.example</a> oder Name (other.person@mail.uni.example).</p>`,
 			"modules": []map[string]any{}}}
 	})
 	v := e.ok(tools.ToolCallReadOnly, `{"function":"core_course_get_contents","arguments":{"courseid":12}}`)
 	raw, _ := json.Marshal(v)
-	if strings.Contains(string(raw), "@uni.example") || strings.Contains(string(raw), "@mail.uni.example") {
-		t.Errorf("an address stayed: %s", raw)
+	if strings.Contains(string(raw), "tutor.name@uni.example") || !strings.Contains(string(raw), "other.person@mail.uni.example") {
+		t.Errorf("want the participant's address gone, the other kept: %s", raw)
 	}
 	if !strings.Contains(string(raw), "Fragen an") {
 		t.Errorf("the text went: %s", raw)
