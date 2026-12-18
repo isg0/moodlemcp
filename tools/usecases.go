@@ -96,8 +96,8 @@ const (
 func termProps(def string, props map[string]any) map[string]any {
 	props["term"] = map[string]any{"type": "string", "enum": []string{termCurrent, termPast, termFuture, termAll},
 		"description": "which courses (default " + def + ")"}
-	props["termFrom"] = map[string]any{"type": "string", "pattern": datePattern, "description": "YYYY-MM-DD; courses starting from"}
-	props["termTo"] = map[string]any{"type": "string", "pattern": datePattern, "description": "YYYY-MM-DD; courses starting until"}
+	props["termFrom"] = map[string]any{"type": "string", "pattern": datePattern, "description": "YYYY-MM-DD in user's zone; starts from"}
+	props["termTo"] = map[string]any{"type": "string", "pattern": datePattern, "description": "YYYY-MM-DD in user's zone; starts until"}
 	return props
 }
 
@@ -161,8 +161,10 @@ func noTeacherNote(term string) string {
 }
 
 // filter returns the term filter of the arguments; def is the tool's
-// default term.
-func (t termIn) filter(now time.Time, def string) (func(moodle.Course) bool, termView, error) {
+// default term. zone is the user's zone, asked for only when a course is
+// matched (after the first request, which reads it); ok false: no zone
+// is known.
+func (t termIn) filter(now time.Time, def string, zone func() (loc *time.Location, ok bool)) (func(moodle.Course) bool, termView, error) {
 	if t.Semester != "" {
 		if t.Term != "" || t.TermFrom != "" || t.TermTo != "" {
 			return nil, termView{}, inputError("give semester or term or termFrom and termTo, not several")
@@ -177,9 +179,14 @@ func (t termIn) filter(now time.Time, def string) (func(moodle.Course) bool, ter
 			return nil, termView{}, inputError("termFrom and termTo: two dates YYYY-MM-DD, termTo not before termFrom")
 		}
 		view := termView{Name: "dates", From: from.Format(time.DateOnly), To: to.Format(time.DateOnly)}
-		from, to = dayFrom(from), dayTo(to)
+		var lo, hi int64
+		set := false
 		return func(c moodle.Course) bool {
-			return c.StartDate >= from.Unix() && c.StartDate <= to.Unix()
+			if !set {
+				lo, hi = termBounds(from, to, zone)
+				set = true
+			}
+			return c.StartDate >= lo && c.StartDate <= hi
 		}, view, nil
 	}
 	name := t.Term
@@ -218,16 +225,30 @@ func (t termIn) filter(now time.Time, def string) (func(moodle.Course) bool, ter
 }
 
 // A term date (termFrom, termTo: YYYY-MM-DD) is matched against course
-// start dates, and Moodle keeps a course's start at midnight of the
-// course's own zone, which need not be the user's (a user abroad, an
-// online course of another site): 12 October in Berlin is 11 October
-// 22:00 UTC. So a term date covers its day in every time zone, from
-// UTC+14 to UTC-12. (A since date of moodle_whats_new is the user's own
-// day: it starts at midnight of the user's zone.)
+// start dates, which Moodle keeps at midnight of the course's zone: 1
+// October in Berlin is 30 September 22:00 UTC. A term date is a day of
+// the user's Moodle zone, inclusive: termTo 2026-09-30 ends at 23:59:59
+// of that day there, so a course starting 1 October in the user's zone
+// is not in it. Only when no zone is known does a term date cover its
+// day in every time zone, from UTC+14 to UTC-12. (A since date of
+// moodle_whats_new is the user's own day too.)
 const (
 	zoneAhead  = 14 * time.Hour
 	zoneBehind = 12 * time.Hour
 )
+
+// termBounds are the first and the last second of a term from from to to
+// (dates as UTC midnights): days of the user's zone, or of every zone
+// when none is known.
+func termBounds(from, to time.Time, zone func() (*time.Location, bool)) (lo, hi int64) {
+	if zone != nil {
+		if loc, ok := zone(); ok {
+			end := dayStart(to.Year(), to.Month(), to.Day()+1, loc)
+			return dayStart(from.Year(), from.Month(), from.Day(), loc).Unix(), end.Unix() - 1
+		}
+	}
+	return dayFrom(from).Unix(), dayTo(to).Unix()
+}
 
 // dayFrom is the earliest instant of a date (UTC midnight) anywhere.
 func dayFrom(d time.Time) time.Time { return d.Add(-zoneAhead) }
@@ -247,7 +268,7 @@ func defaultEnd(c moodle.Course) bool {
 // term) or the user's courses in the term. The view counts (and with
 // full names) the courses the term left out.
 func (c *call) termCourses(courseID int64, t termIn, now time.Time, def string, full bool) ([]moodle.Course, termView, error) {
-	keep, view, err := t.filter(now, def)
+	keep, view, err := t.filter(now, def, c.knownZone)
 	if err != nil {
 		return nil, view, err
 	}

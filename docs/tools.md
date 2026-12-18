@@ -19,7 +19,11 @@ They filter by term:
 
 - "This semester" (the default) is worked out from the course dates.
 - `term` takes `past`, `future` or `all`.
-- `termFrom` and `termTo` take dates (`YYYY-MM-DD`).
+- `termFrom` and `termTo` take dates (`YYYY-MM-DD`): the courses that
+  start between them, both days included, as days of your Moodle time
+  zone. A summer term `2026-04-01` to `2026-09-30` leaves out a course
+  that starts on 1 October at midnight. When no zone is known, a date
+  covers its day in every time zone.
 - `semester` takes a label as people write it (see below).
 
 Give only one of `semester`, `term` or `termFrom`/`termTo`.
@@ -340,7 +344,8 @@ costs no extra round trip: `core_user_get_users_by_field` for your own
 profile only, and `tool_mobile_get_config` for the site's zone settings.
 
 "Today", the `days` windows of `moodle_due` and `moodle_overview`, and a
-`since` date of `moodle_whats_new` are whole days of that zone. Where
+`since` date of `moodle_whats_new` and the `termFrom`/`termTo` dates are
+whole days of that zone. Where
 summer time starts at midnight, a day starts at its first valid local
 time.
 

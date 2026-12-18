@@ -258,6 +258,16 @@ func (c *call) location() *time.Location {
 	return c.zone.loc
 }
 
+// knownZone is the user's zone and whether it is known: false for a call
+// that reads none, and for UTC standing in for a zone Moodle did not show.
+func (c *call) knownZone() (*time.Location, bool) {
+	if !c.wantZone && !c.zone.done {
+		return time.UTC, false
+	}
+	loc := c.location()
+	return loc, c.zone.note != zoneNoteUTC && c.zone.note != zoneNoteServer
+}
+
 // at is a Unix time in the call's zone, to the minute; nil for none.
 func (c *call) at(sec int64) *stamp { return minuteAt(sec, c.location()) }
 

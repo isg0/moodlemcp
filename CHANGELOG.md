@@ -50,6 +50,10 @@ The first public release.
 - `moodle_list_functions` and `moodle_describe_function` mark a function
   that a curated tool or the server itself calls as `curated`, naming the
   tools, instead of `denied` with a reason that does not apply.
+- `termFrom` and `termTo` are days of your Moodle time zone: a summer term
+  ending 30 September no longer takes in a course that starts on 1
+  October at midnight. Only without a known zone does a date cover its
+  day in every time zone.
 
 ### Upgrading from a development build
 
