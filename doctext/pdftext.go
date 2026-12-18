@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"math"
 	"strings"
+	"unicode/utf8"
 )
 
 // maxOps bounds the operators of one page (forms included).
@@ -37,8 +38,20 @@ type pageText struct {
 	// y is the baseline of the current line, x where the last text
 	// ended (both on the page, after the text and the transformation
 	// matrix); have: a line has begun.
-	x, y         float64
-	have         bool
+	x, y float64
+	have bool
+	// lineH is the font height of the current line's own text (not its
+	// scripts); script is +1 inside a superscript, -1 inside a
+	// subscript; moved: Td, Tm or T* moved the text since the last
+	// string.
+	lineH  float64
+	script int
+	moved  bool
+	// heights holds the lineH of each line of lines, ys its baseline.
+	heights, ys []float64
+	// paths counts the painted paths, segs the segments of the path
+	// being built (vector drawings).
+	paths, segs  int
 	images       int
 	known, unkn  int
 	ops          int
@@ -78,12 +91,39 @@ func (p *pageText) fontHeight() float64 {
 
 // newline ends the current line.
 func (p *pageText) newline() {
+	p.closeScript()
 	t := strings.TrimSpace(p.cur.String())
 	p.cur.Reset()
 	if t != "" {
 		p.lines = append(p.lines, t)
+		p.heights = append(p.heights, p.lineH)
+		p.ys = append(p.ys, p.y)
 	}
+	p.lineH = 0
 }
+
+// closeScript ends a superscript or subscript (an empty one is dropped).
+func (p *pageText) closeScript() {
+	if p.script == 0 {
+		return
+	}
+	p.script = 0
+	s := p.cur.String()
+	if t := strings.TrimRight(s, " "); strings.HasSuffix(t, "^{") || strings.HasSuffix(t, "_{") {
+		p.cur.Reset()
+		p.cur.WriteString(t[:len(t)-2])
+		if len(t) < len(s) {
+			p.cur.WriteByte(' ')
+		}
+		return
+	}
+	p.cur.WriteByte('}')
+}
+
+// Scripts: text set smaller (at most scriptSize of the line's height)
+// and raised or lowered by scriptMin to scriptMax of it is a superscript
+// or a subscript of the line.
+const scriptSize, scriptMin, scriptMax = 0.85, 0.12, 0.75
 
 func (p *pageText) space() {
 	s := p.cur.String()
@@ -92,18 +132,57 @@ func (p *pageText) space() {
 	}
 }
 
-// moveTo sets the text matrix and decides between a new line (the
-// baseline moved by more than about half a line), a word gap and
-// nothing.
+// moveTo sets the text matrix; the next string decides between a new
+// line, a script, a word gap and nothing (place).
 func (p *pageText) moveTo(m [6]float64) {
 	p.tm = m
+	p.moved = true
+}
+
+// place decides where the text about to be shown goes: a new line (the
+// baseline moved by more than about half a line), a superscript or
+// subscript (smaller and a little raised or lowered), back from one, a
+// word gap after a move, or nothing.
+func (p *pageText) place() {
 	h := p.fontHeight()
-	d := p.onPage(m)
+	d := p.onPage(p.tm)
+	moved := p.moved
+	p.moved = false
+	if !p.have {
+		p.y, p.have, p.lineH = d[5], true, h
+		return
+	}
+	dy := d[5] - p.y
+	base := p.lineH
 	switch {
-	case !p.have:
-	case math.Abs(d[5]-p.y) > h*0.6:
+	case base > 0 && h <= base*scriptSize && math.Abs(dy) >= base*scriptMin && math.Abs(dy) <= base*scriptMax:
+		want := 1
+		if dy < 0 {
+			want = -1
+		}
+		if p.script != want {
+			p.closeScript()
+			if want > 0 {
+				p.cur.WriteString("^{")
+			} else {
+				p.cur.WriteString("_{")
+			}
+			p.script = want
+			return
+		}
+	case math.Abs(dy) > h*0.6:
 		p.newline()
-	case d[4]-p.x > h*0.15 || p.x-d[4] > h:
+		p.y, p.lineH = d[5], h
+		return
+	default:
+		if p.script != 0 && math.Abs(dy) < base*scriptMin {
+			p.closeScript()
+		}
+		if p.script == 0 {
+			p.lineH = max(p.lineH, h)
+		}
+	}
+	if moved && (d[4]-p.x > h*0.15 || p.x-d[4] > h) {
 		p.space()
 	}
 }
@@ -113,13 +192,9 @@ func (p *pageText) show(s []byte) {
 	if p.font == nil {
 		p.font = &pfont{codeLen: 1, dw: 0.5, spaceCode: 32}
 	}
-	if y := p.onPage(p.tm)[5]; !p.have || math.Abs(y-p.y) > p.fontHeight()*0.6 {
-		if p.have {
-			p.newline()
-		}
-		p.y, p.have = y, true
-	}
+	p.place()
 	p.glyphs = p.font.decode(s, p.glyphs[:0])
+	p.font.ligatures(p.glyphs, p.lastRune())
 	for _, g := range p.glyphs {
 		if g.known {
 			p.known++
@@ -284,6 +359,15 @@ func (p *pageText) op(op string, st []any, res pdict, depth int, l *lexer) {
 	case "BI":
 		p.images++
 		skipInlineImage(l)
+	case "m", "l", "c", "v", "y", "re":
+		p.segs++
+	case "S", "s", "f", "F", "f*", "B", "B*", "b", "b*":
+		if p.segs > 0 {
+			p.paths++
+		}
+		p.segs = 0
+	case "n":
+		p.segs = 0
 	}
 }
 
@@ -293,8 +377,18 @@ func (p *pageText) nextLine() {
 	p.tm = p.tlm
 	if p.have {
 		p.newline()
-		p.y = p.onPage(p.tm)[5]
+		p.y, p.lineH = p.onPage(p.tm)[5], p.fontHeight()
 	}
+}
+
+// lastRune is the last character of the current line (0: none).
+func (p *pageText) lastRune() rune {
+	s := p.cur.String()
+	if s == "" {
+		return 0
+	}
+	r, _ := utf8.DecodeLastRuneInString(s)
+	return r
 }
 
 // showArray is TJ: strings, and numbers that move back (a big one is a

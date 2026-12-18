@@ -4,10 +4,14 @@
 package doctext
 
 import (
+	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // pfont turns the codes of a PDF string into text.
@@ -23,6 +27,24 @@ type pfont struct {
 	dw     float64
 	// spaceCode is the code of a space (word spacing applies to it).
 	spaceCode uint32
+	// multi are the codes whose glyph name names several letters
+	// (t_i, f_f_i: ligatures).
+	multi map[uint32]string
+	// sym is the table of a symbol font (Wingdings, Symbol,
+	// ZapfDingbats) by code, symOther what its other codes show (0:
+	// read them as usual).
+	sym      map[byte]rune
+	symOther rune
+	// ligs are the codes that ToUnicode names as one letter while their
+	// width is that of a ligature (ligGuess).
+	ligs map[uint32]ligGuess
+}
+
+// ligGuess is a ligature read from a glyph's width: sure when another
+// code of the font shows the same letter at its own, different width.
+type ligGuess struct {
+	text string
+	sure bool
 }
 
 // maxCMapEntries bounds one ToUnicode map.
@@ -55,7 +77,7 @@ func (f *pdfFile) font(v any, cache map[any]*pfont) *pfont {
 			ft.codeLen = 2
 		}
 	} else {
-		ft.enc = f.simpleEncoding(d)
+		ft.enc, ft.multi = f.simpleEncoding(d)
 		scale := 0.001
 		if sub == "Type3" {
 			if m := f.array(d["FontMatrix"]); len(m) > 0 {
@@ -79,6 +101,14 @@ func (f *pdfFile) font(v any, cache map[any]*pfont) *pfont {
 			ft.toUni, ft.codeLen = parseCMap(data, ft.codeLen)
 		}
 	}
+	bf := string(f.name(d["BaseFont"]))
+	if sub == "Type0" {
+		if desc := f.array(d["DescendantFonts"]); len(desc) > 0 && bf == "" {
+			bf = string(f.name(f.dict(desc[0])["BaseFont"]))
+		}
+	}
+	ft.sym, ft.symOther = symbolFont(bf)
+	ft.guessLigatures()
 	if key != nil {
 		cache[key] = ft
 	}
@@ -122,8 +152,9 @@ var reTeXText = regexp.MustCompile(`^(?:[A-Z]{6}\+)?(?:CM|LM)(?:R|BX|TI|SL|SS|SS
 // simpleEncoding is the code-to-character table of a simple font: its
 // /Encoding (a name, or a base with /Differences), else a guess from its
 // type and name.
-func (f *pdfFile) simpleEncoding(d pdict) *[256]rune {
+func (f *pdfFile) simpleEncoding(d pdict) (*[256]rune, map[uint32]string) {
 	var enc [256]rune
+	var multi map[uint32]string
 	base := "StandardEncoding"
 	if f.name(d["Subtype"]) == "TrueType" {
 		base = "WinAnsiEncoding"
@@ -179,11 +210,36 @@ func (f *pdfFile) simpleEncoding(d pdict) *[256]rune {
 				if m := reCodeName.FindStringSubmatch(string(x)); m != nil && m[1] == strconv.Itoa(code) {
 					enc[code] = t1Rune(code)
 				}
+				if t := ligatureName(string(x)); t != "" {
+					if multi == nil {
+						multi = map[uint32]string{}
+					}
+					multi[uint32(code)] = t
+				}
 			}
 			code++
 		}
 	}
-	return &enc
+	return &enc, multi
+}
+
+// ligatureName is the text of a glyph name made of several glyph names
+// ("t_i", "f_f_i.alt": a ligature), else "".
+func ligatureName(name string) string {
+	name, _, _ = strings.Cut(name, ".")
+	parts := strings.Split(name, "_")
+	if len(parts) < 2 || len(parts) > 4 {
+		return ""
+	}
+	var b strings.Builder
+	for _, p := range parts {
+		r := glyphRune(p)
+		if r == 0 {
+			return ""
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // reCodeName: glyph names that are their code ("a228"), as the bitmap
@@ -338,6 +394,14 @@ func (ft *pfont) decode(s []byte, out []glyph) []glyph {
 	n := max(ft.codeLen, 1)
 	for i := 0; i < len(s); i += n {
 		c := code(s[i:min(i+n, len(s))])
+		if t, ok := ft.multi[c]; ok {
+			out = append(out, glyph{code: c, text: t, known: true})
+			continue
+		}
+		if r := ft.symbol(c); r != 0 {
+			out = append(out, glyph{code: c, text: string(r), known: true})
+			continue
+		}
 		if t, ok := ft.toUni[c]; ok {
 			out = append(out, glyph{code: c, text: t, known: true})
 			continue
@@ -352,6 +416,184 @@ func (ft *pfont) decode(s []byte, out []glyph) []glyph {
 	}
 	return out
 }
+
+// symbol is the character of a code of a symbol font, 0 for a font
+// that is none or a code it shows as usual. A symbol font's ToUnicode
+// often names the code in the private use area (U+F0xx) or as the Latin
+// letter of its byte ("à" for the arrow at 0xE0): the table wins.
+func (ft *pfont) symbol(c uint32) rune {
+	if ft.sym == nil {
+		return 0
+	}
+	b := c
+	if t, ok := ft.toUni[c]; ok {
+		if r := []rune(t); len(r) == 1 && r[0] >= 0xf000 && r[0] <= 0xf0ff {
+			b = uint32(r[0]) - 0xf000
+		}
+	}
+	if b > 0xff {
+		return 0
+	}
+	if r, ok := ft.sym[byte(b)]; ok {
+		return r
+	}
+	if b > ' ' && ft.symOther != 0 {
+		return ft.symOther
+	}
+	return 0
+}
+
+// ligatures reads the codes of ligs as their ligature: a sure one
+// always, else only between lower-case letters (prev is the letter
+// before the string, 0 for none).
+func (ft *pfont) ligatures(gs []glyph, prev rune) {
+	if len(ft.ligs) == 0 {
+		return
+	}
+	for i := range gs {
+		g, ok := ft.ligs[gs[i].code]
+		if !ok {
+			continue
+		}
+		before := prev
+		if i > 0 {
+			before, _ = utf8.DecodeLastRuneInString(gs[i-1].text)
+		}
+		after := rune(0)
+		if i+1 < len(gs) {
+			after, _ = utf8.DecodeRuneInString(gs[i+1].text)
+		}
+		if g.sure || unicode.IsLower(before) && unicode.IsLower(after) {
+			gs[i].text = g.text
+		}
+	}
+}
+
+// ligatureTexts are the ligatures a glyph may stand for, most likely
+// first.
+var ligatureTexts = []string{"ti", "tt", "fi", "fl", "ff", "ffi", "ffl", "ft", "fj", "tf"}
+
+// guessLigatures finds the codes that ToUnicode names as one capital
+// letter or digit while their width is that of a ligature of the
+// font's own letters (within 6 %): fonts exported by office programs
+// name the glyph of "ti" or "tt" so.
+func (ft *pfont) guessLigatures() {
+	if len(ft.toUni) == 0 || len(ft.widths) == 0 {
+		return
+	}
+	byText := map[string][]uint32{}
+	for c, t := range ft.toUni {
+		if utf8.RuneCountInString(t) == 1 {
+			byText[t] = append(byText[t], c)
+		}
+	}
+	width := func(t string) (float64, bool) {
+		cs := byText[t]
+		if len(cs) == 0 {
+			return 0, false
+		}
+		best := slices.Min(cs)
+		w, ok := ft.widths[best]
+		return w, ok && w > 0
+	}
+	for t, cs := range byText {
+		r, _ := utf8.DecodeRuneInString(t)
+		if (r < 'A' || r > 'Z') && (r < '0' || r > '9') {
+			continue
+		}
+		for _, c := range cs {
+			wc, ok := ft.widths[c]
+			if !ok || wc <= 0 {
+				continue
+			}
+			lig, diff := "", 0.06
+			for _, l := range ligatureTexts {
+				sum, all := 0.0, true
+				for _, lr := range l {
+					w, ok := width(string(lr))
+					sum, all = sum+w, all && ok
+				}
+				if all && math.Abs(wc-sum) <= diff*sum {
+					lig, diff = l, math.Abs(wc-sum)/sum
+				}
+			}
+			if lig == "" {
+				continue
+			}
+			sure := false
+			for _, o := range cs {
+				if w, ok := ft.widths[o]; o != c && ok && math.Abs(w-wc) > 0.2*wc {
+					sure = true
+				}
+			}
+			if ft.ligs == nil {
+				ft.ligs = map[uint32]ligGuess{}
+			}
+			ft.ligs[c] = ligGuess{text: lig, sure: sure}
+		}
+	}
+}
+
+// symbolFont is the table of a symbol font by its name (a subset prefix
+// aside), and what its codes without an entry show.
+func symbolFont(name string) (map[byte]rune, rune) {
+	if _, rest, ok := strings.Cut(name, "+"); ok && len(name)-len(rest) == 7 {
+		name = rest
+	}
+	n := strings.ToLower(strings.ReplaceAll(name, " ", ""))
+	switch {
+	case strings.HasPrefix(n, "wingdings2"), strings.HasPrefix(n, "wingdings3"):
+		return wingdingsOther, '•'
+	case strings.HasPrefix(n, "wingdings"):
+		return wingdings, '•'
+	case strings.HasPrefix(n, "symbol"):
+		return symbolTable, 0
+	case strings.Contains(n, "dingbats"):
+		return zapfDingbats, '•'
+	}
+	return nil, 0
+}
+
+// wingdings: the arrows, bullets and marks of Wingdings that slides use.
+var wingdings = map[byte]rune{
+	0x6c: '●', 0x6d: '❍', 0x6e: '■', 0x6f: '□', 0x70: '◻', 0x71: '❑', 0x72: '❒', 0x73: '⬧', 0x74: '⧫', 0x75: '◆',
+	0x76: '❖', 0x77: '⬥', 0x9f: '•', 0xa0: '▪', 0xa1: '○', 0xa7: '▪', 0xa8: '◻', 0xd8: '➢', 0xdf: '←', 0xe0: '→',
+	0xe1: '↑', 0xe2: '↓', 0xe3: '↖', 0xe4: '↗', 0xe5: '↙', 0xe6: '↘', 0xe7: '←', 0xe8: '➔', 0xe9: '↑', 0xea: '↓',
+	0xef: '⇦', 0xf0: '⇨', 0xf1: '⇧', 0xf2: '⇩', 0xf3: '⬄', 0xf4: '⇳', 0xfb: '✗', 0xfc: '✓', 0xfd: '☒', 0xfe: '☑',
+	0x4a: '☺', 0x4b: '😐', 0x4c: '☹', 0x46: '☞', 0x45: '☜',
+}
+
+// wingdingsOther: the check marks of Wingdings 2; their other codes
+// are shapes and arrows, shown as a bullet.
+var wingdingsOther = map[byte]rune{0x50: '✓', 0x4f: '✗', 0x51: '✗', 0x52: '☑', 0x53: '☒', 0x54: '☒'}
+
+// zapfDingbats: the marks, bullets and arrows of ZapfDingbats.
+var zapfDingbats = map[byte]rune{
+	0x33: '✓', 0x34: '✔', 0x35: '✕', 0x36: '✖', 0x37: '✗', 0x38: '✘', 0x6c: '●', 0x6d: '❍', 0x6e: '■', 0x6f: '❏',
+	0x70: '❐', 0x71: '❑', 0x72: '❒', 0x73: '▲', 0x74: '▼', 0x75: '◆', 0x76: '❖', 0xd5: '➔', 0xd8: '➘', 0xd9: '➙',
+	0xda: '➚', 0xdb: '➛', 0xdc: '➜', 0xe0: '➠', 0xe8: '➨',
+}
+
+// symbolTable is Adobe's Symbol encoding where it differs from ASCII.
+var symbolTable = func() map[byte]rune {
+	m := map[byte]rune{
+		0x22: '∀', 0x24: '∃', 0x27: '∋', 0x2a: '∗', 0x2d: '−', 0x40: '≅', 0x5c: '∴', 0x5e: '⊥', 0x60: '‾', 0x7e: '∼',
+		0xa1: 'ϒ', 0xa2: '′', 0xa3: '≤', 0xa4: '⁄', 0xa5: '∞', 0xa6: 'ƒ', 0xa7: '♣', 0xa8: '♦', 0xa9: '♥', 0xaa: '♠',
+		0xab: '↔', 0xac: '←', 0xad: '↑', 0xae: '→', 0xaf: '↓', 0xb0: '°', 0xb1: '±', 0xb2: '″', 0xb3: '≥', 0xb4: '×',
+		0xb5: '∝', 0xb6: '∂', 0xb7: '•', 0xb8: '÷', 0xb9: '≠', 0xba: '≡', 0xbb: '≈', 0xbc: '…', 0xc0: 'ℵ', 0xc1: 'ℑ',
+		0xc2: 'ℜ', 0xc3: '℘', 0xc4: '⊗', 0xc5: '⊕', 0xc6: '∅', 0xc7: '∩', 0xc8: '∪', 0xc9: '⊃', 0xca: '⊇', 0xcb: '⊄',
+		0xcc: '⊂', 0xcd: '⊆', 0xce: '∈', 0xcf: '∉', 0xd0: '∠', 0xd1: '∇', 0xd5: '∏', 0xd6: '√', 0xd7: '⋅', 0xd8: '¬',
+		0xd9: '∧', 0xda: '∨', 0xdb: '⇔', 0xdc: '⇐', 0xdd: '⇑', 0xde: '⇒', 0xdf: '⇓', 0xe0: '◊', 0xe1: '〈', 0xe5: '∑',
+		0xf1: '〉', 0xf2: '∫',
+	}
+	for i, r := range []rune("ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ") {
+		m[byte(0x41+i)] = r
+	}
+	for i, r := range []rune("αβχδεφγηιϕκλμνοπθρστυϖωξψζ") {
+		m[byte(0x61+i)] = r
+	}
+	return m
+}()
 
 // width is the advance of a code per 1 of font size.
 func (ft *pfont) width(c uint32) float64 {

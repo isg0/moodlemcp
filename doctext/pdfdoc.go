@@ -6,6 +6,7 @@ package doctext
 import (
 	"bytes"
 	"context"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -54,9 +55,19 @@ func readPDF(ctx context.Context, data []byte, lim Limits) (*Doc, error) {
 		p := newPageText(f, fonts)
 		p.run(f.contents(pg.d), pg.res, 0)
 		p.newline()
-		b.d.units[u-1].images = p.images
-		for _, t := range joinHyphens(p.lines) {
+		st := &b.d.units[u-1]
+		st.images, st.drawings, st.head = p.images, p.paths, largestLine(p.lines, p.heights)
+		if w, h, ok := f.boxSize(pg.box); ok && w > h {
+			b.d.landscape++
+		}
+		box, hasBox := f.box(pg.box)
+		lines, tags := joinHyphensTagged(p.lines, pageRegions(p.ys, box, hasBox))
+		for i, t := range lines {
+			from := len(b.d.lines)
 			b.add(t, u, 0)
+			for k := from; k < len(b.d.lines); k++ {
+				b.d.lines[k].region = tags[i]
+			}
 		}
 		unknown += p.unkn
 		known += p.known
@@ -76,11 +87,72 @@ func readPDF(ctx context.Context, data []byte, lim Limits) (*Doc, error) {
 	return b.finish(), nil
 }
 
-// page is a page dictionary with its (inherited) resources.
+// page is a page dictionary with its (inherited) resources and media
+// box.
 type page struct {
 	d   pdict
 	res pdict
+	box any
 }
+
+// box is a media box as x0, y0, x1, y1 (lower left, upper right).
+func (f *pdfFile) box(v any) (b [4]float64, ok bool) {
+	a := f.array(v)
+	if len(a) != 4 {
+		return b, false
+	}
+	n, ok := nums(resolveAll(f, a), 4)
+	if !ok {
+		return b, false
+	}
+	return [4]float64{min(n[0], n[2]), min(n[1], n[3]), max(n[0], n[2]), max(n[1], n[3])}, true
+}
+
+// boxSize is the width and height of a media box.
+func (f *pdfFile) boxSize(v any) (w, h float64, ok bool) {
+	b, ok := f.box(v)
+	return b[2] - b[0], b[3] - b[1], ok
+}
+
+func resolveAll(f *pdfFile, a []any) []any {
+	out := make([]any, len(a))
+	for i, v := range a {
+		out[i] = f.resolve(v)
+	}
+	return out
+}
+
+// largestLine is the line set in the largest font of a page, when that
+// stands out (at least titleScale of the font most of the text has) and
+// is short: a slide's title, wherever the content stream puts it.
+func largestLine(lines []string, heights []float64) string {
+	if len(lines) < 2 || len(heights) != len(lines) {
+		return ""
+	}
+	// The body size: the height that carries the most characters.
+	weight := map[float64]int{}
+	best, at := 0.0, -1
+	for i, l := range lines {
+		h := math.Round(heights[i]*2) / 2
+		weight[h] += utf8.RuneCountInString(l)
+		if heights[i] > best && utf8.RuneCountInString(l) <= 100 {
+			best, at = heights[i], i
+		}
+	}
+	body, most := 0.0, -1
+	for h, n := range weight {
+		if n > most || n == most && h < body {
+			body, most = h, n
+		}
+	}
+	if at < 0 || body <= 0 || best < body*titleScale {
+		return ""
+	}
+	return lines[at]
+}
+
+// titleScale: a title is set at least this much larger than the body.
+const titleScale = 1.25
 
 // pages walks the page tree in order; refs maps page object numbers to
 // page numbers (for bookmarks). Without a usable tree, every /Type /Page
@@ -89,8 +161,8 @@ func (f *pdfFile) pages() ([]page, map[int64]int) {
 	var out []page
 	refs := map[int64]int{}
 	seen := map[int64]bool{}
-	var walk func(v any, res pdict, depth int)
-	walk = func(v any, res pdict, depth int) {
+	var walk func(v any, res pdict, box any, depth int)
+	walk = func(v any, res pdict, box any, depth int) {
 		if depth > 64 || f.lim.MaxUnits > 0 && len(out) > f.lim.MaxUnits {
 			return
 		}
@@ -107,16 +179,19 @@ func (f *pdfFile) pages() ([]page, map[int64]int) {
 		if r := f.dict(d["Resources"]); r != nil {
 			res = r
 		}
+		if d["MediaBox"] != nil {
+			box = d["MediaBox"]
+		}
 		kids := f.array(d["Kids"])
 		if f.name(d["Type"]) == "Page" || kids == nil && d["Contents"] != nil {
 			if r, ok := v.(pref); ok {
 				refs[r.n] = len(out) + 1
 			}
-			out = append(out, page{d: d, res: res})
+			out = append(out, page{d: d, res: res, box: box})
 			return
 		}
 		for _, k := range kids {
-			walk(k, res, depth+1)
+			walk(k, res, box, depth+1)
 		}
 	}
 	root := f.dict(f.trailer["Root"])
@@ -130,7 +205,7 @@ func (f *pdfFile) pages() ([]page, map[int64]int) {
 		}
 	}
 	if root != nil {
-		walk(root["Pages"], nil, 0)
+		walk(root["Pages"], nil, nil, 0)
 	}
 	if len(out) > 0 {
 		return out, refs
@@ -145,7 +220,7 @@ func (f *pdfFile) pages() ([]page, map[int64]int) {
 	for _, n := range nums {
 		d := f.objs[n].(pdict)
 		refs[n] = len(out) + 1
-		out = append(out, page{d: d, res: f.dict(d["Resources"])})
+		out = append(out, page{d: d, res: f.dict(d["Resources"]), box: d["MediaBox"]})
 	}
 	return out, refs
 }
@@ -295,9 +370,24 @@ var reHyphenEnd = regexp.MustCompile(`\p{Ll}-$`)
 // rest on the next line when that starts in lower case ("Lösun-" and
 // "gen finden" make "Lösungen" and "finden").
 func joinHyphens(ls []string) []string {
+	out, _ := joinHyphensTagged(ls, nil)
+	return out
+}
+
+// joinHyphensTagged is joinHyphens of lines with a tag each (nil: none):
+// a joined line keeps the tag of its first part, the rest of a line its
+// own.
+func joinHyphensTagged(ls []string, tags []region) ([]string, []region) {
 	out := make([]string, 0, len(ls))
+	var outTags []region
+	tag := func(i int) region {
+		if i < len(tags) {
+			return tags[i]
+		}
+		return 0
+	}
 	for i := 0; i < len(ls); i++ {
-		l := ls[i]
+		l, t := ls[i], tag(i)
 		for i+1 < len(ls) && reHyphenEnd.MatchString(l) {
 			next := ls[i+1]
 			r, _ := utf8.DecodeRuneInString(next)
@@ -307,12 +397,38 @@ func joinHyphens(ls []string) []string {
 			word, rest, _ := strings.Cut(next, " ")
 			l = l[:len(l)-1] + word
 			if rest = strings.TrimSpace(rest); rest != "" {
-				out = append(out, l)
-				l = rest
+				out, outTags = append(out, l), append(outTags, t)
+				l, t = rest, tag(i+1)
 			}
 			i++
 		}
-		out = append(out, l)
+		out, outTags = append(out, l), append(outTags, t)
+	}
+	return out, outTags
+}
+
+// pageRegions tells for each line (by its baseline) whether it lies in
+// the top or bottom edgeShare of the page, or between (none when the
+// page's size is not known).
+func pageRegions(ys []float64, box [4]float64, ok bool) []region {
+	if !ok || box[3] <= box[1] {
+		return nil
+	}
+	h := box[3] - box[1]
+	out := make([]region, len(ys))
+	for i, y := range ys {
+		switch {
+		case y >= box[3]-h*edgeShare:
+			out[i] = regionTop
+		case y <= box[1]+h*edgeShare:
+			out[i] = regionBottom
+		default:
+			out[i] = regionMiddle
+		}
 	}
 	return out
 }
+
+// edgeShare is the part of a page's height at the top and at the bottom
+// where headers and footers are.
+const edgeShare = 0.1

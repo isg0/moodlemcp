@@ -55,7 +55,11 @@ is the `doctext` package; it works in memory and writes nothing to disk.
   little text. Then read one `section`, a range of `pages` ("3-10", "3-";
   in a text or code file the range counts lines), or `find` words
   (`mode: "find"` with `query`). Find ignores case and accents, so "prufung" finds
-  "Prüfung", and returns the section and a snippet for each hit.
+  "Prüfung"; an umlaut matches written out too ("Ueberlast" finds
+  "Überlast", "Strasse" finds "Straße"), as in `moodle_search`. It looks
+  for the phrase first (also across a line break), then for lines with
+  all of its words, then for all of them within three lines, and returns
+  the section and a snippet for each hit.
 - An outline of one entry per page or slide gives consecutive pages with
   the same title one entry over their range, and clips titles to 60
   characters. An outline of more than 120 entries keeps its upper levels
@@ -73,9 +77,21 @@ is the `doctext` package; it works in memory and writes nothing to disk.
 - **Noise is removed and named once in `removed`:** page or slide headers
   and footers that repeat on most pages (for example the lecturer, the
   university, "page n", the date), bare page numbers, the date, footer and
-  number placeholders of slides, and license headers in code. A word
-  hyphenated at the end of a line is joined again. Numbers, units,
-  formulas and code are kept exactly as they are.
+  number placeholders of slides, and license headers in code. In a PDF a
+  header or footer is found in the top or bottom tenth of the page,
+  wherever the content stream puts it, and a footer with and without its
+  page number counts as one; it is named without the number. Text a page
+  repeats from the page before (Beamer overlays, animation steps) is shown
+  once, on the last of those pages, whose marker names the range
+  (`[pages 5-9]`); reading one of the earlier pages reads that one. A word
+  hyphenated at the end of a line is joined again. Numbers, units and code
+  are kept as they are.
+- **Formulas** keep their structure where the file has it: Office math in
+  docx and pptx becomes linear LaTeX-like text (`\frac{1}{16}`,
+  `∑_{i=1}^{16}`, `x_i`, `K^{N×N}`, `\sqrt{2}`). In a PDF, smaller text set
+  a little higher or lower on the line becomes `^{…}` or `_{…}`; limits
+  set above or below a sum, fractions and matrices come out line by line,
+  so check formulas in a PDF against the page itself.
 - `partial: true` with `notes` says what could not be read: fonts that
   can't be decoded, an unsupported compression, a damaged part, the limits.
 
@@ -83,8 +99,8 @@ is the `doctext` package; it works in memory and writes nothing to disk.
 
 | Type | How it is read |
 | --- | --- |
-| PDF | Text per page in the order of the content stream, so columns stay whole. `[page n]` markers. The outline comes from the bookmarks; slide decks with few bookmarks also get one entry per page. Without bookmarks, the outline comes from exercises and numbered headings, else the first line of each page. Pages that are image-heavy, have little text or have no text (scans) are listed. ToUnicode maps, standard encodings, Differences and TeX fonts (OT1, T1) are decoded, as are ligatures and umlauts. PDFs encrypted with an empty user password are read; a PDF that needs a password is not. The answer estimates the cost of the original PDF (about 2,500 to 4,600 tokens per page as text and images). |
-| Slides (pptx, odp) | Per slide: the title, the text, the **speaker notes** (`Notes:`, often the explanation of the slide) and the alt texts of images. Slides keep the order of the presentation. Date, footer and slide number placeholders are left out. |
+| PDF | Text per page in the order of the content stream, so columns stay whole. `[page n]` markers. The outline comes from the bookmarks; slide decks with few bookmarks also get one entry per page. Without bookmarks, a slide deck (pages wider than high) gets one entry per slide, titled by its largest text; other PDFs get their exercises or numbered headings, with an entry per page under headings that are sparse, else the first line of each page. Numbered lines count as headings only when they make a plausible outline: quantities ("50 ms", "16 Bit", "1 RTT"), table of contents lines ("4 Modules 47"), pages with many numbered lines and list items ("1.", "2.", "1." again) are left out. Pages that are image-heavy (images or vector drawings such as diagrams, with little text), have little text or have no text (scans) are listed. ToUnicode maps, standard encodings, Differences and TeX fonts (OT1, T1) are decoded, as are ligatures and umlauts; Wingdings, Symbol and ZapfDingbats show their arrows, bullets and Greek letters, and a ligature glyph ("ti", "tt") that the file names as a single letter is read from its width. PDFs encrypted with an empty user password are read; a PDF that needs a password is not. The answer estimates the cost of the original PDF (about 2,500 to 4,600 tokens per page as text and images). |
+| Slides (pptx, odp) | Per slide: the title, the text, the **speaker notes** (`Notes:`, often the explanation of the slide) and the alt texts of images. Tables are compact Markdown rows (`\| a \| b \|`). Slides keep the order of the presentation. Date, footer and slide number placeholders are left out. |
 | Documents (docx, odt) | Heading styles make the outline (localized style names too, such as "Überschrift 1"). Paragraphs as lines, tables as compact Markdown rows, image alt texts, and footnotes at the end. |
 | RTF | The text of the document; font, color, style and list tables, document information, pictures, headers and footers and field instructions are left out (a field's result stays). Numbered headings and exercises make the outline, as in plain text. |
 | Spreadsheets (xlsx, ods) | Each sheet is a unit. Its heading gives its size and range ("Punkte (120 rows × 6 columns, A1:F121)"), and each row is a line `R12: a \| b \| c`. The outline adds a sample of the first rows of each sheet. Read cells with `cells` ("B2:D40", "2!A:C", "5:9"; without `2!` the first sheet). The default never returns a whole large sheet. The cells hold their computed values; with `as: "source"`, `cells` gives the formulas instead. A cut range ends with a `continue` value that names its sheet (`cells 2!A7:A50`, or `formulas 2!A7:A50` for formulas), so reading on stays on that sheet. A row has at most 16,384 columns (column XFD, as in Excel); a cell past a gap of more than 1,000 empty columns keeps its column. |

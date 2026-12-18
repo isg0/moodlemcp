@@ -195,7 +195,12 @@ func docxBody(b *builder, data []byte, styles map[string]int, prefix string) err
 	var cur strings.Builder
 	tb := docxTable{b: b}
 	level, inText := 0, false
+	var office officeXML
 	return xmlWalk(data, b.stop, func(t xml.Token) {
+		if text, taken := office.token(t); taken {
+			cur.WriteString(text)
+			return
+		}
 		switch e := t.(type) {
 		case xml.StartElement:
 			switch e.Name.Local {
@@ -417,12 +422,31 @@ func pptxText(data []byte, stop func() bool) (paras []pptxPara, images int, skip
 	title, noise, inText := false, false, false
 	// pic: inside a picture whose alt text is not read yet.
 	pic := false
+	var office officeXML
+	// A table's rows: the cells of the outermost table (tables counts
+	// the open ones), each row one paragraph "| a | b |".
+	var row []string
+	var cell strings.Builder
+	tables := 0
 	err = xmlWalk(data, stop, func(t xml.Token) {
+		if text, taken := office.token(t); taken {
+			cur.WriteString(text)
+			return
+		}
 		switch e := t.(type) {
 		case xml.StartElement:
 			switch e.Name.Local {
-			case "sp":
+			case "sp", "graphicFrame":
+				// A shape or a table after the title is not the title.
 				title, noise = false, false
+			case "tbl":
+				if tables++; tables == 1 {
+					row = row[:0]
+				}
+			case "tc":
+				if tables == 1 {
+					cell.Reset()
+				}
 			case "ph":
 				ty := attr(e, "type")
 				title = ty == "title" || ty == "ctrTitle"
@@ -450,11 +474,32 @@ func pptxText(data []byte, stop func() bool) (paras []pptxPara, images int, skip
 				pic = false
 			case "t":
 				inText = false
+			case "sp":
+				title, noise = false, false
 			case "p":
-				if strings.TrimSpace(cur.String()) != "" && !noise {
+				switch {
+				case tables > 0:
+					if text := strings.Join(strings.Fields(cur.String()), " "); text != "" {
+						if cell.Len() > 0 {
+							cell.WriteByte(' ')
+						}
+						cell.WriteString(text)
+					}
+				case strings.TrimSpace(cur.String()) != "" && !noise:
 					paras = append(paras, pptxPara{text: cur.String(), title: title})
 				}
 				cur.Reset()
+			case "tc":
+				if tables == 1 {
+					row = append(row, strings.ReplaceAll(cell.String(), "|", "\\|"))
+				}
+			case "tr":
+				if tables == 1 && len(row) > 0 {
+					paras = append(paras, pptxPara{text: "| " + strings.Join(row, " | ") + " |"})
+					row = row[:0]
+				}
+			case "tbl":
+				tables = max(tables-1, 0)
 			}
 		case xml.CharData:
 			if inText {

@@ -160,7 +160,7 @@ func TestPDFFontTables(t *testing.T) {
 		}
 	}
 	f := &pdfFile{objs: map[int64]any{}, ctx: t.Context()}
-	std := f.simpleEncoding(pdict{})
+	std, _ := f.simpleEncoding(pdict{})
 	if std[0x7e] != '~' || std[0x7f] != 0 {
 		t.Errorf("StandardEncoding 7e %q 7f %q", std[0x7e], std[0x7f])
 	}

@@ -63,13 +63,24 @@ func outline(d *Doc) []Section {
 	}
 	hs := explicitHeadings(d)
 	ex := exerciseHeadings(d.lines)
+	// A PDF of slides (most pages wider than high) without bookmarks:
+	// one entry per slide; numbered lines there are mostly the labels
+	// of diagrams.
+	slides := d.Kind == KindPDF && len(d.marks) == 0 && d.landscape*2 > len(d.units)
 	switch {
+	case slides:
+		hs = mergeExercises(unitHeadings(d), ex)
 	case len(hs) == 0 && len(ex) > 0:
 		hs = ex
 	case len(hs) == 0:
-		hs = numberedHeadings(d.lines)
+		hs = numberedHeadings(d)
 	default:
 		hs = mergeExercises(hs, ex)
+	}
+	if d.Kind == KindPDF && len(d.marks) == 0 && !slides {
+		// Headings found in the text of a PDF: sparse ones get the
+		// pages under them, so that no entry spans many pages.
+		hs = withPages(d, hs)
 	}
 	if len(hs) == 0 && d.Unit != UnitLine {
 		hs = unitHeadings(d)
@@ -143,12 +154,17 @@ func explicitHeadings(d *Doc) []heading {
 // reLeadNum is the number in front of a heading ("2.1 ").
 var reLeadNum = regexp.MustCompile(`^\s*\d+(?:\.\d+)*\.?\s+`)
 
-// withPages gives the pages of a PDF whose bookmarks are sparse (fewer
-// than one per two pages, as slide decks with section bookmarks have)
-// entries of their own under the bookmark they fall in.
+// withPages gives the pages of a PDF whose bookmarks (or, without
+// bookmarks, the headings found in its text) are sparse (fewer than one
+// per two pages, as slide decks with section bookmarks have) entries of
+// their own under the heading they fall in.
 func withPages(d *Doc, hs []heading) []heading {
 	slides := d.Unit == UnitSlide
-	if !slides && (d.Kind != KindPDF || len(d.marks) == 0 || len(d.units) < 2*len(d.marks)) {
+	n := len(d.marks)
+	if n == 0 {
+		n = len(hs)
+	}
+	if !slides && (d.Kind != KindPDF || n == 0 || len(d.units) < 2*n) {
 		return hs
 	}
 	sorted := slices.Clone(hs)
@@ -254,23 +270,103 @@ func mergeExercises(hs, ex []heading) []heading {
 	return out
 }
 
-// numberedHeadings finds short numbered lines ("2.3 Linear maps").
-func numberedHeadings(ls []line) []heading {
-	var hs []heading
-	for i, l := range ls {
+// numberedHeadings finds short numbered lines ("2.3 Linear maps") that
+// make a plausible outline: not a quantity ("50 ms", "16 Bit"), not a
+// line of a table of contents ("4 Simple Modules 47"), at most
+// maxNumberedPerUnit on a page, and chapter numbers that mostly rise.
+// Numbered list items ("1.", "2.", "1." again) are no headings beside
+// such chapters; numbers with a dot make the outline when they rise and
+// there are no others.
+func numberedHeadings(d *Doc) []heading {
+	type cand struct {
+		heading
+		n    int
+		dot  bool
+		unit int
+	}
+	var cs []cand
+	for i, l := range d.lines {
 		t := strings.TrimSpace(l.text)
 		m := reNumbered.FindStringSubmatch(t)
 		if m == nil || utf8.RuneCountInString(t) > 80 || strings.ContainsAny(t[len(t)-1:], ".,;:") ||
-			len(strings.Fields(t)) > 12 {
+			len(strings.Fields(t)) > 12 || reTOCLine.MatchString(t) {
 			continue
 		}
-		hs = append(hs, heading{line: i, level: strings.Count(m[1], ".") + 1, title: t})
+		rest := t[len(m[1]):]
+		dot := strings.HasPrefix(rest, ".")
+		word := strings.ToLower(strings.TrimFunc(strings.Fields(strings.TrimPrefix(rest, "."))[0], func(r rune) bool {
+			return !unicode.IsLetter(r)
+		}))
+		if unitWords[word] {
+			continue
+		}
+		first, _, _ := strings.Cut(m[1], ".")
+		n, _ := strconv.Atoi(first)
+		cs = append(cs, cand{heading{line: i, level: strings.Count(m[1], ".") + 1, title: t}, n, dot, l.unit})
 	}
-	if len(hs) < 2 {
+	if d.Unit != UnitLine {
+		// A page with many numbered lines holds a list or a diagram.
+		per := map[int]int{}
+		for _, c := range cs {
+			per[c.unit]++
+		}
+		cs = slices.DeleteFunc(cs, func(c cand) bool { return per[c.unit] > maxNumberedPerUnit })
+	}
+	rising := func(dot bool) (bool, bool) {
+		var ns []int
+		for _, c := range cs {
+			if c.level == 1 && c.dot == dot {
+				ns = append(ns, c.n)
+			}
+		}
+		up := 0
+		for i := 1; i < len(ns); i++ {
+			if ns[i] > ns[i-1] {
+				up++
+			}
+		}
+		return len(ns) > 0, len(ns) >= 2 && up*10 >= (len(ns)-1)*7
+	}
+	plainAny, plainOK := rising(false)
+	dotAny, dotOK := rising(true)
+	var hs []heading
+	for _, c := range cs {
+		switch {
+		case !c.dot && (plainOK || !plainAny):
+			hs = append(hs, c.heading)
+		case c.dot && plainOK && dotOK:
+			// Rising "N." beside chapters: a level below them.
+			c.level++
+			hs = append(hs, c.heading)
+		case c.dot && !plainAny && (dotOK || !dotAny):
+			hs = append(hs, c.heading)
+		}
+	}
+	if len(hs) < 2 || d.Unit != UnitLine && len(hs) > 2*len(d.units) {
 		return nil
 	}
 	return hs
 }
+
+// maxNumberedPerUnit is the most numbered headings a page may have.
+const maxNumberedPerUnit = 3
+
+// reTOCLine is a line of a table of contents: its title ends in a page
+// number, or dot leaders lead to one.
+var reTOCLine = regexp.MustCompile(`(?:\p{L}[)]?\s+\d{1,4}|\.{3,}\s*\d{1,4}|…\s*\d{1,4})$`)
+
+// unitWords are units of measure: "50 ms", "16 Bit", "1 RTT" are
+// quantities, not numbered headings.
+var unitWords = func() map[string]bool {
+	m := map[string]bool{}
+	for _, w := range strings.Fields("ms s sec sek min h std ns us µs μs ps bit bits byte bytes b kb mb gb tb kib mib gib " +
+		"kbit mbit gbit bps kbps mbps gbps rtt rtts hz khz mhz ghz m cm mm km nm kg g mg l ml v mv a ma w kw mw db dbm px pt x " +
+		"mal prozent percent pakete paket packets packet segmente segment segments frames frame tage tag days day wochen weeks " +
+		"jahre years euro eur usd punkte punkt points pkt p uhr bis to") {
+		m[w] = true
+	}
+	return m
+}()
 
 // flatTitle is the length of a title in a flat outline (one entry per
 // page or block), where titles are first lines rather than headings.
@@ -282,6 +378,7 @@ const flatTitle = 60
 func unitHeadings(d *Doc) []heading {
 	var hs []heading
 	var last string
+	run := 0
 	seen := map[int]bool{}
 	for i, l := range d.lines {
 		if seen[l.unit] || strings.TrimSpace(l.text) == "" {
@@ -289,16 +386,30 @@ func unitHeadings(d *Doc) []heading {
 		}
 		seen[l.unit] = true
 		title := strings.TrimSpace(l.text)
-		if l.unit >= 1 && l.unit <= len(d.units) && d.units[l.unit-1].title != "" {
-			title = d.units[l.unit-1].title
+		if l.unit >= 1 && l.unit <= len(d.units) {
+			title = cmpOr(d.units[l.unit-1].title, strings.TrimSpace(d.units[l.unit-1].head), title)
 		}
-		if title == last {
+		if title == last && run < maxRunRunes {
+			run += unitRunes(d, i)
 			continue
 		}
-		last = title
+		last, run = title, unitRunes(d, i)
 		hs = append(hs, heading{line: i, level: 1, title: clip(title, flatTitle)})
 	}
 	return hs
+}
+
+// maxRunRunes: pages of one title share an entry up to about 4,000
+// tokens; then the next page starts an entry of its own.
+const maxRunRunes = 16_000
+
+// unitRunes is the text of the unit that starts at line i.
+func unitRunes(d *Doc, i int) int {
+	n := 0
+	for k := i; k < len(d.lines) && d.lines[k].unit == d.lines[i].unit; k++ {
+		n += utf8.RuneCountInString(d.lines[k].text) + 1
+	}
+	return n
 }
 
 // blockLines is the size of an outline entry of a text without headings.
@@ -352,7 +463,7 @@ func (d *Doc) section(title string, level, start, end int) Section {
 	s.Preview = preview(d.lines[start:end], title)
 	if d.Unit != UnitLine {
 		for u := s.From; u <= s.To && u >= 1 && u <= len(d.units); u++ {
-			if st := d.units[u-1]; st.images > 0 && st.chars < imageText {
+			if st := d.units[u-1]; st.figure() && st.chars < imageText {
 				s.ImageHeavy = true
 				break
 			}
@@ -475,66 +586,130 @@ type Hit struct {
 	line    int
 }
 
-// Find looks for a phrase (case, accents and line breaks ignored); when
-// the phrase is not found, for lines that hold all of its words. It
-// returns at most limit hits and the number found.
+// Find looks for a phrase (case, accents and line breaks ignored; an
+// umlaut matches written out too, "ue" for "ü", and "ss" for "ß"); when
+// the phrase is not found, for lines that hold all of its words, then for
+// places that hold them within findWindow lines. It returns at most limit
+// hits and the number found.
 func (d *Doc) Find(query string, limit int) (hits []Hit, total int) {
-	q := strings.Join(strings.Fields(fold(query)), " ")
-	if q == "" {
+	f := newFinder(d, query)
+	if f == nil {
 		return nil, 0
 	}
-	folded := make([]string, len(d.lines))
-	for i, l := range d.lines {
-		folded[i] = strings.Join(strings.Fields(fold(l.text)), " ")
-	}
-	match := func(i int) int {
-		next := ""
-		if i+1 < len(folded) {
-			next = folded[i+1]
-		}
-		at := strings.Index(folded[i]+" "+next, q)
-		if at > len(folded[i]) {
-			return -1
-		}
-		return at
-	}
-	words := strings.Fields(q)
-	all := func(i int) int {
-		window := folded[i]
-		first := -1
-		for _, w := range words {
-			at := strings.Index(window, w)
-			if at < 0 {
-				return -1
-			}
-			if first < 0 || at < first {
-				first = at
-			}
-		}
-		return first
-	}
-	for _, f := range []func(int) int{match, all} {
+	for _, at := range []func(int) int{f.phrase, func(i int) int { return f.words(i, 1) }, func(i int) int { return f.words(i, findWindow) }} {
 		for i := range d.lines {
-			at := f(i)
-			if at < 0 {
+			pos := at(i)
+			if pos < 0 {
 				continue
 			}
 			total++
 			if limit > 0 && len(hits) >= limit {
 				continue
 			}
-			h := Hit{Unit: d.lines[i].unit, Snippet: snippet(d.lines[i].text, at, folded[i]), line: i}
+			h := Hit{Unit: d.lines[i].unit, Snippet: snippet(d.lines[i].text, pos, f.plain[i]), line: i}
 			if s := d.innermost(i); s != nil {
 				h.Section, h.Title = s.Index, s.Title
 			}
 			hits = append(hits, h)
 		}
-		if total > 0 || len(words) < 2 {
+		if total > 0 || len(strings.Fields(f.qs[0])) < 2 {
 			break
 		}
 	}
 	return hits, total
 }
+
+// finder holds a query and the lines of a document folded for Find: the
+// query and each line plainly (ü: u) and written out (ü: ue).
+type finder struct {
+	d            *Doc
+	qs           []string
+	plain, trans []string
+}
+
+func newFinder(d *Doc, query string) *finder {
+	f := &finder{d: d, qs: []string{strings.Join(strings.Fields(fold(query)), " ")}}
+	if f.qs[0] == "" {
+		return nil
+	}
+	if t := strings.Join(strings.Fields(foldTranslit(query)), " "); t != f.qs[0] {
+		f.qs = append(f.qs, t)
+	}
+	f.plain = make([]string, len(d.lines))
+	f.trans = make([]string, len(d.lines))
+	for i, l := range d.lines {
+		f.plain[i] = strings.Join(strings.Fields(fold(l.text)), " ")
+		f.trans[i] = strings.Join(strings.Fields(foldTranslit(l.text)), " ")
+	}
+	return f
+}
+
+// index finds s in line i (with the next line, for a phrase broken over
+// two, when joined), at a byte of the line's plain form, or -1.
+func (f *finder) index(i int, s string, joined bool) int {
+	for k, form := range [][]string{f.plain, f.trans} {
+		text := form[i]
+		if joined && i+1 < len(form) {
+			text += " " + form[i+1]
+		}
+		if at := strings.Index(text, s); at >= 0 && at <= len(form[i]) {
+			if k == 1 {
+				// Near enough for a snippet: the forms differ by a byte
+				// per umlaut.
+				at = min(at, len(f.plain[i]))
+			}
+			return at
+		}
+	}
+	return -1
+}
+
+// phrase finds the query in line i.
+func (f *finder) phrase(i int) int {
+	for _, q := range f.qs {
+		if at := f.index(i, q, true); at >= 0 {
+			return at
+		}
+	}
+	return -1
+}
+
+// words finds every word of the query in line i and the n-1 lines after
+// it (of its unit); a place counts at line i only when a word is there.
+func (f *finder) words(i, n int) int {
+	for _, q := range f.qs {
+		first, ok := -1, true
+		for _, w := range strings.Fields(q) {
+			at, k := f.word(i, n, w)
+			if at < 0 {
+				ok = false
+				break
+			}
+			if k == i && (first < 0 || at < first) {
+				first = at
+			}
+		}
+		if ok && first >= 0 {
+			return first
+		}
+	}
+	return -1
+}
+
+// word finds a word in line i or the n-1 lines after it: its place and
+// line, or -1.
+func (f *finder) word(i, n int, w string) (at, line int) {
+	d := f.d
+	for k := i; k < min(i+n, len(d.lines)) && (d.Unit == UnitLine || d.lines[k].unit == d.lines[i].unit); k++ {
+		if at := f.index(k, w, false); at >= 0 {
+			return at, k
+		}
+	}
+	return -1, -1
+}
+
+// findWindow is how many lines the words of a query may spread over.
+const findWindow = 3
 
 // innermost is the deepest section holding line i.
 func (d *Doc) innermost(i int) *Section {
@@ -585,6 +760,29 @@ func fold(s string) string {
 		b.WriteRune(r)
 	}
 	return b.String()
+}
+
+// foldTranslit is fold with ä, ö and ü written out (ae, oe, ue), as a
+// German text without umlauts has them.
+func foldTranslit(s string) string {
+	s = strings.ToLower(s)
+	if !strings.ContainsAny(s, "äöü\u0308") {
+		return fold(s)
+	}
+	var b strings.Builder
+	prev := rune(0)
+	for _, r := range s {
+		switch {
+		case r == 'ä' || r == 'ö' || r == 'ü':
+			b.WriteString(folds[r] + "e")
+		case r == '\u0308' && (prev == 'a' || prev == 'o' || prev == 'u'):
+			b.WriteByte('e')
+		default:
+			b.WriteRune(r)
+		}
+		prev = r
+	}
+	return fold(b.String())
 }
 
 var folds = func() map[rune]string {
@@ -682,6 +880,9 @@ func (d *Doc) Read(sel Selection, maxRunes int) (Chunk, error) {
 // marker heads the text of a unit in Read.
 func (d *Doc) marker(u int) string {
 	m := "[" + d.Unit + " " + strconv.Itoa(u)
+	if u >= 1 && u <= len(d.units) && d.units[u-1].overlayFrom > 0 {
+		m = "[" + d.Unit + "s " + strconv.Itoa(d.units[u-1].overlayFrom) + "-" + strconv.Itoa(u)
+	}
 	if u >= 1 && u <= len(d.units) && d.units[u-1].title != "" {
 		m += ": " + clip(d.units[u-1].title, 80)
 	}
@@ -712,6 +913,10 @@ func (d *Doc) lineRange(sel Selection) (start, end int, err error) {
 	}
 	if from > to || from > d.Units() {
 		return 0, 0, ErrRange
+	}
+	if to >= 1 && to <= len(d.units) && d.units[to-1].overlay > 0 {
+		// A page whose text a later page shows: read up to that one.
+		to = d.units[to-1].overlay
 	}
 	start = -1
 	for i, l := range d.lines {
