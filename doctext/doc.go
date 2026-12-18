@@ -319,16 +319,62 @@ func newBuilder(ctx context.Context, kind, unit string, lim Limits) *builder {
 	return &builder{d: &Doc{Kind: kind, Unit: unit}, lim: lim, ctx: ctx}
 }
 
+// reLatexitTag: the tags around a LaTeXiT payload, which figure programs
+// (draw.io, Keynote, Inkscape) write as text into a formula's label:
+// <latexit sha1_base64="...">AAAB...</latexit>.
+var reLatexitTag = regexp.MustCompile(`<latexit\b[^>]*>|</latexit>`)
+
+// minPayloadRun is the shortest run of the base64 alphabet without a
+// space read as an embedded payload: 120 characters are 90 bytes, longer
+// than any digest a text prints (SHA-512 is 88 characters in base64, 128
+// in hex, and hex has no mixed case) and than a line of a PEM key (64),
+// while a LaTeXiT or data-URI payload runs to hundreds.
+const minPayloadRun = 120
+
+// rePayloadRun is such a run (padding included).
+var rePayloadRun = regexp.MustCompile(`[A-Za-z0-9+/]{` + strconv.Itoa(minPayloadRun) + `,}={0,2}`)
+
+// dropPayloads removes from a line of extracted text the LaTeXiT tags and
+// the runs of base64 (minPayloadRun) that mix capitals, small letters and
+// digits, as encoded binary does and words, hex digests and numbers do
+// not; dropped tells whether it removed any. Other text stays, invisible
+// text included: a scanned page carries its recognized text that way.
+func dropPayloads(s string) (out string, dropped bool) {
+	if len(s) < minPayloadRun && !strings.Contains(s, "latexit") {
+		return s, false
+	}
+	out = reLatexitTag.ReplaceAllString(s, "")
+	out = rePayloadRun.ReplaceAllStringFunc(out, func(run string) string {
+		if strings.ContainsAny(run, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") && strings.ContainsAny(run, "abcdefghijklmnopqrstuvwxyz") &&
+			strings.ContainsAny(run, "0123456789") {
+			return ""
+		}
+		return run
+	})
+	if out == s {
+		return s, false
+	}
+	return strings.Join(strings.Fields(out), " "), true
+}
+
 // maxLineRunes is the longest line kept whole; longer ones are wrapped.
 const maxLineRunes = 1000
 
 // add appends text as lines of a unit (0 for line documents: each line
 // is its own unit), the first line a heading of level when level > 0.
+// A PDF's lines lose embedded payloads (dropPayloads); a line that held
+// nothing else goes.
 func (b *builder) add(text string, unit, level int) {
 	for i, t := range strings.Split(text, "\n") {
 		lv := level
 		if i > 0 {
 			lv = 0
+		}
+		if b.d.Kind == KindPDF {
+			var dropped bool
+			if t, dropped = dropPayloads(t); dropped && strings.TrimSpace(t) == "" {
+				continue
+			}
 		}
 		for _, part := range wrap(cleanLine(t)) {
 			b.addOne(part, unit, lv)

@@ -301,6 +301,10 @@ The first public release.
 - Capital letters of TeX's symbol fonts (cmsy, lmsy, rsfs), which is how
   `\mathcal` sets them, read as script capitals ("𝒢_n", "ℋ"). Markdown
   sidecars are written again.
+- LaTeXiT payloads that figure programs write into a formula's label
+  (`<latexit sha1_base64="...">AAAB...</latexit>`) and other base64 runs
+  of 120 characters or more leave PDF text; invisible text, such as the
+  recognized text of a scanned page, stays.
 
 ### Upgrading from a development build
 
