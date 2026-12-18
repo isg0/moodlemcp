@@ -117,7 +117,10 @@ course you name.
   of its activities or one of its own sections.
 - Files are read in memory with bounded readers (archive, PDF and
   decompression limits, one text budget, fuzz-tested) and never written
-  to disk or cached.
+  to disk. A small in-memory cache keeps a few extracted texts for ten
+  minutes and a file's course check for a minute, keyed by a keyed hash
+  of the site, the connection and the user's token, so it never answers
+  another user or site; it is gone when the server stops.
 - The file reads of one server (`moodle_read_file`, and `moodle_search`
   with `includeFiles`) share a memory budget: 64 MB by default,
   `tools.Options.FileReadBytes` for a host.

@@ -1175,7 +1175,10 @@ type recordingsOut struct {
 	Rooms               []roomItem `json:"rooms"`
 	RecordingsTruncated bool       `json:"recordingsTruncated,omitempty"`
 	RecordingsOmitted   int        `json:"recordingsOmitted,omitempty"`
-	Stored              bool       `json:"stored"`
+	// Note says that no course has a room, so an empty answer is not
+	// taken for a failure.
+	Note   string `json:"note,omitempty"`
+	Stored bool   `json:"stored"`
 }
 
 func (k *kit) recordingsTool() *Tool {
@@ -1225,6 +1228,9 @@ func (k *kit) recordingsTool() *Tool {
 				out.Rooms = append(out.Rooms, room)
 			}
 			out.failed(probs)
+			if len(rooms) == 0 {
+				out.Note = "no BigBlueButton rooms in the " + strconv.Itoa(len(names)) + map[bool]string{true: " course", false: " courses"}[len(names) == 1] + " looked at"
+			}
 			if len(reqs) > 0 && len(rooms) > maxRecordingsPerRun {
 				out.RecordingsTruncated, out.RecordingsOmitted = true, len(rooms)-maxRecordingsPerRun
 			}

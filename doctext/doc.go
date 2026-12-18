@@ -30,6 +30,7 @@ import (
 	"errors"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -135,16 +136,46 @@ type line struct {
 	// structure (heading styles, slide titles, Markdown or HTML
 	// headings, code declarations).
 	level int
+	// region is where on its page the line is, if known.
+	region region
 }
+
+// region is the part of a page a line is in.
+type region int8
+
+// Regions of a line (regionUnknown: the page's size is not known).
+const (
+	regionUnknown region = iota
+	regionTop
+	regionMiddle
+	regionBottom
+)
 
 // unitStat is what is known of one page, slide or sheet.
 type unitStat struct {
 	chars  int
 	images int
+	// drawings counts the painted vector paths (lines, curves, boxes)
+	// of a PDF page.
+	drawings int
 	// title is a heading of the unit itself (a slide title, a sheet
 	// name), if the format names one.
 	title string
+	// head is the line of a PDF page set in a larger font than the
+	// rest (its title), if one stands out.
+	head string
+	// overlay is the page that shows this page's text, which it repeats
+	// (overlays, animation steps); overlayFrom on that page is the first
+	// page whose text it shows.
+	overlay, overlayFrom int
 }
+
+// figure tells whether a unit shows an image or a vector drawing.
+func (u unitStat) figure() bool { return u.images > 0 || u.drawings >= drawingPaths }
+
+// drawingPaths: a page with this many painted paths shows a drawing (a
+// diagram), not only rules and boxes around text.
+const drawingPaths = 12
 
 // mark is a heading placed by the format at a unit (a PDF bookmark).
 type mark struct {
@@ -179,6 +210,8 @@ type Doc struct {
 	source bool
 	// sheets are the cells of a spreadsheet, per sheet (Cells).
 	sheets []grid
+	// landscape counts the PDF pages wider than high.
+	landscape int
 }
 
 // Units is the number of pages, slides or sheets; for a line document the
@@ -234,7 +267,7 @@ func (d *Doc) UnitInfos() []UnitInfo {
 	}
 	out := make([]UnitInfo, len(d.units))
 	for i, u := range d.units {
-		out[i] = UnitInfo{N: i + 1, Chars: u.chars, ImageHeavy: u.images > 0 && u.chars < imageText, LittleText: u.chars < littleText}
+		out[i] = UnitInfo{N: i + 1, Chars: u.chars, ImageHeavy: u.figure() && u.chars < imageText, LittleText: u.chars < littleText}
 	}
 	return out
 }
@@ -364,6 +397,9 @@ func (b *builder) finish() *Doc {
 	d := b.d
 	d.dropRepeats()
 	d.trimBlank()
+	if d.Kind == KindPDF {
+		d.collapseOverlays()
+	}
 	if d.Chars() <= len(d.lines) && (d.Kind == KindPDF || d.Unit != UnitLine) {
 		d.note(NoteNoText)
 	}
@@ -381,44 +417,62 @@ var reDigits = regexp.MustCompile(`\d+`)
 // for headers and footers.
 const edgeTop, edgeBottom = 2, 3
 
+// reTrailingNumber is the page number at the end of a header or footer
+// ("... · 12", "... 3/40").
+var reTrailingNumber = regexp.MustCompile(`[\s\-–—·•|:,.]*\d+(?:\s*(?:/|of|von)\s*\d+)?[\s\-–—·•|]*$`)
+
 // dropRepeats removes the headers and footers of pages and slides: a line
-// at the top or bottom of most units (numbers aside), and bare page
-// numbers there. Headings stay. What was removed is named once.
+// at the top or bottom of most units, and bare page numbers there.
+// Where a PDF page's size is known, top and bottom are the top and
+// bottom tenth of the page, wherever the line comes in the content
+// stream (office programs often write the footer first, or between the
+// labels of a diagram); else the first edgeTop and last edgeBottom
+// lines. A header must repeat exactly ("Thema 1", "Thema 2" are titles);
+// a footer's numbers do not count, and its page number may be missing.
+// Headings stay. What was removed is named once, without its number.
 func (d *Doc) dropRepeats() {
 	if d.Unit == UnitLine || len(d.units) < 2 {
 		return
 	}
-	// Footers often carry the page number: numbers do not count there.
-	// A header line must repeat exactly ("Thema 1", "Thema 2" are titles).
 	norm := func(s string, bottom bool) string {
+		s = fold(s)
 		if bottom {
-			s = reDigits.ReplaceAllString(s, "#")
+			// Numbers left out, separators at the end too: a footer
+			// with and without its page number is one.
+			s = strings.TrimRight(reDigits.ReplaceAllString(s, ""), " \t-–—·•|:,./")
 		}
-		return "b" + strconv.FormatBool(bottom) + strings.Join(strings.Fields(fold(s)), " ")
+		return "b" + strconv.FormatBool(bottom) + strings.Join(strings.Fields(s), " ")
 	}
-	type edgeLine struct {
-		key string
-	}
-	// The line indexes of each unit's edges.
 	byUnit := map[int][]int{}
 	for i, l := range d.lines {
 		if strings.TrimSpace(l.text) != "" {
 			byUnit[l.unit] = append(byUnit[l.unit], i)
 		}
 	}
-	edges := map[int]edgeLine{}
+	edges := map[int]string{}
 	count := map[string]int{}
 	for _, idx := range byUnit {
 		seen := map[string]bool{}
 		for k, i := range idx {
-			bottom := k >= max(len(idx)-edgeBottom, edgeTop)
-			if k < edgeTop || bottom {
-				n := norm(d.lines[i].text, bottom)
-				edges[i] = edgeLine{key: n}
-				if !seen[n] {
-					seen[n] = true
-					count[n]++
-				}
+			var top, bottom bool
+			switch d.lines[i].region {
+			case regionUnknown:
+				bottom = k >= max(len(idx)-edgeBottom, edgeTop)
+				top = k < edgeTop
+			case regionTop:
+				top = true
+			case regionBottom:
+				bottom = true
+			case regionMiddle:
+			}
+			if !top && !bottom {
+				continue
+			}
+			n := norm(d.lines[i].text, bottom)
+			edges[i] = n
+			if !seen[n] {
+				seen[n] = true
+				count[n]++
 			}
 		}
 	}
@@ -427,9 +481,8 @@ func (d *Doc) dropRepeats() {
 	named := map[string]bool{}
 	for i, l := range d.lines {
 		t := strings.TrimSpace(l.text)
-		e, isEdge := edges[i]
+		n, isEdge := edges[i]
 		if isEdge && l.level == 0 && t != "" {
-			n := e.key
 			pageNo := rePageNumber.MatchString(t)
 			if pageNo || len(byUnit) >= 3 && count[n] >= need {
 				if pageNo {
@@ -440,7 +493,11 @@ func (d *Doc) dropRepeats() {
 					if pageNo {
 						d.Removed = append(d.Removed, "page numbers")
 					} else {
-						d.Removed = append(d.Removed, "repeated header or footer: "+clip(t, 80))
+						shown := t
+						if strings.HasPrefix(n, "btrue") {
+							shown = cmpOr(strings.TrimSpace(reTrailingNumber.ReplaceAllString(t, "")), t)
+						}
+						d.Removed = append(d.Removed, "repeated header or footer: "+clip(shown, 80))
 					}
 				}
 				if l.unit >= 1 && l.unit <= len(d.units) {
@@ -452,6 +509,63 @@ func (d *Doc) dropRepeats() {
 		out = append(out, l)
 	}
 	d.lines = out
+}
+
+// collapseOverlays shows the text of consecutive pages that repeat it
+// once: a page whose lines all recur on the next page (Beamer overlays,
+// the steps of an animation) gives its text up to that page, which is
+// marked with the range of pages it stands for.
+func (d *Doc) collapseOverlays() {
+	type span struct{ start, end int }
+	at := map[int]span{}
+	for i, l := range d.lines {
+		s, ok := at[l.unit]
+		if !ok {
+			s.start = i
+		}
+		s.end = i + 1
+		at[l.unit] = s
+	}
+	norm := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	within := func(a, b span) bool {
+		have := map[string]int{}
+		for _, l := range d.lines[b.start:b.end] {
+			have[norm(l.text)]++
+		}
+		n := 0
+		for _, l := range d.lines[a.start:a.end] {
+			t := norm(l.text)
+			if t == "" {
+				continue
+			}
+			if have[t] == 0 {
+				return false
+			}
+			have[t]--
+			n += utf8.RuneCountInString(t)
+		}
+		return n >= 20
+	}
+	folded := map[int]bool{}
+	for u := len(d.units) - 1; u >= 1; u-- {
+		a, ok1 := at[u]
+		b, ok2 := at[u+1]
+		if !ok1 || !ok2 || !within(a, b) {
+			continue
+		}
+		folded[u] = true
+		holder := u + 1
+		if h := d.units[u].overlay; h > 0 {
+			holder = h
+		}
+		d.units[u-1].overlay = holder
+		d.units[holder-1].overlayFrom = u
+	}
+	if len(folded) == 0 {
+		return
+	}
+	d.lines = slices.DeleteFunc(d.lines, func(l line) bool { return folded[l.unit] })
+	d.removed("text repeated on the next page (overlays, animation steps): shown once, on the last of those pages")
 }
 
 // trimBlank drops runs of blank lines (keeping one) of line documents and
@@ -740,3 +854,23 @@ func utf16Text(b []byte, bigEndian bool) string {
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
+
+// Size estimates the bytes a Doc holds in memory: its text, the cells of
+// its sheets and a little per line and cell (a cache bounds its total).
+func (d *Doc) Size() int64 {
+	n := int64(len(d.units)) * 64
+	for _, l := range d.lines {
+		n += int64(len(l.text)) + 40
+	}
+	for _, g := range d.sheets {
+		for _, row := range g.cells {
+			for _, c := range row {
+				n += int64(len(c)) + slotCost
+			}
+		}
+		for _, f := range g.formulas {
+			n += int64(len(f)) + 48
+		}
+	}
+	return n
+}

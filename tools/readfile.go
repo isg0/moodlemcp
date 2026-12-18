@@ -135,7 +135,7 @@ func (k *kit) readFileTool() *Tool {
 			if k.reg != nil {
 				gate, decodes = k.reg.files, k.reg.decodes
 			}
-			return c.readFile(gate, decodes, in)
+			return c.readFile(k.reg, gate, decodes, in)
 		})
 	t.OutputSchema = outSchema[readFileOut]()
 	// The answer's attachments ride in the value (fileAnswer) through
@@ -173,10 +173,14 @@ var (
 	errTooLargeSend = inputError("the file is larger than 5 MB, the most sent as a file or image; read its text instead")
 )
 
+// findNote tells how to find more when the words of a query are not
+// found together.
+const findNote = "no place holds all these words within three lines; try one word"
+
 // formulasNote tells that a sheet has formulas and how to see them.
 const formulasNote = "cells show the computed values; cells with as \"source\" show the formulas"
 
-func (c *call) readFile(gate, decodes *fileGate, in readFileIn) (any, error) {
+func (c *call) readFile(reg *Registry, gate, decodes *fileGate, in readFileIn) (any, error) {
 	if err := c.allowed(in.CourseID); err != nil {
 		return nil, err
 	}
@@ -187,8 +191,24 @@ func (c *call) readFile(gate, decodes *fileGate, in readFileIn) (any, error) {
 	if in.Mode == "find" && strings.TrimSpace(in.Query) == "" {
 		return nil, errNeedQuery
 	}
-	if err := c.fileInCourse(in.CourseID, path); err != nil {
+	meta, err := c.checkedFileInCourse(reg, in.CourseID, path)
+	if err != nil {
 		return nil, err
+	}
+	// The text of a file read lately (by this user, at this version of
+	// the file) is answered without fetching the file again.
+	textKey, cacheable := "", false
+	if in.As == "" && meta.size > 0 {
+		textKey, cacheable = c.cacheKey(reg, "text-cache", path, in.Entry, meta.modified, meta.size)
+	}
+	if cacheable {
+		if ct, ok := reg.texts.get(textKey); ok {
+			out := readFileOut{CourseID: in.CourseID, File: ct.name, Bytes: ct.bytes, TestFile: doctext.IsTestFile(ct.name)}
+			if in.Entry != "" {
+				out.Entry, out.TestFile = in.Entry, doctext.IsTestFile(in.Entry)
+			}
+			return docAnswer(out, ct.doc, in)
+		}
 	}
 	// The registry's budget of file reads at once (SEC 3), held until
 	// the answer is made.
@@ -243,7 +263,27 @@ func (c *call) readFile(gate, decodes *fileGate, in readFileIn) (any, error) {
 	if in.As == "source" && d.Unit != doctext.UnitSheet {
 		return nil, errAsSource
 	}
+	if cacheable {
+		reg.texts.put(textKey, cachedText{doc: d, name: f.Name, bytes: len(f.Data)}, d.Size())
+	}
 	return docAnswer(out, d, in)
+}
+
+// checkedFileInCourse is fileInCourse, its result kept for a minute
+// (a file is often read in several calls in a row); only a file found
+// in the course is kept.
+func (c *call) checkedFileInCourse(reg *Registry, courseID int64, path string) (fileMeta, error) {
+	key, ok := c.cacheKey(reg, "course-file", courseID, path)
+	if ok {
+		if m, hit := reg.checks.get(key); hit {
+			return m, nil
+		}
+	}
+	m, err := c.fileInCourse(courseID, path)
+	if err == nil && ok {
+		reg.checks.put(key, m, 1)
+	}
+	return m, err
 }
 
 // originalAnswer sends the file itself, its estimate in the value (a
@@ -279,15 +319,21 @@ func pdfEstimate(n int) string {
 // an activity context of the course, or a section file (course/section)
 // of one of the course's sections (SEC 9). A link into another course's
 // context is refused like a file that is not linked at all.
-func (c *call) fileInCourse(courseID int64, path string) error {
+// It returns what the contents say of the file's version.
+func (c *call) fileInCourse(courseID int64, path string) (fileMeta, error) {
 	res, err := c.one(moodle.ContentsReq(courseID, 0))
 	if err != nil {
-		return err
+		return fileMeta{}, err
 	}
 	var secs []struct {
 		ID      int64 `json:"id"`
 		Modules []struct {
 			ContextID int64 `json:"contextid"`
+			Contents  []struct {
+				FileURL      string `json:"fileurl"`
+				FileSize     int64  `json:"filesize"`
+				TimeModified int64  `json:"timemodified"`
+			} `json:"contents"`
 		} `json:"modules"`
 	}
 	_ = json.Unmarshal(res.Raw, &secs)
@@ -296,7 +342,13 @@ func (c *call) fileInCourse(courseID int64, path string) error {
 	for _, s := range secs {
 		for _, m := range s.Modules {
 			if m.ContextID > 0 && m.ContextID == ctx {
-				return nil
+				var meta fileMeta
+				for _, f := range m.Contents {
+					if p, err := moodle.FilePath(c.ws.Base, f.FileURL); err == nil && p == path {
+						meta = fileMeta{modified: f.TimeModified, size: f.FileSize}
+					}
+				}
+				return meta, nil
 			}
 		}
 		if id, ok := sectionFile(path); ok && id == s.ID {
@@ -304,7 +356,7 @@ func (c *call) fileInCourse(courseID int64, path string) error {
 		}
 	}
 	if !ownSection {
-		return errFileNotInCourse
+		return fileMeta{}, errFileNotInCourse
 	}
 	found := false
 	walkStrings(res.Raw, func(s string) {
@@ -315,9 +367,9 @@ func (c *call) fileInCourse(courseID int64, path string) error {
 		}
 	})
 	if !found {
-		return errFileNotInCourse
+		return fileMeta{}, errFileNotInCourse
 	}
-	return nil
+	return fileMeta{}, nil
 }
 
 // sectionFile reads the section id of a section summary's file
@@ -418,9 +470,6 @@ func docAnswer(out readFileOut, d *doctext.Doc, in readFileIn) (any, error) {
 	if d.HasFormulas() {
 		out.Notes = append(slices.Clone(out.Notes), formulasNote)
 	}
-	if out.Cost > hintTokens {
-		out.Hint = readingHint
-	}
 	for _, u := range d.UnitInfos() {
 		if u.LittleText {
 			out.LittleText = append(out.LittleText, u.N)
@@ -451,6 +500,10 @@ func docAnswer(out readFileOut, d *doctext.Doc, in readFileIn) (any, error) {
 	out.Mode = mode
 	switch mode {
 	case "outline":
+		// The hint helps to plan the reading of a long document, once.
+		if out.Cost > hintTokens {
+			out.Hint = readingHint
+		}
 		sel, err := outlineSelection(in)
 		if err != nil {
 			return nil, err
@@ -482,6 +535,9 @@ func docAnswer(out readFileOut, d *doctext.Doc, in readFileIn) (any, error) {
 		}
 		hits, total := d.Find(in.Query, maxHits)
 		out.Query, out.Hits, out.Found = in.Query, hits, &total
+		if total == 0 && len(strings.Fields(in.Query)) > 1 {
+			out.Notes = append(slices.Clone(out.Notes), findNote)
+		}
 	default:
 		return readPart(out, d, in)
 	}
