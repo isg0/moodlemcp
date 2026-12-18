@@ -94,3 +94,46 @@ func TestPDFLetteredFrontMatterIsNoAppendix(t *testing.T) {
 		t.Errorf("no chapters: %v", got)
 	}
 }
+
+// An appendix whose heading names only its letter ("Appendix A" set over
+// "Glossary", as LaTeX sets a chapter) is titled "A Glossary" when the
+// title stands out or the table of contents names it; with a body line
+// after it and no such entry it keeps "Appendix A".
+func TestPDFBareAppendixGetsItsTitle(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, titleFont string
+		toc             []string
+		want            []entryLevel
+	}{
+		{"title stands out", large, nil, []entryLevel{{"A Glossary", 1}, {"B Tables of Units", 1}}},
+		{"contents name it", plain, []string{"A Glossary 6", "B Tables of Units 7"},
+			[]entryLevel{{"A Glossary", 1}, {"B Tables of Units", 1}}},
+		{"contents name it with the word", plain, []string{"Appendix A Glossary 6", "Appendix B Tables of Units 7"},
+			[]entryLevel{{"A Glossary", 1}, {"B Tables of Units", 1}}},
+		{"a body line follows", plain, nil, []entryLevel{{"Appendix A", 1}, {"Appendix B", 1}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			contents := append([]string{"1 Introduction 3", "2 Setup 4", "3 Operation 5"}, tc.toc...)
+			pages := []string{
+				headed(large, "User Manual", 1, bodyLines(1, 4)...),
+				headed(bold, "Contents", 2, contents...),
+				headed(large, "1 Introduction", 3, bodyLines(3, 6)...),
+				headed(large, "2 Setup", 4, bodyLines(4, 6)...),
+				headed(large, "3 Operation", 5, bodyLines(5, 6)...),
+			}
+			for i, title := range []string{"Glossary", "Tables of Units"} {
+				p := 6 + i
+				pages = append(pages, fmt.Sprintf("BT %s 72 720 Td (Appendix %c) Tj ET\nBT %s 72 690 Td (%s) Tj ET\n", large, 'A'+i,
+					tc.titleFont, title)+strings.Replace(textOps(bodyLines(p, 6)...), "760", "660", 1)+
+					fmt.Sprintf("BT /F1 9 Tf 300 30 Td (%d) Tj ET\n", p))
+			}
+			got := outlineEntries(extract(t, twoFontPDF(t, pages...)))
+			want := append([]entryLevel{{"1 Introduction", 1}, {"2 Setup", 1}, {"3 Operation", 1}}, tc.want...)
+			if fmt.Sprint(got) != fmt.Sprint(want) {
+				t.Errorf("outline\n got %v\nwant %v", got, want)
+			}
+		})
+	}
+}
