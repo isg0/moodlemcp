@@ -268,8 +268,8 @@ func (k *kit) callReadOnlyTool() *Tool {
 			"{courseid: 12} or core_completion_get_activities_completion_status {courseid: 12, userid: <your id>}. " +
 			"moodle_list_functions shows what is allowed and your user id. Write, administration, messaging and " +
 			"user lookup functions are refused before Moodle is asked, and so is any user id argument other than " +
-			"your own user id (0 and null too); a missing user id of the grade report is filled with yours. Answers lose tokens, e-mail addresses, profile pictures and other people's user ids; " +
-			"names and what else Moodle shows you stay. Answers above the output cap are cut.",
+			"your own user id (0 and null too); a missing user id of the grade report is filled with yours. Answers lose tokens, meeting passcodes, e-mail addresses (fields and in text), profile pictures and other people's user ids; " +
+			"names and what else Moodle shows you stay. Answers above the output cap are cut; curated tools answer shorter.",
 		InputSchema: obj(map[string]any{
 			"function":  map[string]any{"type": "string", "description": "web service function name", "pattern": "^[a-z0-9_]{3,100}$"},
 			"arguments": map[string]any{"type": "object", "description": "the function's parameters as JSON (lists and objects allowed)"},
@@ -480,7 +480,8 @@ func stripPeople(raw json.RawMessage, own int64) (json.RawMessage, error) {
 
 // stripPeopleValue removes from a decoded generic answer (numbers as
 // json.Number): e-mail addresses and profile pictures everywhere (keys
-// with email, profileimage or pictureurl, such as userpictureurl), other
+// with email, profileimage or pictureurl, such as userpictureurl, and
+// every address inside a text, mailto links included), other
 // people's user ids (userIDKey anywhere, the id of a person object, see
 // isPerson), the urls object of a person (profile page and picture), and
 // any field whose key or text links another user's profile page
@@ -492,6 +493,8 @@ func stripPeopleValue(v any, own int64) any {
 	var walk func(x any, parent string) any
 	walk = func(x any, parent string) any {
 		switch t := x.(type) {
+		case string:
+			return maskAddresses(t)
 		case []any:
 			out := t[:0]
 			for _, e := range t {
@@ -527,6 +530,20 @@ func stripPeopleValue(v any, own int64) any {
 		return x
 	}
 	return walk(v, "")
+}
+
+// reAddress finds an e-mail address in text (also after mailto:).
+var reAddress = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}`)
+
+// addressRemoved stands for an address taken out of a text.
+const addressRemoved = "[e-mail removed]"
+
+// maskAddresses replaces the e-mail addresses in s.
+func maskAddresses(s string) string {
+	if !strings.Contains(s, "@") {
+		return s
+	}
+	return reAddress.ReplaceAllString(s, addressRemoved)
 }
 
 // credentialKeys counts the keys of a decoded answer that name a

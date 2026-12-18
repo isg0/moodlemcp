@@ -890,6 +890,11 @@ func (cr *callRun) pending(ctx context.Context, res *Result, bind, token string,
 	return cr.finish(&Answer{Pending: pend}, OutcomePending, res.Requests)
 }
 
+// passcodeKeeper is an answer that keeps meeting passcodes: the user
+// asked for a meeting's link with its passcode (includePasscode). Every
+// other answer loses them (moodle.RedactValue).
+type passcodeKeeper interface{ keepsPasscodes() bool }
+
 // answer fits a handler's value into the output cap and redacts it: a
 // value far above the cap is trimmed to about 1.2 times the cap first, so
 // redaction never walks megabytes only to drop them; after redaction it
@@ -911,7 +916,11 @@ func (r *Registry) answer(value any, token string, partial bool) (json.RawMessag
 		// Trimmed above the cap: redaction may change the size a little.
 		trimLists(v, len(raw), pre)
 	}
-	v = moodle.RedactValue(v, token)
+	if pk, ok := value.(passcodeKeeper); ok && pk.keepsPasscodes() {
+		v = moodle.RedactValueKeepPasscodes(v, token)
+	} else {
+		v = moodle.RedactValue(v, token)
+	}
 	if partial {
 		top, ok := v.(map[string]any)
 		if !ok {

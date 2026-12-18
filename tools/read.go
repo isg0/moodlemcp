@@ -846,10 +846,30 @@ func activityCourses(acts []moodle.Activity) []int64 {
 // moodle_course_resources
 
 type resourcesIn struct {
-	CourseID int64    `json:"courseId,omitempty"`
-	Course   string   `json:"course,omitempty"`
-	Kinds    []string `json:"kinds,omitempty"`
-	Detail   string   `json:"detail,omitempty"`
+	CourseID        int64    `json:"courseId,omitempty"`
+	Course          string   `json:"course,omitempty"`
+	Kinds           []string `json:"kinds,omitempty"`
+	Detail          string   `json:"detail,omitempty"`
+	IncludePasscode bool     `json:"includePasscode,omitempty"`
+}
+
+// passcodeProp is the includePasscode argument: the user asked for a
+// meeting's link with its passcode.
+var passcodeProp = boolProp("keep meeting passcodes (removed by default); only when the user asks for them")
+
+// keepPasscodes is embedded in an answer that may keep meeting
+// passcodes (passcodeKeeper).
+type keepPasscodes struct{ keep bool }
+
+func (k keepPasscodes) keepsPasscodes() bool { return k.keep }
+
+// meetingURL is a link with its credentials removed, and its meeting
+// passcode too unless keep.
+func meetingURL(raw string, keep bool) string {
+	if keep {
+		return moodle.RedactURLKeepPasscodes(raw)
+	}
+	return moodle.RedactURL(raw)
 }
 
 type resourceItem struct {
@@ -869,6 +889,7 @@ type resourceItem struct {
 type resourcesOut struct {
 	zoned
 	answerMeta
+	keepPasscodes
 	readErrors
 	Pages         *[]resourceItem `json:"pages,omitempty"`
 	Resources     *[]resourceItem `json:"resources,omitempty"`
@@ -908,7 +929,8 @@ func (k *kit) resourcesTool() *Tool {
 			"course":   courseNameProp,
 			"kinds": map[string]any{"type": "array", "description": "which kinds (default all)", "uniqueItems": true,
 				"items": map[string]any{"type": "string", "enum": []string{"page", "resource", "url", "folder"}}},
-			"detail": detailProp(),
+			"detail":          detailProp(),
+			"includePasscode": passcodeProp,
 		}),
 		[]string{moodle.FnUsersCourses, moodle.FnPages, moodle.FnResources, moodle.FnURLs, moodle.FnFolders},
 		func(c *call, in resourcesIn) (any, error) {
@@ -928,7 +950,7 @@ func (k *kit) resourcesTool() *Tool {
 			}
 			var reqs []moodle.Req
 			var names []string
-			var out resourcesOut
+			out := resourcesOut{keepPasscodes: keepPasscodes{in.IncludePasscode}}
 			for _, kind := range kinds {
 				fn, ok := resourceKinds[kind]
 				if !ok {
@@ -981,7 +1003,7 @@ func (k *kit) resourcesTool() *Tool {
 						budget -= len([]rune(item.Content))
 					}
 					if kind == "url" {
-						item.Target = moodle.RedactURL(a.ExternalURL)
+						item.Target = meetingURL(a.ExternalURL, in.IncludePasscode)
 					}
 					list = append(list, item)
 				}
@@ -1085,9 +1107,15 @@ type roomItem struct {
 	CMID int64 `json:"cmid,omitempty"`
 }
 
+type recordingsIn struct {
+	courseOptIn
+	IncludePasscode bool `json:"includePasscode,omitempty"`
+}
+
 type recordingsOut struct {
 	zoned
 	answerMeta
+	keepPasscodes
 	readErrors
 	Rooms               []roomItem `json:"rooms"`
 	RecordingsTruncated bool       `json:"recordingsTruncated,omitempty"`
@@ -1098,9 +1126,9 @@ type recordingsOut struct {
 func (k *kit) recordingsTool() *Tool {
 	t := readTool(k, ToolRecordings, "Lecture recordings",
 		"The BigBlueButton rooms of one course or every course and their recordings: name, date and playback link; with detail full also the rooms' ids.",
-		obj(map[string]any{"courseId": optionalCourseProp, "course": courseNameProp, "detail": detailProp()}),
+		obj(map[string]any{"courseId": optionalCourseProp, "course": courseNameProp, "detail": detailProp(), "includePasscode": passcodeProp}),
 		[]string{moodle.FnUsersCourses, moodle.FnBBB, moodle.FnBBBRecordings},
-		func(c *call, in courseOptIn) (any, error) {
+		func(c *call, in recordingsIn) (any, error) {
 			id, err := c.courseByName(in.CourseID, in.Course)
 			if err != nil {
 				return nil, err
@@ -1121,7 +1149,7 @@ func (k *kit) recordingsTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
-			out := recordingsOut{Rooms: []roomItem{}}
+			out := recordingsOut{Rooms: []roomItem{}, keepPasscodes: keepPasscodes{in.IncludePasscode}}
 			var probs problems
 			for i, r := range rooms {
 				room := roomItem{CourseID: r.Course, Course: names[r.Course], Name: r.Name}
@@ -1136,7 +1164,7 @@ func (k *kit) recordingsTool() *Tool {
 					}
 					room.Recordings = []recordingItem{}
 					for _, rec := range recs {
-						room.Recordings = append(room.Recordings, recordingItem{Name: rec.Name, At: c.at(rec.At), Playback: moodle.RedactURL(rec.Playback)})
+						room.Recordings = append(room.Recordings, recordingItem{Name: rec.Name, At: c.at(rec.At), Playback: meetingURL(rec.Playback, in.IncludePasscode)})
 					}
 				}
 				out.Rooms = append(out.Rooms, room)
