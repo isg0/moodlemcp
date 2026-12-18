@@ -54,3 +54,54 @@ func TestPreviewHashIgnoresTheDisplayZone(t *testing.T) {
 		t.Error("hash ignores a changed detail")
 	}
 }
+
+// A preview's details hash by their Unix times wherever they are nested
+// (lists, maps, stamps by value or pointer), and a nil stamp counts as
+// none.
+func TestZoneFreeNestedTimes(t *testing.T) {
+	t.Parallel()
+	berlin := time.FixedZone("CET", 3600)
+	at := stamp(time.Unix(1_800_000_000, 0).In(berlin))
+	var none *stamp
+	got := zoneFree(map[string]any{
+		"zone": zoneName("Europe/Berlin"),
+		"list": []any{at, &at, none, "x"},
+		"deep": map[string]any{"at": at, "n": 3},
+	})
+	want := map[string]any{
+		"list": []any{int64(1_800_000_000), int64(1_800_000_000), nil, "x"},
+		"deep": map[string]any{"at": int64(1_800_000_000), "n": 3},
+	}
+	a, _ := json.Marshal(got)
+	b, _ := json.Marshal(want)
+	if string(a) != string(b) {
+		t.Errorf("zoneFree %s, want %s", a, b)
+	}
+}
+
+// Points round half away from zero to two decimals, negatives too.
+func TestRound2Signs(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[float64]float64{0.125: 0.13, -0.125: -0.13, 2.344: 2.34, -2.344: -2.34, 0: 0} {
+		if got := round2(in); got != want {
+			t.Errorf("round2(%v) = %v, want %v", in, got, want)
+		}
+	}
+}
+
+// An extension granted to the user shows in the status of an assignment
+// and of a write preview, as a time in the user's zone.
+func TestStatusShowsTheExtension(t *testing.T) {
+	t.Parallel()
+	var st moodle.SubmissionStatus
+	if err := json.Unmarshal([]byte(`{"lastattempt":{"gradingstatus":"notgraded","extensionduedate":1800000000,`+
+		`"submission":{"status":"draft","timemodified":1700000000}}}`), &st); err != nil {
+		t.Fatal(err)
+	}
+	if got := statusOf(&st, time.UTC)["extension"]; got == nil || got.(*stamp).Unix() != 1_800_000_000 {
+		t.Errorf("preview extension %v", got)
+	}
+	if got := submissionStatus(&st, false, time.UTC); got.Extension == nil || got.Extension.Unix() != 1_800_000_000 {
+		t.Errorf("status extension %v", got.Extension)
+	}
+}

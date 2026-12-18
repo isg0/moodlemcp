@@ -68,3 +68,31 @@ func TestWhatsNewCountsWhatTheUserSees(t *testing.T) {
 	}
 	e.conforms(tools.ToolWhatsNew, `{"courseId":12,"detail":"full"}`)
 }
+
+// A submission status Moodle does not give leaves the change as a
+// submission record: it may or may not be the user's.
+func TestWhatsNewUnreadStatusIsARecord(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	at := testmoodle.Now - 3600
+	e.f.Lock(func() {
+		e.f.Updates[testmoodle.CourseAlgo] = []map[string]any{
+			{"contextlevel": "module", "id": 521, "updates": []map[string]any{{"name": "submissions", "timeupdated": at, "itemids": []int64{4}}}},
+		}
+		e.f.Contents[testmoodle.CourseAlgo] = append(e.f.Contents[testmoodle.CourseAlgo], map[string]any{
+			"id": 9, "name": "Older", "section": 9, "modules": []map[string]any{
+				{"id": 521, "name": "Locked sheet", "instance": 67, "modname": "assign"},
+			}})
+		e.f.Status[67] = map[string]any{"exception": "required_capability_exception", "errorcode": "nopermissions"}
+	})
+	v := e.ok(tools.ToolWhatsNew, `{"courseId":12,"detail":"full"}`)
+	for _, a := range items(v, "activities") {
+		if a["name"] == "Locked sheet" {
+			if ch := list(a["changes"]); !slices.Equal(ch, []any{"submission record"}) {
+				t.Errorf("changes %v", ch)
+			}
+			return
+		}
+	}
+	t.Errorf("sheet missing: %v", v["activities"])
+}
