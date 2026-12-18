@@ -159,7 +159,7 @@ func (c *call) graphZone(st *graph.Store) *time.Location {
 // texts as they are.
 func graphError(err error) error {
 	for _, known := range []error{graph.ErrNoNode, graph.ErrKind, graph.ErrSelf, graph.ErrCycle, graph.ErrNotOwn, graph.ErrTopic, graph.ErrLang,
-		graph.ErrAliasTaken} {
+		graph.ErrAliasTaken, graph.ErrTaskType, graph.ErrTask, graph.ErrSheet} {
 		if errors.Is(err, known) {
 			return inputError(known.Error())
 		}

@@ -489,7 +489,8 @@ Details: [docs/tools.md](docs/tools.md#course-graph).
 ## Prompts
 
 Prompts are study workflows you pick in your client (in Claude Code from
-the `/` menu). They cost nothing in the tool list and only read. Each
+the `/` menu). They cost nothing in the tool list and only read Moodle
+(the pattern prompts also write the local course graph). Each
 tells the assistant which tools to call, how much to read, and to label
 every statement as "from the course material" (with its source), "from
 your notes" or "my inference". They never invent dates, rooms, points or
@@ -507,6 +508,8 @@ rules.
 | `attempt_review` | `task`*, `attempt`*, `course`, `solution` | Compares your own attempt step by step with a worked solution (given, or made and verified first): where it agrees, where it first diverges and why, checkpoints, rubric points, one next step |
 | `forum_digest` | `course`*, `forum` (a name, an id or `announcements`), `since` (`YYYY-MM-DD`) | Sums up a course's forums since a date (default the last 7 days): announcements, changed dates and rules, questions answered by staff (tutors and teachers, from the course's participant roles), open questions |
 | `week_plan` | `semester` | Plans the coming week across your courses: lectures and events, deadlines with their status, new material linked to the deadline it feeds and placed by when it is used (not by when it was uploaded), suggested work blocks |
+| `exercise_patterns` | `course`*, `term` (`current`, `all` or a semester) | Groups the course's exercise tasks by method across sheets and semesters: a method card per task type (when it appears, steps, traps, a worked example from the lecture), a practice plan (drill or understanding), the types recorded in the course graph; teaches open graded sheets, never solves them |
+| `exam_patterns` | `course`*, `examDate` (`YYYY-MM-DD`) | Weights the task types by old exams, exam rules and exam-prep quizzes, compares them with the sheets, names the gaps, and builds a mock exam with time and points and a study plan up to the exam |
 
 \* required.
 

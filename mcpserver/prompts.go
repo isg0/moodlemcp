@@ -4,6 +4,7 @@
 package mcpserver
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -24,10 +25,12 @@ import (
 )
 
 // Prompts are study workflows the user picks in the client (exam rules,
-// exam preparation, lectures, an exercise, a forum digest, a week plan).
+// exam preparation, lectures, an exercise, a forum digest, a week plan,
+// task patterns of sheets and exams).
 // They cost nothing in the tool list: each is a text that tells the model
 // which tools to call in which order, how much to read, and how to label
-// its sources. They read only; none names a write tool.
+// its sources. They read Moodle only; none names a Moodle write tool (the
+// pattern prompts write the local course graph, not Moodle).
 //
 // MCP sampling (the server asking the client's model for a summary, F-K 3)
 // is left out on purpose: protocol 2026-07-28, the revision this server
@@ -143,7 +146,7 @@ type promptArg struct {
 	date              bool     // a date as YYYY-MM-DD
 	values            []string // values offered as completions
 	strict            bool     // only the values are accepted (mode, format)
-	bad               string   // the error text for another value of a strict argument
+	bad               string   // the error text for another value of a strict argument, or a bad date
 }
 
 // promptDef is one prompt: its arguments and the text it builds.
@@ -247,6 +250,19 @@ func prompts() []promptDef {
 			args: []promptArg{{name: "semester", title: "Semester",
 				desc: `The semester ("WiSe 2026/27", "SoSe 2027"); default the current term.`}},
 			build: weekPlan},
+		{name: "exercise_patterns", title: "Exercise patterns",
+			desc: "Groups a course's exercise tasks by method across sheets (and semesters): a method card per task type, " +
+				"a practice plan, and the types recorded in the course graph; teaches open graded sheets, never solves them.",
+			args: []promptArg{argCourse, {name: "term", title: "Term",
+				desc:   `current (the default), all (earlier semesters too) or a semester ("SoSe 2026").`,
+				values: []string{termCurrent, termAll}}},
+			build: exercisePatterns},
+		{name: "exam_patterns", title: "Exam patterns",
+			desc: "Weights a course's task types by old exams, exam rules and exam-prep quizzes, compares them with the " +
+				"exercise sheets, names the gaps, and builds a mock exam and a study plan up to the exam.",
+			args: []promptArg{argCourse, {name: "examDate", title: "Exam date",
+				desc: "The exam date (YYYY-MM-DD); default the date in the exam rules.", date: true, bad: errArgExamDate}},
+			build: examPatterns},
 	}
 }
 
@@ -294,7 +310,8 @@ func promptHandler(d promptDef, have map[string]bool) mcp.PromptHandler {
 // ruleSignalsFor is the exam-signal rule for the prompts that weigh
 // topics, and a short caution for the others.
 func ruleSignalsFor(name string) string {
-	if name == "exam_prep" || name == "exam_rules" || name == "lecture_prep" || name == "lecture_review" || name == "exercise_create" {
+	if name == "exam_prep" || name == "exam_rules" || name == "lecture_prep" || name == "lecture_review" || name == "exercise_create" ||
+		name == "exam_patterns" {
 		return ruleSignals
 	}
 	return "Never present a guess about what is exam-relevant as a fact."
@@ -350,7 +367,7 @@ func promptArgs(d promptDef, in map[string]string) (map[string]string, error) {
 			}
 		}
 		if a.date && v != "" && !isDate(v) {
-			return nil, invalidParams(errArgSince)
+			return nil, invalidParams(cmp.Or(a.bad, errArgSince))
 		}
 		if a.strict && v != "" {
 			v = strings.ToLower(v)

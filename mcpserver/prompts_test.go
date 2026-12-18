@@ -18,12 +18,17 @@ import (
 // promptNames are the prompts the server offers.
 var promptNames = []string{
 	"exam_rules", "exam_prep", "lecture_prep", "lecture_review", "exercise_help", "exercise_solve", "exercise_create", "attempt_review", "forum_digest", "week_plan",
+	"exercise_patterns", "exam_patterns",
 }
 
 // laterTools are tools the prompts name that a registry may lack
 // (moodle_search). Once they are in the registry, the test checks them
 // like every other name.
 var laterTools = []string{"moodle_search"}
+
+// dataTools are the tools the prompts name that need a data folder, which
+// this fixture has not (the pattern prompts' download and graph steps).
+var dataTools = []string{tools.ToolDownload, tools.ToolGraphSync, tools.ToolGraphQuery, tools.ToolGraphWrite}
 
 // promptArgs are arguments that satisfy every prompt's required ones.
 func promptArgs(name string) map[string]any {
@@ -130,7 +135,7 @@ func TestPromptsNameOnlyExistingReadTools(t *testing.T) {
 		t.Fatalf("the prompts name only %d tools", len(names))
 	}
 	for n := range names {
-		if slices.Contains(laterTools, n) {
+		if slices.Contains(laterTools, n) || slices.Contains(dataTools, n) {
 			continue
 		}
 		tl, ok := fx.reg.Lookup(n)

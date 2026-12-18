@@ -33,7 +33,9 @@ cannot end its own quote.
 A prompt names the tools it would use that this server does not offer
 (for example under `--tools`), so the assistant skips those steps.
 
-The prompts only read: none names a write tool.
+The prompts only read Moodle: none names a Moodle write tool. The
+pattern prompts write the local course graph (`moodle_graph_write`, a file
+in your data folder), which is not Moodle.
 
 For long documents the prompts, like the server instructions, advise
 letting a small, fast model skim first (where the client allows it) and
@@ -46,10 +48,40 @@ request to the client.
 ## Arguments with listed values
 
 Arguments with listed values (`mode`, `format`, `kind`, `count`,
-`difficulty`, `solutions`, `solutionStyle`, `forum`) complete to them in
-clients that ask. `mode`, `format`, `kind`, `count`, `solutions` and
-`solutionStyle` refuse any other value; `difficulty` and `forum` also take
-free text.
+`difficulty`, `solutions`, `solutionStyle`, `forum`, `term`) complete to
+them in clients that ask. `mode`, `format`, `kind`, `count`, `solutions`
+and `solutionStyle` refuse any other value; `difficulty`, `forum` and
+`term` (a semester such as `SoSe 2026`) also take free text. Dates
+(`since`, `examDate`) must be `YYYY-MM-DD`.
+
+## Task patterns and the course graph
+
+`exercise_patterns` and `exam_patterns` are recipes, not fixed summaries:
+they tell the assistant how to read a course's sheets or exams and group
+the tasks by type, the method a task asks for rather than its wording.
+
+- **Reading.** Sheets and exams come from `moodle_course_resources`,
+  `moodle_assignments` and `moodle_search`. A file saved with
+  `moodle_download` is read from its Markdown sidecar `<file>.md` first;
+  otherwise `moodle_read_file` reads the outline and then the tasks.
+- **What you get.** `exercise_patterns`: one method card per type (when
+  it appears, steps, typical traps, a worked example from the lecture
+  material) and a practice plan, frequent and point-heavy types first,
+  each marked drill or understanding. `exam_patterns`: the exam rules
+  (duration, allowed aids, points), the types weighted by exam frequency
+  against the sheets, the gaps (asked in exams, barely practiced), a mock
+  exam with time and points, and a study plan up to `examDate`.
+- **The graph.** Both record the types with `moodle_graph_write`: op
+  `task_type` per method, op `task` per task (from its sheet's file,
+  activity or heading, with points and `exam: true` for an exam's task),
+  `of_type` links from tasks to types and `covers` links from types to
+  topics. `moodle_graph_query` with `ask: "task_types"` counts them per
+  course and semester; the Obsidian export puts them in `task_type/` with
+  the tag `moodlemcp/task_type`. Without a data folder the prompt names
+  the graph tools as not offered.
+- **Graded work.** For an open graded sheet, a graded quiz or a take-home
+  exam the assistant teaches the method with a different example and
+  never writes a finished solution or text to hand in.
 
 ## Templates
 

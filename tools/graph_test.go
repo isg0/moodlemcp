@@ -126,8 +126,10 @@ func TestGraphToolsOnlyWithDataFolder(t *testing.T) {
 }
 
 // The graph tools' share of the tool list (they are not in the default
-// list, which has no data folder). Measured 2026-12-15: 4 259 bytes; the
-// cap is 2% above.
+// list, which has no data folder). Measured 2026-12-15: 4 259 bytes;
+// task types and tasks (moodle_graph_write ops task_type and task,
+// moodle_graph_query ask task_types, 2026-12-18) brought them to 4 631;
+// the cap is 2% above.
 func TestGraphToolListSize(t *testing.T) {
 	t.Parallel()
 	e, _ := graphEnv(t, testmoodle.DefaultLine())
@@ -138,7 +140,7 @@ func TestGraphToolListSize(t *testing.T) {
 			n += len(raw)
 		}
 	}
-	const graphCap = 4_259 * 102 / 100
+	const graphCap = 4_631 * 102 / 100
 	if n > graphCap {
 		t.Errorf("graph tools: %d bytes, cap %d", n, graphCap)
 	}
