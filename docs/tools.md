@@ -220,6 +220,12 @@ file link from a moodlemcp answer.
 - `as` sends something other than text:
   - `original`: the file itself. Image content only for PNG, JPEG, GIF and
     WebP, judged by their bytes; every other file as an embedded resource.
+    With `pages` (`"7"`, `"3-5"`, `"4,9,12-14"`, at most 10), only those
+    pages of a PDF, as a new PDF without links, forms, bookmarks,
+    JavaScript or embedded files; the answer names the pages and the size
+    (`sentPages`, `sentBytes`). It works for a PDF over 5 MB when the pages
+    fit into 5 MB. Notes name the pages with little text or mostly
+    images, the ones worth looking at.
   - `image`: an image scaled to 1024 pixels.
   - `source`: an SVG's markup or a sheet's formulas.
 - A file linked from the course's contents is read only when the link
@@ -449,7 +455,7 @@ required unless marked; `detail` is `concise` or `full`.
 | `moodle_notifications` | `unread`, `since`, `limit`, `detail` |
 | `moodle_grading_queue` | `courseId` or `course`, `groupId` or `group`, `term`, `termFrom`, `termTo`, `detail` |
 | `moodle_assignment_submissions` | `courseId` or `course`, `assignmentId` or `assignment`, `groupId` or `group`, `only`, `detail` |
-| `moodle_read_file` | `courseId` and `fileUrl` (required), `mode` (`outline`, `find`, `read`), `query`, `section`, `pages`, `cells`, `entry`, `continue`, `as` (`original`, `image`, `source`), `detail` |
+| `moodle_read_file` | `courseId` and `fileUrl` (required), `mode` (`outline`, `find`, `read`), `query`, `section`, `pages`, `cells`, `entry`, `continue`, `as` (`original`, `image`, `source`; `original` with `pages` sends only those PDF pages), `detail` |
 | `moodle_search` | `query` (required), `courseId`, `term`, `semester`, `teacher`, `kinds` (`course`, `section`, `activity`, `label`, `page`, `discussion`, `file`), `sort` (`relevance`, `newest`), `includeFiles`, `limit`, `detail` |
 | `moodle_list_functions` | `filter`, `access` (`all`, `read`, `write`, `denied`) |
 | `moodle_describe_function` | `function` |

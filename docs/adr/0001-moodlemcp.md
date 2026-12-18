@@ -1225,3 +1225,52 @@ there, and GitLab is gone from them:
 - **Tests.** The fake release server serves GitHub's web and API paths and
   redirects every download to a second host, which must never see an
   `Authorization` header.
+
+## Addendum 2026-12-18: chosen PDF pages as a PDF
+
+A live test showed that about a fifth of a lecture deck's pages (about
+two fifths in decks built from animations) carry their content in
+diagrams that text extraction loses, and that a client such as Claude
+Code shows a PDF sent with `as: "original"` legibly. A whole deck is
+often over the 5 MB an answer carries, and costs thousands of tokens per
+page. So `moodle_read_file` sends chosen pages:
+
+- **The argument.** `as: "original"` with `pages` (the argument of a text
+  range) sends only those pages; for this use `pages` also takes a list
+  (`"4,9,12-14"`). At most 10 pages and 5 MB per answer; the original may
+  be up to the 10 MB read limit. No new `as` value: the answer is still
+  the original file, cut to pages. The answer names the pages
+  (`sentPages`), the size (`sentBytes`) and the cost estimate; the notes
+  of any answer on a PDF name its pages in `littleText` and `imageHeavy`
+  as the ones worth sending.
+- **The writer is our own.** `doctext/pdfpages.go` builds on the reader of
+  `doctext` (the object scan, object streams, decryption with the empty
+  password and the same `Limits`: object count, unpacked bytes, nesting,
+  the context's deadline). It never unpacks an image or font: streams are
+  copied with their filters as they are, so a subset needs no image
+  codecs, and the unpacking budget is spent only on reading the content
+  streams to find the resource names they use. A mature pure-Go library
+  (pdfcpu, Apache-2.0) would write subsets too, but it is a large
+  dependency for one function and depguard allows no new module for
+  shipped code without a decision of its own; the subset
+  needs only a copy of a closed set of objects, which the existing parser
+  already reads safely.
+- **Only the pages.** The new file is a fresh catalog and page tree with
+  each page's boxes, rotation, contents and (inherited) resources, and
+  the objects these reference, renumbered and walked with a visited set
+  (cycles end, a missing object becomes null). Resource categories keep
+  only the names the page's content mentions, so a deck that gives every
+  page all images does not send them all. Left behind on purpose: the
+  catalog (outline, names, open action, AcroForm), annotations (links,
+  form fields), `/AA`, `/A`, `/JS`, `/URI` and similar keys in any
+  dictionary, any dictionary of an action, annotation, file
+  specification, embedded file, page, page tree or catalog type, external
+  stream data (`/F`), streams with a crypt filter, metadata and
+  thumbnails. Strings are written in hex and names escaped, so nothing
+  of the input is copied as syntax.
+- **Tests.** Table tests with crafted files (actions and JavaScript in the
+  catalog, page, annotations and a font; embedded files; a form XObject
+  that draws itself; a page tree whose parent points to itself; missing
+  objects; a stream past the size cap; encrypted files from qpdf) and a
+  fuzz target whose every output must read back. Checked by hand on three
+  real lecture decks with qpdf `--check` and a rendered page.

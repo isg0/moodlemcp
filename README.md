@@ -415,7 +415,7 @@ name only, live, never stored:
 
 | Tool | What it returns |
 | --- | --- |
-| `moodle_read_file` | One course file as text: PDF, Word, slides with speaker notes, spreadsheets, OpenDocument, HTML, code, LaTeX, notebooks, archives and more. Large files come as an outline first, then in parts. See [docs/reading-files.md](docs/reading-files.md) |
+| `moodle_read_file` | One course file as text: PDF, Word, slides with speaker notes, spreadsheets, OpenDocument, HTML, code, LaTeX, notebooks, archives and more. Large files come as an outline first, then in parts; chosen PDF pages (diagrams, scans) can come as a small PDF to look at. See [docs/reading-files.md](docs/reading-files.md) |
 | `moodle_search` | Words in your courses: descriptions, text blocks, sections, activities, pages, forum discussions and file names; with `includeFiles` also inside files. Case, accents and written-out umlauts do not matter |
 
 **Discovery** (group `discovery`): `moodle_list_functions` shows the site,

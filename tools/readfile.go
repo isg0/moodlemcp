@@ -103,6 +103,11 @@ type readFileOut struct {
 	Continue string  `json:"continue,omitempty"`
 
 	Image *doctext.Image `json:"image,omitempty"`
+
+	// SentPages and SentBytes: the pages of a PDF sent as a new PDF (as
+	// original with pages) and its size.
+	SentPages []int `json:"sentPages,omitempty"`
+	SentBytes int   `json:"sentBytes,omitempty"`
 }
 
 func (k *kit) readFileTool() *Tool {
@@ -110,14 +115,14 @@ func (k *kit) readFileTool() *Tool {
 	t := readTool(k, ToolReadFile, "Read a course file",
 		"Read a course file as text: PDF, Office, slides with notes, sheets, text, code, LaTeX, notebooks, SVG, zip. "+
 			"Small files come whole, larger ones as an outline with ranges and token estimates; then read a section or pages, "+
-			"or find words; follow continue. as: original (the file), image (1024 px), source (SVG markup, formulas).",
+			"or find words; follow continue. as: original (the file; with pages only those PDF pages, at most 10), image (1024 px), source (SVG markup, formulas).",
 		obj(map[string]any{
 			"courseId": courseIDProp,
 			"fileUrl":  str("file link from a moodlemcp answer"),
 			"mode":     map[string]any{"type": "string", "enum": []string{"outline", "find", "read"}},
 			"query":    str("find these words"),
 			"section":  intProp("outline index", 1, 0),
-			"pages":    str("range, e.g. 3-10 (read, outline)"),
+			"pages":    str("range, e.g. 3-10 (read, outline); with as original also a list, 4,9,12-14"),
 			"cells":    str("sheet cells, e.g. 2!B2:D40"),
 			"entry":    str("zip entry"),
 			"continue": str("from the last answer"),
@@ -200,6 +205,8 @@ func (c *call) readFile(gate, decodes *fileGate, in readFileIn) (any, error) {
 	switch {
 	case kind == "image":
 		return imageAnswer(c.ctx, decodes, out, f, in.As)
+	case in.As == "original" && strings.TrimSpace(in.Pages) != "":
+		return c.pagesAnswer(out, f, kind, in.Pages)
 	case in.As == "original":
 		return c.originalAnswer(out, f, kind)
 	case in.As == "image" && kind == doctext.KindSVG:
@@ -421,6 +428,9 @@ func docAnswer(out readFileOut, d *doctext.Doc, in readFileIn) (any, error) {
 		if u.ImageHeavy {
 			out.ImageHeavy = append(out.ImageHeavy, u.N)
 		}
+	}
+	if h := visualPages(out); h != "" {
+		out.Notes = append(slices.Clone(out.Notes), h)
 	}
 	if d.Kind == doctext.KindCode || d.Kind == doctext.KindNotebook || d.Kind == doctext.KindLaTeX {
 		out.Markers = d.Markers(40)
