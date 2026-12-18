@@ -112,6 +112,9 @@ The first public release.
   and cuts off the mail footer glued to it, also from the stripped text
   of a content change, where only the words of the preferences link are
   left.
+- Removing a meeting passcode from HTML keeps the markup after it: the
+  value ends at a tag, quote or entity, and a second pass leaves
+  `[redacted]` alone instead of adding a stray `]`.
 
 ### Upgrading from a development build
 
