@@ -74,15 +74,14 @@ func (k *kit) graphQueryTool() *Tool {
 		"courseId": courseIDProp,
 		"courseIds": map[string]any{"type": "array", "description": "overlap: only these; task_types: also these",
 			"items": map[string]any{"type": "integer", "minimum": 1}},
-		"topic":  strProp("topic id or name, German or English", 2, 200),
+		"topic":  strProp("topic id or name", 2, 200),
 		"id":     strProp("node id", 3, 400),
 		"text":   strProp("words (any)", 2, 200),
 		"limit":  intProp("most items (default 30; node: 10 a group)", 1, maxGraphLimit),
 		"detail": detailProp(),
 	}, "ask")
 	return graphTool(k, ToolGraphQuery, "Query the course graph",
-		"Ask the local course graph (after moodle_graph_sync): topics, material across courses, overlap, exam practice, links, "+
-			"search, task types.",
+		"Ask the local course graph (after moodle_graph_sync).",
 		schema, Annotations{ReadOnly: true, Idempotent: true}, outSchema[graphQueryOut](), func(c *call, st *graph.Store, in graphQueryIn) (any, error) {
 			v, err := c.graphQuery(st, in, k.now().Unix())
 			if err != nil {
@@ -333,6 +332,7 @@ const (
 	opTask   = "task"
 	opType   = "task_type"
 	opRemove = "remove"
+	opFigure = "figure"
 )
 
 // maxGraphChanges caps the changes of one call.
@@ -358,6 +358,9 @@ type graphChange struct {
 	// each an id or a name (a name creates the node).
 	Type   string   `json:"type,omitempty"`
 	Topics []string `json:"topics,omitempty"`
+	// Page and Text of a figure (its kind in Kind).
+	Page int    `json:"page,omitempty"`
+	Text string `json:"text,omitempty"`
 }
 
 type graphWriteIn struct {
@@ -373,11 +376,15 @@ type graphResult struct {
 	// was none); Links counts the links remove took with the node.
 	Removed bool `json:"removed,omitempty"`
 	Links   int  `json:"links,omitempty"`
-	// Type and Topics: the ids a task was linked to; Replaced the types
-	// it had before (a task has one type).
+	// Type and Topics: the ids a task was linked to. Replaced: the types
+	// a task had before (a list; a task has one type), or true for a
+	// figure whose text was replaced.
 	Type     string   `json:"type,omitempty"`
 	Topics   []string `json:"topics,omitempty"`
-	Replaced []string `json:"replaced,omitempty"`
+	Replaced any      `json:"replaced,omitempty"`
+	// Sidecar: the Markdown sidecar of the figure's file was written
+	// again.
+	Sidecar bool `json:"sidecar,omitempty"`
 	// Moved: the task was on another anchor of its file before; Merged
 	// counts the copies of it (the same name in the same file) merged
 	// into it.
@@ -395,19 +402,21 @@ type graphWriteOut struct {
 
 func (k *kit) graphWriteTool() *Tool {
 	change := obj(map[string]any{
-		"op":    map[string]any{"type": "string", "enum": []string{opTopic, opLink, opUnlink, opAlias, opType, opTask, opRemove}},
+		"op":    map[string]any{"type": "string", "enum": []string{opTopic, opLink, opUnlink, opAlias, opType, opTask, opRemove, opFigure}},
 		"label": strProp("name", 2, 200),
-		"from":  strProp("node id; task: its sheet", 3, 400),
+		"from":  strProp("node id; task: its sheet; figure: file", 3, 400),
 		"to":    strProp("node id", 3, 400),
-		"kind": map[string]any{"type": "string", "enum": []string{graph.EdgeCovers, graph.EdgePrereq, graph.EdgeSame, graph.EdgeOfType},
-			"description": "covers: to topic; of_type: task to type; else topic to topic"},
+		"kind": map[string]any{"type": "string", "enum": append([]string{graph.EdgeCovers, graph.EdgePrereq, graph.EdgeSame, graph.EdgeOfType},
+			graph.FigureKinds...), "description": "covers: to topic; of_type: task to type; else topic to topic"},
+		"page":         map[string]any{"type": "integer", "minimum": 1},
+		"text":         map[string]any{"type": "string", "maxLength": graph.MaxFigureBytes, "description": "figure: Markdown"},
 		"type":         strProp("task: type id or name", 2, 400),
 		"topics":       map[string]any{"type": "array", "maxItems": 10, "description": "task: its type's topics", "items": map[string]any{"type": "string"}},
 		"points":       map[string]any{"type": "number", "minimum": 0},
 		"pointsSource": map[string]any{"type": "string", "enum": []string{graph.PointsDocument, graph.PointsAssignment}},
 		"doc":          map[string]any{"type": "string", "enum": graph.Docs, "description": "task: its document"},
 		"graded":       boolProp("task earns a grade"),
-		"confidence":   map[string]any{"type": "number", "minimum": 0, "maximum": 1, "description": "default 1"},
+		"confidence":   map[string]any{"type": "number", "minimum": 0, "maximum": 1},
 		"reason":       strProp("why (source)", 1, graph.MaxReasonRunes),
 		"term":         strProp("alias: other name", 2, 200),
 		"topic":        strProp("alias: topic id", 3, 400),
@@ -416,13 +425,13 @@ func (k *kit) graphWriteTool() *Tool {
 	}, "op")
 	schema := obj(map[string]any{"changes": map[string]any{"type": "array", "minItems": 1, "maxItems": maxGraphChanges, "items": change}}, "changes")
 	return graphTool(k, ToolGraphWrite, "Add topics and links to the course graph",
-		"Add to the local course graph (not Moodle): topics, task types, tasks, links, aliases; unlink/remove undo only these.",
+		"Add to the local course graph (not Moodle): topics, task types, tasks, links, aliases, figures; unlink/remove undo only these.",
 		schema, Annotations{Idempotent: true}, outSchema[graphWriteOut](), func(c *call, st *graph.Store, in graphWriteIn) (any, error) {
-			return c.graphWrite(st, in, k.now().Unix())
+			return c.graphWrite(k, st, in, k.now().Unix())
 		})
 }
 
-func (c *call) graphWrite(st *graph.Store, in graphWriteIn, now int64) (any, error) {
+func (c *call) graphWrite(k *kit, st *graph.Store, in graphWriteIn, now int64) (any, error) {
 	out := graphWriteOut{File: graphPath, Results: []graphResult{}}
 	for _, ch := range in.Changes {
 		r := graphResult{Op: ch.Op}
@@ -435,7 +444,15 @@ func (c *call) graphWrite(st *graph.Store, in graphWriteIn, now int64) (any, err
 		case opTask:
 			err = c.graphTask(st, ch, now, &r)
 		case opRemove:
-			err = c.graphRemove(st, ch, &r)
+			var source string
+			if source, err = c.graphRemove(st, ch, &r); err == nil && r.Removed {
+				r.Sidecar = c.figureSidecars(k, st, source)
+			}
+		case opFigure:
+			var source string
+			if source, err = c.graphFigure(k, st, ch, now, &r); err == nil {
+				r.Sidecar = c.figureSidecars(k, st, source)
+			}
 		case opLink, opUnlink:
 			err = c.graphNodesAllowed(st, ch.From, ch.To)
 			switch {
@@ -496,7 +513,10 @@ func (c *call) graphTask(st *graph.Store, ch graphChange, now int64, r *graphRes
 		typeID, _, err = st.AddTaskType(c.ctx, ch.Type, now)
 	}
 	if err == nil {
-		r.Replaced, err = st.SetType(c.ctx, r.ID, typeID, ch.Reason, now)
+		var was []string
+		if was, err = st.SetType(c.ctx, r.ID, typeID, ch.Reason, now); len(was) > 0 {
+			r.Replaced = was
+		}
 	}
 	r.Type = typeID
 	for i, t := range ch.Topics {
@@ -515,13 +535,14 @@ func (c *call) graphTask(st *graph.Store, ch graphChange, now int64, r *graphRes
 var errRemoveNeeds = inputError("remove needs from (a node id) or label (a task type's or topic's name)")
 
 // graphRemove removes a node the agent or the user wrote: from names it
-// by id, else label by the name of a task type, else of a topic.
-func (c *call) graphRemove(st *graph.Store, ch graphChange, r *graphResult) error {
+// by id, else label by the name of a task type, else of a topic. For a
+// figure it answers its file's path on Moodle (source).
+func (c *call) graphRemove(st *graph.Store, ch graphChange, r *graphResult) (source string, err error) {
 	id := ch.From
 	if id == "" {
 		key, _, ok := st.TopicKey(c.ctx, ch.Label)
 		if !ok {
-			return errRemoveNeeds
+			return "", errRemoveNeeds
 		}
 		id = graph.TaskTypeID(key)
 		if _, err := st.Get(c.ctx, id); err != nil {
@@ -529,12 +550,14 @@ func (c *call) graphRemove(st *graph.Store, ch graphChange, r *graphResult) erro
 		}
 	}
 	if it, err := st.Get(c.ctx, id); err == nil && !c.graphAllowed(it) {
-		return graph.ErrNoNode
+		return "", graph.ErrNoNode
+	}
+	if f, err := st.GetFigure(c.ctx, id); err == nil {
+		source = f.Source
 	}
 	r.ID = id
-	var err error
 	r.Removed, r.Links, err = st.Remove(c.ctx, id)
-	return err
+	return source, err
 }
 
 // graphRef is the node ref names: an existing node's id, which must be

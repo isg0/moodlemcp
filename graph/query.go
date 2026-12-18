@@ -457,11 +457,13 @@ func (s *Store) Stats(ctx context.Context) (Stats, error) {
 	return st, nil
 }
 
-// Snapshot reads the graph (stale nodes and edges only with stale): all
+// Snapshot reads the graph (stale nodes and edges only with stale; a
+// stale figure always, its file changed since it was described): all
 // of it, or with courseID what the course contains and the topics it
 // covers.
 func (s *Store) Snapshot(ctx context.Context, courseID int64, stale bool) ([]Node, []Edge, error) {
-	live := " AND n.stale = 0"
+	// A stale figure stays: its file changed, and its note says so.
+	live := " AND (n.stale = 0 OR n.kind = 'figure')"
 	if stale {
 		live = ""
 	}

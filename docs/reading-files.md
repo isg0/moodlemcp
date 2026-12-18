@@ -99,6 +99,13 @@ is the `doctext` package; it works in memory and writes nothing to disk.
   `⟨bar?⟩` marks a drawn bar that could be read neither as a fraction
   bar nor as an overline, so check formulas in a PDF against the page
   itself.
+- **Figures** are not text: a diagram, plot or a formula drawn as an
+  image reads as little or nothing. A client that looked at a page
+  (`as: "original"` with `pages`) can save its description with
+  `moodle_graph_write` op `figure`; then answers covering that page carry
+  it as `figures` (`source: "assistant"`, `stale: true` once the file
+  changed), and the Markdown sidecar quotes it after the page's marker.
+  moodlemcp itself calls no model and never renders the text.
 - `partial: true` with `notes` says what could not be read: fonts that
   can't be decoded, an unsupported compression, a damaged part, the limits.
 

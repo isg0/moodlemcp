@@ -121,7 +121,8 @@ func TestDownloadWritesMarkdownSidecars(t *testing.T) {
 	for _, want := range []string{
 		"# syllabus.pdf\n", sum, "Pages: 2", "the file is the source",
 		"<!-- page 1 -->\n## Course syllabus\nWeek one: graphs\n",
-		"<!-- page 2 -->\n> ", "moodle_read_file", `"courseId":13`, `"as":"original","pages":"2"`,
+		"<!-- page 2 -->\n> ", "moodle_read_file", `"courseId":13`, `"as":"original","pages":"2"`, `moodle_graph_write op "figure"`,
+		"Markdown version 7",
 	} {
 		if sum == "" || !strings.Contains(md, want) {
 			t.Errorf("sidecar lacks %q:\n%s", want, md)

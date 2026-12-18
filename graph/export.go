@@ -5,11 +5,13 @@ package graph
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -158,7 +160,7 @@ func AsMermaid(nodes []Node, edges []Edge) []byte {
 	lift := func(id string) string {
 		for range 4 {
 			k := byID[id].Kind
-			if k != KindFile && k != KindHeading && k != KindTask || parent[id] == "" {
+			if k != KindFile && k != KindHeading && k != KindTask && k != KindFigure || parent[id] == "" {
 				return id
 			}
 			id = parent[id]
@@ -307,9 +309,17 @@ func AsObsidian(nodes []Node, edges []Edge, loc *time.Location) []Note {
 	}
 	type link struct{ kind, dir, other string }
 	links := map[string][]link{}
+	byID := map[string]Node{}
+	for _, n := range nodes {
+		byID[n.ID] = n
+	}
+	figures := map[string][]Node{}
 	for _, e := range edges {
 		links[e.Src] = append(links[e.Src], link{e.Kind, "out", e.Dst})
 		links[e.Dst] = append(links[e.Dst], link{e.Kind, "in", e.Src})
+		if f, ok := byID[e.Dst]; ok && e.Kind == EdgeContains && f.Kind == KindFigure {
+			figures[e.Src] = append(figures[e.Src], f)
+		}
 	}
 	wiki := func(id string) string {
 		return "[[" + target[id] + "|" + linkText(clipRunes(labels[id], 120)) + "]]"
@@ -336,8 +346,17 @@ func AsObsidian(nodes []Node, edges []Edge, loc *time.Location) []Note {
 			b.WriteString("exam: true\n")
 		}
 		fmt.Fprintf(&b, "tags: [moodlemcp/%s]\n---\n\n# %s\n", n.Kind, mdText(strings.Join(strings.Fields(n.Label), " ")))
-		if n.Stale {
+		switch {
+		case n.Kind == KindFigure:
+			b.WriteString(figureNote(n))
+		case n.Stale:
 			b.WriteString("\nNo longer in Moodle (stale).\n")
+		}
+		if fs := figures[n.ID]; len(fs) > 0 {
+			b.WriteString("\n## Figures\n")
+			for _, f := range sortFigures(fs) {
+				fmt.Fprintf(&b, "\n### %s\n%s", mdText(figureHead(f)), figureNote(f))
+			}
 		}
 		for _, h := range noteHeads {
 			var lines []string
@@ -353,4 +372,53 @@ func AsObsidian(nodes []Node, edges []Edge, loc *time.Location) []Note {
 		out = append(out, Note{Path: path[n.ID] + ".md", Data: []byte(b.String())})
 	}
 	return out
+}
+
+// figureProp reads a figure's page and kind.
+func figureProp(n Node) (page int, kind string) {
+	if v, ok := n.Props["page"].(float64); ok {
+		page = int(v)
+	}
+	kind, _ = n.Props["kind"].(string)
+	return page, kind
+}
+
+// figureHead names a figure: its kind and page.
+func figureHead(n Node) string {
+	page, kind := figureProp(n)
+	return "Page " + strconv.Itoa(page) + ", " + kind
+}
+
+// sortFigures orders a file's figures by page, then kind.
+func sortFigures(fs []Node) []Node {
+	slices.SortStableFunc(fs, func(a, b Node) int {
+		pa, ka := figureProp(a)
+		pb, kb := figureProp(b)
+		return cmp.Or(cmp.Compare(pa, pb), strings.Compare(ka, kb))
+	})
+	return fs
+}
+
+// figureNote is a figure's text in a note: in a fence longer than any
+// run of backticks in it, so Obsidian shows it as text and never renders
+// its Markdown, HTML or Mermaid; a stale one says that its file changed.
+func figureNote(n Node) string {
+	text, _ := n.Props["text"].(string)
+	fence, run := 3, 0
+	for _, r := range text {
+		if r == '`' {
+			run++
+			fence = max(fence, run+1)
+		} else {
+			run = 0
+		}
+	}
+	f := strings.Repeat("`", fence)
+	var b strings.Builder
+	b.WriteString("\nDescribed by the assistant from the page; the page is the source.\n")
+	if n.Stale {
+		b.WriteString("The file changed since (stale): check the page again.\n")
+	}
+	b.WriteString("\n" + f + "text\n" + text + "\n" + f + "\n")
+	return b.String()
 }

@@ -77,6 +77,17 @@ The first public release.
   files, so a client can show slides whose content is a diagram. It works
   for a PDF over 5 MB when the chosen pages fit into 5 MB, and the notes
   of a PDF name the pages with little text or mostly images.
+- Saved figure descriptions: after the model looked at a page,
+  `moodle_graph_write` op `figure` keeps its description of a figure or
+  formula (file, page, kind, Markdown text of at most 8 KB) as a `figure`
+  node, so later sessions reuse it instead of looking again. Writing the
+  same file, page and kind again replaces it (`replaced: true`); when the
+  file changes, the figure is marked stale, never deleted.
+  `moodle_read_file` answers carry the figures of the pages they cover
+  (`figures`, source `assistant`), the Markdown sidecar quotes them after
+  the page's marker (Markdown version 7), the search finds their text and
+  the Obsidian export shows them on the file's note. The pattern prompts
+  check saved figures first and save a figure once they looked at a page.
 
 ### Changed
 

@@ -33,7 +33,7 @@ import (
 const (
 	// markdownVersion is the generator version; a sidecar of an older
 	// one is written again.
-	markdownVersion = 6
+	markdownVersion = 7
 	// maxMarkdownBytes caps a sidecar (the reader keeps at most 32 MB of
 	// text).
 	maxMarkdownBytes = 64 << 20
@@ -67,10 +67,11 @@ type markdownSkip struct {
 	Reason string `json:"reason"`
 }
 
-// sidecars writes the sidecars of the files the download keeps and
-// records them in the manifest; wrote tells whether it wrote one.
+// sidecars writes the sidecars of the files the download keeps, with
+// the figures saved for them (figs, nil without a graph), and records
+// them in the manifest; wrote tells whether it wrote one.
 func (c *call) sidecars(k *kit, dl *datadir.Dir, man *manifest, items []*dlItem, shown func(string) string, full bool,
-	out *downloadOut,
+	out *downloadOut, figs *figureGraph,
 ) (wrote bool) {
 	counts := markdownCounts{}
 	lines := maxMarkdownSkippedConcise
@@ -89,7 +90,7 @@ func (c *call) sidecars(k *kit, dl *datadir.Dir, man *manifest, items []*dlItem,
 		if !ok || !slices.Contains(markdownExts, strings.ToLower(path.Ext(rel))) {
 			continue
 		}
-		done, reason := c.sidecar(k, dl, man, rel, e, it.course)
+		done, reason := c.sidecar(k, dl, man, rel, e, it.course, figs)
 		switch {
 		case reason != "":
 			counts.Skipped++
@@ -109,7 +110,9 @@ func (c *call) sidecars(k *kit, dl *datadir.Dir, man *manifest, items []*dlItem,
 
 // sidecar writes the sidecar of one file when it is missing or out of
 // date (done); reason says why it did not.
-func (c *call) sidecar(k *kit, dl *datadir.Dir, man *manifest, rel string, e manifestEntry, course int64) (done bool, reason string) {
+func (c *call) sidecar(k *kit, dl *datadir.Dir, man *manifest, rel string, e manifestEntry, course int64, figs *figureGraph) (done bool,
+	reason string,
+) {
 	md := rel + ".md"
 	if _, taken := man.Files[md]; taken {
 		return false, "a file from Moodle has the name of its Markdown file"
@@ -154,6 +157,7 @@ func (c *call) sidecar(k *kit, dl *datadir.Dir, man *manifest, rel string, e man
 		return false, reason
 	}
 	text := sidecarText(d, path.Base(rel), e, course, c.ws.Base.String()+moodle.FileScript+(&url.URL{Path: e.Source}).EscapedPath())
+	text = sidecarFigures(text, figs.of(e.Source), e.SHA256)
 	w, err := dl.Write(md, strings.NewReader(text), maxMarkdownBytes, mode)
 	if err != nil {
 		return false, diskReason(err)
@@ -185,7 +189,8 @@ func extractLocal(ctx context.Context, gate *fileGate, data []byte, name string)
 
 // sidecarText is a sidecar: a header (the file, its SHA-256, its pages,
 // where to fetch it), then the text (doctext.Markdown), with a line on
-// how to see each page that is mostly a figure.
+// how to see each page that is mostly a figure. sidecarFigures then
+// quotes the figures saved for its pages.
 func sidecarText(d *doctext.Doc, name string, e manifestEntry, course int64, fileURL string) string {
 	units := d.Unit + "s"
 	var b strings.Builder
@@ -212,7 +217,7 @@ func sidecarText(d *doctext.Doc, name string, e manifestEntry, course int64, fil
 		}
 		j, _ := json.Marshal(args) // strings and numbers only: it cannot fail
 		return "> " + strings.ToUpper(d.Unit[:1]) + d.Unit[1:] + " " + strconv.Itoa(n) + " is mostly a figure: " + how +
-			" with " + ToolReadFile + " " + string(j) + "."
+			" with " + ToolReadFile + " " + string(j) + ", then save what it shows with " + ToolGraphWrite + " op \"figure\"."
 	}))
 	return b.String()
 }

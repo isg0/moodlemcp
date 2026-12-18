@@ -159,7 +159,8 @@ func (c *call) graphZone(st *graph.Store) *time.Location {
 // texts as they are.
 func graphError(err error) error {
 	for _, known := range []error{graph.ErrNoNode, graph.ErrKind, graph.ErrSelf, graph.ErrCycle, graph.ErrDerived, graph.ErrNotOwn, graph.ErrTopic, graph.ErrLang,
-		graph.ErrAliasTaken, graph.ErrTaskType, graph.ErrTask, graph.ErrSheet} {
+		graph.ErrAliasTaken, graph.ErrTaskType, graph.ErrTask, graph.ErrSheet, graph.ErrFigureFile, graph.ErrFigurePage, graph.ErrFigureKind,
+		graph.ErrFigureText} {
 		if errors.Is(err, known) {
 			return inputError(known.Error())
 		}
@@ -228,11 +229,11 @@ type graphSyncOut struct {
 func (k *kit) graphSyncTool() *Tool {
 	props := termProps(termCurrent, map[string]any{
 		"courseId": optionalCourseProp,
-		"outlines": boolProp("read files' headings (default true)"),
+		"outlines": boolProp("read files' headings"),
 	})
 	t := readTool(k, ToolGraphSync, "Sync the course graph",
-		"Read courses into the local course graph (graph/moodle.db in the data folder): sections, activities, files and their "+
-			"headings, deadlines, exam rules, topics. What Moodle no longer has turns stale; the agent's additions stay.",
+		"Read courses into the local course graph: sections, activities, files, headings, deadlines, exam rules, topics. "+
+			"Gone items turn stale; the agent's additions stay.",
 		obj(filterProps(props)),
 		[]string{moodle.FnUsersCourses, moodle.FnContents, moodle.FnAssignments, moodle.FnQuizzes, moodle.FnCoursesByField},
 		func(c *call, in graphSyncIn) (any, error) { return c.graphSync(k, in) })
@@ -477,6 +478,7 @@ func (sy *graphSyncer) file(y *graph.Sync, course int64, cm string, mod moodle.M
 	kind := fileKind(f.FileName, mod.Name, secName)
 	practice := kind == kindSheet || kind == kindSolution || slices.Contains(practiceMods, mod.ModName)
 	prev, rules, known := y.FileSeen(id)
+	y.FileModified(id, f.TimeModified)
 	doc := doctext.Detect(f.FileName, f.MimeType, nil)
 	outline := sy.outlines && doc != "" && doc != "image" && doc != doctext.KindArchive
 	props := map[string]any{"size": f.FileSize, "kind": kind, "practice": practice, "modified": prev}

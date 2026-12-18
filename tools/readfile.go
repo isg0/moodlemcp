@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"regexp"
@@ -108,6 +110,20 @@ type readFileOut struct {
 	// original with pages) and its size.
 	SentPages []int `json:"sentPages,omitempty"`
 	SentBytes int   `json:"sentBytes,omitempty"`
+
+	// Figures are the saved descriptions of figures on the pages the
+	// answer covers (moodle_graph_write op figure).
+	Figures []fileFigure `json:"figures,omitempty"`
+
+	// source, sha and modified are the file read: its path on Moodle,
+	// the SHA-256 of the bytes ("" for a text kept from an earlier read)
+	// and Moodle's time (0 when unknown).
+	source   string
+	sha      string
+	modified int64
+	// pagesFrom and pagesTo are the range a read asked for (to 0: the
+	// end), 0 without one.
+	pagesFrom, pagesTo int
 }
 
 func (k *kit) readFileTool() *Tool {
@@ -146,6 +162,10 @@ func (k *kit) readFileTool() *Tool {
 		if res != nil {
 			if fa, ok := res.Value.(fileAnswer); ok {
 				res.Value, res.Attachments = fa.out, fa.attachments
+			}
+			if out, ok := res.Value.(readFileOut); ok {
+				k.readFigures(ctx, &out)
+				res.Value = out
 			}
 		}
 		return res, err
@@ -203,7 +223,8 @@ func (c *call) readFile(reg *Registry, gate, decodes *fileGate, in readFileIn) (
 	}
 	if cacheable {
 		if ct, ok := reg.texts.get(textKey); ok {
-			out := readFileOut{CourseID: in.CourseID, File: ct.name, Bytes: ct.bytes, TestFile: doctext.IsTestFile(ct.name)}
+			out := readFileOut{CourseID: in.CourseID, File: ct.name, Bytes: ct.bytes, TestFile: doctext.IsTestFile(ct.name),
+				source: path, modified: meta.modified}
 			if in.Entry != "" {
 				out.Entry, out.TestFile = in.Entry, doctext.IsTestFile(in.Entry)
 			}
@@ -220,7 +241,9 @@ func (c *call) readFile(reg *Registry, gate, decodes *fileGate, in readFileIn) (
 	if err != nil {
 		return nil, err
 	}
-	out := readFileOut{CourseID: in.CourseID, File: f.Name, Bytes: len(f.Data), TestFile: doctext.IsTestFile(f.Name)}
+	sum := sha256.Sum256(f.Data)
+	out := readFileOut{CourseID: in.CourseID, File: f.Name, Bytes: len(f.Data), TestFile: doctext.IsTestFile(f.Name),
+		source: path, sha: hex.EncodeToString(sum[:]), modified: meta.modified}
 	kind := doctext.Detect(f.Name, f.MIME, f.Data)
 	switch {
 	case kind == "image":
@@ -575,6 +598,7 @@ func readPart(out readFileOut, d *doctext.Doc, in readFileIn) (any, error) {
 			if sel.From, sel.To, err = parsePages(in.Pages); err != nil {
 				return nil, err
 			}
+			out.pagesFrom, out.pagesTo = sel.From, cmp.Or(sel.To, d.Units())
 		}
 		ch, err = d.Read(sel, maxReadRunes)
 	}
