@@ -641,7 +641,11 @@ Topics come from section names and headings, folded the way
   characters, or a verb or pronoun of a sentence (German or English, such
   as "is" or "we").
 
-`practice` ranks only what passes these rules.
+`practice` ranks only what passes these rules. When a server update
+changes them, the next sync runs the stored section names and headings
+through the new rules once (files are not read again): topics they no
+longer give turn stale, trimmed names are renamed, and `recleaned` in the
+answer counts both. The agent's topics, task types, tasks and links stay.
 
 Courses are picked like the other tools (`courseId`, `term`, `semester`,
 `teacher`). `outlines: false` skips the files. At most 30 files' outlines

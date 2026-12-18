@@ -214,8 +214,11 @@ type graphSyncOut struct {
 	Courses  []graphSyncCourse `json:"courses"`
 	Counts   graphCounts       `json:"counts"`
 	Outlines graphOutlines     `json:"outlines"`
-	Stats    graph.Stats       `json:"stats"`
-	Note     string            `json:"note,omitempty"`
+	// Recleaned counts the derived topics the current topic rules
+	// dropped or renamed in a graph made under older ones.
+	Recleaned int         `json:"recleaned,omitempty"`
+	Stats     graph.Stats `json:"stats"`
+	Note      string      `json:"note,omitempty"`
 }
 
 func (k *kit) graphSyncTool() *Tool {
@@ -259,6 +262,11 @@ func (c *call) graphSync(k *kit, in graphSyncIn) (any, error) {
 	}
 	defer func() { _ = st.Close() }()
 	out := graphSyncOut{File: graphPath, Term: view, Courses: []graphSyncCourse{}}
+	// Files that did not change keep their headings: under new topic
+	// rules their topics are derived again once.
+	if out.Recleaned, err = st.Reclean(c.ctx, now.Unix()); err != nil {
+		return nil, err
+	}
 	var probs problems
 	var reqs []moodle.Req
 	for _, co := range cs {

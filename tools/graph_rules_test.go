@@ -1,0 +1,65 @@
+// Copyright 2026 Alexander Butenschön
+// SPDX-License-Identifier: Apache-2.0
+
+package tools_test
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/isg0/moodlemcp/graph"
+	"github.com/isg0/moodlemcp/internal/testmoodle"
+	"github.com/isg0/moodlemcp/tools"
+)
+
+// A graph made under older topic rules is cleaned on the next sync,
+// though its files did not change: the answer counts what was cleaned,
+// the noise is gone, the agent's topic stays; a sync after that cleans
+// nothing.
+func TestGraphSyncRecleansAfterRulesChange(t *testing.T) {
+	t.Parallel()
+	e, root := graphEnv(t, testmoodle.DefaultLine())
+	v := graphCall(t, e, tools.ToolGraphSync, `{"courseId":13}`)
+	if _, ok := v["recleaned"]; ok {
+		t.Errorf("first sync recleaned: %v", v)
+	}
+	graphCall(t, e, tools.ToolGraphWrite, `{"changes":[{"op":"topic","label":"Relationenmodell"},
+		{"op":"link","from":"cm:901","to":"topic:relationenmodell","kind":"covers"}]}`)
+	// What an older server derived from the unchanged slides.
+	ctx := t.Context()
+	st, err := graph.Open(ctx, filepath.Join(root, "graph", "moodle.db"), strings.ToLower)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Write(ctx, testmoodle.Now, func(y *graph.Sync) {
+		y.Node(graph.Node{ID: "heading:file:901/folien.md#9", Kind: graph.KindHeading, Label: "Table of Content", CourseID: testmoodle.CourseDB})
+		y.Edge("file:901/folien.md", "heading:file:901/folien.md#9", graph.EdgeContains)
+		y.Node(graph.Node{ID: "topic:table of content", Kind: graph.KindTopic, Label: "Table of Content", Norm: "table of content",
+			Source: graph.SourceDerived})
+		y.Edge("heading:file:901/folien.md#9", "topic:table of content", graph.EdgeCovers)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetMeta(ctx, graph.MetaRules, "1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	v = graphCall(t, e, tools.ToolGraphSync, `{"courseId":13}`)
+	if v["recleaned"] != float64(1) || obj(v["outlines"])["unchanged"].(float64) == 0 {
+		t.Fatalf("sync after a rules change: %v", v)
+	}
+	q := graphCall(t, e, tools.ToolGraphQuery, `{"ask":"topics","courseId":13}`)
+	ids := map[string]bool{}
+	for _, it := range list(q["topics"]) {
+		ids[obj(it)["id"].(string)] = true
+	}
+	if ids["topic:table of content"] || !ids["topic:relationenmodell"] || !ids["topic:selektion"] {
+		t.Errorf("topics after the cleaning: %v", ids)
+	}
+	if v = graphCall(t, e, tools.ToolGraphSync, `{"courseId":13}`); v["recleaned"] != nil {
+		t.Errorf("a sync under the current rules recleaned: %v", v)
+	}
+}

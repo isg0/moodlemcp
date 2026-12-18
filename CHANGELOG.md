@@ -73,6 +73,9 @@ The first public release.
   ("Example continued"), bare task and example labels ("Task 1",
   "Übungsaufgabe") and a dangling "&", "und", "and", ":" or "-" at the
   end. Task type names pass the same filter.
+- `moodle_graph_sync` cleans a graph made under older topic rules once,
+  though its files did not change, and counts it in `recleaned`; the
+  agent's topics, task types and links stay.
 - `moodle_list_functions` names enrollment and messaging reads as areas
   that are never reached, not as writes.
 - Calendar events link to their activity: `moodle_calendar_events` and
