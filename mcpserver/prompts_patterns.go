@@ -42,7 +42,8 @@ const ruleNoSolution = "Graded work: for an open graded sheet (an assignment not
 func sidecar() string {
 	return fmt.Sprintf("Read each one's tasks: where the user downloaded it with %s, the Markdown sidecar \"<file>.md\" next to "+
 		"the file comes first (the client reads it in the data folder); otherwise %s with mode outline, then the tasks' "+
-		"sections or pages. Quote task text exactly.", tools.ToolDownload, toolReadFile)
+		"sections or pages. In the sidecar, \"<!-- page N -->\" lines give the page to cite, and a page marked as mostly a "+
+		"figure is read as PDF pages with %s. Quote task text exactly.", tools.ToolDownload, toolReadFile, toolReadFile)
 }
 
 // recordTypes is the step that writes the task types into the graph.
