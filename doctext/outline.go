@@ -348,7 +348,13 @@ func numberedHeadings(d *Doc) []heading {
 	if hs == nil {
 		hs = plainNumbered(d, cs)
 	}
-	if app := appendixHeadings(d, toc); len(app) > 0 {
+	after := len(d.lines)
+	for _, h := range hs {
+		if h.level == 1 {
+			after = h.line
+		}
+	}
+	if app := appendixHeadings(d, toc, after); len(app) > 0 {
 		hs = append(hs, app...)
 		slices.SortStableFunc(hs, func(a, b heading) int { return a.line - b.line })
 	}
@@ -570,6 +576,9 @@ func plainNumbered(d *Doc, cs []numCand) []heading {
 var (
 	// reAppendix: "Appendix A", "Anhang B: Tabellen", "Annex C – Data".
 	reAppendix = regexp.MustCompile(`^(?i:appendix|anhang|annex|anlage)\s+([A-Z])(?:\s*[:.–—-]?\s+\p{L}.*)?$`)
+	// reLetterHead: a heading numbered by a letter alone ("A Glossary",
+	// "B. Tables").
+	reLetterHead = regexp.MustCompile(`^([A-Z])\.?\s+\p{Lu}`)
 	// reLettered: "A.1 Terms", "B.2.3 Units".
 	reLettered = regexp.MustCompile(`^([A-Z])((?:\.\d{1,2}){1,3})\.?\s+\p{L}`)
 	// reEquation: a line with an equals sign or an operator between
@@ -580,15 +589,21 @@ var (
 	reTOCTail = regexp.MustCompile(`[\s.…]*\d{1,4}$`)
 )
 
-// appendixHeadings finds appendices (level 1: "Appendix A", "Anhang B")
-// and their numbered parts ("A.1", level 2; "A.1.2", level 3). An
-// appendix line stands out, the table of contents names it, or it opens
-// its page; a part stands out or the table of contents names it, and
-// its letter is the appendix it falls in or the table of contents names
-// it.
-func appendixHeadings(d *Doc, toc map[string]bool) []heading {
+// appendixHeadings finds appendices (level 1) and their numbered parts
+// ("A.1", level 2; "A.1.2", level 3). An appendix is numbered by its
+// letter: after the last numbered chapter (line after), a line that
+// stands out or opens its page and starts with a letter ("A Glossary",
+// "B. Tables"), when the letters run A, B, ... from the first, and a
+// single one only when it has lettered parts; a word before the letter
+// ("Appendix A", "Anhang B") is enough on its own anywhere. A part stands
+// out or the table of contents names it, and its letter is the appendix
+// it falls in or the table of contents names it.
+func appendixHeadings(d *Doc, toc map[string]bool, after int) []heading {
 	var hs []heading
 	letter, opened := "", map[int]bool{}
+	next := 'A'
+	var lettered []int // indices into hs of appendices by letter alone
+	parts := map[string]bool{}
 	for i, l := range d.lines {
 		t := unglue(strings.TrimSpace(l.text))
 		if t == "" || d.isRunning(t) {
@@ -607,7 +622,18 @@ func appendixHeadings(d *Doc, toc map[string]bool) []heading {
 		}
 		if m := reLettered.FindStringSubmatch(t); m != nil && strong && (m[1] == letter || toc[tocKey(t)]) {
 			hs = append(hs, heading{line: i, level: strings.Count(m[2], ".") + 1, title: t})
+			parts[m[1]] = true
+			continue
 		}
+		if m := reLetterHead.FindStringSubmatch(t); m != nil && i > after && (strong || opens) && m[1] == string(next) {
+			letter = m[1]
+			next++
+			lettered = append(lettered, len(hs))
+			hs = append(hs, heading{line: i, level: 1, title: t})
+		}
+	}
+	if len(lettered) == 1 && !parts[hs[lettered[0]].title[:1]] {
+		hs = slices.Delete(hs, lettered[0], lettered[0]+1)
 	}
 	return hs
 }

@@ -234,6 +234,11 @@ The first public release.
   ("10Configuring Simulations 221") places those chapters again: on a
   contents line a number of one to three digits glued to a capitalized
   word is read as number and title; elsewhere "3D" or "10Gbit" stay.
+- Appendices numbered only by their letter ("A Glossary", "B. Tables")
+  get outline entries in any language: after the numbered chapters,
+  headings whose letters run A, B, ... (or a single one with parts such
+  as "A.1") are appendices; a word before the letter ("Appendix A") is
+  still enough on its own.
 
 ### Upgrading from a development build
 
