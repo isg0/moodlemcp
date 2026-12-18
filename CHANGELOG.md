@@ -130,6 +130,10 @@ The first public release.
 - PDF sub- and superscripts need short text right after its base and
   within the line: a caption under a table cell no longer turns a whole
   row into one subscript (`CWR_{...}`).
+- Long manuals: a part of over about 4,000 tokens before the next
+  heading gets entries per run of pages instead of one giant entry, a
+  book's running header and a roman page number no longer title pages,
+  and `removed` names a header without words as such instead of `...`.
 
 ### Upgrading from a development build
 

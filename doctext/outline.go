@@ -95,7 +95,42 @@ func outline(d *Doc) []Section {
 		return a.level - b.level
 	})
 	hs = slices.CompactFunc(hs, func(a, b heading) bool { return a.line == b.line && a.title == b.title })
-	return sections(d, hs)
+	return sections(d, splitLarge(d, hs))
+}
+
+// splitLarge gives a part of a paged document that runs over
+// maxRunRunes before the next heading (front matter, a long appendix
+// after the last heading found) entries of its own, one per run of pages
+// up to that size, a level below its heading (level 1 before the first
+// heading). hs is sorted and stays so.
+func splitLarge(d *Doc, hs []heading) []heading {
+	if d.Unit == UnitLine || len(hs) == 0 {
+		return hs
+	}
+	var out []heading
+	split := func(start, end, level int) {
+		if textRunes(d.lines[start:end]) <= maxRunRunes {
+			return
+		}
+		acc := 0
+		for k := start; k < end; k++ {
+			if k > start && d.lines[k].unit != d.lines[k-1].unit && acc > 0 && acc+unitRunes(d, k) > maxRunRunes {
+				out = append(out, heading{line: k, level: level, title: clip(d.unitTitle(k), flatTitle)})
+				acc = 0
+			}
+			acc += utf8.RuneCountInString(d.lines[k].text) + 1
+		}
+	}
+	split(0, hs[0].line, 1)
+	for i, h := range hs {
+		out = append(out, h)
+		end := len(d.lines)
+		if i+1 < len(hs) {
+			end = hs[i+1].line
+		}
+		split(h.line, end, h.level+1)
+	}
+	return out
 }
 
 // explicitHeadings are the headings the format names: heading lines and
@@ -289,7 +324,7 @@ func numberedHeadings(d *Doc) []heading {
 		t := strings.TrimSpace(l.text)
 		m := reNumbered.FindStringSubmatch(t)
 		if m == nil || utf8.RuneCountInString(t) > 80 || strings.ContainsAny(t[len(t)-1:], ".,;:") ||
-			len(strings.Fields(t)) > 12 || reTOCLine.MatchString(t) {
+			len(strings.Fields(t)) > 12 || reTOCLine.MatchString(t) || d.isRunning(t) {
 			continue
 		}
 		rest := t[len(m[1]):]
@@ -385,10 +420,7 @@ func unitHeadings(d *Doc) []heading {
 			continue
 		}
 		seen[l.unit] = true
-		title := strings.TrimSpace(l.text)
-		if l.unit >= 1 && l.unit <= len(d.units) {
-			title = cmpOr(d.units[l.unit-1].title, strings.TrimSpace(d.units[l.unit-1].head), title)
-		}
+		title := d.unitTitle(i)
 		if title == last && run < maxRunRunes {
 			run += unitRunes(d, i)
 			continue
@@ -397,6 +429,26 @@ func unitHeadings(d *Doc) []heading {
 		hs = append(hs, heading{line: i, level: 1, title: clip(title, flatTitle)})
 	}
 	return hs
+}
+
+// unitTitle is the title of the unit whose first line is i: its own
+// title, else its largest line, else its first line, leaving out the
+// book's running headers and footers.
+func (d *Doc) unitTitle(i int) string {
+	u := d.lines[i].unit
+	var cands []string
+	if u >= 1 && u <= len(d.units) {
+		cands = append(cands, d.units[u-1].title, strings.TrimSpace(d.units[u-1].head))
+	}
+	for k := i; k < len(d.lines) && d.lines[k].unit == u; k++ {
+		cands = append(cands, strings.TrimSpace(d.lines[k].text))
+	}
+	for _, c := range cands {
+		if c != "" && !d.isRunning(c) {
+			return c
+		}
+	}
+	return strings.TrimSpace(d.lines[i].text)
 }
 
 // maxRunRunes: pages of one title share an entry up to about 4,000

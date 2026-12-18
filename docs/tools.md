@@ -222,7 +222,10 @@ file link from a moodlemcp answer.
 - Small files come whole. Larger ones answer an outline with ranges and
   token estimates. Then ask for a `section`, `pages`, `cells` or the hits
   of `mode: "find"`, with `continue` for the rest.
-- An outline of one entry per page joins pages of the same title. An
+- An outline of one entry per page joins pages of the same title; a
+  book's running header or a page number never titles a page. A part
+  of over about 4,000 tokens before the next heading (front matter, a
+  long appendix) gets entries per run of pages. An
   outline whose first level has more than 120 entries goes on with
   `continue`. `mode: "outline"` takes `pages` too.
 - `as` sends something other than text:
