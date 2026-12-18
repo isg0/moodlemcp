@@ -144,12 +144,12 @@ These are always on.
 | --- | --- |
 | `moodle_my_courses` | Your courses with your role, progress and dates; with `detail: "full"` also id number, category, completion, last access and teachers |
 | `moodle_course_contents` | Sections and activities of a course, files, dates, completion, restrictions. See below |
-| `moodle_assignments` | Assignments with your submission and grading status (this semester's courses, or one course) |
+| `moodle_assignments` | Assignments with your submission and grading status (this semester's courses, or one course); one graded on a scale says `scale` instead of a maximum |
 | `moodle_calendar_events` | Course, group and activity events around today |
 | `moodle_forum_discussions` | Forums of a course, or the discussions of one forum. See below |
 | `moodle_forum_posts` | The posts of one discussion |
 | `moodle_course_participants` | Names and roles only. See below |
-| `moodle_quizzes` | Quizzes with your best grade |
+| `moodle_quizzes` | Quizzes with your best grade; `unlimitedAttempts` where the quiz sets no limit |
 | `moodle_course_resources` | Pages, files, links and folders as activities, without the files' links (`moodle_course_contents` answers those); a kind the site does not offer says so in `pageError`, `resourceError`, `urlError` or `folderError` |
 | `moodle_my_groups` | Your groups per course |
 | `moodle_recordings` | BigBlueButton recordings |

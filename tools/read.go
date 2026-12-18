@@ -448,15 +448,18 @@ type assignStatus struct {
 }
 
 type assignItem struct {
-	ID       int64         `json:"id"`
-	CMID     int64         `json:"cmid"`
-	CourseID int64         `json:"courseId"`
-	Course   string        `json:"course,omitempty"`
-	Name     string        `json:"name"`
-	Opens    *stamp        `json:"opens,omitempty"`
-	Due      *stamp        `json:"due,omitempty"`
-	Cutoff   *stamp        `json:"cutoff,omitempty"`
-	MaxGrade float64       `json:"maxGrade"`
+	ID       int64  `json:"id"`
+	CMID     int64  `json:"cmid"`
+	CourseID int64  `json:"courseId"`
+	Course   string `json:"course,omitempty"`
+	Name     string `json:"name"`
+	Opens    *stamp `json:"opens,omitempty"`
+	Due      *stamp `json:"due,omitempty"`
+	Cutoff   *stamp `json:"cutoff,omitempty"`
+	// MaxGrade is the maximum in points; none for an assignment graded
+	// on a scale (Scale) or not graded.
+	MaxGrade *float64      `json:"maxGrade,omitempty"`
+	Scale    bool          `json:"scale,omitempty"`
 	Intro    string        `json:"intro,omitempty"`
 	Status   *assignStatus `json:"status,omitempty"`
 	// Detail full.
@@ -537,7 +540,8 @@ func (k *kit) assignmentsTool() *Tool {
 				intro := text(a.Intro, min(2000, max(budget, 0)))
 				budget -= len([]rune(intro))
 				item := assignItem{ID: a.ID, CMID: a.CMID, CourseID: a.Course, Course: names[a.Course], Name: a.Name, Opens: c.at(a.AllowFrom),
-					Due: c.at(a.DueDate), Cutoff: c.at(a.CutoffDate), MaxGrade: a.Grade, Intro: intro}
+					Due: c.at(a.DueDate), Cutoff: c.at(a.CutoffDate), Intro: intro}
+				item.MaxGrade, item.Scale = assignMax(a.Grade)
 				if isFull {
 					item.GradingDue, item.HandInStep = c.at(a.GradingDueDate), bool(a.SubmissionDrafts)
 				}
@@ -561,6 +565,18 @@ func (k *kit) assignmentsTool() *Tool {
 		})
 	t.OutputSchema = outSchema[assignmentsOut]()
 	return t
+}
+
+// assignMax is an assignment's maximum from Moodle's grade: points when
+// positive; a negative grade is a scale's id (scale true); 0 is no grade.
+func assignMax(grade float64) (points *float64, scale bool) {
+	switch {
+	case grade > 0:
+		return ptr(grade), false
+	case grade < 0:
+		return nil, true
+	}
+	return nil, false
 }
 
 // statusOf is the user's submission status as the write previews show
@@ -737,11 +753,14 @@ type quizItem struct {
 	Closes   *stamp `json:"closes,omitempty"`
 	// Due is the quiz's due date (Moodle 5.x; none in 4.5): late after
 	// it, while the quiz may stay open until Closes.
-	Due              *stamp   `json:"due,omitempty"`
-	TimeLimitSeconds int64    `json:"timeLimitSeconds,omitempty"`
-	AttemptsAllowed  int64    `json:"attemptsAllowed"`
-	MaxGrade         float64  `json:"maxGrade"`
-	BestGrade        *float64 `json:"bestGrade,omitempty"`
+	Due              *stamp `json:"due,omitempty"`
+	TimeLimitSeconds int64  `json:"timeLimitSeconds,omitempty"`
+	// AttemptsAllowed is the number of attempts; Moodle's 0 means
+	// unlimited (UnlimitedAttempts).
+	AttemptsAllowed   int64    `json:"attemptsAllowed,omitempty"`
+	UnlimitedAttempts bool     `json:"unlimitedAttempts,omitempty"`
+	MaxGrade          float64  `json:"maxGrade"`
+	BestGrade         *float64 `json:"bestGrade,omitempty"`
 	// Detail full.
 	Intro string `json:"intro,omitempty"`
 }
@@ -786,7 +805,7 @@ func (k *kit) quizzesTool() *Tool {
 			var probs problems
 			for i, q := range acts {
 				item := quizItem{ID: q.ID, CMID: q.CourseModule, CourseID: q.Course, Course: names[q.Course], Name: q.Name, Opens: c.at(q.TimeOpen),
-					Closes: c.at(q.TimeClose), Due: c.at(q.DueDate), TimeLimitSeconds: q.TimeLimit, AttemptsAllowed: q.Attempts, MaxGrade: q.Grade}
+					Closes: c.at(q.TimeClose), Due: c.at(q.DueDate), TimeLimitSeconds: q.TimeLimit, AttemptsAllowed: q.Attempts, UnlimitedAttempts: q.Attempts == 0, MaxGrade: q.Grade}
 				if isFull {
 					item.Intro = text(q.Intro, 1000)
 				}

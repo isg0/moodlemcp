@@ -59,6 +59,9 @@ The first public release.
   `needsAction`.
 - `moodle_admission_progress` marks a sheet closed without a submission
   `not_handed_in`, not `fail`, when no per-sheet minimum exists.
+- An assignment graded on a scale says `scale: true` instead of a
+  negative `maxGrade`, and a quiz without an attempts limit says
+  `unlimitedAttempts: true` instead of `attemptsAllowed: 0`.
 
 ### Upgrading from a development build
 
