@@ -1067,6 +1067,20 @@ func (c *call) searchInFiles(k *kit, idx *searchIndex, q searchQuery, probs *pro
 		if err != nil {
 			continue // not a file of this site
 		}
+		// A file read lately at this version: its text, without a
+		// download (textcache.go).
+		key, cacheable := "", size > 0
+		if cacheable {
+			key, cacheable = c.cacheKey(k.reg, "text-cache", path, "", f.file.TimeModified, size)
+		}
+		if cacheable {
+			if ct, ok := k.reg.texts.get(key); ok {
+				files.Read++
+				files.Names = append(files.Names, f.file.FileName)
+				hits = append(hits, c.fileHits(f, ct.doc, q)...)
+				continue
+			}
+		}
 		// The registry's budget of file reads (as moodle_read_file): the
 		// text inside files is an extra, so a search does not wait for it.
 		if !gate.tryAcquire(maxFileBytes) {
@@ -1094,6 +1108,9 @@ func (c *call) searchInFiles(k *kit, idx *searchIndex, q searchQuery, probs *pro
 		if err != nil {
 			probs.add(moodle.Clip(f.file.FileName, 200), docError(err))
 			continue
+		}
+		if cacheable {
+			k.reg.texts.put(key, cachedText{doc: d, name: data.Name, bytes: len(data.Data)}, d.Size())
 		}
 		hits = append(hits, c.fileHits(f, d, q)...)
 	}

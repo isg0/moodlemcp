@@ -392,6 +392,10 @@ type Registry struct {
 	// folder, session and token), for the registry's life.
 	approvedMu sync.Mutex
 	approved   map[string]bool
+	// texts are the extracted texts of recent file reads, checks the
+	// recent checks that a file belongs to a course (textcache.go).
+	texts  *lru[cachedText]
+	checks *lru[fileMeta]
 }
 
 // Defaults of Options.
@@ -432,7 +436,9 @@ func New(client *moodle.Client, opts Options) (*Registry, error) {
 		return nil, err
 	}
 	r := &Registry{client: client, opts: opts, byName: map[string]*Tool{}, confirm: c, files: newFileGate(opts.FileReadBytes),
-		decodes: newFileGate(1), transfers: newFileGate(downloadTransfers)}
+		decodes: newFileGate(1), transfers: newFileGate(downloadTransfers),
+		texts:  newLRU[cachedText](textCacheEntries, textCacheBytes, textCacheTTL, opts.Now),
+		checks: newLRU[fileMeta](checkCacheEntries, checkCacheEntries, checkCacheTTL, opts.Now)}
 	k := &kit{client: client, now: opts.Now, reg: r}
 	r.kit = k
 	ts := builtins(k)

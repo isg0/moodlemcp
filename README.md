@@ -542,8 +542,10 @@ The full version, with every limit:
   people's user ids. Each tool may call only the Moodle functions it
   declares.
 - **Course files come only from the course.** A file must belong to the
-  course you name. Files are read in memory with size limits and never
-  cached.
+  course you name. Files are read in memory with size limits. A few
+  extracted texts stay in memory for ten minutes, for the same user and
+  file version only, and are gone when the server stops
+  ([Reading course files](docs/reading-files.md#the-text-cache)).
 - **Tool filters pick tools, not data.** Use `--courses` to limit the data
   ([Configuration](#configuration)).
 - **Network.** Only public addresses over HTTPS by default, no redirects,

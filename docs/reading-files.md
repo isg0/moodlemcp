@@ -30,7 +30,9 @@ is the `doctext` package; it works in memory and writes nothing to disk.
 - Moodle sends a file with a `Content-Disposition` header and its errors
   without one, so a course's own JSON file that looks like an error answer
   is still read as a file.
-- Nothing is cached. Each call fetches the file again.
+- The text of a file read lately is kept in memory for a short while
+  (see [The text cache](#the-text-cache)), so reading a long file in
+  several calls fetches it once.
 - The reads of one server share a memory budget (64 MB by default): a
   read reserves 10 MB, the largest file it may fetch, before it
   downloads, and keeps it until its answer is made. A read that finds the
@@ -59,7 +61,8 @@ is the `doctext` package; it works in memory and writes nothing to disk.
   "Überlast", "Strasse" finds "Straße"), as in `moodle_search`. It looks
   for the phrase first (also across a line break), then for lines with
   all of its words, then for all of them within three lines, and returns
-  the section and a snippet for each hit.
+  the section and a snippet for each hit. When words are found nowhere
+  together, a note suggests trying one word.
 - An outline of one entry per page or slide gives consecutive pages with
   the same title one entry over their range, and clips titles to 60
   characters. An outline of more than 120 entries keeps its upper levels
@@ -70,10 +73,11 @@ is the `doctext` package; it works in memory and writes nothing to disk.
 - One answer carries at most about 16,000 characters (about 4,000
   tokens). A longer part ends with `continue`; pass that value back to get
   the rest.
-- An answer above about 8,000 tokens carries a `readingHint`: let a small,
-  fast model skim or summarize, and read the original parts yourself where
-  exactness matters (exercise text, method, notation, numbers, formulas,
-  exam rules).
+- The outline of a document of more than about 8,000 tokens carries a
+  `readingHint`: let a small, fast model skim or summarize, and read the
+  original parts yourself where exactness matters (exercise text, method,
+  notation, numbers, formulas, exam rules). Reads of a section, pages or
+  finds do not repeat it.
 - **Noise is removed and named once in `removed`:** page or slide headers
   and footers that repeat on most pages (for example the lecturer, the
   university, "page n", the date), bare page numbers, the date, footer and
@@ -205,7 +209,21 @@ The answers are fixed texts; none quotes Moodle's message or your input.
 | `this image format cannot be downscaled; only PNG, JPEG and GIF images can` | A BMP or WebP image with `as: "image"`; use `as: "original"` |
 | `other file reads use this server's budget for files at the moment; try again in a minute` | Other reads of the same server hold the file budget, or another picture is being scaled down; try again shortly |
 
-## Not offered
+## The text cache
 
-- A short-lived in-memory cache of extracted text between calls. Whether
-  it is needed is decided after the live test.
+Reading a long file takes several calls, and `moodle_search` with
+`includeFiles` reads the same files again. So the server keeps, in
+memory only:
+
+- the extracted text of the last files read: at most 8 files and 64 MB
+  in all, each for 10 minutes, the least recently used going first. An
+  entry is found by the file's link, its `timemodified` and its size from
+  the course's contents, so a changed file is read again. Files whose
+  contents give no size (a section summary's file) and reads with `as`
+  are not kept;
+- that a file belongs to its course, for 60 seconds: the check fetches
+  the course's contents, most of the time a read takes.
+
+Each key is a keyed hash of the site, the connection and the user's
+token: one user's entries never answer another user, connection or site.
+Nothing is written to disk; a restarted server starts empty.
