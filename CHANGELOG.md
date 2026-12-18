@@ -312,6 +312,11 @@ The first public release.
   cmsy's "△"), a ToUnicode entry that is a control character or space
   gives way to the glyph name too, and `go generate ./doctext` rebuilds
   the table.
+- In a TeX math font a glyph name the generated table reads wins over any
+  ToUnicode entry: pdfTeX writes its ToUnicode maps from one list for
+  every font, so \succapprox, \varkappa and \vartriangle read "⪸", "ϰ",
+  "▵" instead of "≿", "κ", "△". Outside TeX's math fonts the ToUnicode
+  map still wins.
 - Capital letters of TeX's symbol fonts (cmsy, lmsy, rsfs), which is how
   `\mathcal` sets them, read as script capitals ("𝒢_n", "ℋ"). Markdown
   sidecars are written again.

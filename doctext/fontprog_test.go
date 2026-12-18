@@ -445,9 +445,10 @@ func TestPDFMathFontBuiltinEncoding(t *testing.T) {
 }
 
 // What the PDF says wins over the font program: a named encoding, a
-// /Differences entry and a ToUnicode entry; a program in
-// StandardEncoding or with an unknown glyph name leaves the code as the
-// PDF's encoding reads it.
+// /Differences entry and, outside TeX's math fonts, a ToUnicode entry (in
+// a TeX math font a glyph name the TeX tables read wins over it,
+// TestTeXGlyphNameOverToUnicode); a program in StandardEncoding or with
+// an unknown glyph name leaves the code as the PDF's encoding reads it.
 func TestPDFFontProgramYields(t *testing.T) {
 	t.Parallel()
 	sy, sy1 := type1Prog("CMSY10", map[int]string{0x32: "element", 0x41: "nosuchglyph", 0x42: "lessequal"})
@@ -469,9 +470,13 @@ func TestPDFFontProgramYields(t *testing.T) {
 			return embedded(p, "Type1", "CMSY10", "FontFile", sy, 4, "/Encoding << /Differences [50 /two] >>", length)
 		}, "2A≤"},
 		{"tounicode", func(p *pdfB) string {
-			return embedded(p, "Type1", "CMSY10", "FontFile", sy, 4, fmt.Sprintf("/ToUnicode %d 0 R", p.stream("", []byte(cmap), false)),
+			return embedded(p, "Type1", "Foo", "FontFile", sy, 4, fmt.Sprintf("/ToUnicode %d 0 R", p.stream("", []byte(cmap), false)),
 				length)
 		}, "∈A≥"},
+		{"tounicode in a TeX math font", func(p *pdfB) string {
+			return embedded(p, "Type1", "CMSY10", "FontFile", sy, 4, fmt.Sprintf("/ToUnicode %d 0 R", p.stream("", []byte(cmap), false)),
+				length)
+		}, "∈A≤"},
 		{"standard program", func(p *pdfB) string { return embedded(p, "Type1", "Foo", "FontFile", std, 4, "", "") }, "2AB"},
 		{"no encoding in program", func(p *pdfB) string { return embedded(p, "Type1", "Foo", "FontFile", none, 4, "", "") }, "2AB"},
 		{"only notdef", func(p *pdfB) string { return embedded(p, "Type1", "Foo", "FontFile", notdef, 4, "", "/Length1 9999") }, "2AB"},

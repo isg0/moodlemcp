@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf16"
 )
 
 // mathGlyph is one code of a TeX font, its glyph name in the font's
@@ -24,22 +25,39 @@ type mathGlyph struct {
 // as some producers do.
 func mathFontText(t *testing.T, font string, glyphs []mathGlyph, cmap bool) []string {
 	t.Helper()
+	var uni func(mathGlyph) string
+	if cmap {
+		uni = func(g mathGlyph) string { return string(rune(g.code)) } //nolint:gosec // G115: codes are one byte.
+	}
+	return mathFontTextUni(t, font, glyphs, uni)
+}
+
+// mathFontTextUni is mathFontText with a ToUnicode that writes each code
+// as uni says (nil: no ToUnicode).
+func mathFontTextUni(t *testing.T, font string, glyphs []mathGlyph, uni func(mathGlyph) string) []string {
+	t.Helper()
 	enc := map[int]string{}
 	var content strings.Builder
 	content.WriteString("BT /F1 10 Tf 72 700 Td (start) Tj ")
-	var ident strings.Builder
+	var cmapChars strings.Builder
 	for _, g := range glyphs {
 		enc[g.code] = g.name
 		fmt.Fprintf(&content, "/F2 10 Tf (\\%03o) Tj /F1 10 Tf ( |) Tj ", g.code)
-		fmt.Fprintf(&ident, "<%02X> <%04X> ", g.code, g.code)
+		if uni != nil {
+			fmt.Fprintf(&cmapChars, "<%02X> <", g.code)
+			for _, u := range utf16.Encode([]rune(uni(g))) {
+				fmt.Fprintf(&cmapChars, "%04X", u)
+			}
+			cmapChars.WriteString("> ")
+		}
 	}
 	content.WriteString("ET\n")
 	p := &pdfB{}
 	prog, l1 := type1Prog(font, enc)
 	extra := ""
-	if cmap {
+	if uni != nil {
 		cm := fmt.Sprintf("begincmap\n1 begincodespacerange <00> <FF> endcodespacerange\n%d beginbfchar %sendbfchar\nendcmap\n",
-			len(glyphs), ident.String())
+			len(glyphs), cmapChars.String())
 		extra = fmt.Sprintf("/ToUnicode %d 0 R", p.stream("", []byte(cm), false))
 	}
 	f := embedded(p, "Type1", font, "FontFile", prog, 4, extra, fmt.Sprintf("/Length1 %d", l1))
@@ -103,6 +121,63 @@ func TestTeXGlyphTableBuiltinEncoding(t *testing.T) {
 					}
 				}
 			})
+		}
+	}
+}
+
+// pdfTeX writes a TeX math font's ToUnicode from one list for every font,
+// so where a glyph reads differently by font it is wrong: msbm's
+// "followsorequal" (\\succapprox) as msam's ≿, msbm's "kappa"
+// (\\varkappa) as κ, msam's "triangle" (\\vartriangle) as cmsy's △. In a
+// TeX math font a glyph name the generated tables read wins over any
+// ToUnicode; a name they lack leaves the ToUnicode as it is.
+func TestTeXGlyphNameOverToUnicode(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		font   string
+		glyphs []mathGlyph
+		// uni is what the ToUnicode says of each glyph.
+		uni []string
+	}{
+		{"ABCDEF+MSBM10", []mathGlyph{{0x76, "followsorequal", "⪸"}, {0x7b, "kappa", "ϰ"}, {0x26, "subsetornoteql", "⫋"}, {0x41, "nosuchglyph", "§"}},
+			[]string{"≿", "κ", "⊊", "§"}},
+		{"ABCDEF+MSAM10", []mathGlyph{{0x4d, "triangle", "▵"}, {0x25, "followsorequal", "≿"}, {0x36, "lessorequalslant", "⩽"}},
+			[]string{"△", "⪸", "≤"}},
+		{"ABCDEF+CMSY10", []mathGlyph{{0x34, "triangle", "△"}, {0x14, "lessequal", "≤"}, {0x7d, "diamond", "♢"}},
+			[]string{"▵", "<", "◇"}},
+		{"ABCDEF+CMEX10", []mathGlyph{{0x58, "summationdisplay", "∑"}, {0x30, "parenlefttp", "⎛"}},
+			[]string{"Σ", "⎛"}},
+		// A name the tables lack keeps the ToUnicode, a letter too.
+		{"ABCDEF+CMMI10", []mathGlyph{{0x47, "G", "Γ"}, {0x60, "myell", "ℓ"}}, []string{"Γ", "ℓ"}},
+	} {
+		t.Run(tc.font, func(t *testing.T) {
+			t.Parallel()
+			byCode := map[int]string{}
+			for i, g := range tc.glyphs {
+				byCode[g.code] = tc.uni[i]
+			}
+			words := mathFontTextUni(t, tc.font, tc.glyphs, func(g mathGlyph) string { return byCode[g.code] })
+			for i, g := range tc.glyphs {
+				if i >= len(words) || words[i] != g.want {
+					t.Errorf("%s (%#x, ToUnicode %q) reads %q, want %q", g.name, g.code, tc.uni[i], words, g.want)
+				}
+			}
+		})
+	}
+}
+
+// Outside TeX's math fonts the ToUnicode wins over glyph names, even
+// names the TeX tables read.
+func TestToUnicodeWinsOutsideTeXMathFonts(t *testing.T) {
+	t.Parallel()
+	glyphs := []mathGlyph{{0x41, "kappa", "Ж"}, {0x42, "triangle", "ж"}, {0x43, "followsorequal", "≥"}}
+	uni := map[int]string{0x41: "Ж", 0x42: "ж", 0x43: "≥"}
+	for _, font := range []string{"ABCDEF+Foo", "ABCDEF+Helvetica", "ABCDEF+CMR10"} {
+		words := mathFontTextUni(t, font, glyphs, func(g mathGlyph) string { return uni[g.code] })
+		for i, g := range glyphs {
+			if i >= len(words) || words[i] != g.want {
+				t.Errorf("%s: %s reads %q, want %q", font, g.name, words, g.want)
+			}
 		}
 	}
 }
