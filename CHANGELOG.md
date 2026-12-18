@@ -266,6 +266,13 @@ The first public release.
 - An appendix set as "Appendix A" over its title gets that title ("A
   Glossary"), from the next line when it stands out or the table of
   contents names it. Stored graphs are cleaned once.
+- Drawn fraction bars and overlines are placed in one structural pass,
+  innermost first and at any font size: an inline fraction with words of
+  the next line under it reads "n/m", nested bars read "‾(‾M)", "(a/b)/c",
+  "‾(a/b)" and "‾a/‾b", and an overline right under a line that has one
+  too is kept. A bar over text that is neither leaves `⟨bar?⟩` there, and
+  the Markdown sidecar says on which page, instead of the bar vanishing.
+  A root's bar reads "√(x + 1)". Sidecars are written again.
 - A TeX math font whose ToUnicode map writes each code as its own ASCII
   character reads by its glyph names: AMS "⊊" no longer comes out as "&",
   nor "ℕ" as "N". Markdown sidecars are written again.

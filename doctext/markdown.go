@@ -12,7 +12,8 @@ import (
 // marker line "<!-- page 4 -->" (also for one without text), the outline
 // entries as headings ("##" for level 1, down to "######"), and after the
 // marker of an image-heavy unit the line figure returns for it ("" adds
-// none). A heading's own line is not written again, also when it is the
+// none), and after the marker of a unit with a drawn bar that could not
+// be placed (barMarker) a line that says so. A heading's own line is not written again, also when it is the
 // last line of its unit. A line that would read as a heading or a marker
 // is escaped. A line document has no markers.
 func (d *Doc) Markdown(figure func(unit int) string) string {
@@ -23,6 +24,12 @@ func (d *Doc) Markdown(figure func(unit int) string) string {
 		}
 	}
 	infos := d.UnitInfos()
+	doubt := map[int]bool{}
+	for _, l := range d.lines {
+		if strings.Contains(l.text, barMarker) {
+			doubt[l.unit] = true
+		}
+	}
 	var b strings.Builder
 	unit := 0
 	markers := func(to int) {
@@ -35,6 +42,10 @@ func (d *Doc) Markdown(figure func(unit int) string) string {
 				if f := figure(unit + 1); f != "" {
 					b.WriteString(f + "\n")
 				}
+			}
+			if doubt[unit+1] {
+				b.WriteString("> " + strings.ToUpper(d.Unit[:1]) + d.Unit[1:] + " " + strconv.Itoa(unit+1) + ": " + barMarker +
+					" marks a drawn bar (a fraction bar or an overline) that could not be placed; check the formula on the page.\n")
 			}
 		}
 	}

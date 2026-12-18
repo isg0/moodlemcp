@@ -62,3 +62,15 @@ func TestMarkdownSlidesAndNoFigureLine(t *testing.T) {
 		t.Errorf("empty figure line written:\n%q", md)
 	}
 }
+
+// A page with a drawn bar that could not be placed gets a line after its
+// marker that says where to check; other pages get none.
+func TestMarkdownBarDoubt(t *testing.T) {
+	t.Parallel()
+	doubt := "BT /F1 10 Tf 72 700 Td (so ) Tj ET\nBT /F1 10 Tf 87 700 Td (AB) Tj ET\n87 708 5 0.4 re f\n"
+	md := extract(t, buildPDF(t, nil, helv, false, textOps("plain page"), doubt)).Markdown(func(int) string { return "" })
+	want := "<!-- page 2 -->\n> Page 2: " + barMarker + " marks a drawn bar"
+	if !strings.Contains(md, want) || strings.Count(md, "marks a drawn bar") != 1 || !strings.Contains(md, "so "+barMarker+"AB") {
+		t.Errorf("got\n%s\nwant %q", md, want)
+	}
+}

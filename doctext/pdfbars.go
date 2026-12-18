@@ -5,7 +5,6 @@ package doctext
 
 import (
 	"math"
-	"slices"
 	"strings"
 	"unicode"
 )
@@ -20,7 +19,11 @@ type textRun struct {
 	// x0 and x1 are where it starts and ends, y its baseline and h its
 	// font height, all on the page.
 	x0, x1, y, h float64
-	// used: a drawn bar has taken it.
+	// bot and top are its glyphs' extent below and above (both 0: not
+	// known yet, estimated from its text: runBox).
+	bot, top float64
+	// used: a drawn bar has taken it into a group (a fraction or an
+	// overlined text), which is a run of its own from then on.
 	used bool
 }
 
@@ -41,33 +44,6 @@ func (b bar) vertical() bool   { return b.height() > 2*b.width() }
 const (
 	maxRuns = 20_000
 	maxBars = 4_000
-)
-
-// Drawn bars between or above text, by the font height h of that text:
-// a fraction bar or an overline is at most barThick·h thick and at most
-// barFracLen·h (barOverLen·h for an overline) long; text counts as above
-// it when its baseline is barAboveMin·h to barAbove·h above, and as below
-// when the bar is barBelowMin·h to barBelowMax·h above its baseline
-// (barOverMax·h for an overline). Closer above its baseline the bar
-// strikes the text through; closer below it underlines it (an underline
-// lies about 0.1 to 0.14 of the font size below the baseline, in TeX and
-// in the usual fonts' metrics, while a numerator sits at least about 0.18
-// of its own size above the bar).
-// The text above and below lies within barSlack·h of the bar's ends,
-// centered on it within barCenter of its length (plus barSlack·h), and
-// the wider part spans it but for at most barSlack·h at each end: a
-// fraction bar or an overline is as long as its text (TeX's and the
-// usual equation editors'), while a rule of a table reaches past its
-// cells by their padding. A part of a fraction has no text of its own baseline within
-// barNear·h of the bar's ends; the parts of an overlined text are at most
-// barGap·h apart.
-const (
-	barThick, barFracLen, barOverLen     = 0.2, 40, 15
-	barAbove, barBelowMin, barBelowMax   = 1.5, 0.35, 1.6
-	barAboveMin                          = 0.16
-	barOverMax, barSlack, barCenter      = 1.2, 0.3, 0.05
-	barNear                              = 0.5
-	barGap, barBaseline, barMinLenHeight = 0.6, 0.3, 0.3
 )
 
 // upright tells whether a text matrix on the page is neither rotated
@@ -195,46 +171,6 @@ func (p *pageText) paint(fill, stroke bool) {
 	}
 }
 
-// applyBars writes the drawn fraction bars and overlines into the lines:
-// "a/b" ("(a + 1)/b" for more than one word) for text above and below a
-// short bar, "‾A" ("‾(A ∪ B)") for text under a short bar with no
-// numerator above it. Bars of tables and boxes (that meet another bar at
-// an end), long rules, underlines (just below text) and strikes (through
-// it) change nothing.
-func (p *pageText) applyBars() {
-	if len(p.bars) == 0 || len(p.runs) == 0 {
-		return
-	}
-	maxH := 0.0
-	for _, r := range p.runs {
-		maxH = max(maxH, r.h)
-	}
-	var hs []bar
-	for _, b := range p.bars {
-		if b.horizontal() && b.height() <= barThick*maxH && b.width() <= barFracLen*maxH && !p.joined(b) {
-			hs = append(hs, b)
-		}
-	}
-	// Inner bars first: a short one may sit inside a longer one's part.
-	slices.SortStableFunc(hs, func(a, b bar) int { return cmpFloat(a.width(), b.width()) })
-	for _, b := range hs {
-		above, below, ok := p.barParts(b)
-		switch {
-		case !ok:
-		case len(above) > 0 && len(below) > 0:
-			// Text above that is part of a longer line, or reaches past
-			// the bar, is the line before (at the usual leading its
-			// baseline lies just above an overline), not a numerator.
-			if !p.fraction(b, above, below) && (p.crowded(b, above) || !p.fits(b, above, false)) {
-				p.overline(b, below)
-			}
-		case len(below) > 0:
-			p.overline(b, below)
-		}
-	}
-	p.dropEmptyLines()
-}
-
 func cmpFloat(a, b float64) int {
 	switch {
 	case a < b:
@@ -260,168 +196,6 @@ func (p *pageText) joined(b bar) bool {
 		}
 	}
 	return false
-}
-
-// barParts are the runs above and below a horizontal bar (indices into
-// p.runs); ok is false when text runs through the bar, when the bar is
-// too thick or too long for the text, or a run is taken already.
-func (p *pageText) barParts(b bar) (above, below []int, ok bool) {
-	mid := (b.y0 + b.y1) / 2
-	h := 0.0
-	for i, r := range p.runs {
-		if r.line < 0 || r.x1 <= r.x0 {
-			continue
-		}
-		if over := min(r.x1, b.x1) - max(r.x0, b.x0); over < 0.5*(r.x1-r.x0) {
-			continue
-		}
-		dy := r.y - mid
-		switch {
-		case dy > 0 && dy < barAboveMin*r.h:
-			return nil, nil, false // an underline
-		case dy > 0 && dy <= barAbove*r.h:
-			above = append(above, i)
-		case dy < 0 && -dy >= barBelowMin*r.h && -dy <= barBelowMax*r.h:
-			below = append(below, i)
-		case dy <= 0 && -dy < barBelowMin*r.h:
-			return nil, nil, false // a strike through the text
-		default:
-			continue
-		}
-		if r.used {
-			return nil, nil, false
-		}
-		h = max(h, r.h)
-	}
-	if h == 0 || b.height() > barThick*h || b.width() < barMinLenHeight*h || b.width() > barFracLen*h {
-		return nil, nil, false
-	}
-	return above, below, true
-}
-
-// span is the extent of runs: left, right, lowest and highest baseline
-// (of the runs in the largest font: scripts aside) and the largest font
-// height.
-func (p *pageText) span(is []int) (x0, x1, ylo, yhi, h float64) {
-	x0, x1, ylo, yhi = math.Inf(1), math.Inf(-1), math.Inf(1), math.Inf(-1)
-	for _, i := range is {
-		r := p.runs[i]
-		x0, x1, h = min(x0, r.x0), max(x1, r.x1), max(h, r.h)
-	}
-	for _, i := range is {
-		if r := p.runs[i]; r.h > scriptSize*h {
-			ylo, yhi = min(ylo, r.y), max(yhi, r.y)
-		}
-	}
-	return x0, x1, ylo, yhi, h
-}
-
-// fits tells whether runs sit on one baseline within a bar's reach and
-// centered on it; spanning: they also span it (but for its ends).
-func (p *pageText) fits(b bar, is []int, spanning bool) bool {
-	x0, x1, ylo, yhi, h := p.span(is)
-	slack := barSlack * h
-	return yhi-ylo <= barBaseline*h && x0 >= b.x0-slack && x1 <= b.x1+slack &&
-		(!spanning || x1-x0 >= b.width()-2*slack) && math.Abs((x0+x1)/2-(b.x0+b.x1)/2) <= barCenter*b.width()+slack
-}
-
-// tight tells whether runs follow each other at most barGap·h apart:
-// one piece of text, not cells of a table.
-func (p *pageText) tight(is []int) bool {
-	_, _, _, _, h := p.span(is)
-	sorted := slices.Clone(is)
-	slices.SortFunc(sorted, func(i, j int) int { return cmpFloat(p.runs[i].x0, p.runs[j].x0) })
-	for k := 1; k < len(sorted); k++ {
-		if p.runs[sorted[k]].x0-p.runs[sorted[k-1]].x1 > barGap*h {
-			return false
-		}
-	}
-	return true
-}
-
-// crowded tells whether text of the runs' baseline, other than them,
-// comes within barNear of the bar's ends: the runs are part of a line
-// (an underlined word), not of a fraction.
-func (p *pageText) crowded(b bar, is []int) bool {
-	_, _, ylo, yhi, h := p.span(is)
-	y := (ylo + yhi) / 2
-	for i, r := range p.runs {
-		if r.line < 0 || slices.Contains(is, i) || math.Abs(r.y-y) > barBaseline*h {
-			continue
-		}
-		if r.x1 > b.x0-barNear*h && r.x0 < b.x1+barNear*h {
-			return true
-		}
-	}
-	return false
-}
-
-// fraction writes the runs above and below a bar as "above/below" and
-// tells whether it did.
-func (p *pageText) fraction(b bar, above, below []int) bool {
-	if !p.fits(b, above, true) && !p.fits(b, below, true) {
-		return false
-	}
-	if !p.fits(b, above, false) || !p.fits(b, below, false) || !p.tight(above) || !p.tight(below) ||
-		p.crowded(b, above) || p.crowded(b, below) {
-		return false
-	}
-	// Lines that start at the same place but differ in length are lines
-	// of text set flush left, not the centered parts of a fraction.
-	ax0, ax1, _, _, h := p.span(above)
-	bx0, bx1, _, _, _ := p.span(below)
-	if math.Abs(ax0-bx0) < barCenter*h && math.Abs((ax1-ax0)-(bx1-bx0)) > barSlack*h {
-		return false
-	}
-	la, sa, ea, ok1 := p.findRuns(above)
-	lb, sb, eb, ok2 := p.findRuns(below)
-	if !ok1 || !ok2 {
-		return false
-	}
-	num := wrapPart(p.lines[la][sa:ea])
-	den := wrapPart(p.lines[lb][sb:eb])
-	frac := num + "/" + den
-	_, _, _, yNum, _ := p.span(above)
-	_, _, yDen, _, _ := p.span(below)
-	if la == lb {
-		if ea > sb && eb > sa {
-			return false // the parts overlap in the text
-		}
-		s, e := min(sa, sb), max(ea, eb)
-		if between := p.lines[la][min(ea, eb):max(sa, sb)]; strings.Trim(between, " ^_{}") != "" {
-			return false
-		}
-		s, e = unwrapScript(p.lines[la], s, e)
-		p.markUsed(above, below)
-		p.edit(la, s, e, frac)
-		return true
-	}
-	p.markUsed(above, below)
-	p.edit(lb, sb, eb, "")
-	p.edit(la, sa, ea, frac)
-	if strings.TrimSpace(p.lines[la]) == frac {
-		// The fraction stands on the line between its parts.
-		if la < len(p.ys) {
-			p.ys[la] = (yNum + yDen) / 2
-		}
-		p.joinAround(la, yDen, yNum)
-	}
-	return true
-}
-
-// overline writes the runs under a bar as "‾text".
-func (p *pageText) overline(b bar, below []int) {
-	_, _, ylo, _, h := p.span(below)
-	mid := (b.y0 + b.y1) / 2
-	if b.width() > barOverLen*h || mid-ylo > barOverMax*h || !p.fits(b, below, true) || !p.tight(below) {
-		return
-	}
-	l, s, e, ok := p.findRuns(below)
-	if !ok {
-		return
-	}
-	p.markUsed(below)
-	p.edit(l, s, e, "‾"+wrapPart(p.lines[l][s:e]))
 }
 
 // unwrapScript widens [s, e) over the script braces around it when the
@@ -555,7 +329,7 @@ func (p *pageText) edit(line, s, e int, with string) {
 // (lo and hi): the text it stands in ("x =" before it, "+ 1" after).
 func (p *pageText) joinAround(line int, lo, hi float64) {
 	between := func(i int) bool {
-		return i >= 0 && i < len(p.lines) && i < len(p.ys) && p.ys[i] > lo && p.ys[i] < hi
+		return i >= 0 && i < len(p.lines) && i < len(p.ys) && p.ys[i] >= lo && p.ys[i] < hi
 	}
 	prev := line - 1
 	for prev >= 0 && strings.TrimSpace(p.lines[prev]) == "" {
@@ -611,13 +385,38 @@ func (p *pageText) dropEmptyLines() {
 }
 
 // wrapPart is a fraction's part or an overlined text: as it is when it
-// is one token (letters, digits, primes, scripts), else in parentheses.
+// is one token (letters, digits, primes, scripts, after overline marks)
+// or already in parentheses that enclose all of it, else in parentheses.
 func wrapPart(s string) string {
 	s = strings.TrimSpace(s)
-	for _, r := range s {
+	if enclosed(s) {
+		return s
+	}
+	for _, r := range strings.TrimLeft(s, "‾") {
 		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("′'^_{}.", r) {
 			return "(" + s + ")"
 		}
 	}
 	return s
+}
+
+// enclosed tells whether s is "(…)" with the first parenthesis closed
+// by the last.
+func enclosed(s string) bool {
+	if len(s) < 2 || s[0] != '(' || s[len(s)-1] != ')' {
+		return false
+	}
+	depth := 0
+	for i, c := range s {
+		switch c {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 && i < len(s)-1 {
+				return false
+			}
+		}
+	}
+	return depth == 0
 }
