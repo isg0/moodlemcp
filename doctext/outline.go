@@ -436,13 +436,25 @@ func contentsHeadings(d *Doc, hs []heading) []heading {
 var (
 	// reGlued: a section number glued to its title ("11.4.3Using").
 	reGlued = regexp.MustCompile(`^((?:\d{1,2}|[A-Z])(?:\.\d{1,2})+)(\p{Lu})`)
+	// reGluedChapter: a chapter number of one to three digits glued to
+	// a capitalized word ("10Configuring"), taken as such only on a line
+	// of a table of contents, whose number column lost its gap.
+	reGluedChapter = regexp.MustCompile(`^(\d{1,3})(\p{Lu}\p{Ll})`)
 	// rePageNum is the page number at the end of a contents line.
 	rePageNum = regexp.MustCompile(`\d{1,4}$`)
 )
 
 // unglue puts a space between a section number and its title where the
-// text has none ("11.4.3Using" gives "11.4.3 Using").
-func unglue(s string) string { return reGlued.ReplaceAllString(s, "$1 $2") }
+// text has none ("11.4.3Using" gives "11.4.3 Using"); on a line of a
+// table of contents also after a chapter number ("10Configuring
+// Simulations 221"), which elsewhere may be a word ("3D", "10Gbit").
+func unglue(s string) string {
+	s = reGlued.ReplaceAllString(s, "$1 $2")
+	if reTOCLine.MatchString(s) {
+		s = reGluedChapter.ReplaceAllString(s, "$1 $2")
+	}
+	return s
+}
 
 // numCand is a numbered line that may be a heading: n is its first
 // number, dot tells "N." from "N", strong that it stands out or the
@@ -607,7 +619,7 @@ func tocEntries(d *Doc) map[string]bool {
 	for _, l := range d.lines {
 		t := strings.TrimSpace(l.text)
 		if reTOCLine.MatchString(t) {
-			if k := tocKey(reTOCTail.ReplaceAllString(t, "")); k != "" {
+			if k := tocKey(reTOCTail.ReplaceAllString(unglue(t), "")); k != "" {
 				toc[k] = true
 			}
 		}

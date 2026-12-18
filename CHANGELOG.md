@@ -230,6 +230,10 @@ The first public release.
   bar with nothing right above it reads "‾A" ("‾(A ∪ B)"). Table and box
   edges, long rules, underlines, strikes and lines set flush left stay as
   they were.
+- A table of contents whose chapter numbers lost their gap to the title
+  ("10Configuring Simulations 221") places those chapters again: on a
+  contents line a number of one to three digits glued to a capitalized
+  word is read as number and title; elsewhere "3D" or "10Gbit" stay.
 
 ### Upgrading from a development build
 
