@@ -42,7 +42,7 @@ type gradingQIn struct {
 
 // groupProp names a group by its name, for a lecturer who is in no group
 // and so has no group id from moodle_my_groups.
-var groupProp = strProp("only the group with this name (\"Tutorial B\"; exact, a whole word or a part), when the group id is not known", 1, 100)
+var groupProp = strProp("group name (\"Tutorial B\"; exact, whole word or part) when groupId is unknown", 1, 100)
 
 // groupName checks the group arguments and returns the group name asked
 // for, trimmed; "" when none is given.
@@ -178,8 +178,8 @@ func (k *kit) gradingQueueTool() *Tool {
 		"For teachers and tutors: the assignments of this semester's courses (or one course) that the user may grade, with "+
 			"participants, submitted, drafts, not submitted and needs-grading counts, most urgent first. Concise lists only what "+
 			"needs grading; detail full lists every assignment (a participation overview of the course). Counts only, no names. "+
-			"Moodle lists only the assignments the user may grade; courses where the user is a student and Moodle lists none "+
-			"are counted in skipped, and teaching is false when Moodle gives the user no grading data.",
+			"Courses where the user is a student and Moodle lists none are counted in skipped; teaching is false when "+
+			"Moodle gives the user no grading data.",
 		obj(termProps(termCurrent, map[string]any{
 			"courseId": optionalCourseProp,
 			"course":   courseNameProp,
