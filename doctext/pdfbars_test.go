@@ -53,8 +53,9 @@ func TestPDFFractionBars(t *testing.T) {
 	}
 }
 
-// A short bar right above text, with nothing right above the bar, is an
-// overline: "‾A", "‾(A + B)".
+// A short bar right above text, with no numerator above the bar, is an
+// overline: "‾A", "‾(A + B)", also under a line of text at the usual
+// leading.
 func TestPDFOverlines(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -64,6 +65,13 @@ func TestPDFOverlines(t *testing.T) {
 			"‾(A + B) = ‾A"},
 		{"x height", "BT /F1 10 Tf 72 700 Td (the mean ) Tj (x) Tj ET\n117 705.5 5 0.4 re f\n", "the mean ‾x"},
 		{"stroked", "BT /F1 10 Tf 72 700 Td (not ) Tj (M) Tj ET\n0.4 w 92 708 m 97 708 l S\n", "not ‾M"},
+		// The line above at the usual leading: its baseline lies just
+		// above the overline, and a word of it right over the bar.
+		{"line above", "BT /F1 10 Tf 72 712 Td (ratio) Tj ET\nBT /F1 10 Tf 85 712 Td (is) Tj ET\n" +
+			"BT /F1 10 Tf 100 712 Td (big) Tj ET\nBT /F1 10 Tf 72 700 Td (so ) Tj (M) Tj ( = N) Tj ET\n87 708 5 0.4 re f\n",
+			"so ‾M = N"},
+		{"line above in one string", "BT /F1 10 Tf 60 712 Td (wide line above) Tj ET\nBT /F1 10 Tf 72 700 Td (A) Tj ET\n" +
+			"72 708 5 0.4 re f\n", "‾A"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -102,8 +110,6 @@ func TestPDFBarsThatStayDrawings(t *testing.T) {
 		{"curve", "BT /F1 10 Tf 72 700 Td (A) Tj ET\n72 708 m 74 709 75 709 77 708 c S\n", []string{"A"}},
 		{"rotated", "q 0.7 0.7 -0.7 0.7 0 0 cm 72 708 5 0.4 re f Q\nBT /F1 10 Tf 72 700 Td (A) Tj ET\n", []string{"A"}},
 		{"too thick for the text", "BT /F1 10 Tf 72 700 Td (A) Tj ET\n72 708 5 3 re f\n", []string{"A"}},
-		{"text above an overline", "BT /F1 10 Tf 60 712 Td (wide line above) Tj ET\nBT /F1 10 Tf 72 700 Td (A) Tj ET\n" +
-			"72 708 5 0.4 re f\n", []string{"wide line above", "A"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -202,9 +208,9 @@ func TestApplyBarsSteps(t *testing.T) {
 			run(1, 0, "z", 107, 693)), []bar{{104, 702.3, 114, 702.8}}, []string{"x^{2}y/z"}},
 		{"parts apart", barsOn([]string{"a b", "cd"}, []float64{707, 693},
 			run(0, 0, "a", 95, 707), run(0, 2, "b", 115, 707), run(1, 0, "cd", 102, 693)), []bar{frac}, []string{"a b", "cd"}},
-		{"neighbor on the numerator's baseline", barsOn([]string{"x ab", "cd"}, []float64{707, 693},
+		{"line above, so an overline", barsOn([]string{"x ab", "cd"}, []float64{707, 693},
 			run(0, 0, "x", 92, 707), run(0, 2, "ab", 102, 707), run(1, 0, "cd", 102, 693)),
-			[]bar{{100, 702.3, 114, 702.8}}, []string{"x ab", "cd"}},
+			[]bar{{100, 702.3, 114, 702.8}}, []string{"x ab", "‾cd"}},
 		{"denominator joins text without a space", barsOn([]string{"a", "x(b)y"}, []float64{707, 693},
 			run(0, 0, "a", 102, 707), textRun{line: 1, at: 2, text: "b", x0: 102, x1: 107, y: 693, h: 10}),
 			[]bar{{101, 702.3, 108, 702.8}}, []string{"a/b", "x( )y"}},

@@ -227,9 +227,9 @@ The first public release.
 - Fractions and overlines drawn as lines no longer vanish from PDF text:
   text above and below a short drawn bar reads "n/m" ("(a + b)/2" for
   more than one token, joined back into its line), and text under a short
-  bar with nothing right above it reads "‾A" ("‾(A ∪ B)"). Table and box
-  edges, long rules, underlines, strikes and lines set flush left stay as
-  they were.
+  bar with no numerator above it (a line of text at the usual leading is
+  none) reads "‾A" ("‾(A ∪ B)"). Table and box edges, long rules,
+  underlines, strikes and lines set flush left stay as they were.
 - A table of contents whose chapter numbers lost their gap to the title
   ("10Configuring Simulations 221") places those chapters again: on a
   contents line a number of one to three digits glued to a capitalized

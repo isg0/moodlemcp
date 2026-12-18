@@ -195,10 +195,10 @@ func (p *pageText) paint(fill, stroke bool) {
 
 // applyBars writes the drawn fraction bars and overlines into the lines:
 // "a/b" ("(a + 1)/b" for more than one word) for text above and below a
-// short bar, "‾A" ("‾(A ∪ B)") for text under a short bar with nothing
-// right above it. Bars of tables and boxes (that meet another bar at an
-// end), long rules, underlines (text above, none below) and strikes
-// (through the text) change nothing.
+// short bar, "‾A" ("‾(A ∪ B)") for text under a short bar with no
+// numerator above it. Bars of tables and boxes (that meet another bar at
+// an end), long rules, underlines (just below text) and strikes (through
+// it) change nothing.
 func (p *pageText) applyBars() {
 	if len(p.bars) == 0 || len(p.runs) == 0 {
 		return
@@ -220,7 +220,12 @@ func (p *pageText) applyBars() {
 		switch {
 		case !ok:
 		case len(above) > 0 && len(below) > 0:
-			p.fraction(b, above, below)
+			// Text above that is part of a longer line, or reaches past
+			// the bar, is the line before (at the usual leading its
+			// baseline lies just above an overline), not a numerator.
+			if !p.fraction(b, above, below) && (p.crowded(b, above) || !p.fits(b, above, 0)) {
+				p.overline(b, below)
+			}
 		case len(below) > 0:
 			p.overline(b, below)
 		}
@@ -349,26 +354,27 @@ func (p *pageText) crowded(b bar, is []int) bool {
 	return false
 }
 
-// fraction writes the runs above and below a bar as "above/below".
-func (p *pageText) fraction(b bar, above, below []int) {
+// fraction writes the runs above and below a bar as "above/below" and
+// tells whether it did.
+func (p *pageText) fraction(b bar, above, below []int) bool {
 	if !p.fits(b, above, barCover) && !p.fits(b, below, barCover) {
-		return
+		return false
 	}
 	if !p.fits(b, above, 0) || !p.fits(b, below, 0) || !p.tight(above) || !p.tight(below) ||
 		p.crowded(b, above) || p.crowded(b, below) {
-		return
+		return false
 	}
 	// Lines that start at the same place but differ in length are lines
 	// of text set flush left, not the centered parts of a fraction.
 	ax0, ax1, _, _, h := p.span(above)
 	bx0, bx1, _, _, _ := p.span(below)
 	if math.Abs(ax0-bx0) < barCenter*h && math.Abs((ax1-ax0)-(bx1-bx0)) > barSlack*h {
-		return
+		return false
 	}
 	la, sa, ea, ok1 := p.findRuns(above)
 	lb, sb, eb, ok2 := p.findRuns(below)
 	if !ok1 || !ok2 {
-		return
+		return false
 	}
 	num := wrapPart(p.lines[la][sa:ea])
 	den := wrapPart(p.lines[lb][sb:eb])
@@ -377,16 +383,16 @@ func (p *pageText) fraction(b bar, above, below []int) {
 	_, _, yDen, _, _ := p.span(below)
 	if la == lb {
 		if ea > sb && eb > sa {
-			return // the parts overlap in the text
+			return false // the parts overlap in the text
 		}
 		s, e := min(sa, sb), max(ea, eb)
 		if between := p.lines[la][min(ea, eb):max(sa, sb)]; strings.Trim(between, " ^_{}") != "" {
-			return
+			return false
 		}
 		s, e = unwrapScript(p.lines[la], s, e)
 		p.markUsed(above, below)
 		p.edit(la, s, e, frac)
-		return
+		return true
 	}
 	p.markUsed(above, below)
 	p.edit(lb, sb, eb, "")
@@ -394,6 +400,7 @@ func (p *pageText) fraction(b bar, above, below []int) {
 	if strings.TrimSpace(p.lines[la]) == frac {
 		p.joinAround(la, yDen, yNum)
 	}
+	return true
 }
 
 // overline writes the runs under a bar as "‾text".
@@ -402,13 +409,6 @@ func (p *pageText) overline(b bar, below []int) {
 	mid := (b.y0 + b.y1) / 2
 	if b.width() > barOverLen*h || mid-ylo > barOverMax*h || !p.fits(b, below, barOverCover) || !p.tight(below) {
 		return
-	}
-	// Nothing right above the bar, not even text that only partly
-	// overlaps it (an underlined line).
-	for _, r := range p.runs {
-		if r.line >= 0 && r.y > mid && r.y-mid <= barAbove*r.h && r.x1 > b.x0 && r.x0 < b.x1 {
-			return
-		}
 	}
 	l, s, e, ok := p.findRuns(below)
 	if !ok {
