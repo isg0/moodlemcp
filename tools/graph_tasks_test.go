@@ -218,8 +218,8 @@ func courseTypes(q map[string]any, i int) []any {
 	return list(obj(list(obj(q["taskTypes"])["courses"])[i])["types"])
 }
 
-// task_types answers each course apart and, for several, their shares
-// averaged; concise (the default) leaves out the topics and examples,
+// task_types answers each course apart and, for several, the shares of
+// the courses with sheets and exams averaged; concise (the default) leaves out the topics and examples,
 // which full adds with each example's points source. The same task
 // written on its file and on a heading of it is one task that moves. A
 // derived node's refusal says it was derived, and a course without
@@ -256,16 +256,22 @@ func TestGraphTaskTypesPerCourseAndDetail(t *testing.T) {
 			}
 		}
 	}
-	// Course 13: Selektion 0.5 of the sheet; the other course's only
-	// task is a Verbund task now. Averaged over the two courses' sheets.
+	// Only course 13 has sheets and exams with points, so the combined
+	// shares are its own (Selektion 0.5 of the sheet); the other course's
+	// only task, a Verbund task now, counts in tasks but not in the
+	// shares, and gaps stay per course.
+	combined := obj(obj(concise["taskTypes"])["combined"])
+	if over := list(combined["averagedOver"]); len(over) != 1 || over[0] != float64(13) || combined["gaps"] != nil {
+		t.Errorf("combined: %v", combined)
+	}
 	comb := map[string]map[string]any{}
-	for _, ty := range list(obj(obj(concise["taskTypes"])["combined"])["types"]) {
+	for _, ty := range list(combined["types"]) {
 		comb[obj(ty)["label"].(string)] = obj(ty)
 	}
-	if sel := comb["Selektion auswerten"]; sel["sheetShare"] != 0.25 || len(list(sel["courses"])) != 1 {
+	if sel := comb["Selektion auswerten"]; sel["sheetShare"] != 0.5 || len(list(sel["courses"])) != 1 {
 		t.Errorf("combined Selektion: %v", sel)
 	}
-	if join := comb["Verbund bilden"]; join["sheetShare"] != 0.75 || join["examShare"] != 1.0 || join["tasks"] != float64(3) {
+	if join := comb["Verbund bilden"]; join["sheetShare"] != 0.5 || join["examShare"] != 1.0 || join["tasks"] != float64(3) {
 		t.Errorf("combined Verbund: %v", join)
 	}
 	full := graphCall(t, e, tools.ToolGraphQuery, `{"ask":"task_types","courseIds":[13,`+algo+`],"detail":"full"}`)

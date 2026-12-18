@@ -757,12 +757,13 @@ are read per call; the rest follow on the next sync.
   points, and a document without points has no share at all; no task
   count stands in. `gaps` lists the types the course's exams weigh at
   least twice as much as its sheets (`examShare`, `sheetShare`), only in
-  a course with sheets with points. With two or more courses,
-  `taskTypes.combined` averages the courses' shares per type: `sheetShare`
-  is the mean of the courses' sheet shares over the courses with sheets
-  with points, `examShare` likewise over those with exams with points, so
-  old exams in one course and sheets in another compare; its `gaps` use
-  these means, and each type lists its `tasks` and `courses`. The
+  a course with sheets with points; gaps are only per course. With two
+  or more courses, `taskTypes.combined` averages the shares per type over
+  `averagedOver`, the courses with both sheets and exams with points
+  (`sheetShare`, `examShare`), so both means compare the same courses;
+  each type lists its `tasks` and `courses` over every course asked.
+  When no course has both, the types have no shares and `note` says to
+  compare each course's own shares. The
   default `detail: "concise"` stops there; with `detail: "full"`, each
   type of a course adds the `topics` it covers and
   up to five `examples` (each with its sheet in `in`, its `points` and

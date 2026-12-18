@@ -356,7 +356,8 @@ func (s *Store) Remove(ctx context.Context, id string) (removed bool, links int,
 // with two or more courses their shares combined.
 type TaskTypes struct {
 	Courses []CourseTypes `json:"courses"`
-	// Combined averages the courses' shares (two or more courses).
+	// Combined averages the shares of the courses with sheets and exams
+	// (two or more courses asked).
 	Combined *Combined `json:"combined,omitempty"`
 }
 
@@ -423,24 +424,34 @@ type Gap struct {
 }
 
 // Combined are the task types of several courses (the same course in
-// several semesters): each share is the mean of the courses' shares over
-// the courses with documents of that kind with points, never a share of
-// pooled points. Old exams in one course and sheets in another compare
-// this way.
+// several semesters). Its shares are the means of the courses' shares
+// over the courses with both sheets and exams with points (AveragedOver),
+// never shares of pooled points: averaging sheets over some courses and
+// exams over others would compare different courses and make up gaps.
+// Gaps are each course's own.
 type Combined struct {
+	AveragedOver []int64 `json:"averagedOver"`
+	// Note says why there are no shares when no course has both.
+	Note  string         `json:"note,omitempty"`
 	Types []CombinedType `json:"types"`
-	Gaps  []Gap          `json:"gaps,omitempty"`
 }
 
-// CombinedType is one task type across the asked courses.
+// CombinedType is one task type across the asked courses: Tasks and
+// Courses over all of them, the shares over Combined.AveragedOver (none
+// when that is empty).
 type CombinedType struct {
-	ID         string  `json:"id"`
-	Label      string  `json:"label"`
-	Tasks      int     `json:"tasks"`
-	Courses    []int64 `json:"courses"`
-	SheetShare float64 `json:"sheetShare"`
-	ExamShare  float64 `json:"examShare"`
+	ID         string   `json:"id"`
+	Label      string   `json:"label"`
+	Tasks      int      `json:"tasks"`
+	Courses    []int64  `json:"courses"`
+	SheetShare *float64 `json:"sheetShare,omitempty"`
+	ExamShare  *float64 `json:"examShare,omitempty"`
 }
+
+// noBothNote is Combined.Note when no asked course has both sheets and
+// exams with points.
+const noBothNote = "no asked course has both sheets and exams with points, so there are no combined shares; " +
+	"compare each course's own shares"
 
 // maxExamples caps the tasks a task type answers.
 const maxExamples = 5
@@ -491,8 +502,9 @@ type typeTally struct {
 
 // TaskTypes answers the task types of the tasks in courses, each course
 // apart (CourseTypes, at most limit types each), and with two or more
-// courses their shares combined by averaging. full adds each type's
-// topics and examples.
+// courses their shares combined by averaging over the courses with both
+// sheets and exams with points. full adds each type's topics and
+// examples.
 func (s *Store) TaskTypes(ctx context.Context, courses []int64, limit int, full bool) (TaskTypes, error) {
 	var ids []int64
 	for _, c := range courses {
@@ -510,13 +522,16 @@ func (s *Store) TaskTypes(ctx context.Context, courses []int64, limit int, full 
 	}
 	labels := map[string]string{}
 	comb := map[string]*CombinedType{}
-	// with counts the courses with documents of each kind with points.
-	var with [2]int
+	// both are the courses with sheets and exams with points, which the
+	// combined shares average over.
+	both := []int64{}
 	sums := map[string]*[2]float64{}
 	for _, c := range ids {
 		ct, tallies := courseTypes(c, rows)
-		with[0] += min(ct.Sheets, 1)
-		with[1] += min(ct.Exams, 1)
+		shares := ct.Sheets > 0 && ct.Exams > 0
+		if shares {
+			both = append(both, c)
+		}
 		for _, t := range tallies {
 			if labels[t.tt.ID] == "" {
 				it, err := s.Get(ctx, t.tt.ID)
@@ -539,8 +554,10 @@ func (s *Store) TaskTypes(ctx context.Context, courses []int64, limit int, full 
 			}
 			cb.Tasks += t.tt.Tasks
 			cb.Courses = append(cb.Courses, c)
-			sums[t.tt.ID][0] += t.share[0]
-			sums[t.tt.ID][1] += t.share[1]
+			if shares {
+				sums[t.tt.ID][0] += t.share[0]
+				sums[t.tt.ID][1] += t.share[1]
+			}
 		}
 		slices.SortFunc(tallies, func(a, b *typeTally) int {
 			return cmp.Or(cmp.Compare(b.tt.Tasks, a.tt.Tasks), cmp.Compare(b.tt.Sheet.Points+b.tt.Exam.Points, a.tt.Sheet.Points+a.tt.Exam.Points),
@@ -567,28 +584,30 @@ func (s *Store) TaskTypes(ctx context.Context, courses []int64, limit int, full 
 	if len(ids) < 2 {
 		return out, nil
 	}
-	cs := &Combined{Types: []CombinedType{}}
+	cs := &Combined{AveragedOver: both, Types: []CombinedType{}}
+	if len(both) == 0 {
+		cs.Note = noBothNote
+	}
 	all := make([]*CombinedType, 0, len(comb))
 	for id, cb := range comb {
-		for g, f := range []*float64{&cb.SheetShare, &cb.ExamShare} {
-			if with[g] > 0 {
-				*f = round2(sums[id][g] / float64(with[g]))
-			}
+		if len(both) > 0 {
+			sheet, exam := round2(sums[id][0]/float64(len(both))), round2(sums[id][1]/float64(len(both)))
+			cb.SheetShare, cb.ExamShare = &sheet, &exam
 		}
 		all = append(all, cb)
 	}
-	slices.SortFunc(all, func(a, b *CombinedType) int {
-		return cmp.Or(cmp.Compare(b.Tasks, a.Tasks), cmp.Compare(b.SheetShare+b.ExamShare, a.SheetShare+a.ExamShare), cmp.Compare(a.Label, b.Label))
-	})
-	for _, cb := range all {
-		if with[0] > 0 {
-			cs.Gaps = addGap(cs.Gaps, cb.ID, cb.Label, cb.SheetShare, cb.ExamShare)
+	weight := func(c *CombinedType) float64 {
+		if c.SheetShare == nil {
+			return 0
 		}
-		if len(cs.Types) < limit {
-			cs.Types = append(cs.Types, *cb)
-		}
+		return *c.SheetShare + *c.ExamShare
 	}
-	sortGaps(cs.Gaps)
+	slices.SortFunc(all, func(a, b *CombinedType) int {
+		return cmp.Or(cmp.Compare(b.Tasks, a.Tasks), cmp.Compare(weight(b), weight(a)), cmp.Compare(a.Label, b.Label))
+	})
+	for _, cb := range all[:max(0, min(limit, len(all)))] {
+		cs.Types = append(cs.Types, *cb)
+	}
 	out.Combined = cs
 	return out, nil
 }

@@ -102,8 +102,9 @@ func TestTaskTypes(t *testing.T) {
 			t.Errorf("an example lacks its sheet or points: %+v", ex)
 		}
 	}
-	if c := tt.Combined.Types; len(c) != 1 || c[0].Tasks != 2 || !slices.Equal(c[0].Courses, []int64{1, 2}) || c[0].SheetShare != 1 ||
-		c[0].ExamShare != 1 {
+	// Sheets in one course, exams in the other: no course has both.
+	if c := tt.Combined.Types; len(c) != 1 || c[0].Tasks != 2 || !slices.Equal(c[0].Courses, []int64{1, 2}) || c[0].SheetShare != nil ||
+		c[0].ExamShare != nil || tt.Combined.Note == "" {
 		t.Errorf("combined: %+v", tt.Combined)
 	}
 	one, _ := s.TaskTypes(ctx, []int64{1}, 10, false)

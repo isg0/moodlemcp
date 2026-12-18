@@ -49,8 +49,11 @@ The first public release.
   longer counts as a sheet and exam points no longer add to sheet points.
   Shares and gaps are per course, so courses on different point scales
   never pool their points; several courses are combined by averaging the
-  courses' shares. Shares come from recorded points only: ungraded tasks
-  and tasks of unknown points have none, and no task count stands in.
+  shares of the courses with both sheets and exams with points
+  (`averagedOver`, a note when there are none), so a course without
+  exams no longer changes the comparison. Shares come from recorded
+  points only: ungraded tasks and tasks of unknown points have none, and
+  no task count stands in.
   The answer is concise by default (shares, counts and gaps per course);
   `detail: "full"` adds topics and examples with each task's
   `pointsSource`, which node answers show too. A task's id follows its
