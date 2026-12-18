@@ -33,7 +33,7 @@ import (
 const (
 	// markdownVersion is the generator version; a sidecar of an older
 	// one is written again.
-	markdownVersion = 3
+	markdownVersion = 4
 	// maxMarkdownBytes caps a sidecar (the reader keeps at most 32 MB of
 	// text).
 	maxMarkdownBytes = 64 << 20

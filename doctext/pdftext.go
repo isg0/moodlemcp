@@ -100,7 +100,7 @@ func (p *pageText) fontHeight() float64 {
 // newline ends the current line.
 func (p *pageText) newline() {
 	p.closeScript()
-	t := strings.TrimSpace(p.cur.String())
+	t := strings.TrimSpace(negate(p.cur.String()))
 	p.cur.Reset()
 	if t != "" {
 		p.lines = append(p.lines, t)

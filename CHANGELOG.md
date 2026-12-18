@@ -208,6 +208,15 @@ The first public release.
 - `moodle_download`, `moodle_graph_sync`, `moodle_graph_export` and the
   setup of `moodle_list_functions` name the data folder's absolute path
   as `dataFolder`; the pattern prompts point to it for the sidecars.
+- PDFs from LaTeX in Type 1 math fonts without a ToUnicode map keep
+  their symbols ("0 ≤ n ≤ 6", "P ∈ ℝ^{n}", "x ∉ {0}", Greek letters, "∑"),
+  not "0 n 6" or "P 2 R": a simple font without its own encoding reads
+  its codes through the encoding of its embedded font program (Type 1,
+  CFF or TrueType) by glyph name, with Adobe's glyph list and the names
+  of TeX's math fonts; blackboard and Fraktur fonts give "ℝ" and "𝔤", a
+  slash glyph negates the relation after it, and a glyph the program
+  names as a ligature ("f_t", "uniFB01") reads as its letters. Markdown
+  sidecars and graphs are made again.
 
 ### Upgrading from a development build
 

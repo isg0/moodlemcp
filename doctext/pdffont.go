@@ -157,11 +157,13 @@ var reBoldFont = regexp.MustCompile(`(?i)bold|black|heavy|semibold|demi|^(?:[A-Z
 var reTeXText = regexp.MustCompile(`^(?:[A-Z]{6}\+)?(?:CM|LM)(?:R|BX|TI|SL|SS|SSBX|SSI|TT|CSC|B|BXTI|DUNH|FIB|FF|U|VTT|ITT|SLTT|TEX|SSDC|SSQ|SSQI)\d+$`)
 
 // simpleEncoding is the code-to-character table of a simple font: its
-// /Encoding (a name, or a base with /Differences), else a guess from its
-// type and name.
-func (f *pdfFile) simpleEncoding(d pdict) (*[256]rune, map[uint32]string) {
-	var enc [256]rune
-	var multi map[uint32]string
+// /Encoding (a name, or a base with /Differences), else the encoding of
+// its embedded font program (glyph names: TeX's math fonts keep "≤" and
+// "∈" there), else a guess from its type and name. multi are the codes
+// whose glyph is a ligature by its name, from /Differences or the font
+// program.
+func (f *pdfFile) simpleEncoding(d pdict) (enc *[256]rune, multi map[uint32]string) {
+	enc = new([256]rune)
 	base := "StandardEncoding"
 	if f.name(d["Subtype"]) == "TrueType" {
 		base = "WinAnsiEncoding"
@@ -171,12 +173,13 @@ func (f *pdfFile) simpleEncoding(d pdict) (*[256]rune, map[uint32]string) {
 		base = "OT1"
 	}
 	var diffs []any
+	ownBase := true
 	switch e := f.resolve(d["Encoding"]).(type) {
 	case pname:
-		base = string(e)
+		base, ownBase = string(e), false
 	case pdict:
 		if b := f.name(e["BaseEncoding"]); b != "" {
-			base = string(b)
+			base, ownBase = string(b), false
 		}
 		diffs = f.array(e["Differences"])
 	}
@@ -204,6 +207,16 @@ func (f *pdfFile) simpleEncoding(d pdict) (*[256]rune, map[uint32]string) {
 			}
 		}
 	}
+	alpha := fontAlphabet(bf)
+	addMulti := func(c int, name string) {
+		if t := ligatureName(name); t != "" {
+			if multi == nil {
+				multi = map[uint32]string{}
+			}
+			multi[uint32(c)] = t //nolint:gosec // G115: codes are one byte.
+		}
+	}
+	diffed := map[int]bool{}
 	code := 0
 	for _, v := range diffs {
 		switch x := f.resolve(v).(type) {
@@ -213,40 +226,40 @@ func (f *pdfFile) simpleEncoding(d pdict) (*[256]rune, map[uint32]string) {
 			code = int(x)
 		case pname:
 			if code >= 0 && code < 256 {
-				enc[code] = glyphRune(string(x))
+				diffed[code] = true
+				enc[code] = alpha.letter(glyphRune(string(x)))
 				if m := reCodeName.FindStringSubmatch(string(x)); m != nil && m[1] == strconv.Itoa(code) {
 					enc[code] = t1Rune(code)
 				}
-				if t := ligatureName(string(x)); t != "" {
-					if multi == nil {
-						multi = map[uint32]string{}
-					}
-					multi[uint32(code)] = t
-				}
+				addMulti(code, string(x))
 			}
 			code++
 		}
 	}
-	return &enc, multi
-}
-
-// ligatureName is the text of a glyph name made of several glyph names
-// ("t_i", "f_f_i.alt": a ligature), else "".
-func ligatureName(name string) string {
-	name, _, _ = strings.Cut(name, ".")
-	parts := strings.Split(name, "_")
-	if len(parts) < 2 || len(parts) > 4 {
-		return ""
+	if f.name(d["Subtype"]) == "Type3" {
+		return enc, multi
 	}
-	var b strings.Builder
-	for _, p := range parts {
-		r := glyphRune(p)
-		if r == 0 {
-			return ""
+	pn := f.programNames(d, enc)
+	if pn == nil {
+		return enc, multi
+	}
+	for c, name := range pn.names {
+		if name == "" || diffed[c] {
+			continue
 		}
-		b.WriteRune(r)
+		addMulti(c, name)
+		r := alpha.letter(glyphRune(name))
+		if !pn.builtin || !ownBase {
+			continue
+		}
+		switch {
+		case r != 0:
+			enc[c] = r
+		case isPiece(name):
+			enc[c] = 0
+		}
 	}
-	return b.String()
+	return enc, multi
 }
 
 // reCodeName: glyph names that are their code ("a228"), as the bitmap
@@ -740,6 +753,9 @@ func (ft *pfont) width(c uint32) float64 {
 // names text fonts use, uniXXXX and uXXXX[XX]); 0 when unknown.
 func glyphRune(name string) rune {
 	if r, ok := glyphs[name]; ok {
+		return r
+	}
+	if r := texGlyphRune(name); r != 0 {
 		return r
 	}
 	if len(name) == 1 {
