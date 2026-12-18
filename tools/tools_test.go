@@ -197,7 +197,7 @@ func TestSiteHeaderAndCourses(t *testing.T) {
 		t.Errorf("courses: %v", v["count"])
 	}
 	c := obj(list(v["courses"])[0])
-	if c["fullName"] != "Algorithms and Data Structures" || c["summary"] != "Lecture Monday 10:00" || c["gradesShown"] != true {
+	if c["fullName"] != "Algorithms and Data Structures" || c["summary"] != nil || c["gradesShown"] != true {
 		t.Errorf("course: %v", c)
 	}
 	if v = e.ok(tools.ToolMyCourses, `{"includeHidden":true}`); v["count"] != float64(3) {

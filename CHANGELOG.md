@@ -62,6 +62,9 @@ The first public release.
 - An assignment graded on a scale says `scale: true` instead of a
   negative `maxGrade`, and a quiz without an attempts limit says
   `unlimitedAttempts: true` instead of `attemptsAllowed: 0`.
+- `moodle_my_courses` and `moodle_my_groups` take `term`, `termFrom` and
+  `termTo` like the other tools, current by default; concise
+  `moodle_my_courses` leaves out the course summaries.
 
 ### Upgrading from a development build
 

@@ -340,9 +340,8 @@ func (k *kit) gradeSummaryTool() *Tool {
 			"the graded ones (and of all), the percentage, the course total and rank where the course shows them. With detail full "+
 			"every grade item: type, module, grade, range, percentage, letter, weight, average, rank, number of users, feedback "+
 			"(\"what feedback did I get\"), graded date and role (bonus or exam, by its name). "+
-			"Hidden grades are counted as hidden; when the course hides the range column, an assignment's or quiz's maximum comes from the activity. "+
-			"A grade without a maximum, on a scale (Pass, Fail), or an exam grade on a range not starting at 0, is listed in leftOut with its reason, not added to the points. "+
-			"A course total that is no number is totalText.",
+			"Hidden grades are counted as hidden; a grade without a known maximum (an assignment's or quiz's comes from the activity), on a scale, "+
+			"or an exam grade on a range not starting at 0, is in leftOut with its reason, not added. A total that is no number is totalText.",
 		obj(termProps(termCurrent, map[string]any{"courseId": optionalCourseProp, "course": courseNameProp, "detail": detailProp()})),
 		[]string{moodle.FnUsersCourses, moodle.FnGradeItems, moodle.FnAssignments, moodle.FnQuizzes},
 		func(c *call, in gradeSumIn) (any, error) {

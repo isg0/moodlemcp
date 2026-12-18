@@ -112,7 +112,7 @@ func filterProps(props map[string]any) map[string]any {
 type termView struct {
 	Name string `json:"name"`
 	// From and To are the dates of termFrom and termTo: courses that
-	// start on those days anywhere (dayFrom, dayTo) count.
+	// start on those days of the user's zone count (termBounds).
 	From string `json:"from,omitempty"`
 	To   string `json:"to,omitempty"`
 	// Truncated: more courses matched than one call reads
@@ -322,12 +322,6 @@ func (c *call) termCourses(courseID int64, t termIn, now time.Time, def string, 
 		view.Note = joinNote(capText, view.Note)
 	}
 	return out, view, nil
-}
-
-// groupsCapNote is capNote for moodle_my_groups, which takes no term.
-func groupsCapNote(omitted int) string {
-	return "Only the " + strconv.Itoa(maxCourseFanout) + " courses that started last were read; " + strconv.Itoa(omitted) +
-		" that started earlier were left out (give a courseId or course)."
 }
 
 // capNote says which courses a capped answer kept and how to reach the

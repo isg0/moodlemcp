@@ -142,7 +142,7 @@ These are always on.
 
 | Tool | What it returns |
 | --- | --- |
-| `moodle_my_courses` | Your courses with your role, progress and dates; with `detail: "full"` also id number, category, completion, last access and teachers |
+| `moodle_my_courses` | Your courses of the term (default current) with your role, progress and dates; with `detail: "full"` also summary, id number, category, completion, last access and teachers |
 | `moodle_course_contents` | Sections and activities of a course, files, dates, completion, restrictions. See below |
 | `moodle_assignments` | Assignments with your submission and grading status (this semester's courses, or one course); one graded on a scale says `scale` instead of a maximum |
 | `moodle_calendar_events` | Course, group and activity events around today |
@@ -151,7 +151,7 @@ These are always on.
 | `moodle_course_participants` | Names and roles only. See below |
 | `moodle_quizzes` | Quizzes with your best grade; `unlimitedAttempts` where the quiz sets no limit |
 | `moodle_course_resources` | Pages, files, links and folders as activities, without the files' links (`moodle_course_contents` answers those); a kind the site does not offer says so in `pageError`, `resourceError`, `urlError` or `folderError` |
-| `moodle_my_groups` | Your groups per course |
+| `moodle_my_groups` | Your groups per course of the term (default current) |
 | `moodle_recordings` | BigBlueButton recordings |
 | `moodle_notifications` | Your own Moodle notifications (the bell). See below |
 
@@ -316,7 +316,7 @@ More on some of them:
   loses list entries and is marked `truncated` instead of failing.
 - **`term.note`.** It appears when the current term is empty, or when the
   course cap kept only the 60 courses that started last.
-  `moodle_my_groups` has the same cap and `note`.
+  `moodle_my_groups` has the same cap and puts the `note` at the top.
 
 ## Times
 
@@ -448,14 +448,15 @@ required unless marked; `detail` is `concise` or `full`.
 | `moodle_grade_summary` | `courseId` or `course`, `term`, `termFrom`, `termTo`, `detail` |
 | `moodle_admission_progress` | `courseId` or `course`, `rule`, `sheets`, `includeQuizzes`, `term`, `termFrom`, `termTo`, `detail` |
 | `moodle_whats_new` | `courseId` or `course`, `hours`, `since`, `term`, `termFrom`, `termTo`, `semester`, `teacher`, `detail` |
-| `moodle_my_courses` | `includeHidden`, `semester`, `teacher`, `detail` |
+| `moodle_my_courses` | `includeHidden`, `term`, `termFrom`, `termTo`, `semester`, `teacher`, `detail` |
+| `moodle_my_groups` | `courseId` or `course`, `term`, `termFrom`, `termTo`, `detail` |
 | `moodle_course_contents` | `courseId` or `course`, `moduleId`, `includeText`, `detail` |
 | `moodle_assignments` | `courseId` or `course`, `withStatus`, `term`, `termFrom`, `termTo`, `detail` |
 | `moodle_calendar_events` | `courseId` or `course`, `pastDays`, `futureDays`, `detail` |
 | `moodle_forum_discussions` | `courseId` or `course` (its forums), or `forumId` or `forum: "announcements"` (with the course) for discussions; `page`, `perPage` (default 20, at most 50), `unread`, `since`, `detail` |
 | `moodle_forum_posts` | `discussionId`, `detail` |
 | `moodle_course_participants` | `courseId` or `course`, `roles`, `detail` |
-| `moodle_quizzes`, `moodle_course_resources` (also `kinds`), `moodle_my_groups`, `moodle_recordings` | `courseId` or `course`, `detail` |
+| `moodle_quizzes`, `moodle_course_resources` (also `kinds`), `moodle_recordings` | `courseId` or `course`, `detail` |
 | `moodle_notifications` | `unread`, `since`, `limit`, `detail` |
 | `moodle_grading_queue` | `courseId` or `course`, `groupId` or `group`, `term`, `termFrom`, `termTo`, `detail` |
 | `moodle_assignment_submissions` | `courseId` or `course`, `assignmentId` or `assignment`, `groupId` or `group`, `only`, `detail` |

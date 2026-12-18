@@ -128,9 +128,8 @@ func readTool[In any](k *kit, name, title, desc string, schema map[string]any, f
 // moodle_my_courses
 
 type coursesIn struct {
+	termIn
 	IncludeHidden bool   `json:"includeHidden,omitempty"`
-	Semester      string `json:"semester,omitempty"`
-	Teacher       string `json:"teacher,omitempty"`
 	Detail        string `json:"detail,omitempty"`
 }
 
@@ -144,8 +143,8 @@ type myCourse struct {
 	End         *stamp   `json:"end,omitempty"`
 	Progress    *float64 `json:"progress,omitempty"`
 	GradesShown bool     `json:"gradesShown"`
-	Summary     string   `json:"summary,omitempty"`
 	// Detail full.
+	Summary    string `json:"summary,omitempty"`
 	IDNumber   string `json:"idNumber,omitempty"`
 	Category   int64  `json:"category,omitempty"`
 	Completed  bool   `json:"completed,omitempty"`
@@ -159,6 +158,9 @@ type myCoursesOut struct {
 	zoned
 	answerMeta
 	readErrors
+	// Term is the term filter: its name, dates and the courses it left
+	// out (see termView).
+	Term    termView   `json:"term"`
 	Courses []myCourse `json:"courses"`
 	Count   int        `json:"count"`
 	// RolesOmitted counts the courses whose role was not read (role
@@ -175,11 +177,15 @@ type myCoursesOut struct {
 
 func (k *kit) myCoursesTool() *Tool {
 	t := readTool(k, ToolMyCourses, "My Moodle courses",
-		"The courses the user is enrolled in (that this connection may reach): Moodle id, short and full name, the user's role (student, tutor, teacher), dates, progress, summary and whether the course shows grades; with detail full also id number, category, completion, last access and teachers.",
-		obj(filterProps(map[string]any{"includeHidden": boolProp("also courses the user hid from the dashboard"), "detail": detailProp()})),
+		"The courses the user is enrolled in (that this connection may reach) in the term: Moodle id, short and full name, the user's role (student, tutor, teacher), dates, progress and whether the course shows grades; with detail full also summary, id number, category, completion, last access and teachers.",
+		obj(filterProps(termProps(termCurrent, map[string]any{"includeHidden": boolProp("also courses the user hid from the dashboard"), "detail": detailProp()}))),
 		[]string{moodle.FnUsersCourses, moodle.FnCourseProfiles, moodle.FnCoursesByField},
 		func(c *call, in coursesIn) (any, error) {
 			isFull := wantsFull(in.Detail)
+			keep, view, err := in.filter(k.now().UTC(), termCurrent, c.knownZone)
+			if err != nil {
+				return nil, err
+			}
 			filter, err := courseFilterOf(in.Semester, in.Teacher)
 			if err != nil {
 				return nil, err
@@ -188,11 +194,29 @@ func (k *kit) myCoursesTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
-			shown := slices.DeleteFunc(cs, func(co moodle.Course) bool { return bool(co.Hidden) && !in.IncludeHidden })
-			var view termView
+			shown := slices.DeleteFunc(slices.Clone(cs), func(co moodle.Course) bool {
+				if bool(co.Hidden) {
+					if !in.IncludeHidden {
+						return true
+					}
+					co.Hidden = false // asked for: judged by its dates alone
+				}
+				return !keep(co)
+			})
 			shown, infos, err := c.narrow(shown, filter, &view)
 			if err != nil {
 				return nil, err
+			}
+			for _, co := range cs {
+				if !slices.ContainsFunc(shown, func(o moodle.Course) bool { return o.ID == co.ID }) {
+					view.Excluded++
+					if isFull {
+						view.ExcludedNames = append(view.ExcludedNames, cmp.Or(co.ShortName, co.FullName))
+					}
+				}
+			}
+			if len(shown) == 0 && view.Name == termCurrent && view.Excluded > 0 && !filter.active() {
+				view.Note = emptyTermNote
 			}
 			// The roles of the listed courses in one batch, at most
 			// maxCourseFanout of them (the ones that started last).
@@ -207,6 +231,8 @@ func (k *kit) myCoursesTool() *Tool {
 				infos = c.teachersOf(shown, infos, &probs)
 			}
 			out := myCoursesOut{Courses: []myCourse{}, RolesOmitted: omitted, Semester: view.Semester, SemesterMatch: view.SemesterMatch}
+			out.Term = view
+			out.Term.Semester, out.Term.SemesterMatch, out.Term.Note, out.Term.Teachers = "", "", "", nil
 			out.failed(probs)
 			if omitted > 0 {
 				out.Note = "The roles of only the " + strconv.Itoa(maxCourseFanout) + " courses that started last were read; " +
@@ -219,9 +245,9 @@ func (k *kit) myCoursesTool() *Tool {
 			for _, co := range shown {
 				role := cmp.Or(roles[co.ID], moodle.RoleUnknown)
 				mc := myCourse{ID: co.ID, ShortName: co.ShortName, FullName: co.FullName, Role: role, Start: c.at(co.StartDate),
-					End: c.at(co.EndDate), Progress: co.Progress, GradesShown: co.ShowGrades == nil || bool(*co.ShowGrades),
-					Summary: text(co.Summary, 1000)}
+					End: c.at(co.EndDate), Progress: co.Progress, GradesShown: co.ShowGrades == nil || bool(*co.ShowGrades)}
 				if isFull {
+					mc.Summary = text(co.Summary, 1000)
 					mc.IDNumber, mc.Category, mc.Completed, mc.LastAccess = co.IDNumber, co.Category, bool(co.Completed), c.at(co.LastAccess)
 					if info, ok := infos[co.ID]; ok {
 						mc.Teachers = clipNames(info.Teachers())
@@ -1024,8 +1050,16 @@ type groupItem struct {
 	Error       string `json:"error,omitempty"`
 }
 
+type groupsIn struct {
+	termIn
+	CourseID int64  `json:"courseId,omitempty"`
+	Course   string `json:"course,omitempty"`
+	Detail   string `json:"detail,omitempty"`
+}
+
 type groupsOut struct {
 	readErrors
+	Term      termView    `json:"term"`
 	Groups    []groupItem `json:"groups"`
 	Truncated bool        `json:"truncated,omitempty"`
 	Omitted   int         `json:"omitted,omitempty"`
@@ -1035,24 +1069,28 @@ type groupsOut struct {
 
 func (k *kit) groupsTool() *Tool {
 	t := readTool(k, ToolGroups, "My groups",
-		"The user's own groups (tutorial groups) in one course or every course: name and description. Never other people's groups or members.",
-		obj(map[string]any{"courseId": optionalCourseProp, "course": courseNameProp, "detail": detailProp()}),
+		"The user's own groups (tutorial groups) in one course or the term's courses: name and description (cut short unless detail full). Never other people's groups or members.",
+		obj(termProps(termCurrent, map[string]any{"courseId": optionalCourseProp, "course": courseNameProp, "detail": detailProp()})),
 		[]string{moodle.FnUsersCourses, moodle.FnUserGroups},
-		func(c *call, in courseOptIn) (any, error) {
+		func(c *call, in groupsIn) (any, error) {
 			id, err := c.courseByName(in.CourseID, in.Course)
 			if err != nil {
 				return nil, err
 			}
 			in.CourseID = id
-			// Concise and full are the same: a group is short.
-			cs, err := c.courses(in.CourseID)
+			isFull := wantsFull(in.Detail)
+			cs, view, err := c.termCourses(in.CourseID, in.termIn, k.now().UTC(), termCurrent, isFull)
 			if err != nil {
 				return nil, err
 			}
 			if err := c.ws.Need(moodle.FnUserGroups); err != nil {
 				return nil, err
 			}
-			cs, omitted := capCourses(cs)
+			omitted := view.Omitted
+			descLen := 300
+			if isFull {
+				descLen = 2000
+			}
 			reqs := make([]moodle.Req, 0, len(cs))
 			for _, co := range cs {
 				reqs = append(reqs, moodle.UserGroupsReq(co.ID, c.ws.Info.UserID))
@@ -1061,10 +1099,8 @@ func (k *kit) groupsTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
-			out := groupsOut{Groups: []groupItem{}, Truncated: omitted > 0, Omitted: omitted}
-			if omitted > 0 {
-				out.Note = groupsCapNote(omitted)
-			}
+			out := groupsOut{Term: view, Groups: []groupItem{}, Truncated: omitted > 0, Omitted: omitted, Note: view.Note}
+			out.Term.Note = ""
 			var probs problems
 			for i, co := range cs {
 				gs, err := moodle.UserGroups(answers[i])
@@ -1075,7 +1111,7 @@ func (k *kit) groupsTool() *Tool {
 				}
 				for _, g := range gs {
 					out.Groups = append(out.Groups, groupItem{CourseID: co.ID, Course: co.ShortName, ID: g.ID, Name: g.Name,
-						Description: text(g.Description, 2000)})
+						Description: text(g.Description, descLen)})
 				}
 			}
 			out.failed(probs)

@@ -398,7 +398,7 @@ name only, live, never stored:
 
 | Tool | What it returns |
 | --- | --- |
-| `moodle_my_courses` | Your courses with your role, progress and dates |
+| `moodle_my_courses` | Your courses of the term with your role, progress and dates |
 | `moodle_course_contents` | Sections and activities of a course, files, dates, completion, restrictions, and which section is this week's |
 | `moodle_assignments` | Assignments with your submission and grading status |
 | `moodle_calendar_events` | Course, group and activity events around today |
@@ -407,7 +407,7 @@ name only, live, never stored:
 | `moodle_course_participants` | Names and roles only |
 | `moodle_quizzes` | Quizzes with your best grade |
 | `moodle_course_resources` | Pages, files, links and folders as activities |
-| `moodle_my_groups` | Your groups per course |
+| `moodle_my_groups` | Your groups per course of the term |
 | `moodle_recordings` | BigBlueButton recordings |
 | `moodle_notifications` | Your own Moodle notifications (the bell); reading marks nothing read |
 
