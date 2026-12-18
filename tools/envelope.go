@@ -4,6 +4,8 @@
 package tools
 
 import (
+	"cmp"
+	"path/filepath"
 	"unicode/utf8"
 
 	"github.com/isg0/moodlemcp/moodle"
@@ -17,6 +19,23 @@ type answerMeta struct {
 	// Truncated: lists of the answer were cut to fit the output cap, or
 	// the tool read only part of what Moodle has.
 	Truncated bool `json:"truncated,omitempty"`
+}
+
+// dataFolderMeta names the data folder's absolute path in the answers of
+// the tools that write into it, whose paths are relative to it: a client
+// opens a sidecar there.
+type dataFolderMeta struct {
+	DataFolder string `json:"dataFolder,omitempty"`
+}
+
+// dataFolder is the absolute path of the data folder, "" without one.
+func (k *kit) dataFolder() string {
+	d := k.reg.opts.DataDir
+	if d == "" {
+		return ""
+	}
+	abs, _ := filepath.Abs(d) // "" when the working folder is gone
+	return cmp.Or(abs, d)
 }
 
 // clipText is the plain text of html cut to n runes, and whether it was

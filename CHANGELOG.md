@@ -205,6 +205,9 @@ The first public release.
 - An image in a description, label, page or post leaves a mark with its
   alt text or file name (`[image: image (1).png]`) instead of vanishing,
   so a schedule set as a picture is not taken for missing text.
+- `moodle_download`, `moodle_graph_sync`, `moodle_graph_export` and the
+  setup of `moodle_list_functions` name the data folder's absolute path
+  as `dataFolder`; the pattern prompts point to it for the sidecars.
 
 ### Upgrading from a development build
 

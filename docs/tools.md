@@ -409,7 +409,8 @@ have is `student` with a note instead of asking Moodle.
 - you: name and user id;
 - how many functions the token may call, and whether batching is on;
 - the setup (`setup`): your time zone, whether writes are on, how many
-  tools are offered, and where the token came from as `credentialSource`
+  tools are offered, the data folder's absolute path as `dataFolder`
+  (when there is one), and where the token came from as `credentialSource`
   (never the token).
 
 Every answer has `byAccess`: the functions counted by their access
@@ -565,8 +566,9 @@ writes no Markdown files.
 URL activities and files of other sites are listed in `links`, never
 fetched.
 
-The answer lists each file with its path relative to the data folder, its
-status and why, the totals and the bytes. The status is one of `new`,
+The answer lists each file with its path relative to the data folder
+(`dataFolder` gives that folder's absolute path, so a client can open a
+file or its sidecar there), its status and why, the totals and the bytes. The status is one of `new`,
 `updated`, `unchanged`, `kept-local-edit`, `too-large`, `not-fetched` or
 `failed`. Unchanged files are listed only with `detail: "full"`. The
 answer stays short over many files: it lists at most 30 files and 20

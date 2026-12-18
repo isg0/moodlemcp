@@ -18,7 +18,7 @@ func TestExercisePatternsRecipe(t *testing.T) {
 	text := promptText(t, fx.getPrompt("exercise_patterns", map[string]any{"course": "Analysis I"}))
 	for _, want := range []string{
 		"Analysis I", "moodle_course_resources", "moodle_download", "moodle_read_file", "moodle_assignments",
-		`"<file>.md"`, "the method, not the wording", "frequency", "points", "semester",
+		`"<file>.md"`, "dataFolder", "the method, not the wording", "frequency", "points", "semester",
 		"method card", "when it appears", "steps", "typical traps", "worked example", "from the lecture material",
 		"practice plan", "drill", "understanding",
 		"open graded sheet", "never a finished solution",

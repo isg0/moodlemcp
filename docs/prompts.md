@@ -62,7 +62,8 @@ the tasks by type, the method a task asks for rather than its wording.
 
 - **Reading.** Sheets and exams come from `moodle_course_resources`,
   `moodle_assignments` and `moodle_search`. A file saved with
-  `moodle_download` is read from its Markdown sidecar `<file>.md` first;
+  `moodle_download` is read from its Markdown sidecar `<file>.md` first
+  (in the data folder the download answer names as `dataFolder`);
   otherwise `moodle_read_file` reads the outline and then the tasks.
 - **What you get.** `exercise_patterns`: one method card per type (when
   it appears, steps, typical traps, a worked example from the lecture

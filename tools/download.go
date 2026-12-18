@@ -207,6 +207,7 @@ type downloadBytes struct {
 
 type downloadOut struct {
 	answerMeta
+	dataFolderMeta
 	readErrors
 	// Folder is where the files go: relative to the data folder, or the
 	// absolute folder the user approved.
@@ -548,6 +549,8 @@ func (c *call) download(k *kit, in downloadIn) (any, error) {
 	}
 	if target.approve {
 		out.Folder = filepath.Join(append([]string{target.abs}, into...)...)
+	} else {
+		out.DataFolder = k.dataFolder()
 	}
 	for i := range out.Courses {
 		out.Courses[i].Subject = subjectBy

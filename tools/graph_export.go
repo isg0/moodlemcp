@@ -54,6 +54,7 @@ type graphExportIn struct {
 type graphExportOut struct {
 	zoned
 	answerMeta
+	dataFolderMeta
 	// Folder is where the files are, relative to the data folder.
 	Folder string `json:"folder"`
 	// Paths are the files and folders of the formats, relative to Folder.
@@ -120,7 +121,8 @@ func (c *call) graphExport(k *kit, st *graph.Store, in graphExportIn) (any, erro
 	}
 	paths := map[string]string{fmtGraphML: base + ".graphml", fmtCytoscape: base + ".cytoscape.json", fmtMermaid: base + "-mermaid.md",
 		fmtObsidian: vault}
-	out := graphExportOut{Folder: GraphFolder + "/" + graphExportFolder, Paths: map[string]string{}, Nodes: len(nodes), Edges: len(edges)}
+	out := graphExportOut{Folder: GraphFolder + "/" + graphExportFolder, Paths: map[string]string{}, Nodes: len(nodes), Edges: len(edges),
+		dataFolderMeta: dataFolderMeta{k.dataFolder()}}
 	loc := c.graphZone(st)
 	var files []graph.Note
 	var owned []string // the paths (and folder prefixes) this export owns

@@ -162,6 +162,9 @@ func (k *kit) setup(c *call) map[string]any {
 	if c.zone.note != "" {
 		out["timezoneNote"] = c.zone.note
 	}
+	if d := k.dataFolder(); d != "" {
+		out["dataFolder"] = d
+	}
 	if ts, ok := extension[TokenSourceSession](c.p, c.s); ok {
 		if src := strings.TrimSpace(ts.TokenSource()); src != "" {
 			out["credentialSource"] = src // a key holding "token" would be dropped as a credential
