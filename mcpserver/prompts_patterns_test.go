@@ -27,7 +27,7 @@ func TestExercisePatternsRecipe(t *testing.T) {
 		// Recording: existing types first, whole tasks on sheets, the points' source, ungraded tasks.
 		`ask "task_types" first`, "reuse", "whole tasks", `pointsSource "assignment"`, `graded: false`,
 		// Formulas: the PDF page before quoting.
-		`as "original"`, "bars", "mark the line",
+		`as "original"`, "⟨bar?⟩", "mark the line",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("exercise_patterns lacks %q", want)

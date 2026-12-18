@@ -44,9 +44,10 @@ func sidecar() string {
 		"the file comes first (the client reads it in the data folder, whose absolute path the download answer gives as "+
 		"dataFolder); otherwise %s with mode outline, then the tasks' "+
 		"sections or pages. In the sidecar, \"<!-- page N -->\" lines give the page to cite, and a page marked as mostly a "+
-		"figure is read as PDF pages with %s. Quote task text exactly. Text extraction can lose drawn bars (complements, "+
-		"overlines), fraction lines and math symbols without a trace: before quoting a formula, check its page with %s as "+
-		"\"original\" and pages, and mark the line where the text may differ from the page.", tools.ToolDownload, toolReadFile,
+		"figure is read as PDF pages with %s. Quote task text exactly. A \"⟨bar?⟩\" in the text is a drawn bar "+
+		"that could not be placed, and extraction can still miss bars, fraction lines and math symbols: before quoting a "+
+		"formula, check its page with %s as \"original\" and pages, and mark the line where the text may differ from "+
+		"the page.", tools.ToolDownload, toolReadFile,
 		toolReadFile, toolReadFile)
 }
 

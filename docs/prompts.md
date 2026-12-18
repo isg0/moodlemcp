@@ -91,9 +91,9 @@ the tasks by type, the method a task asks for rather than its wording.
   in one course and sheets in another still compare. The Obsidian export puts the types in `task_type/` with
   the tag `moodlemcp/task_type`. Without a data folder the prompt names
   the graph tools as not offered.
-- **Formulas.** Text extraction can lose drawn bars, fraction lines and
-  symbols without a trace, so before quoting a formula the assistant
-  checks its page with `moodle_read_file` (`as: "original"`, `pages`)
+- **Formulas.** A drawn bar the reader could not place shows as
+  `⟨bar?⟩`, and extraction can still miss bars, fraction lines and
+  symbols, so before quoting a formula the assistant checks its page with `moodle_read_file` (`as: "original"`, `pages`)
   and marks lines where the text may differ.
 - **Graded work.** For an open graded sheet, a graded quiz or a take-home
   exam the assistant teaches the method with a different example and
