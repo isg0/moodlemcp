@@ -158,7 +158,7 @@ func (c *call) graphZone(st *graph.Store) *time.Location {
 // graphError is the public form of an error of the graph: its own fixed
 // texts as they are.
 func graphError(err error) error {
-	for _, known := range []error{graph.ErrNoNode, graph.ErrKind, graph.ErrSelf, graph.ErrCycle, graph.ErrNotOwn, graph.ErrTopic, graph.ErrLang,
+	for _, known := range []error{graph.ErrNoNode, graph.ErrKind, graph.ErrSelf, graph.ErrCycle, graph.ErrDerived, graph.ErrNotOwn, graph.ErrTopic, graph.ErrLang,
 		graph.ErrAliasTaken, graph.ErrTaskType, graph.ErrTask, graph.ErrSheet} {
 		if errors.Is(err, known) {
 			return inputError(known.Error())
@@ -232,7 +232,7 @@ func (k *kit) graphSyncTool() *Tool {
 	})
 	t := readTool(k, ToolGraphSync, "Sync the course graph",
 		"Read courses into the local course graph (graph/moodle.db in the data folder): sections, activities, files and their "+
-			"headings, deadlines, exam-rule sentences, topics. What Moodle no longer has turns stale; the agent's own topics and links stay.",
+			"headings, deadlines, exam rules, topics. What Moodle no longer has turns stale; the agent's additions stay.",
 		obj(filterProps(props)),
 		[]string{moodle.FnUsersCourses, moodle.FnContents, moodle.FnAssignments, moodle.FnQuizzes, moodle.FnCoursesByField},
 		func(c *call, in graphSyncIn) (any, error) { return c.graphSync(k, in) })

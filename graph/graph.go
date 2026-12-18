@@ -102,11 +102,14 @@ var (
 	ErrNoNode = errors.New("no node of that id in the graph")
 	ErrKind   = errors.New("that link does not fit these nodes: covers goes from material or a task type to a topic, of_type from a task " +
 		"to a task type, prerequisite_of and same_topic_as join two topics")
-	ErrSelf   = errors.New("a node cannot be linked to itself")
-	ErrCycle  = errors.New("that prerequisite would close a cycle")
-	ErrNotOwn = errors.New("only nodes and links the agent or the user added can be removed; what a sync read from Moodle stays")
-	ErrTopic  = errors.New("the topic name is empty or only numbering and generic words")
-	ErrLang   = errors.New("lang must be de or en")
+	ErrSelf  = errors.New("a node cannot be linked to itself")
+	ErrCycle = errors.New("that prerequisite would close a cycle")
+	// ErrNotOwn: a node or link a sync read from Moodle; ErrDerived (also
+	// ErrNotOwn) one a sync computed from what it read.
+	ErrNotOwn        = errors.New("only nodes and links the agent or the user added can be removed; this one a sync read from Moodle")
+	ErrDerived error = derivedError{}
+	ErrTopic         = errors.New("the topic name is empty or only numbering and generic words")
+	ErrLang          = errors.New("lang must be de or en")
 	// ErrTaskType: a task type names a method, as a topic names a
 	// subject; the same noise filter applies.
 	ErrTaskType = errors.New("the task type name is empty, generic or a sentence: name the method, such as \"Induktionsbeweis\"")
@@ -116,6 +119,24 @@ var (
 	// of the shipped list); an alias never takes it over.
 	ErrAliasTaken = errors.New("that name belongs to another topic; to say the two are the same, link them with same_topic_as instead")
 )
+
+// derivedError is ErrDerived.
+type derivedError struct{}
+
+func (derivedError) Error() string {
+	return "only nodes and links the agent or the user added can be removed; this one a sync derived from what it read " +
+		"(a topic of a section name or heading)"
+}
+
+func (derivedError) Is(target error) bool { return target == ErrNotOwn }
+
+// notOwn is the refusal of a node or link of a sync's source.
+func notOwn(source string) error {
+	if source == SourceDerived {
+		return ErrDerived
+	}
+	return ErrNotOwn
+}
 
 // Node is one node of the graph.
 type Node struct {
@@ -232,8 +253,9 @@ func Open(ctx context.Context, path string, norm func(string) string) (*Store, e
 	return s, nil
 }
 
-// init makes the tables and loads the alias list that ships with the
-// server (the agent's and the user's own aliases stay).
+// init makes the tables, loads the alias list that ships with the
+// server (the agent's and the user's own aliases stay) and merges the
+// copies of a task older versions wrote (mergeTasks).
 func (s *Store) init(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, schema); err != nil {
 		return err
@@ -250,7 +272,10 @@ func (s *Store) init(ctx context.Context) error {
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	return s.mergeTasks(ctx)
 }
 
 // Close closes the file.

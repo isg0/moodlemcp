@@ -129,7 +129,8 @@ func TestGraphToolsOnlyWithDataFolder(t *testing.T) {
 // list, which has no data folder). Measured 2026-12-15: 4 259 bytes;
 // task types and tasks (moodle_graph_write ops task_type and task,
 // moodle_graph_query ask task_types, 2026-12-18) brought them to 4 631;
-// the cap is 2% above.
+// detail on moodle_graph_query (2026-12-18), paid for by shorter
+// descriptions, leaves them at 4 701; the cap is 2% above 4 631.
 func TestGraphToolListSize(t *testing.T) {
 	t.Parallel()
 	e, _ := graphEnv(t, testmoodle.DefaultLine())

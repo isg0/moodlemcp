@@ -40,6 +40,7 @@ type graphQueryIn struct {
 	ID        string  `json:"id,omitempty"`
 	Text      string  `json:"text,omitempty"`
 	Limit     int     `json:"limit,omitempty"`
+	Detail    string  `json:"detail,omitempty"`
 }
 
 type graphQueryOut struct {
@@ -49,36 +50,35 @@ type graphQueryOut struct {
 	Topics []graph.Item `json:"topics,omitempty"`
 	// Material answers material; OtherMatches are the other topics the
 	// name matched.
-	Material     *graph.Material  `json:"material,omitempty"`
-	OtherMatches []graph.Item     `json:"otherMatches,omitempty"`
-	Overlap      []graph.Overlap  `json:"overlap,omitempty"`
-	Practice     *graph.Practice  `json:"practice,omitempty"`
-	Node         *graph.Item      `json:"node,omitempty"`
-	Links        []graph.Link     `json:"links,omitempty"`
-	Hits         []graph.Item     `json:"hits,omitempty"`
-	Stats        *graph.Stats     `json:"stats,omitempty"`
-	TaskTypes    []graph.TaskType `json:"taskTypes,omitempty"`
-	// Gaps are the task types exams weigh at least twice as much as the
-	// sheets (task_types).
-	Gaps []graph.Gap `json:"gaps,omitempty"`
-	Note string      `json:"note,omitempty"`
+	Material     *graph.Material `json:"material,omitempty"`
+	OtherMatches []graph.Item    `json:"otherMatches,omitempty"`
+	Overlap      []graph.Overlap `json:"overlap,omitempty"`
+	Practice     *graph.Practice `json:"practice,omitempty"`
+	Node         *graph.Item     `json:"node,omitempty"`
+	Links        []graph.Link    `json:"links,omitempty"`
+	Hits         []graph.Item    `json:"hits,omitempty"`
+	Stats        *graph.Stats    `json:"stats,omitempty"`
+	// TaskTypes answers task_types: per course, and combined.
+	TaskTypes *graph.TaskTypes `json:"taskTypes,omitempty"`
+	Note      string           `json:"note,omitempty"`
 }
 
 func (k *kit) graphQueryTool() *Tool {
 	schema := obj(map[string]any{
 		"ask": map[string]any{"type": "string", "enum": []string{askTopics, askMaterial, askOverlap, askPractice, askNode, askSearch, askStats, askTypes},
-			"description": "topics, practice: of courseId; material: of topic; overlap: topics courses share; node: id and links; search: text; task_types: of courseId(s)"},
+			"description": "topics, practice: of courseId; material: of topic; overlap: shared topics; node: id, links; search: text; task_types: per course"},
 		"courseId": courseIDProp,
 		"courseIds": map[string]any{"type": "array", "description": "overlap: only these; task_types: also these",
 			"items": map[string]any{"type": "integer", "minimum": 1}},
-		"topic": strProp("topic id or name, German or English", 2, 200),
-		"id":    strProp("node id", 3, 400),
-		"text":  strProp("words (any)", 2, 200),
-		"limit": intProp("most items (default 30)", 1, maxGraphLimit),
+		"topic":  strProp("topic id or name, German or English", 2, 200),
+		"id":     strProp("node id", 3, 400),
+		"text":   strProp("words (any)", 2, 200),
+		"limit":  intProp("most items (default 30)", 1, maxGraphLimit),
+		"detail": detailProp(),
 	}, "ask")
 	return graphTool(k, ToolGraphQuery, "Query the course graph",
-		"Ask the local course graph (after moodle_graph_sync): a course's topics, material on a topic across courses, shared "+
-			"topics, exam practice, links, search, task types.",
+		"Ask the local course graph (after moodle_graph_sync): topics, material across courses, overlap, exam practice, links, "+
+			"search, task types.",
 		schema, Annotations{ReadOnly: true, Idempotent: true}, outSchema[graphQueryOut](), func(c *call, st *graph.Store, in graphQueryIn) (any, error) {
 			v, err := c.graphQuery(st, in, k.now().Unix())
 			if err != nil {
@@ -100,6 +100,8 @@ const (
 	noteNoOverlap = "No topic appears in two courses; add same_topic_as links or aliases with moodle_graph_write, or sync more courses."
 	noteNoHits    = "Nothing in the graph matches; try fewer or other words, or run moodle_graph_sync first."
 	noteNoTypes   = "No task types for these courses yet: add tasks and task types with moodle_graph_write."
+	noteNoPoints  = "No task here has recorded points, so every share is 0: shares come from points only. Record points " +
+		"(with pointsSource) with moodle_graph_write."
 )
 
 // dueAt writes the deadlines' times in loc.
@@ -133,8 +135,12 @@ func (o *graphQueryOut) dueAt(loc *time.Location) {
 		set(p.Rules)
 		set(p.Deadlines)
 	}
-	for i := range o.TaskTypes {
-		set(o.TaskTypes[i].Examples)
+	if o.TaskTypes != nil {
+		for _, ct := range o.TaskTypes.Courses {
+			for _, tt := range ct.Types {
+				set(tt.Examples)
+			}
+		}
 	}
 }
 
@@ -220,12 +226,23 @@ func (c *call) graphTaskTypes(st *graph.Store, in graphQueryIn, limit int, out *
 			return err
 		}
 	}
-	types, gaps, err := st.TaskTypes(c.ctx, ids, limit)
-	out.TaskTypes, out.Gaps = nonNil(types), gaps
-	if len(types) == 0 {
-		out.Note = noteNoTypes
+	tt, err := st.TaskTypes(c.ctx, ids, limit, wantsFull(in.Detail))
+	if err != nil {
+		return err
 	}
-	return err
+	out.TaskTypes = &tt
+	typed, scored := false, false
+	for _, ct := range tt.Courses {
+		typed = typed || len(ct.Types) > 0
+		scored = scored || ct.Sheets+ct.Exams > 0
+	}
+	switch {
+	case !typed:
+		out.Note = noteNoTypes
+	case !scored:
+		out.Note = noteNoPoints
+	}
+	return nil
 }
 
 // nonNil is an empty list for nil.
@@ -354,7 +371,12 @@ type graphResult struct {
 	Type     string   `json:"type,omitempty"`
 	Topics   []string `json:"topics,omitempty"`
 	Replaced []string `json:"replaced,omitempty"`
-	Error    string   `json:"error,omitempty"`
+	// Moved: the task was on another anchor of its file before; Merged
+	// counts the copies of it (the same name in the same file) merged
+	// into it.
+	Moved  bool   `json:"moved,omitempty"`
+	Merged int    `json:"merged,omitempty"`
+	Error  string `json:"error,omitempty"`
 }
 
 type graphWriteOut struct {
@@ -458,7 +480,9 @@ func (c *call) graphTask(st *graph.Store, ch graphChange, now int64, r *graphRes
 		}
 	}
 	info := graph.TaskInfo{Points: ch.Points, Doc: ch.Doc, Graded: ch.Graded, PointsSource: ch.PointsSource}
-	if r.ID, r.Created, err = st.AddTask(c.ctx, ch.From, ch.Label, info, now); err != nil || ch.Type == "" {
+	w, err := st.AddTask(c.ctx, ch.From, ch.Label, info, now)
+	r.ID, r.Created, r.Moved, r.Merged = w.ID, w.Created, w.Moved, w.Merged
+	if err != nil || ch.Type == "" {
 		return err
 	}
 	if typeID == "" {

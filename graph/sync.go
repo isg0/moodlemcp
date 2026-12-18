@@ -270,7 +270,7 @@ func (s *Store) Link(ctx context.Context, src, dst, kind string, confidence floa
 }
 
 // Unlink removes a link the agent or the user added; a sync's link is
-// refused (ErrNotOwn). ok is false when there was no such link.
+// refused (ErrNotOwn, ErrDerived). ok is false when there was no such link.
 func (s *Store) Unlink(ctx context.Context, src, dst, kind string) (ok bool, err error) {
 	var source string
 	err = s.db.QueryRowContext(ctx, `SELECT source FROM edge WHERE src = ? AND dst = ? AND kind = ?`, src, dst, kind).Scan(&source)
@@ -280,7 +280,7 @@ func (s *Store) Unlink(ctx context.Context, src, dst, kind string) (ok bool, err
 	case err != nil:
 		return false, err
 	case source != SourceAgent && source != SourceUser:
-		return false, ErrNotOwn
+		return false, notOwn(source)
 	}
 	_, err = s.db.ExecContext(ctx, `DELETE FROM edge WHERE src = ? AND dst = ? AND kind = ?`, src, dst, kind)
 	return err == nil, err

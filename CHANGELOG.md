@@ -47,6 +47,17 @@ The first public release.
   `task_types` answers sheet and exam figures apart (tasks, documents,
   points, share of a document's points) with `gaps`, so a mock exam no
   longer counts as a sheet and exam points no longer add to sheet points.
+  Shares and gaps are per course, so courses on different point scales
+  never pool their points; several courses are combined by averaging the
+  courses' shares. Shares come from recorded points only: ungraded tasks
+  and tasks of unknown points have none, and no task count stands in.
+  The answer is concise by default (shares, counts and gaps per course);
+  `detail: "full"` adds topics and examples with each task's
+  `pointsSource`, which node answers show too. A task's id follows its
+  file and label, not the heading it is anchored on: written on the file
+  once and on a heading once, it is one task that moves to the new
+  anchor, and copies older versions made are merged. Removing a node a
+  sync derived says so instead of calling it read from Moodle.
   The pattern prompts reuse recorded type names, record sheets per task
   and exams per subtask, take points from assignments when a sheet has
   none, and check a formula's PDF page before quoting it.
