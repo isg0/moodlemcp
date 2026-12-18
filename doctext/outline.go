@@ -576,6 +576,8 @@ func plainNumbered(d *Doc, cs []numCand) []heading {
 var (
 	// reAppendix: "Appendix A", "Anhang B: Tabellen", "Annex C – Data".
 	reAppendix = regexp.MustCompile(`^(?i:appendix|anhang|annex|anlage)\s+([A-Z])(?:\s*[:.–—-]?\s+\p{L}.*)?$`)
+	// reBareAppendix: an appendix heading that names only its letter.
+	reBareAppendix = regexp.MustCompile(`^(?i:appendix|anhang|annex|anlage)\s+[A-Z]$`)
 	// reLetterHead: a heading numbered by a letter alone ("A Glossary",
 	// "B. Tables").
 	reLetterHead = regexp.MustCompile(`^([A-Z])\.?\s+\p{Lu}`)
@@ -617,6 +619,11 @@ func appendixHeadings(d *Doc, toc map[string]bool, after int) []heading {
 		strong := l.emph || toc[tocKey(t)]
 		if m := reAppendix.FindStringSubmatch(t); m != nil && (strong || opens) {
 			letter = m[1]
+			if reBareAppendix.MatchString(t) {
+				if title := appendixTitle(d, toc, i, m[1]); title != "" {
+					t = title
+				}
+			}
 			hs = append(hs, heading{line: i, level: 1, title: t})
 			continue
 		}
@@ -636,6 +643,35 @@ func appendixHeadings(d *Doc, toc map[string]bool, after int) []heading {
 		hs = slices.Delete(hs, lettered[0], lettered[0]+1)
 	}
 	return hs
+}
+
+// appendixLook is how many lines after a bare "Appendix A" its title
+// may come.
+const appendixLook = 3
+
+// appendixTitle is the title of an appendix whose heading line names
+// only its letter ("Appendix A" over "Glossary", as LaTeX sets a
+// chapter): "A Glossary", from the first of the next appendixLook lines
+// of its page that has a heading's shape and stands out or that the
+// table of contents names ("A Glossary 239"); "" when none does.
+func appendixTitle(d *Doc, toc map[string]bool, line int, letter string) string {
+	unit := d.lines[line].unit
+	seen := 0
+	for j := line + 1; j < len(d.lines) && d.lines[j].unit == unit && seen < appendixLook; j++ {
+		t := unglue(strings.TrimSpace(d.lines[j].text))
+		if t == "" || d.isRunning(t) {
+			continue
+		}
+		seen++
+		title := letter + " " + t
+		if !headingShape(d, t) || reAppendix.MatchString(t) {
+			continue
+		}
+		if d.lines[j].emph || toc[tocKey(title)] || toc[tocKey(d.lines[line].text+" "+t)] {
+			return title
+		}
+	}
+	return ""
 }
 
 // tocEntries are the lines of a table of contents, without their page

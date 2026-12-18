@@ -4,6 +4,7 @@
 package doctext
 
 import (
+	"math"
 	"strings"
 	"testing"
 )
@@ -136,7 +137,8 @@ func TestPDFBarsThatStayDrawings(t *testing.T) {
 // Parts in parentheses unless they are one token.
 func TestWrapPart(t *testing.T) {
 	t.Parallel()
-	for in, want := range map[string]string{"n": "n", " x^{2} ": "x^{2}", "a + b": "(a + b)", "n′": "n′", "A∪B": "(A∪B)"} {
+	for in, want := range map[string]string{"n": "n", " x^{2} ": "x^{2}", "a + b": "(a + b)", "n′": "n′", "A∪B": "(A∪B)",
+		"‾M": "‾M", "(‾M)": "(‾M)", "(a)(b)": "((a)(b))", "(a": "((a)"} {
 		if got := wrapPart(in); got != want {
 			t.Errorf("wrapPart(%q) = %q, want %q", in, got, want)
 		}
@@ -172,30 +174,30 @@ func TestApplyBarsSteps(t *testing.T) {
 		{"offset stale, text unique", barsOn([]string{"x = ab", "cd"}, []float64{700, 690},
 			run(0, 0, "ab", 102, 707), run(1, 0, "cd", 102, 693)), []bar{{100, 702.3, 114, 702.8}}, []string{"x = ab/cd"}},
 		{"offset stale, text twice", barsOn([]string{"ab ab", "cd"}, []float64{707, 693},
-			run(0, 9, "ab", 102, 707), run(1, 0, "cd", 102, 693)), []bar{{100, 702.3, 114, 702.8}}, []string{"ab ab", "cd"}},
+			run(0, 9, "ab", 102, 707), run(1, 0, "cd", 102, 693)), []bar{{100, 702.3, 114, 702.8}}, []string{"ab ab", "⟨bar?⟩cd"}},
 		{"line gone", barsOn([]string{"ab"}, []float64{707}, run(0, 0, "ab", 102, 707), run(5, 0, "cd", 102, 693)),
 			[]bar{{100, 702.3, 114, 702.8}}, []string{"ab"}},
 		{"part on two lines", barsOn([]string{"a", "b", "cd"}, []float64{707, 707, 693},
 			run(0, 0, "a", 102, 707), run(1, 0, "b", 107, 707), run(2, 0, "cd", 102, 693)),
-			[]bar{{100, 702.3, 114, 702.8}}, []string{"a", "b", "cd"}},
+			[]bar{{100, 702.3, 114, 702.8}}, []string{"a", "b", "⟨bar?⟩cd"}},
 		{"text between the runs of a part", barsOn([]string{"a zzz b", "cd"}, []float64{707, 693},
 			run(0, 0, "a", 102, 707), run(0, 6, "b", 107, 707), run(1, 0, "cd", 102, 693)),
-			[]bar{{100, 702.3, 114, 702.8}}, []string{"a zzz b", "cd"}},
+			[]bar{{100, 702.3, 114, 702.8}}, []string{"a zzz b", "⟨bar?⟩cd"}},
 		{"same line, braces closed and opened", barsOn([]string{"so ^{n}_{m} is"}, []float64{700},
 			run(0, 5, "n", 102, 707), run(0, 10, "m", 102, 693)), []bar{{101, 702.3, 108, 702.8}}, []string{"so n/m is"}},
 		{"same line with a base", barsOn([]string{"e^{n}_{m} is"}, []float64{700},
 			run(0, 3, "n", 102, 707), run(0, 8, "m", 102, 693)), []bar{{101, 702.3, 108, 702.8}}, []string{"e^{n/m} is"}},
 		{"same line, text between the parts", barsOn([]string{"n and m"}, []float64{700},
-			run(0, 0, "n", 102, 707), run(0, 6, "m", 102, 693)), []bar{{101, 702.3, 108, 702.8}}, []string{"n and m"}},
+			run(0, 0, "n", 102, 707), run(0, 6, "m", 102, 693)), []bar{{101, 702.3, 108, 702.8}}, []string{"n and ⟨bar?⟩m"}},
 		{"same line, parts overlap", barsOn([]string{"nm"}, []float64{700},
 			textRun{line: 0, at: 0, text: "nm", x0: 102, x1: 107, y: 707, h: 10}, textRun{line: 0, at: 1, text: "m", x0: 102, x1: 107,
-				y: 693, h: 10}), []bar{{101, 702.3, 108, 702.8}}, []string{"nm"}},
+				y: 693, h: 10}), []bar{{101, 702.3, 108, 702.8}}, []string{"n⟨bar?⟩m"}},
 		{"brace closed but not opened", barsOn([]string{"x n}", "m"}, []float64{707, 693},
 			textRun{line: 0, at: 2, text: "n}", x0: 102, x1: 107, y: 707, h: 10}, run(1, 0, "m", 102, 693)),
-			[]bar{{101, 702.3, 108, 702.8}}, []string{"x n}", "m"}},
+			[]bar{{101, 702.3, 108, 702.8}}, []string{"x n}", "⟨bar?⟩m"}},
 		{"brace opened in the part", barsOn([]string{"^{n}", "m"}, []float64{707, 693},
 			textRun{line: 0, at: 0, text: "^{n", x0: 102, x1: 107, y: 707, h: 10}, run(1, 0, "m", 102, 693)),
-			[]bar{{101, 702.3, 108, 702.8}}, []string{"^{n}/m"}},
+			[]bar{{101, 702.3, 108, 702.8}}, []string{"n/m"}},
 		{"two bars, one run", barsOn([]string{"ab", "cd"}, []float64{707, 693},
 			run(0, 0, "ab", 102, 707), run(1, 0, "cd", 102, 693)), []bar{{100, 702.3, 114, 702.8}, {99, 702.3, 115, 702.8}},
 			[]string{"ab/cd"}},
@@ -206,7 +208,7 @@ func TestApplyBarsSteps(t *testing.T) {
 			[]bar{{100, 702.3, 115, 702.8}}, []string{"a", "b", "far"}},
 		{"flush left lines", barsOn([]string{"abcd", "abc"}, []float64{707, 693},
 			run(0, 0, "abcd", 100, 707), textRun{line: 1, at: 0, text: "abc", x0: 100, x1: 116, y: 693, h: 10}),
-			[]bar{{100, 702.3, 120, 702.8}}, []string{"abcd", "abc"}},
+			[]bar{{100, 702.3, 120, 702.8}}, []string{"abcd", "⟨bar?⟩abc"}},
 		{"script inside a part", barsOn([]string{"x^{2}y", "z"}, []float64{707, 693},
 			run(0, 0, "x", 100, 707), textRun{line: 0, at: 3, text: "2", x0: 105, x1: 108, y: 711, h: 7}, run(0, 5, "y", 108, 707),
 			run(1, 0, "z", 104, 693)), []bar{{99, 702.3, 114, 702.8}}, []string{"x^{2}y/z"}},
@@ -220,11 +222,23 @@ func TestApplyBarsSteps(t *testing.T) {
 			[]bar{{100, 702.3, 114, 702.8}}, []string{"x ab", "‾cd"}},
 		{"denominator joins text without a space", barsOn([]string{"a", "x(b)y"}, []float64{707, 693},
 			run(0, 0, "a", 102, 707), textRun{line: 1, at: 2, text: "b", x0: 102, x1: 107, y: 693, h: 10}),
-			[]bar{{101, 702.3, 108, 702.8}}, []string{"a/b", "x( )y"}},
+			[]bar{{101, 702.3, 108, 702.8}}, []string{"a/b x( )y"}},
 		{"empty lines before the fraction", barsOn([]string{"x =", " ", "a", "b"}, []float64{700, 0, 707, 693},
 			run(2, 0, "a", 102, 707), run(3, 0, "b", 102, 693)), []bar{{101, 702.3, 108, 702.8}}, []string{"x = a/b"}},
 		{"overline not found", barsOn([]string{"M M"}, []float64{700}, run(0, 9, "M", 102, 700)),
 			[]bar{{102, 708, 107, 708.4}}, []string{"M M"}},
+		{"root", barsOn([]string{"√", "x + 1"}, []float64{702, 693}, textRun{line: 0, at: 0, text: "√", x0: 95, x1: 100, y: 702, h: 10},
+			run(1, 0, "x + 1", 100, 693)), []bar{{100, 702, 125, 702.4}}, []string{"√(x + 1)"}},
+		{"radical apart from the bar", barsOn([]string{"√", "x + 1"}, []float64{702, 693},
+			textRun{line: 0, at: 0, text: "√", x0: 85, x1: 90, y: 702, h: 10}, run(1, 0, "x + 1", 100, 693)),
+			[]bar{{100, 702, 125, 702.4}}, []string{"√", "‾(x + 1)"}},
+		{"bar through capitals", barsOn([]string{"A"}, []float64{700}, run(0, 0, "A", 100, 700)),
+			[]bar{{100, 704.8, 105, 705.2}}, []string{"A"}},
+		// The part above is part of a line, and the text below too far
+		// for an overline: neither, but over text.
+		{"crowded fraction", barsOn([]string{"abc x", "ce"}, []float64{707, 692.3},
+			run(0, 0, "abc", 100, 707), run(0, 4, "x", 117, 707), run(1, 0, "ce", 102, 692.3)),
+			[]bar{{100, 702.3, 114, 702.8}}, []string{"abc x", "⟨bar?⟩ce"}},
 		{"overline over runs apart", barsOn([]string{"A B"}, []float64{700}, run(0, 0, "A", 102, 700), run(0, 2, "B", 120, 700)),
 			[]bar{{102, 708, 125, 708.4}}, []string{"A B"}},
 	} {
@@ -273,5 +287,24 @@ func TestBarBookkeeping(t *testing.T) {
 	}
 	if cmpFloat(2, 1) != 1 || cmpFloat(1, 1) != 0 || cmpFloat(1, 2) != -1 {
 		t.Error("cmpFloat")
+	}
+}
+
+// A part's script braces go when its runs share one baseline and size,
+// set braces stay; glyph boxes follow the characters.
+func TestBarPartsAndBoxes(t *testing.T) {
+	t.Parallel()
+	p := &pageText{runs: []textRun{run(0, 0, "a", 0, 700), run(0, 0, "b", 5, 700), run(0, 0, "c", 10, 703)}}
+	if got := p.flat("^{a}{1,2}_{b}", []int{0, 1}); got != "a{1,2}b" {
+		t.Errorf("flat %q", got)
+	}
+	if got := p.flat("a^{c}", []int{0, 2}); got != "a^{c}" {
+		t.Errorf("flat with a script %q", got)
+	}
+	for text, want := range map[string][2]float64{"j": {697.8, 706.7}, ",": {698, 701}, "x": {700, 704.5}, "(": {697.5, 707.5}} {
+		r := run(0, 0, text, 0, 700)
+		if bot, top := r.box(); math.Abs(bot-want[0]) > 1e-9 || math.Abs(top-want[1]) > 1e-9 {
+			t.Errorf("box of %q: %v %v, want %v", text, bot, top, want)
+		}
 	}
 }

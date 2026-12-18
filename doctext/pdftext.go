@@ -143,10 +143,12 @@ func (p *pageText) closeScript() {
 	// (a note, a caption): it stays plain text after a space.
 	if i := max(strings.LastIndex(s, "^{"), strings.LastIndex(s, "_{")); i >= 0 {
 		if run := strings.TrimSpace(s[i+2:]); utf8.RuneCountInString(run) > maxScriptRunes && strings.Contains(run, " ") {
+			left := strings.TrimRight(s[:i], " ")
 			p.cur.Reset()
-			p.cur.WriteString(strings.TrimRight(s[:i], " "))
+			p.cur.WriteString(left)
 			p.cur.WriteByte(' ')
 			p.cur.WriteString(s[i+2:])
+			p.shiftRuns(i+2, len(left)+1-(i+2))
 			return
 		}
 	}
@@ -155,8 +157,19 @@ func (p *pageText) closeScript() {
 	run := strings.TrimSpace(s[i:])
 	p.cur.Reset()
 	p.cur.WriteString(s[:i] + run + "}")
+	p.shiftRuns(i, len(strings.TrimLeft(s[i:], " "))-len(s[i:]))
 	if strings.HasSuffix(s, " ") {
 		p.cur.WriteByte(' ')
+	}
+}
+
+// shiftRuns moves the runs of the current line that start at byte from
+// or later by delta bytes: the line's text before them changed.
+func (p *pageText) shiftRuns(from, delta int) {
+	for i := len(p.runs) - 1; i >= 0 && p.runs[i].line == len(p.lines); i-- {
+		if p.runs[i].at >= from {
+			p.runs[i].at += delta
+		}
 	}
 }
 

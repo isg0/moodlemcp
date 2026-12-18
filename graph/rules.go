@@ -17,7 +17,7 @@ import (
 // under another version is cleaned once (Reclean): a sync keeps the
 // headings of files that did not change, so their topics would keep the
 // old rules' noise.
-const RulesVersion = "5"
+const RulesVersion = "6"
 
 // MetaRules is the meta key (SetMeta) of the rules version the graph was
 // last cleaned with.
