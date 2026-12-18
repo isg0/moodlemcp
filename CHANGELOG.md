@@ -109,7 +109,9 @@ The first public release.
   `termTo` like the other tools, current by default; concise
   `moodle_my_courses` leaves out the course summaries.
 - `moodle_notifications` leaves out a text that only repeats the subject
-  and cuts off the mail footer glued to it.
+  and cuts off the mail footer glued to it, also from the stripped text
+  of a content change, where only the words of the preferences link are
+  left.
 
 ### Upgrading from a development build
 
