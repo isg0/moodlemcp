@@ -87,8 +87,8 @@ in or reads other people's data.
 - The `core_user_` functions (profiles and roles, including
   `core_user_get_course_user_profiles`) stay off the generic call; only
   the overview and my courses read your own role.
-  `moodle_describe_function` (and `moodle_list_functions`, where the site
-  offers it) gives the reason: "other people's profiles and roles;
+  `moodle_describe_function` (and `moodle_list_functions` with a filter
+  or `detail: "full"`, where the site offers it) gives the reason: "other people's profiles and roles;
   moodle_overview and moodle_my_courses show the user's own role per
   course".
 

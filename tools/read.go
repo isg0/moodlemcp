@@ -6,6 +6,7 @@ package tools
 import (
 	"cmp"
 	"context"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -663,17 +664,21 @@ type calendarIn struct {
 }
 
 type calendarEvent struct {
-	Name            string `json:"name"`
-	Type            string `json:"type"`
-	CourseID        int64  `json:"courseId,omitempty"`
-	Course          string `json:"course,omitempty"`
-	Module          string `json:"module,omitempty"`
+	Name     string `json:"name"`
+	Type     string `json:"type"`
+	CourseID int64  `json:"courseId,omitempty"`
+	Course   string `json:"course,omitempty"`
+	Module   string `json:"module,omitempty"`
+	// CMID is the course module id of an activity's event (none for a
+	// course or group event, or when Moodle does not give it).
+	CMID            int64  `json:"cmid,omitempty"`
 	Start           *stamp `json:"start,omitempty"`
 	DurationSeconds int64  `json:"durationSeconds,omitempty"`
 	// Detail full.
 	ID          int64  `json:"id,omitempty"`
 	Instance    int64  `json:"instance,omitempty"`
 	Description string `json:"description,omitempty"`
+	URL         string `json:"url,omitempty"`
 }
 
 type calendarOut struct {
@@ -683,12 +688,16 @@ type calendarOut struct {
 	Events    []calendarEvent `json:"events"`
 	Truncated bool            `json:"truncated,omitempty"`
 	Omitted   int             `json:"omitted,omitempty"`
-	Stored    bool            `json:"stored"`
+	// Errors and Incomplete: an activity lookup failed (its events lack
+	// the cmid).
+	Errors     []string `json:"errors,omitempty"`
+	Incomplete bool     `json:"incomplete,omitempty"`
+	Stored     bool     `json:"stored"`
 }
 
 func (k *kit) calendarTool() *Tool {
 	t := readTool(k, ToolCalendar, "Calendar events",
-		"Course, group and activity events (lectures, exams, deadlines) of one course or every course in a window around today: name, type, module, start and duration; with detail full also the description as text and the event ids. Never the user's private events.",
+		"Course, group and activity events (lectures, exams, deadlines) of one course or every course in a window around today: name, type, module, the activity's cmid, start and duration; with detail full also the description as text and the event ids. Never the user's private events.",
 		obj(map[string]any{
 			"courseId":   optionalCourseProp,
 			"course":     courseNameProp,
@@ -696,7 +705,7 @@ func (k *kit) calendarTool() *Tool {
 			"futureDays": intProp("whole days ahead after today (default 60; 0: today only)", 0, maxWindowDays),
 			"detail":     detailProp(),
 		}),
-		[]string{moodle.FnUsersCourses, moodle.FnCalendarEvents},
+		[]string{moodle.FnUsersCourses, moodle.FnCalendarEvents, moodle.FnModuleByInstance},
 		func(c *call, in calendarIn) (any, error) {
 			id, err := c.courseByName(in.CourseID, in.Course)
 			if err != nil {
@@ -740,26 +749,84 @@ func (k *kit) calendarTool() *Tool {
 			if err != nil {
 				return nil, err
 			}
+			var keep []moodle.CalendarEvent
 			for i, e := range evs {
 				if e.CourseID > 0 && !allowed[e.CourseID] || e.EventType == "user" || e.EventType == "site" {
 					continue
 				}
-				if len(out.Events) >= maxEventsPerCall {
+				if len(keep) >= maxEventsPerCall {
 					out.Truncated, out.Omitted = true, len(evs)-i
 					break
 				}
+				keep = append(keep, e)
+			}
+			var probs problems
+			cmids := c.activityCMIDs(keep, &probs)
+			site := c.ws.Base.String()
+			for _, e := range keep {
 				ev := calendarEvent{Name: e.Name, Type: e.EventType, CourseID: e.CourseID, Course: names[e.CourseID], Module: e.ModuleName,
-					Start: c.at(e.TimeStart), DurationSeconds: e.TimeDuration}
+					CMID: cmids[modKey{e.ModuleName, e.Instance}], Start: c.at(e.TimeStart), DurationSeconds: e.TimeDuration}
 				if isFull {
 					ev.ID, ev.Instance, ev.Description = e.ID, e.Instance, text(e.Description, 2000)
+					if ev.CMID > 0 {
+						ev.URL = site + "/mod/" + e.ModuleName + "/view.php?id=" + strconv.FormatInt(ev.CMID, 10)
+					}
 				}
 				out.Events = append(out.Events, ev)
 			}
+			out.Errors, out.Incomplete = probs, probs.any()
 			return out, nil
 		})
 	t.OutputSchema = outSchema[calendarOut]()
 	return t
 }
+
+// activityCMIDs finds the course module of each activity the events
+// belong to, one lookup per activity in one batch: Moodle's calendar
+// answer names an activity only by its module and instance. An activity
+// Moodle refuses or does not find, one of another course than its event
+// and a site without the lookup give none; a failed read is a problem.
+func (c *call) activityCMIDs(evs []moodle.CalendarEvent, probs *problems) map[modKey]int64 {
+	if !c.ws.Has(moodle.FnModuleByInstance) {
+		return nil
+	}
+	courseOf := map[modKey]int64{}
+	var keys []modKey
+	for _, e := range evs {
+		k := modKey{e.ModuleName, e.Instance}
+		if _, seen := courseOf[k]; seen || !reModName.MatchString(e.ModuleName) || e.Instance <= 0 {
+			continue
+		}
+		courseOf[k] = e.CourseID
+		keys = append(keys, k)
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	reqs := make([]moodle.Req, len(keys))
+	for i, k := range keys {
+		reqs[i] = moodle.ModuleByInstanceReq(k.mod, k.instance)
+	}
+	res, err := c.batch(reqs)
+	if err != nil {
+		probs.add("activity ids", err)
+		return nil
+	}
+	out := map[modKey]int64{}
+	for i, k := range keys {
+		cm, err := moodle.DecodeCourseModule(res[i])
+		switch {
+		case err != nil && !moodle.Refused(err):
+			probs.add("activity id of "+k.mod+" "+strconv.FormatInt(k.instance, 10), err)
+		case err == nil && cm.ID > 0 && cm.Course == courseOf[k]:
+			out[k] = cm.ID
+		}
+	}
+	return out
+}
+
+// reModName is a Moodle module name (assign, quiz, bigbluebuttonbn).
+var reModName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
 
 // moodle_quizzes
 

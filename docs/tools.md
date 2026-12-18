@@ -95,7 +95,7 @@ only.
 | Tool | Answers |
 | --- | --- |
 | `moodle_overview` | How many courses am I in this semester, what is coming up: courses with your role, due and open counts, grade, the next deadlines; with `detail: "full"` each course's teachers |
-| `moodle_due` | What do I have to hand in this week: assignments (sheets) and quizzes with my state (not submitted, draft, submitted, graded), overdue work, quizzes open now, the maximum points (`maxPoints`) |
+| `moodle_due` | What do I have to hand in this week: assignments (sheets) and quizzes with my state (not submitted, draft, submitted, graded), overdue work, quizzes open now, the maximum points (`maxPoints`); every item with an activity carries its `cmid` |
 | `moodle_grade_summary` | My points per course so far against the maximum, course total and rank; with `detail: "full"` every grade item with range, letter, weight, average, rank, feedback and graded date. When the course hides the range column, an assignment's or quiz's maximum comes from the activity; items whose points do not add up are in `leftOut` with a reason, and a total that is no number is `totalText` |
 | `moodle_admission_progress` | How many points I still need for the exam admission, under the rule you state (or the host app's saved rule; never an invented one). A sheet closed without a submission is `not_handed_in`; it is `fail` only under a per-sheet minimum or allowed fails |
 | `moodle_whats_new` | What changed since yesterday (or any time): files, settings, my new grades, my (or my group's) submissions, new forum discussions; each change counted once per activity. An empty submission record Moodle created itself (on grading an old sheet) is left out |
@@ -145,7 +145,7 @@ These are always on.
 | `moodle_my_courses` | Your courses of the term (default current) with your role, progress and dates; with `detail: "full"` also summary, id number, category, completion, last access and teachers |
 | `moodle_course_contents` | Sections and activities of a course, files, dates, completion, restrictions. See below |
 | `moodle_assignments` | Assignments with your submission and grading status (this semester's courses, or one course); one graded on a scale says `scale` instead of a maximum |
-| `moodle_calendar_events` | Course, group and activity events around today |
+| `moodle_calendar_events` | Course, group and activity events around today; an activity's event carries its `cmid` (with `detail: "full"` also its `url`), so a deadline leads straight to the sheet |
 | `moodle_forum_discussions` | Forums of a course, or the discussions of one forum. See below |
 | `moodle_forum_posts` | The posts of one discussion |
 | `moodle_course_participants` | Names and roles only. See below |
@@ -403,7 +403,14 @@ have is `student` with a note instead of asking Moodle.
   tools are offered, and where the token came from as `credentialSource`
   (never the token).
 
-Then it lists those functions, each marked `read`, `write`, `curated` or
+By default it then answers small: `counts` (`total`, `curated`,
+`readOnly`, `other`) and the names of the functions you can use,
+`curatedFunctions` (called by the curated tools offered to you) and
+`readOnlyFunctions` (the other read functions `moodle_call_readonly` may
+run; none when the generic call is off).
+
+With `detail: "full"`, a `filter` (part of the name) or an `access` it
+lists the functions instead, each marked `read`, `write`, `curated` or
 `denied` (`read (curated tools only)` when this connection has the
 generic call off, as with `--courses`). `curated` is a function the
 generic call may not run but a curated tool calls, such as
@@ -470,7 +477,7 @@ required unless marked; `detail` is `concise` or `full`.
 | `moodle_assignment_submissions` | `courseId` or `course`, `assignmentId` or `assignment`, `groupId` or `group`, `only`, `detail` |
 | `moodle_read_file` | `courseId` and `fileUrl` (required), `mode` (`outline`, `find`, `read`), `query`, `section`, `pages`, `cells`, `entry`, `continue`, `as` (`original`, `image`, `source`; `original` with `pages` sends only those PDF pages), `detail` |
 | `moodle_search` | `query` (required), `courseId`, `term`, `semester`, `teacher`, `kinds` (`course`, `section`, `activity`, `label`, `page`, `discussion`, `file`), `sort` (`relevance`, `newest`), `includeFiles`, `limit`, `detail` |
-| `moodle_list_functions` | `filter`, `access` (`all`, `read`, `write`, `curated`, `denied`) |
+| `moodle_list_functions` | `filter`, `access` (`all`, `read`, `write`, `curated`, `denied`), `detail` |
 | `moodle_describe_function` | `function` |
 | `moodle_call_readonly` | `function`, `arguments` |
 | `moodle_mark_activity_done` | `cmid`, `done`, `confirm` |

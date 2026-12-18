@@ -419,7 +419,8 @@ name only, live, never stored:
 | `moodle_search` | Words in your courses: descriptions, text blocks, sections, activities, pages, forum discussions and file names; with `includeFiles` also inside files. Case, accents and written-out umlauts do not matter |
 
 **Discovery** (group `discovery`): `moodle_list_functions` shows the site,
-your account, the setup and the Moodle functions the token may call.
+your account, the setup and the Moodle functions you can use (every
+function the token may call with `detail: "full"` or a `filter`).
 `moodle_describe_function` explains one, and `moodle_call_readonly` runs
 any allowlisted read-only function.
 
