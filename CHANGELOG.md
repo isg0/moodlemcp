@@ -40,6 +40,9 @@ The first public release.
   and the tasks of a sheet or exam (`of_type` links, sheet → task → type
   → topic), `moodle_graph_query` with `ask: "task_types"` counts them per
   course, and the exports show them (Obsidian folder `task_type/`).
+  A task has one type: writing it again with another type moves it.
+  `op: "remove"` takes back a topic, task type or task the agent added,
+  with its links, in the local file only.
 - Writes (mark done, save and submit an assignment, forum post) are off
   by default, go through an allowlist and need your confirmation.
 - `moodlemcp login` (password or single sign-on with `--browser`) and

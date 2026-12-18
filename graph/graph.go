@@ -103,7 +103,7 @@ var (
 		"to a task type, prerequisite_of and same_topic_as join two topics")
 	ErrSelf   = errors.New("a node cannot be linked to itself")
 	ErrCycle  = errors.New("that prerequisite would close a cycle")
-	ErrNotOwn = errors.New("only links the agent or the user added can be removed; what a sync read from Moodle stays")
+	ErrNotOwn = errors.New("only nodes and links the agent or the user added can be removed; what a sync read from Moodle stays")
 	ErrTopic  = errors.New("the topic name is empty or only numbering and generic words")
 	ErrLang   = errors.New("lang must be de or en")
 	// ErrTaskType: a task type names a method, as a topic names a
@@ -193,6 +193,9 @@ CREATE VIRTUAL TABLE IF NOT EXISTS node_fts USING fts5(label, norm, content='nod
 	tokenize='unicode61 remove_diacritics 2');
 CREATE TRIGGER IF NOT EXISTS node_ai AFTER INSERT ON node BEGIN
 	INSERT INTO node_fts(rowid, label, norm) VALUES (new.n, new.label, new.norm);
+END;
+CREATE TRIGGER IF NOT EXISTS node_ad AFTER DELETE ON node BEGIN
+	INSERT INTO node_fts(node_fts, rowid, label, norm) VALUES ('delete', old.n, old.label, old.norm);
 END;
 CREATE TRIGGER IF NOT EXISTS node_au AFTER UPDATE OF label, norm ON node BEGIN
 	INSERT INTO node_fts(node_fts, rowid, label, norm) VALUES ('delete', old.n, old.label, old.norm);

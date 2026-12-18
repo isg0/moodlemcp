@@ -110,3 +110,64 @@ func TestGraphTaskWithTypeAndTopics(t *testing.T) {
 		t.Errorf("task type: %v", ty)
 	}
 }
+
+// A task has one type: writing it again with another type moves it there
+// (the answer names the type it left), and the old type counts it no
+// more. op remove takes back what the agent wrote, with its links: by id
+// or by a task type's or topic's name, again without harm, never a node
+// a sync read from Moodle.
+func TestGraphTaskRetypeAndRemove(t *testing.T) {
+	t.Parallel()
+	e, _ := graphEnv(t, testmoodle.DefaultLine())
+	graphCall(t, e, tools.ToolGraphSync, `{"courseId":13}`)
+	w := graphCall(t, e, tools.ToolGraphWrite, `{"changes":[
+		{"op":"task","from":"file:902/blatt1.md","label":"Aufgabe 1","type":"Induktionsbeweis","topics":["Vollständige Induktion"]},
+		{"op":"task","from":"file:902/blatt1.md","label":"Aufgabe 1","type":"Induction proof"},
+		{"op":"task","from":"file:902/blatt1.md","label":"Aufgabe 1","type":"Induction proof"}]}`)
+	res := list(w["results"])
+	task := obj(res[0])["id"].(string)
+	if r := obj(res[1]); r["id"] != task || len(list(r["replaced"])) != 1 || list(r["replaced"])[0] != "task_type:induktionsbeweis" {
+		t.Fatalf("retype: %v", r)
+	}
+	if r := obj(res[2]); r["replaced"] != nil {
+		t.Errorf("the same type again: %v", r)
+	}
+	q := graphCall(t, e, tools.ToolGraphQuery, `{"ask":"task_types","courseId":13}`)
+	if types := list(q["taskTypes"]); len(types) != 1 || obj(obj(types[0])["type"])["id"] != "task_type:induction proof" {
+		t.Fatalf("types after the retype: %v", q)
+	}
+	w = graphCall(t, e, tools.ToolGraphWrite, `{"changes":[
+		{"op":"remove","label":"Induktionsbeweis"},
+		{"op":"remove","from":"`+task+`"},
+		{"op":"remove","from":"`+task+`"},
+		{"op":"remove","from":"file:902/blatt1.md"},
+		{"op":"remove","label":"Kein solcher Typ"},
+		{"op":"remove"}]}`)
+	res = list(w["results"])
+	for i, want := range []struct {
+		ok, removed bool
+	}{{true, true}, {true, true}, {true, false}, {false, false}, {true, false}, {false, false}} {
+		r := obj(res[i])
+		if r["ok"] != want.ok || (r["removed"] == true) != want.removed {
+			t.Errorf("remove %d: %v", i, r)
+		}
+	}
+	if obj(res[1])["links"] != float64(2) {
+		t.Errorf("links of the removed task: %v", res[1])
+	}
+	n := graphCall(t, e, tools.ToolGraphQuery, `{"ask":"node","id":"file:902/blatt1.md"}`)
+	for _, l := range list(n["links"]) {
+		if strings.HasPrefix(obj(obj(l)["node"])["id"].(string), "task:") {
+			t.Errorf("the sheet still links the task: %v", l)
+		}
+	}
+	if h := graphCall(t, e, tools.ToolGraphQuery, `{"ask":"search","text":"Aufgabe"}`); len(list(h["hits"])) == 0 {
+		t.Errorf("search after a remove: %v", h)
+	}
+	// A policy without the course hides its nodes from remove too.
+	e.pol.Courses = []int64{testmoodle.CourseAlgo}
+	w = graphCall(t, e, tools.ToolGraphWrite, `{"changes":[{"op":"remove","from":"file:902/blatt1.md"}]}`)
+	if obj(list(w["results"])[0])["ok"] != false {
+		t.Errorf("remove outside the policy: %v", w)
+	}
+}

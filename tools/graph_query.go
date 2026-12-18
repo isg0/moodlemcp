@@ -304,6 +304,7 @@ const (
 	opAlias  = "alias"
 	opTask   = "task"
 	opType   = "task_type"
+	opRemove = "remove"
 )
 
 // maxGraphChanges caps the changes of one call.
@@ -337,12 +338,16 @@ type graphResult struct {
 	OK      bool   `json:"ok"`
 	ID      string `json:"id,omitempty"`
 	Created bool   `json:"created,omitempty"`
-	// Removed: unlink removed the link (false: there was none).
+	// Removed: unlink or remove removed the link or node (false: there
+	// was none); Links counts the links remove took with the node.
 	Removed bool `json:"removed,omitempty"`
-	// Type and Topics: the ids a task was linked to.
-	Type   string   `json:"type,omitempty"`
-	Topics []string `json:"topics,omitempty"`
-	Error  string   `json:"error,omitempty"`
+	Links   int  `json:"links,omitempty"`
+	// Type and Topics: the ids a task was linked to; Replaced the types
+	// it had before (a task has one type).
+	Type     string   `json:"type,omitempty"`
+	Topics   []string `json:"topics,omitempty"`
+	Replaced []string `json:"replaced,omitempty"`
+	Error    string   `json:"error,omitempty"`
 }
 
 type graphWriteOut struct {
@@ -354,7 +359,7 @@ type graphWriteOut struct {
 
 func (k *kit) graphWriteTool() *Tool {
 	change := obj(map[string]any{
-		"op":    map[string]any{"type": "string", "enum": []string{opTopic, opLink, opUnlink, opAlias, opType, opTask}},
+		"op":    map[string]any{"type": "string", "enum": []string{opTopic, opLink, opUnlink, opAlias, opType, opTask, opRemove}},
 		"label": strProp("name", 2, 200),
 		"from":  strProp("node id; task: its sheet", 3, 400),
 		"to":    strProp("node id", 3, 400),
@@ -373,8 +378,8 @@ func (k *kit) graphWriteTool() *Tool {
 	}, "op")
 	schema := obj(map[string]any{"changes": map[string]any{"type": "array", "minItems": 1, "maxItems": maxGraphChanges, "items": change}}, "changes")
 	return graphTool(k, ToolGraphWrite, "Add topics and links to the course graph",
-		"Add to the local course graph (not Moodle): topics, task types, tasks, links, German or English topic names; "+
-			"unlink removes only links added this way.",
+		"Add to the local course graph (not Moodle): topics, task types, tasks (one type each), links, aliases; "+
+			"unlink and remove undo only these.",
 		schema, Annotations{Idempotent: true}, outSchema[graphWriteOut](), func(c *call, st *graph.Store, in graphWriteIn) (any, error) {
 			return c.graphWrite(st, in, k.now().Unix())
 		})
@@ -392,6 +397,8 @@ func (c *call) graphWrite(st *graph.Store, in graphWriteIn, now int64) (any, err
 			r.ID, r.Created, err = st.AddTaskType(c.ctx, ch.Label, now)
 		case opTask:
 			err = c.graphTask(st, ch, now, &r)
+		case opRemove:
+			err = c.graphRemove(st, ch, &r)
 		case opLink, opUnlink:
 			err = c.graphNodesAllowed(st, ch.From, ch.To)
 			switch {
@@ -449,7 +456,7 @@ func (c *call) graphTask(st *graph.Store, ch graphChange, now int64, r *graphRes
 		typeID, _, err = st.AddTaskType(c.ctx, ch.Type, now)
 	}
 	if err == nil {
-		_, err = st.Link(c.ctx, r.ID, typeID, graph.EdgeOfType, 1, ch.Reason, now)
+		r.Replaced, err = st.SetType(c.ctx, r.ID, typeID, ch.Reason, now)
 	}
 	r.Type = typeID
 	for i, t := range ch.Topics {
@@ -461,6 +468,32 @@ func (c *call) graphTask(st *graph.Store, ch graphChange, now int64, r *graphRes
 		}
 	}
 	r.Topics = topics
+	return err
+}
+
+// errRemoveNeeds: remove names its node.
+var errRemoveNeeds = inputError("remove needs from (a node id) or label (a task type's or topic's name)")
+
+// graphRemove removes a node the agent or the user wrote: from names it
+// by id, else label by the name of a task type, else of a topic.
+func (c *call) graphRemove(st *graph.Store, ch graphChange, r *graphResult) error {
+	id := ch.From
+	if id == "" {
+		key, _, ok := st.TopicKey(c.ctx, ch.Label)
+		if !ok {
+			return errRemoveNeeds
+		}
+		id = graph.TaskTypeID(key)
+		if _, err := st.Get(c.ctx, id); err != nil {
+			id = graph.TopicID(key)
+		}
+	}
+	if it, err := st.Get(c.ctx, id); err == nil && !c.graphAllowed(it) {
+		return graph.ErrNoNode
+	}
+	r.ID = id
+	var err error
+	r.Removed, r.Links, err = st.Remove(c.ctx, id)
 	return err
 }
 

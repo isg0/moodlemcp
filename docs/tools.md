@@ -747,7 +747,9 @@ The agent's own additions, written to the file only:
   and label is the same task: written again, its points and exam mark are
   updated. `type` (a task type id or name) links the task to its type
   and `topics` (topic ids or names, at most 10, needs `type`) links the
-  type to its topics; a name creates the type or topic. Everything is
+  type to its topics; a name creates the type or topic. A task has one
+  type: written again with another `type`, it moves there, and
+  `replaced` names the types it left. Everything is
   checked before anything is written, and the answer names the linked
   ids in `type` and `topics`;
 - `link`: `covers` from material or a task type to a topic, `of_type`
@@ -755,6 +757,12 @@ The agent's own additions, written to the file only:
   between topics, with a `confidence` and a `reason`;
 - `unlink`: only links added this way (`removed` says whether there was
   one);
+- `remove`: a topic, task type or task added this way, with all its
+  links (`links` counts them): `from` names it by id, or `label` by the
+  name of a task type, else of a topic. Only the local file changes, a
+  second `remove` answers `removed: false`, and a node a sync read from
+  Moodle is refused. A topic that a sync derives too stays as the sync's;
+  only the links added this way go;
 - `alias`: another German or English name of a topic; `lang` (`de` or
   `en`) is required. A name that belongs to another topic (its own name or
   an alias of the shipped list) is refused: link the two with

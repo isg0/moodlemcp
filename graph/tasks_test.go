@@ -244,3 +244,71 @@ func TestSearchAnyWord(t *testing.T) {
 		t.Errorf("lone letters and digits: %v %v", got, err)
 	}
 }
+
+// SetType keeps one type per task; Remove takes back the agent's nodes
+// with their links, keeps a topic a sync derives too as the sync's, drops
+// the agent's aliases of a removed topic and refuses what a sync read.
+func TestSetTypeAndRemove(t *testing.T) {
+	t.Parallel()
+	s, _ := open(t)
+	ctx := t.Context()
+	seedTasks(t, s, 1000)
+	task, _, err := s.AddTask(ctx, "file:100/blatt2.pdf", "Aufgabe 1", 0, false, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _, _ := s.AddTaskType(ctx, "Eigenwerte berechnen", 1)
+	b, _, _ := s.AddTaskType(ctx, "Diagonalisieren", 1)
+	if r, err := s.SetType(ctx, task, a, "", 1); err != nil || len(r) != 0 {
+		t.Fatalf("SetType = %v %v", r, err)
+	}
+	if r, err := s.SetType(ctx, task, b, "", 2); err != nil || !slices.Equal(r, []string{a}) {
+		t.Fatalf("retype = %v %v", r, err)
+	}
+	if _, err := s.SetType(ctx, task, "topic:eigenwerte", "", 2); !errors.Is(err, graph.ErrKind) {
+		t.Errorf("SetType to a topic: %v", err)
+	}
+	if _, err := s.Link(ctx, b, "topic:eigenwerte", graph.EdgeCovers, 1, "", 3); err != nil {
+		t.Fatal(err)
+	}
+	own, _, _ := s.AddTopic(ctx, "Jordan-Normalform", 3)
+	if err := s.AddAlias(ctx, "Jordan normal form", own, "en"); err != nil {
+		t.Fatal(err)
+	}
+	// A topic the agent added that a sync derives as well.
+	shared, _, _ := s.AddTopic(ctx, "Basiswechsel", 3)
+	if _, err := s.Write(ctx, 4, func(y *graph.Sync) { y.Edge("section:10", y.Topic("Basiswechsel"), graph.EdgeCovers) }); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		id      string
+		removed bool
+		links   int
+		err     error
+	}{
+		{task, true, 2, nil},
+		{task, false, 0, nil},
+		{b, true, 1, nil},
+		{own, true, 0, nil},
+		{"file:100/blatt2.pdf", false, 0, graph.ErrNotOwn},
+		{"topic:eigenwerte", false, 0, graph.ErrNotOwn},
+		{shared, true, 0, nil},
+	} {
+		removed, links, err := s.Remove(ctx, tc.id)
+		if removed != tc.removed || links != tc.links || !errors.Is(err, tc.err) {
+			t.Errorf("Remove(%q) = %v %d %v, want %v %d %v", tc.id, removed, links, err, tc.removed, tc.links, tc.err)
+		}
+	}
+	if _, err := s.Get(ctx, own); !errors.Is(err, graph.ErrNoNode) {
+		t.Errorf("removed topic: %v", err)
+	}
+	if found, _ := s.Resolve(ctx, "Jordan normal form"); len(found) != 0 {
+		t.Errorf("alias of a removed topic: %v", found)
+	}
+	if it, err := s.Get(ctx, shared); err != nil || it.Source != graph.SourceDerived {
+		t.Errorf("shared topic after remove: %+v %v", it, err)
+	}
+	if hits, err := s.Search(ctx, "Jordan Aufgabe", 10); err != nil || len(hits) != 0 {
+		t.Errorf("search after remove: %v %v", hits, err)
+	}
+}

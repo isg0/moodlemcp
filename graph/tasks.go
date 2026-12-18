@@ -101,6 +101,63 @@ func (s *Store) AddTask(ctx context.Context, sheetID, name string, points float6
 	return id, had == 0, tx.Commit()
 }
 
+// SetType links a task to its task type as its one type: the agent's
+// and the user's of_type links of the task to other types are removed (a
+// task asks for one method; writing it again with another type moves
+// it). replaced are the types it left.
+func (s *Store) SetType(ctx context.Context, taskID, typeID, reason string, now int64) (replaced []string, err error) {
+	if _, err := s.Link(ctx, taskID, typeID, EdgeOfType, 1, reason, now); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `DELETE FROM edge WHERE src = ? AND kind = 'of_type' AND dst != ? AND source IN ('agent', 'user')
+		RETURNING dst`, taskID, typeID)
+	replaced, err = collect(rows, err, func(r *sql.Rows, id *string) error { return r.Scan(id) })
+	slices.Sort(replaced)
+	return replaced, err
+}
+
+// Remove removes a node the agent or the user wrote (a topic, a task
+// type, a task) with every link to and from it; a node a sync read or
+// derived is refused (ErrNotOwn). A topic a sync derives as well stays
+// as the sync's: only the agent's and the user's links go. removed is
+// false when there was no such node; links counts the links removed.
+func (s *Store) Remove(ctx context.Context, id string) (removed bool, links int, err error) {
+	var source, kind, norm string
+	err = s.db.QueryRowContext(ctx, `SELECT source, kind, norm FROM node WHERE id = ?`, id).Scan(&source, &kind, &norm)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return false, 0, nil
+	case err != nil:
+		return false, 0, err
+	case source != SourceAgent && source != SourceUser:
+		return false, 0, ErrNotOwn
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var synced int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM edge WHERE (src = ? OR dst = ?) AND source IN ('moodle', 'derived')`, id, id).
+		Scan(&synced); err != nil {
+		return false, 0, err
+	}
+	r, err := tx.ExecContext(ctx, `DELETE FROM edge WHERE (src = ? OR dst = ?) AND (? = 0 OR source IN ('agent', 'user'))`, id, id, synced)
+	if err != nil {
+		return false, 0, err
+	}
+	n, _ := r.RowsAffected()
+	if synced > 0 {
+		_, err = tx.ExecContext(ctx, `UPDATE node SET source = 'derived' WHERE id = ?`, id)
+	} else if _, err = tx.ExecContext(ctx, `DELETE FROM node WHERE id = ?`, id); err == nil && kind == KindTopic {
+		_, err = tx.ExecContext(ctx, `DELETE FROM alias WHERE canon = ? AND source IN ('agent', 'user')`, norm)
+	}
+	if err != nil {
+		return false, 0, err
+	}
+	return true, int(n), tx.Commit()
+}
+
 // TaskType is one task type with what the tasks of the asked courses
 // say about it.
 type TaskType struct {
