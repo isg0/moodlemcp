@@ -43,7 +43,7 @@ func dataFolder(dir string) (string, error) {
 type downloadFlags struct {
 	to, term, termFrom, termTo, semester, teacher, subject, kinds, sections, due, since, into string
 	course                                                                                    int64
-	dryRun, full                                                                              bool
+	dryRun, full, noMarkdown                                                                  bool
 }
 
 func (d *downloadFlags) define(fs *flag.FlagSet) {
@@ -62,6 +62,7 @@ func (d *downloadFlags) define(fs *flag.FlagSet) {
 	fs.StringVar(&d.into, "into", "", "download: a subfolder of the folder")
 	fs.BoolVar(&d.dryRun, "dry-run", false, "download: list what would be saved, fetch nothing")
 	fs.BoolVar(&d.full, "all", false, "download: list unchanged files too")
+	fs.BoolVar(&d.noMarkdown, "no-markdown", false, "download: write no Markdown text (<file>.md) beside PDF, pptx and docx files")
 }
 
 // args is the moodle_download call of the flags.
@@ -102,6 +103,9 @@ func (d *downloadFlags) args() json.RawMessage {
 	}
 	if d.full {
 		m["detail"] = "full"
+	}
+	if d.noMarkdown {
+		m["markdown"] = false
 	}
 	raw, _ := json.Marshal(m)
 	return raw
@@ -173,6 +177,10 @@ func printDownload(stdout, stderr io.Writer, raw json.RawMessage, base string) i
 		Links        []struct{ Name, URL string } `json:"links"`
 		Errors       []string                     `json:"errors"`
 		Note         string                       `json:"note"`
+		Markdown     *struct {
+			Written, Unchanged, Skipped int
+		} `json:"markdown"`
+		MarkdownSkipped []struct{ Path, Reason string } `json:"markdownSkipped"`
 	}
 	if err := json.Unmarshal(raw, &v); err != nil {
 		_, _ = fmt.Fprintln(stderr, "moodlemcp: the answer could not be read")
@@ -190,6 +198,9 @@ func printDownload(stdout, stderr io.Writer, raw json.RawMessage, base string) i
 	}
 	for _, l := range v.Links {
 		_, _ = fmt.Fprintf(stdout, "%-16s %s %s\n", "link", l.Name, l.URL)
+	}
+	for _, m := range v.MarkdownSkipped {
+		_, _ = fmt.Fprintf(stdout, "%-16s %s (%s)\n", "markdown-skipped", m.Path, m.Reason)
 	}
 	var parts []string
 	for _, s := range []string{"new", "updated", "kept-local-edit", "unchanged", "too-large", "not-fetched", "failed"} {
@@ -211,6 +222,9 @@ func printDownload(stdout, stderr io.Writer, raw json.RawMessage, base string) i
 	_, _ = fmt.Fprintf(stdout, "%s (%s) in %s\n", summary, mode, filepath.Join(base, filepath.FromSlash(v.Folder)))
 	for _, e := range v.Errors {
 		_, _ = fmt.Fprintln(stderr, "moodlemcp:", e)
+	}
+	if m := v.Markdown; m != nil && m.Written+m.Unchanged+m.Skipped > 0 {
+		_, _ = fmt.Fprintf(stdout, "Markdown files: %d written, %d unchanged, %d skipped\n", m.Written, m.Unchanged, m.Skipped)
 	}
 	if v.Note != "" {
 		_, _ = fmt.Fprintln(stdout, v.Note)

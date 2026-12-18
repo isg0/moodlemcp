@@ -163,6 +163,8 @@ type downloadIn struct {
 	To       string   `json:"to,omitempty"`
 	DryRun   bool     `json:"dryRun,omitempty"`
 	Detail   string   `json:"detail,omitempty"`
+	// Markdown false turns the sidecars off (nil: on).
+	Markdown *bool `json:"markdown,omitempty"`
 }
 
 // downloadFile is one file of the answer.
@@ -225,8 +227,13 @@ type downloadOut struct {
 	Links        []downloadLink `json:"links,omitempty"`
 	// LinksOmitted counts the links left out (over 20, with detail full
 	// 150).
-	LinksOmitted int    `json:"linksOmitted,omitempty"`
-	Note         string `json:"note,omitempty"`
+	LinksOmitted int `json:"linksOmitted,omitempty"`
+	// Markdown counts the sidecars (<file>.md) of PDF, pptx and docx
+	// files; MarkdownSkipped lists those not written and why (10, with
+	// detail full 150).
+	Markdown        *markdownCounts `json:"markdown,omitempty"`
+	MarkdownSkipped []markdownSkip  `json:"markdownSkipped,omitempty"`
+	Note            string          `json:"note,omitempty"`
 }
 
 func (k *kit) downloadTool() *Tool {
@@ -237,11 +244,12 @@ func (k *kit) downloadTool() *Tool {
 			"items": map[string]any{"type": "string", "enum": downloadKinds}},
 		"sections": map[string]any{"type": "array", "description": "section numbers or parts of section names",
 			"items": strProp("", 1, 100)},
-		"due":    map[string]any{"type": "string", "enum": []string{"week"}, "description": "the sections of assignments due in the next 7 days"},
-		"since":  map[string]any{"type": "string", "pattern": sincePattern, "description": "only files changed since (YYYY-MM-DD or a time with a zone)"},
-		"into":   strProp("subfolder of the download folder, such as WS26/exam", 1, 200),
-		"dryRun": boolProp("plan only, fetch nothing"),
-		"detail": detailProp(),
+		"due":      map[string]any{"type": "string", "enum": []string{"week"}, "description": "the sections of assignments due in the next 7 days"},
+		"since":    map[string]any{"type": "string", "pattern": sincePattern, "description": "only files changed since (YYYY-MM-DD or a time with a zone)"},
+		"into":     strProp("subfolder of the download folder, such as WS26/exam", 1, 200),
+		"dryRun":   boolProp("plan only, fetch nothing"),
+		"markdown": boolProp("write <file>.md text beside PDF, pptx, docx (default true)"),
+		"detail":   detailProp(),
 	})
 	desc := "Save course files into the user's download folder: course/NN section/activity/file. Fetches only new or changed files, " +
 		"never overwrites a file the user changed (the new version goes next to it). Over the limits (100 MB a file, 200 files, " +
@@ -462,6 +470,8 @@ type manifestEntry struct {
 	Modified int64  `json:"timemodified"`
 	Size     int64  `json:"size"`
 	SHA256   string `json:"sha256"`
+	// Markdown is the file's sidecar, if moodlemcp wrote one.
+	Markdown *sidecarEntry `json:"markdown,omitempty"`
 }
 
 // manifest is the manifest file: entries by path relative to the
@@ -568,14 +578,23 @@ func (c *call) download(k *kit, in downloadIn) (any, error) {
 	if files > limits.Files || out.Bytes.Planned > limits.TotalBytes {
 		over = true
 	}
+	written := false
 	switch {
 	case over:
 		out.PlanOnly, out.Limits = true, &limits
 		out.Note = joinNote(out.Note, "Over the limits: nothing was fetched. Narrow the download (courseId, kinds, sections, since, due) "+
 			"or use the command line (moodlemcp download) for large ones.")
-	case !in.DryRun && files > 0:
-		written := c.fetchAll(k, dl, man, items)
-		if err := writeManifest(dl, man); err != nil && written {
+	case in.DryRun:
+	default:
+		if files > 0 {
+			written = c.fetchAll(k, dl, man, items)
+		}
+		if in.Markdown == nil || *in.Markdown {
+			written = c.sidecars(k, dl, man, items, shown, full, &out) || written
+		}
+	}
+	if written {
+		if err := writeManifest(dl, man); err != nil {
 			probs.note("the manifest could not be written: " + diskReason(err) + "; the next download may fetch these files again")
 		}
 	}
@@ -959,7 +978,9 @@ func (c *call) fetchAll(k *kit, dl *datadir.Dir, man *manifest, items []*dlItem)
 		}
 		written = true
 		it.written = w.Bytes
-		entry := manifestEntry{Source: it.source, Modified: it.mod, Size: it.size, SHA256: w.SHA256}
+		// The sidecar stays recorded: it is written again from the new
+		// bytes (sidecars), and only while it is the one moodlemcp wrote.
+		entry := manifestEntry{Source: it.source, Modified: it.mod, Size: it.size, SHA256: w.SHA256, Markdown: man.Files[target].Markdown}
 		if it.status == dlKept && w.SHA256 == it.local {
 			// The file here is Moodle's own: adopt it, drop the copy.
 			_ = dl.Remove(target)
