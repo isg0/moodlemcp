@@ -189,11 +189,14 @@ type graphCounts struct {
 type graphOutlines struct {
 	// Read files had their outline read; Unchanged ones kept theirs;
 	// Later ones are read on a next sync (the cap of a call or the
-	// budget for files); Failed ones could not be read.
+	// budget for files); Failed ones could not be read. Reread counts
+	// the read files Moodle did not change, read again because their
+	// outline was read under other rules (graph.RulesVersion).
 	Read      int `json:"read"`
 	Unchanged int `json:"unchanged"`
 	Later     int `json:"later"`
 	Failed    int `json:"failed"`
+	Reread    int `json:"reread,omitempty"`
 }
 
 type graphSyncCourse struct {
@@ -225,7 +228,7 @@ type graphSyncOut struct {
 func (k *kit) graphSyncTool() *Tool {
 	props := termProps(termCurrent, map[string]any{
 		"courseId": optionalCourseProp,
-		"outlines": boolProp("read new or changed files' headings (default true)"),
+		"outlines": boolProp("read files' headings (default true)"),
 	})
 	t := readTool(k, ToolGraphSync, "Sync the course graph",
 		"Read courses into the local course graph (graph/moodle.db in the data folder): sections, activities, files and their "+
@@ -473,10 +476,13 @@ func (sy *graphSyncer) file(y *graph.Sync, course int64, cm string, mod moodle.M
 	id := "file:" + strconv.FormatInt(mod.ID, 10) + cmp.Or(f.FilePath, "/") + f.FileName
 	kind := fileKind(f.FileName, mod.Name, secName)
 	practice := kind == kindSheet || kind == kindSolution || slices.Contains(practiceMods, mod.ModName)
-	prev, known := y.FileSeen(id)
+	prev, rules, known := y.FileSeen(id)
 	doc := doctext.Detect(f.FileName, f.MimeType, nil)
 	outline := sy.outlines && doc != "" && doc != "image" && doc != doctext.KindArchive
 	props := map[string]any{"size": f.FileSize, "kind": kind, "practice": practice, "modified": prev}
+	if rules != "" {
+		props["outline"] = rules
+	}
 	if !outline {
 		props["modified"] = f.TimeModified
 	}
@@ -489,7 +495,7 @@ func (sy *graphSyncer) file(y *graph.Sync, course int64, cm string, mod moodle.M
 		write()
 		y.Keep(id)
 		return
-	case known && prev == f.TimeModified:
+	case known && prev == f.TimeModified && rules == graph.RulesVersion:
 		sy.out.Outlines.Unchanged++
 		write()
 		y.Keep(id)
@@ -501,20 +507,27 @@ func (sy *graphSyncer) file(y *graph.Sync, course int64, cm string, mod moodle.M
 		y.Keep(id)
 		return
 	}
-	props["modified"] = f.TimeModified
+	props["modified"], props["outline"] = f.TimeModified, graph.RulesVersion
 	write()
 	sy.out.Outlines.Read++
-	n := 0
+	if known && prev == f.TimeModified {
+		sy.out.Outlines.Reread++
+	}
+	var keep []doctext.Section
+	var titles []string
 	for _, s := range secs {
-		if s.Level > 2 || strings.TrimSpace(s.Title) == "" || n == maxGraphHeadings {
+		if s.Level > 2 || strings.TrimSpace(s.Title) == "" || len(keep) == maxGraphHeadings {
 			continue
 		}
-		n++
+		keep, titles = append(keep, s), append(titles, s.Title)
+	}
+	names := graph.HeadingTopics(titles)
+	for i, s := range keep {
 		hid := "heading:" + id + "#" + strconv.Itoa(s.Index)
 		y.Node(graph.Node{ID: hid, Kind: graph.KindHeading, Label: s.Title, CourseID: course,
 			Props: map[string]any{"level": s.Level, "from": s.From, "practice": practice}})
 		y.Edge(id, hid, graph.EdgeContains)
-		y.Edge(hid, y.Topic(s.Title), graph.EdgeCovers)
+		y.Edge(hid, y.Topic(names[i]), graph.EdgeCovers)
 	}
 }
 

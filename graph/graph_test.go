@@ -154,10 +154,10 @@ func TestSyncMarksStaleNeverDeletes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if mod, ok := y.FileSeen("file:100/blatt2.pdf"); !ok || mod != 5 {
+	if mod, _, ok := y.FileSeen("file:100/blatt2.pdf"); !ok || mod != 5 {
 		t.Errorf("FileSeen = %d %v", mod, ok)
 	}
-	if _, ok := y.FileSeen("file:none"); ok {
+	if _, _, ok := y.FileSeen("file:none"); ok {
 		t.Error("FileSeen of a missing file")
 	}
 	y.Node(graph.Node{ID: "course:1", Kind: graph.KindCourse, Label: "Lineare Algebra I", CourseID: 1})

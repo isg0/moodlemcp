@@ -130,11 +130,15 @@ func (y *Sync) Topic(name string) string {
 }
 
 // FileSeen is the time Moodle last changed a file (props modified) as
-// the graph has it, and whether its outline was read.
-func (y *Sync) FileSeen(id string) (modified int64, ok bool) {
+// the graph has it, the rules version its outline was read under (props
+// outline, RulesVersion; "" before versions were kept) and whether its
+// outline was read.
+func (y *Sync) FileSeen(id string) (modified int64, rules string, ok bool) {
 	var m sql.NullInt64
-	err := y.tx.QueryRowContext(y.ctx, `SELECT json_extract(props, '$.modified') FROM node WHERE id = ? AND kind = 'file'`, id).Scan(&m)
-	return m.Int64, err == nil && m.Valid
+	var v sql.NullString
+	err := y.tx.QueryRowContext(y.ctx, `SELECT json_extract(props, '$.modified'), json_extract(props, '$.outline') FROM node
+		WHERE id = ? AND kind = 'file'`, id).Scan(&m, &v)
+	return m.Int64, v.String, err == nil && m.Valid
 }
 
 // Keep keeps a file's headings and their links as they are: the file did
@@ -146,11 +150,21 @@ func (y *Sync) Keep(fileID string) {
 		AND (src = ? OR src IN (SELECT dst FROM edge WHERE src = ? AND kind = 'contains'))`, y.now, fileID, fileID)
 }
 
-// EndCourse marks what the sync did not see again of a course stale.
+// EndCourse marks what the sync did not see again of a course stale. A
+// heading that turned stale while its file stayed (the file's outline
+// was read again) hands the agent's and the user's links over to the
+// file: a task anchored on it stays on its sheet.
 func (y *Sync) EndCourse(courseID int64) {
 	y.c.Stale += y.exec(`UPDATE node SET stale = 1 WHERE course_id = ? AND source IN ('moodle', 'derived') AND last_seen < ? AND stale = 0`,
 		courseID, y.now)
 	y.staleEdges(courseID)
+	const moved = `FROM edge e JOIN node h ON h.id = e.src AND h.kind = 'heading' AND h.stale = 1 AND h.course_id = ?
+		JOIN edge f ON f.dst = h.id AND f.kind = 'contains' JOIN node fn ON fn.id = f.src AND fn.kind = 'file' AND fn.stale = 0
+		WHERE e.source IN ('agent', 'user')`
+	y.exec(`INSERT INTO edge(src, dst, kind, source, confidence, reason, first_seen, last_seen)
+		SELECT f.src, e.dst, e.kind, e.source, e.confidence, e.reason, e.first_seen, e.last_seen `+moved+`
+		ON CONFLICT(src, dst, kind) DO NOTHING`, courseID)
+	y.exec(`DELETE FROM edge WHERE rowid IN (SELECT e.rowid `+moved+`)`, courseID)
 }
 
 // staleEdges marks the edges of a course's nodes that the sync did not

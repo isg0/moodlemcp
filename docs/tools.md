@@ -628,7 +628,12 @@ over the limits write none.
   (no reserved characters or device names such as `CON`, at most 120
   bytes per part and 240 characters per path). A `/` or `\` in a Moodle
   name becomes `-` (`WiSe 2026/27` is saved as `WiSe 2026-27`); the other
-  reserved characters (`<>:"|?*`) are dropped. A file whose name has no
+  reserved characters (`<>:"|?*`) are dropped. Every Unicode space
+  (no-break, narrow, em space) is a plain space, runs of spaces become
+  one, and invisible characters (zero-width spaces, byte order marks,
+  soft hyphens) are dropped, so a path reads as it is typed. Files saved
+  under the old names by an earlier version stay where they are and are
+  not fetched again. A file whose name has no
   extension gets the one of its MIME type (`Skript` of type PDF is saved
   as `Skript.pdf`). Two names that differ only in case get a stable
   suffix (`a [1f2e3d4c].PDF`). Every write goes
@@ -685,15 +690,33 @@ Topics come from section names and headings, folded the way
   "Übungsaufgabe", "Remarks"); a sheet's name
   ("Blatt 2"); a subtask line ("(a) ...", "a) ..."); a line of code or a
   formula (`f(x)`, `:-`, `=`, `[`, `]`, `|`, `{`, `}`, `;`, `->`); a
-  question ("...?"); and a sentence: more than 7 words, more than 80
-  characters, or a verb or pronoun of a sentence (German or English, such
-  as "is" or "we").
+  question ("...?"); only a measurement or a number range ("20 ms",
+  "0 Byte", "876 bis 885", "10 ms à 20 ms"; a name with a measurement
+  stays, such as "Timeout 200 ms"); and a sentence: more than 7 words,
+  more than 80 characters, a year in a name of 5 words or more, or a
+  verb or pronoun of a sentence (German or English, such as "is" or
+  "we").
+- A number after a name stays: "Java SE 17", "Windows 10", "ISO 9001",
+  "Python 3". Only "generic word + number" ("Introduction 1") and a dot
+  leader ("Overview ...... 12") are dropped from a single heading.
+- A file's headings are read together, since one alone does not show
+  its pattern: a run of three or more headings ending in rising numbers
+  after different names is a table of contents, and the page numbers go
+  ("Message Definitions 129"); one word with three or more different
+  numbers ("Folie 3", "Diapositiva 4", "Step 5") is a slide or step
+  counter and names no topic. The same name with different numbers
+  ("Java SE 11", "Java SE 17") keeps them.
 
 `practice` ranks only what passes these rules. When a server update
 changes them, the next sync runs the stored section names and headings
-through the new rules once (files are not read again): topics they no
+through the new rules once (no file is fetched for that): topics they no
 longer give turn stale, trimmed names are renamed, and `recleaned` in the
 answer counts both. The agent's topics, task types, tasks and links stay.
+Each file keeps the rules version its outline was read under: a file read
+under older rules is read again though Moodle did not change it (within
+the 30 files a call; `outlines.reread` counts them), its old headings
+turn stale, and a task or link the agent anchored on one of them moves to
+the file.
 
 Courses are picked like the other tools (`courseId`, `term`, `semester`,
 `teacher`). `outlines: false` skips the files. At most 30 files' outlines
@@ -716,11 +739,18 @@ are read per call; the rest follow on the next sync.
 - `stats`;
 - `task_types`: the task types of the tasks in `courseId` and `courseIds`
   (the same course in earlier semesters), the most frequent first. Each
-  with `tasks`, `sheets`, `examTasks`, the summed `points`, the
+  with `tasks` and the figures of sheets and exams apart: `sheet` (sheets
+  and practice material) and `exam` (exams and mock exams), each with
+  `tasks`, `docs` (the documents they are on), the summed `points` and
+  `share`, the type's mean share of such a document (of its points, or
+  of its tasks when it has none recorded), which compares courses and
+  documents of different scales. `ungraded` counts tasks that earn no
+  grade, `unknownPoints` tasks whose points nobody recorded. Then the
   `courses`, the `topics` it covers and up to five `examples` (each with
-  its sheet in `in`). A task's sheet is the file or activity it is in,
-  also when it is anchored on a heading: two headings of one file count
-  as one sheet.
+  its sheet in `in`). `gaps` lists the types exams weigh at least twice
+  as much as the sheets (`examShare`, `sheetShare`). A task's sheet is
+  the file or activity it is in, also when it is anchored on a heading:
+  two headings of one file count as one sheet.
 
 It reads only the file. Deadlines (`due`) are times in your Moodle time
 zone, which the last `moodle_graph_sync` read (`timezone` in the answer;
@@ -738,11 +768,16 @@ The agent's own additions, written to the file only:
   topics' rules above: "Aufgabe 2", "Beweis" or a sentence are refused;
 - `task`: one task of a sheet or an exam. `from` is the sheet's file,
   activity or heading, `label` names the task ("Blatt 3, Aufgabe 2"),
-  with `points` and `exam: true` for a task from an exam. The same sheet
-  and label is the same task: written again, its points and exam mark are
-  updated. `type` (a task type id or name) links the task to its type
+  with `points`, `doc` (the document: `sheet`, the default, `exam`,
+  `mock` or `practice`), `graded: false` for a task that earns no grade
+  and `pointsSource` (`document` or `assignment`: where the points were
+  read; with it, 0 points is a known 0, without it and without points
+  the points are unknown). The same sheet and label is the same task:
+  written again, these are replaced. `type` (a task type id or name) links the task to its type
   and `topics` (topic ids or names, at most 10, needs `type`) links the
-  type to its topics; a name creates the type or topic. Everything is
+  type to its topics; a name creates the type or topic. A task has one
+  type: written again with another `type`, it moves there, and
+  `replaced` names the types it left. Everything is
   checked before anything is written, and the answer names the linked
   ids in `type` and `topics`;
 - `link`: `covers` from material or a task type to a topic, `of_type`
@@ -750,6 +785,12 @@ The agent's own additions, written to the file only:
   between topics, with a `confidence` and a `reason`;
 - `unlink`: only links added this way (`removed` says whether there was
   one);
+- `remove`: a topic, task type or task added this way, with all its
+  links (`links` counts them): `from` names it by id, or `label` by the
+  name of a task type, else of a topic. Only the local file changes, a
+  second `remove` answers `removed: false`, and a node a sync read from
+  Moodle is refused. A topic that a sync derives too stays as the sync's;
+  only the links added this way go;
 - `alias`: another German or English name of a topic; `lang` (`de` or
   `en`) is required. A name that belongs to another topic (its own name or
   an alias of the shipped list) is refused: link the two with

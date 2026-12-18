@@ -40,6 +40,16 @@ The first public release.
   and the tasks of a sheet or exam (`of_type` links, sheet → task → type
   → topic), `moodle_graph_query` with `ask: "task_types"` counts them per
   course, and the exports show them (Obsidian folder `task_type/`).
+  A task has one type: writing it again with another type moves it.
+  `op: "remove"` takes back a topic, task type or task the agent added,
+  with its links, in the local file only. A task records its document
+  (`doc`: sheet, exam, mock, practice), `graded` and `pointsSource`, and
+  `task_types` answers sheet and exam figures apart (tasks, documents,
+  points, share of a document's points) with `gaps`, so a mock exam no
+  longer counts as a sheet and exam points no longer add to sheet points.
+  The pattern prompts reuse recorded type names, record sheets per task
+  and exams per subtask, take points from assignments when a sheet has
+  none, and check a formula's PDF page before quoting it.
 - Writes (mark done, save and submit an assignment, forum post) are off
   by default, go through an allowlist and need your confirmation.
 - `moodlemcp login` (password or single sign-on with `--browser`) and
@@ -72,6 +82,10 @@ The first public release.
   its MIME type, `limits` uses camelCase keys, and a plan over many files
   lists at most 30 files and 20 links (`linksOmitted` counts the rest).
   Folders and files whose names change this way are fetched again.
+  No-break and other Unicode spaces in Moodle names become plain single
+  spaces and invisible characters are dropped, so a folder from a short
+  name such as "Algebra\u00a0I" can be typed as the answer shows
+  it; a tree saved under the old names stays in use.
 - Course graph: derived topics skip code, sentences, subtask lines, point
   labels and slide titles; an alias never takes another topic's name;
   deadlines are times in your Moodle time zone; empty answers carry a
@@ -87,7 +101,15 @@ The first public release.
   end. Task type names pass the same filter.
 - `moodle_graph_sync` cleans a graph made under older topic rules once,
   though its files did not change, and counts it in `recleaned`; the
-  agent's topics, task types and links stay.
+  agent's topics, task types and links stay. Names that carry a
+  number keep it ("Java SE 17", "Windows 10"): only a heading that is
+  just a measurement or a number range is dropped, and table of contents
+  page numbers and slide counters are found from a file's headings
+  together (rising numbers after different names; one word with three
+  or more numbers), in any language. It also reads a file's
+  outline again when it was read under older rules (`outlines.reread`),
+  so headings follow the current outline; a task anchored on a heading
+  that is gone moves to its file.
 - `moodle_list_functions` names enrollment and messaging reads as areas
   that are never reached, not as writes.
 - Calendar events link to their activity: `moodle_calendar_events` and

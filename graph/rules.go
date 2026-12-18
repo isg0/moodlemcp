@@ -7,6 +7,9 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"slices"
+	"strconv"
+	"strings"
 )
 
 // RulesVersion is the version of the rules a sync derives topics by (the
@@ -14,7 +17,7 @@ import (
 // under another version is cleaned once (Reclean): a sync keeps the
 // headings of files that did not change, so their topics would keep the
 // old rules' noise.
-const RulesVersion = "4"
+const RulesVersion = "5"
 
 // MetaRules is the meta key (SetMeta) of the rules version the graph was
 // last cleaned with.
@@ -47,14 +50,17 @@ func (s *Store) Reclean(ctx context.Context, now int64) (recleaned int, err erro
 type derived struct{ src, dst, name string }
 
 // reclean derives the topics of the stored section and heading names
-// again and renames derived topics the rules now trim; it answers how
-// many it renamed. The rows are read before anything is written (the
-// sync holds the one connection).
+// again (with or without a topic so far; a file's headings together, as
+// HeadingTopics reads them) and renames derived topics the rules now
+// trim; it answers how many it renamed. The rows are read before
+// anything is written (the sync holds the one connection).
 func (y *Sync) reclean() (renamed int) {
-	links := y.derived(`SELECT e.src, e.dst, n.label FROM edge e JOIN node n ON n.id = e.src
-		WHERE e.kind = 'covers' AND e.source = 'derived' AND e.stale = 0 AND n.kind IN ('section', 'heading')`)
-	for _, l := range links {
-		if id := y.Topic(l.name); id != l.dst {
+	links := y.derived(`SELECT n.id, COALESCE(e.dst, ''), n.label FROM node n LEFT JOIN edge e ON e.src = n.id
+		AND e.kind = 'covers' AND e.source = 'derived' AND e.stale = 0
+		WHERE n.kind IN ('section', 'heading') AND n.stale = 0`)
+	names := headingNames(links)
+	for i, l := range links {
+		if id := y.Topic(names[i]); id != l.dst {
 			y.exec(`UPDATE edge SET stale = 1 WHERE src = ? AND dst = ? AND kind = 'covers'`, l.src, l.dst)
 			y.Edge(l.src, id, EdgeCovers)
 		}
@@ -66,6 +72,35 @@ func (y *Sync) reclean() (renamed int) {
 		}
 	}
 	return renamed
+}
+
+// headingNames are the names the stored sections and headings give
+// their topics: a section its own, a heading what HeadingTopics makes of
+// the headings of its file in their order (a heading's id is
+// "heading:<file>#<index>").
+func headingNames(links []derived) []string {
+	names := make([]string, len(links))
+	type at struct{ link, index int }
+	files := map[string][]at{}
+	for i, l := range links {
+		names[i] = l.name
+		// The index follows the last "#" (a file's name may hold one).
+		cut := strings.LastIndex(l.src, "#")
+		if n, err := strconv.Atoi(l.src[cut+1:]); cut > 0 && err == nil && strings.HasPrefix(l.src, KindHeading+":") {
+			files[l.src[:cut]] = append(files[l.src[:cut]], at{i, n})
+		}
+	}
+	for _, hs := range files {
+		slices.SortFunc(hs, func(a, b at) int { return cmp.Compare(a.index, b.index) })
+		titles := make([]string, len(hs))
+		for j, h := range hs {
+			titles[j] = links[h.link].name
+		}
+		for j, name := range HeadingTopics(titles) {
+			names[hs[j].link] = name
+		}
+	}
+	return names
 }
 
 // derived reads rows of three text columns.

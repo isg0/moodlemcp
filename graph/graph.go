@@ -26,6 +26,7 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -103,7 +104,7 @@ var (
 		"to a task type, prerequisite_of and same_topic_as join two topics")
 	ErrSelf   = errors.New("a node cannot be linked to itself")
 	ErrCycle  = errors.New("that prerequisite would close a cycle")
-	ErrNotOwn = errors.New("only links the agent or the user added can be removed; what a sync read from Moodle stays")
+	ErrNotOwn = errors.New("only nodes and links the agent or the user added can be removed; what a sync read from Moodle stays")
 	ErrTopic  = errors.New("the topic name is empty or only numbering and generic words")
 	ErrLang   = errors.New("lang must be de or en")
 	// ErrTaskType: a task type names a method, as a topic names a
@@ -193,6 +194,9 @@ CREATE VIRTUAL TABLE IF NOT EXISTS node_fts USING fts5(label, norm, content='nod
 	tokenize='unicode61 remove_diacritics 2');
 CREATE TRIGGER IF NOT EXISTS node_ai AFTER INSERT ON node BEGIN
 	INSERT INTO node_fts(rowid, label, norm) VALUES (new.n, new.label, new.norm);
+END;
+CREATE TRIGGER IF NOT EXISTS node_ad AFTER DELETE ON node BEGIN
+	INSERT INTO node_fts(node_fts, rowid, label, norm) VALUES ('delete', old.n, old.label, old.norm);
 END;
 CREATE TRIGGER IF NOT EXISTS node_au AFTER UPDATE OF label, norm ON node BEGIN
 	INSERT INTO node_fts(node_fts, rowid, label, norm) VALUES ('delete', old.n, old.label, old.norm);
@@ -315,22 +319,28 @@ var topicPoints = regexp.MustCompile(`(?i)\s*\(\s*[0-9]+(?:[.,][0-9]+)?\s*(?:pun
 // braces, semicolons, arrows.
 var topicCode = regexp.MustCompile(`[\p{L}\p{N}_]\(|:-|=|\[|\]|\||[{};]|->|=>|(?:^|[^\p{L}\p{N}_])\p{Ll}[\p{L}\p{N}_]*/[0-9]+\b`)
 
-// topicStep marks the label of an animation step or a measurement: a
-// number with a unit ("50 ms", "1500 Byte") or a range ("876 bis 885").
-var topicStep = regexp.MustCompile(`(?i)\b[0-9]+(?:[.,][0-9]+)?\s*(?:ms|µs|us|ns|s|sec|bytes?|bits?|kb|mb|gb|kbit|mbit|gbit|kib|mib)\b|` +
-	`\b[0-9]+\s+(?:bis|to)\s+[0-9]+\b`)
+// topicUnit is a unit symbol of time, data or rate ("ms", "KiB",
+// "Mbit/s", "GHz", "%") or the written-out "Byte" and "Bit", which most
+// languages share.
+var topicUnit = regexp.MustCompile(`(?i)^(?:[kmgtµun]?s|sec|(?:[kmgt]i?)?b|bytes?|bits?|[kmgt]?bit|[kmgt]?bps|[kmg]?hz|%)(?:/s)?$`)
 
-// topicDated marks a sentence about an event: a month and a year
-// ("November 2018 an Board der ISS").
-var topicDated = regexp.MustCompile(`(?i)\b(?:januar|january|februar|february|märz|maerz|march|april|mai|may|juni|june|juli|july|` +
-	`august|september|oktober|october|november|dezember|december)\s+[0-9]{4}\b`)
+// topicNumber is a number, a number range or a number with a unit glued
+// to it ("50", "1.5", "876-885", "20ms").
+var topicNumber = regexp.MustCompile(`^[0-9]+(?:[.,:][0-9]+)*(?:[-–/][0-9]+(?:[.,][0-9]+)*)?(?:[a-zA-Zµ%]{1,4})?$`)
+
+// topicYear is a year of the last and this century.
+var topicYear = regexp.MustCompile(`\b(?:19|20)[0-9]{2}\b`)
+
+// topicLeader is a dot leader with a page number at the end of a table
+// of contents line ("Overview ......... 12").
+var topicLeader = regexp.MustCompile(`\s*(?:\.\s*){3,}[0-9]{1,4}$|\s*…+\s*[0-9]{1,4}$`)
 
 // topicTail marks a cut sentence: it ends with "so dass", "such that".
 var topicTail = regexp.MustCompile(`(?i)\b(?:so\s+dass|sodass|so\s+daß|such\s+that|so\s+that|damit|wobei|where)\s*$`)
 
-// topicPageNumber is a bare page or slide number at the end of a table
-// of contents line ("Message Definitions 129"); topicSlideCode a slide
-// code ("Terme 07-01").
+// topicPageNumber is a bare number at the end of a name ("Introduction
+// 1", "Message Definitions 129"); topicSlideCode a slide code ("Terme
+// 07-01").
 var (
 	topicPageNumber = regexp.MustCompile(`\s+([0-9]{1,4})$`)
 	topicSlideCode  = regexp.MustCompile(`\s+[0-9]{2}-[0-9]{2}$`)
@@ -377,6 +387,75 @@ var genericNames = []string{
 // sheetWords start the name of an exercise sheet, never a topic.
 var sheetWords = []string{"blatt", "übungsblatt", "sheet", "exercise sheet", "aufgabenblatt", "problem set", "hausaufgabe", "homework"}
 
+// minRun is how many headings of one file make a pattern: a table of
+// contents or a counter.
+const minRun = 3
+
+// HeadingTopics are the names the headings of one file (titles, in the
+// file's order) give their topics, "" for none; TopicKey then filters
+// each. It reads what one heading alone does not show:
+//   - a table of contents: a run of three or more titles ending in a
+//     number, the numbers rising and the names before them different
+//     ("Message Definitions 129", "Building Simulation Programs 213"):
+//     the page numbers go;
+//   - a counter: one word with three or more different numbers ("Folie
+//     3", "Folie 4", "Diapositiva 5", "Step 2"): a slide or step
+//     placeholder, no topic.
+//
+// A version keeps its number: "Java SE 17" alone, or beside "Java SE 21"
+// (the same name twice is no table of contents).
+func HeadingTopics(titles []string) []string {
+	out := make([]string, len(titles))
+	type tail struct {
+		i         int
+		base, key string
+		num       int
+	}
+	var tails []tail
+	counters := map[string]map[int]bool{}
+	for i, t := range titles {
+		t = strings.Join(strings.Fields(t), " ")
+		out[i] = t
+		m := topicPageNumber.FindStringSubmatchIndex(t)
+		if m == nil || !strings.ContainsFunc(t[:m[0]], unicode.IsLetter) {
+			continue
+		}
+		n, _ := strconv.Atoi(t[m[2]:m[3]])
+		base := t[:m[0]]
+		key := strings.ToLower(base)
+		tails = append(tails, tail{i: i, base: base, key: key, num: n})
+		if !strings.Contains(base, " ") {
+			if counters[key] == nil {
+				counters[key] = map[int]bool{}
+			}
+			counters[key][n] = true
+		}
+	}
+	// A run: titles with a number at the end, the numbers rising, the
+	// names different.
+	var run []tail
+	end := func() {
+		if len(run) >= minRun {
+			for _, tl := range run {
+				out[tl.i] = tl.base
+			}
+		}
+		run = run[:0]
+	}
+	for _, tl := range tails {
+		if len(counters[tl.key]) >= minRun {
+			out[tl.i] = ""
+			continue
+		}
+		if len(run) > 0 && (tl.num < run[len(run)-1].num || slices.ContainsFunc(run, func(r tail) bool { return r.key == tl.key })) {
+			end()
+		}
+		run = append(run, tl)
+	}
+	end()
+	return out
+}
+
 // TopicKey is the topic a section name or heading names: its key (the
 // folded name, through the alias list) and the name to show. Numbering
 // and structure words in front, stacked too ("Woche 3:", "Folie 4: Task
@@ -401,8 +480,8 @@ func (s *Store) topicKey(ctx context.Context, q querier, name string) (key, labe
 	if topicSubtask.MatchString(name) || strings.HasSuffix(name, "?") {
 		return "", "", false
 	}
-	name = topicPoints.ReplaceAllString(name, "")
-	if topicStep.MatchString(name) || topicDated.MatchString(name) || topicTail.MatchString(name) {
+	name = topicLeader.ReplaceAllString(topicPoints.ReplaceAllString(name, ""), "")
+	if measurement(name) || topicTail.MatchString(name) || (topicYear.MatchString(name) && len(strings.Fields(name)) > 4) {
 		return "", "", false
 	}
 	label = stripTopicPrefix(name)
@@ -414,7 +493,7 @@ func (s *Store) topicKey(ctx context.Context, q querier, name string) (key, labe
 	}
 	k := s.norm(label)
 	if utf8.RuneCountInString(label) > maxTopicRunes || utf8.RuneCountInString(k) < 3 || strings.Trim(k, "0123456789 ") == "" ||
-		topicCode.MatchString(label) || len(strings.Fields(k)) > maxTopicWords || s.fragment(label) {
+		topicCode.MatchString(label) || measurement(label) || len(strings.Fields(k)) > maxTopicWords || s.fragment(label) {
 		return "", "", false
 	}
 	for w := range strings.FieldsSeq(k) {
@@ -424,18 +503,12 @@ func (s *Store) topicKey(ctx context.Context, q querier, name string) (key, labe
 			}
 		}
 	}
-	// "Introduction 1", "Message Definitions 129": a page number of a
-	// table of contents line.
-	if m := topicPageNumber.FindStringSubmatchIndex(label); m != nil {
-		base := label[:m[0]]
-		if s.allGeneric(s.norm(base)) {
-			return "", "", false
-		}
-		num := label[m[2]:m[3]]
-		year := len(num) == 4 && (strings.HasPrefix(num, "19") || strings.HasPrefix(num, "20"))
-		if len(strings.Fields(base)) >= 2 && len(num) >= 2 && !year {
-			label, k = base, s.norm(base)
-		}
+	// "Introduction 1", "Summary 12": generic words and a number. A
+	// number after a name stays ("Java SE 17", "Windows 10"); the page
+	// numbers of a table of contents are told by the lines around them
+	// (HeadingTopics).
+	if m := topicPageNumber.FindStringIndex(label); m != nil && s.allGeneric(s.norm(label[:m[0]])) {
+		return "", "", false
 	}
 	if s.generic[k] || s.allGeneric(k) {
 		return "", "", false
@@ -446,6 +519,28 @@ func (s *Store) topicKey(ctx context.Context, q querier, name string) (key, labe
 		}
 	}
 	return s.canon(ctx, q, k), label, true
+}
+
+// measurement is whether a name is only a measurement or a number
+// range: numbers, units and short lower-case connectors such as "bis",
+// "to" or "à" ("20 ms", "0 Byte", "Byte: Bytes 876 bis 885", "de 10 a
+// 20 ms"). A name with a word of its own stays ("Timeout 200 ms", "MTU
+// 1500 Byte").
+func measurement(name string) bool {
+	numbers, units := 0, 0
+	for w := range strings.FieldsSeq(name) {
+		w = strings.Trim(w, ":,;()[]")
+		switch {
+		case w == "":
+		case topicNumber.MatchString(w):
+			numbers++
+		case topicUnit.MatchString(w):
+			units++
+		case utf8.RuneCountInString(w) > 3 || strings.ContainsFunc(w, func(r rune) bool { return !unicode.IsLower(r) }):
+			return false
+		}
+	}
+	return numbers > 0 && (units > 0 || numbers > 1)
 }
 
 // stripTopicPrefix strips numbering and structure words in front of a

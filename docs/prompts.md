@@ -72,14 +72,27 @@ the tasks by type, the method a task asks for rather than its wording.
   (duration, allowed aids, points), the types weighted by exam frequency
   against the sheets, the gaps (asked in exams, barely practiced), a mock
   exam with time and points, and a study plan up to `examDate`.
-- **The graph.** Both record the types with one `moodle_graph_write`
-  call: op `task` per task (from its sheet's file, activity or heading,
-  with points and `exam: true` for an exam's task), its `type` (the
-  method) and `topics`, which creates the task types and the `of_type`
-  and `covers` links. `moodle_graph_query` with `ask: "task_types"` counts them per
-  course and semester; the Obsidian export puts them in `task_type/` with
+- **The graph.** Both first ask `task_types` for the types already
+  recorded and reuse their names, then record the types with one
+  `moodle_graph_write` call: op `task` per task (from its sheet's file,
+  activity or heading), its `type` (the method) and `topics`, which
+  creates the task types and the `of_type` and `covers` links. A sheet's
+  task is recorded whole, an exam's per subtask (the level points are
+  given at); `doc` says `sheet`, `practice`, `exam` or `mock`, so a mock
+  exam never counts as a sheet. Points come from the document's text
+  (`pointsSource: "document"`), else from the assignment named like the
+  task in `moodle_assignments` (`"assignment"`), else stay unknown;
+  `graded: false` marks a task that earns no grade. A task written again
+  with another type moves to it, and op `remove` takes back a wrong one.
+  `moodle_graph_query` with `ask: "task_types"` gives sheet and exam
+  figures apart per type, with each type's share of a document's points
+  and the `gaps`; the Obsidian export puts the types in `task_type/` with
   the tag `moodlemcp/task_type`. Without a data folder the prompt names
   the graph tools as not offered.
+- **Formulas.** Text extraction can lose drawn bars, fraction lines and
+  symbols without a trace, so before quoting a formula the assistant
+  checks its page with `moodle_read_file` (`as: "original"`, `pages`)
+  and marks lines where the text may differ.
 - **Graded work.** For an open graded sheet, a graded quiz or a take-home
   exam the assistant teaches the method with a different example and
   never writes a finished solution or text to hand in.

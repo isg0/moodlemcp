@@ -58,23 +58,27 @@ type graphQueryOut struct {
 	Hits         []graph.Item     `json:"hits,omitempty"`
 	Stats        *graph.Stats     `json:"stats,omitempty"`
 	TaskTypes    []graph.TaskType `json:"taskTypes,omitempty"`
-	Note         string           `json:"note,omitempty"`
+	// Gaps are the task types exams weigh at least twice as much as the
+	// sheets (task_types).
+	Gaps []graph.Gap `json:"gaps,omitempty"`
+	Note string      `json:"note,omitempty"`
 }
 
 func (k *kit) graphQueryTool() *Tool {
 	schema := obj(map[string]any{
 		"ask": map[string]any{"type": "string", "enum": []string{askTopics, askMaterial, askOverlap, askPractice, askNode, askSearch, askStats, askTypes},
 			"description": "topics, practice: of courseId; material: of topic; overlap: topics courses share; node: id and links; search: text; task_types: of courseId(s)"},
-		"courseId":  courseIDProp,
-		"courseIds": map[string]any{"type": "array", "description": "overlap: only these; task_types: also these", "items": intProp("", 1, 0)},
-		"topic":     strProp("topic id or name, German or English", 2, 200),
-		"id":        strProp("node id", 3, 400),
-		"text":      strProp("words (any)", 2, 200),
-		"limit":     intProp("most items (default 30)", 1, maxGraphLimit),
+		"courseId": courseIDProp,
+		"courseIds": map[string]any{"type": "array", "description": "overlap: only these; task_types: also these",
+			"items": map[string]any{"type": "integer", "minimum": 1}},
+		"topic": strProp("topic id or name, German or English", 2, 200),
+		"id":    strProp("node id", 3, 400),
+		"text":  strProp("words (any)", 2, 200),
+		"limit": intProp("most items (default 30)", 1, maxGraphLimit),
 	}, "ask")
 	return graphTool(k, ToolGraphQuery, "Query the course graph",
 		"Ask the local course graph (after moodle_graph_sync): a course's topics, material on a topic across courses, shared "+
-			"topics, what to practice for an exam, a node's links, a search.",
+			"topics, exam practice, links, search, task types.",
 		schema, Annotations{ReadOnly: true, Idempotent: true}, outSchema[graphQueryOut](), func(c *call, st *graph.Store, in graphQueryIn) (any, error) {
 			v, err := c.graphQuery(st, in, k.now().Unix())
 			if err != nil {
@@ -216,8 +220,8 @@ func (c *call) graphTaskTypes(st *graph.Store, in graphQueryIn, limit int, out *
 			return err
 		}
 	}
-	types, err := st.TaskTypes(c.ctx, ids, limit)
-	out.TaskTypes = nonNil(types)
+	types, gaps, err := st.TaskTypes(c.ctx, ids, limit)
+	out.TaskTypes, out.Gaps = nonNil(types), gaps
 	if len(types) == 0 {
 		out.Note = noteNoTypes
 	}
@@ -304,6 +308,7 @@ const (
 	opAlias  = "alias"
 	opTask   = "task"
 	opType   = "task_type"
+	opRemove = "remove"
 )
 
 // maxGraphChanges caps the changes of one call.
@@ -321,7 +326,10 @@ type graphChange struct {
 	Topic      string   `json:"topic,omitempty"`
 	Lang       string   `json:"lang,omitempty"`
 	Points     float64  `json:"points,omitempty"`
-	Exam       bool     `json:"exam,omitempty"`
+	// Doc, Graded and PointsSource of a task (graph.TaskInfo).
+	Doc          string `json:"doc,omitempty"`
+	Graded       *bool  `json:"graded,omitempty"`
+	PointsSource string `json:"pointsSource,omitempty"`
 	// Type and Topics of a task: its task type and the type's topics,
 	// each an id or a name (a name creates the node).
 	Type   string   `json:"type,omitempty"`
@@ -337,12 +345,16 @@ type graphResult struct {
 	OK      bool   `json:"ok"`
 	ID      string `json:"id,omitempty"`
 	Created bool   `json:"created,omitempty"`
-	// Removed: unlink removed the link (false: there was none).
+	// Removed: unlink or remove removed the link or node (false: there
+	// was none); Links counts the links remove took with the node.
 	Removed bool `json:"removed,omitempty"`
-	// Type and Topics: the ids a task was linked to.
-	Type   string   `json:"type,omitempty"`
-	Topics []string `json:"topics,omitempty"`
-	Error  string   `json:"error,omitempty"`
+	Links   int  `json:"links,omitempty"`
+	// Type and Topics: the ids a task was linked to; Replaced the types
+	// it had before (a task has one type).
+	Type     string   `json:"type,omitempty"`
+	Topics   []string `json:"topics,omitempty"`
+	Replaced []string `json:"replaced,omitempty"`
+	Error    string   `json:"error,omitempty"`
 }
 
 type graphWriteOut struct {
@@ -354,27 +366,28 @@ type graphWriteOut struct {
 
 func (k *kit) graphWriteTool() *Tool {
 	change := obj(map[string]any{
-		"op":    map[string]any{"type": "string", "enum": []string{opTopic, opLink, opUnlink, opAlias, opType, opTask}},
+		"op":    map[string]any{"type": "string", "enum": []string{opTopic, opLink, opUnlink, opAlias, opType, opTask, opRemove}},
 		"label": strProp("name", 2, 200),
 		"from":  strProp("node id; task: its sheet", 3, 400),
 		"to":    strProp("node id", 3, 400),
 		"kind": map[string]any{"type": "string", "enum": []string{graph.EdgeCovers, graph.EdgePrereq, graph.EdgeSame, graph.EdgeOfType},
-			"description": "covers: material or task type to topic; of_type: task to type; others: topic to topic"},
-		"type":       strProp("task: type id or name", 2, 400),
-		"topics":     map[string]any{"type": "array", "maxItems": 10, "description": "task: its type's topics", "items": map[string]any{"type": "string"}},
-		"points":     map[string]any{"type": "number", "minimum": 0, "description": "task points"},
-		"exam":       boolProp("task from an exam"),
-		"confidence": map[string]any{"type": "number", "minimum": 0, "maximum": 1, "description": "default 1"},
-		"reason":     strProp("why, such as where the material says so", 1, graph.MaxReasonRunes),
-		"term":       strProp("alias: another name of topic", 2, 200),
-		"topic":      strProp("alias: topic id", 3, 400),
+			"description": "covers: to topic; of_type: task to type; else topic to topic"},
+		"type":         strProp("task: type id or name", 2, 400),
+		"topics":       map[string]any{"type": "array", "maxItems": 10, "description": "task: its type's topics", "items": map[string]any{"type": "string"}},
+		"points":       map[string]any{"type": "number", "minimum": 0},
+		"pointsSource": map[string]any{"type": "string", "enum": []string{graph.PointsDocument, graph.PointsAssignment}},
+		"doc":          map[string]any{"type": "string", "enum": graph.Docs, "description": "task: its document"},
+		"graded":       boolProp("task earns a grade"),
+		"confidence":   map[string]any{"type": "number", "minimum": 0, "maximum": 1, "description": "default 1"},
+		"reason":       strProp("why (source)", 1, graph.MaxReasonRunes),
+		"term":         strProp("alias: other name", 2, 200),
+		"topic":        strProp("alias: topic id", 3, 400),
 		"lang": map[string]any{"type": "string", "enum": []string{"de", "en"},
 			"description": "required for alias"},
 	}, "op")
 	schema := obj(map[string]any{"changes": map[string]any{"type": "array", "minItems": 1, "maxItems": maxGraphChanges, "items": change}}, "changes")
 	return graphTool(k, ToolGraphWrite, "Add topics and links to the course graph",
-		"Add to the local course graph (not Moodle): topics, task types, tasks, links, German or English topic names; "+
-			"unlink removes only links added this way.",
+		"Add to the local course graph (not Moodle): topics, task types, tasks, links, aliases; unlink/remove undo only these.",
 		schema, Annotations{Idempotent: true}, outSchema[graphWriteOut](), func(c *call, st *graph.Store, in graphWriteIn) (any, error) {
 			return c.graphWrite(st, in, k.now().Unix())
 		})
@@ -392,6 +405,8 @@ func (c *call) graphWrite(st *graph.Store, in graphWriteIn, now int64) (any, err
 			r.ID, r.Created, err = st.AddTaskType(c.ctx, ch.Label, now)
 		case opTask:
 			err = c.graphTask(st, ch, now, &r)
+		case opRemove:
+			err = c.graphRemove(st, ch, &r)
 		case opLink, opUnlink:
 			err = c.graphNodesAllowed(st, ch.From, ch.To)
 			switch {
@@ -442,14 +457,15 @@ func (c *call) graphTask(st *graph.Store, ch graphChange, now int64, r *graphRes
 			return err
 		}
 	}
-	if r.ID, r.Created, err = st.AddTask(c.ctx, ch.From, ch.Label, ch.Points, ch.Exam, now); err != nil || ch.Type == "" {
+	info := graph.TaskInfo{Points: ch.Points, Doc: ch.Doc, Graded: ch.Graded, PointsSource: ch.PointsSource}
+	if r.ID, r.Created, err = st.AddTask(c.ctx, ch.From, ch.Label, info, now); err != nil || ch.Type == "" {
 		return err
 	}
 	if typeID == "" {
 		typeID, _, err = st.AddTaskType(c.ctx, ch.Type, now)
 	}
 	if err == nil {
-		_, err = st.Link(c.ctx, r.ID, typeID, graph.EdgeOfType, 1, ch.Reason, now)
+		r.Replaced, err = st.SetType(c.ctx, r.ID, typeID, ch.Reason, now)
 	}
 	r.Type = typeID
 	for i, t := range ch.Topics {
@@ -461,6 +477,32 @@ func (c *call) graphTask(st *graph.Store, ch graphChange, now int64, r *graphRes
 		}
 	}
 	r.Topics = topics
+	return err
+}
+
+// errRemoveNeeds: remove names its node.
+var errRemoveNeeds = inputError("remove needs from (a node id) or label (a task type's or topic's name)")
+
+// graphRemove removes a node the agent or the user wrote: from names it
+// by id, else label by the name of a task type, else of a topic.
+func (c *call) graphRemove(st *graph.Store, ch graphChange, r *graphResult) error {
+	id := ch.From
+	if id == "" {
+		key, _, ok := st.TopicKey(c.ctx, ch.Label)
+		if !ok {
+			return errRemoveNeeds
+		}
+		id = graph.TaskTypeID(key)
+		if _, err := st.Get(c.ctx, id); err != nil {
+			id = graph.TopicID(key)
+		}
+	}
+	if it, err := st.Get(c.ctx, id); err == nil && !c.graphAllowed(it) {
+		return graph.ErrNoNode
+	}
+	r.ID = id
+	var err error
+	r.Removed, r.Links, err = st.Remove(c.ctx, id)
 	return err
 }
 

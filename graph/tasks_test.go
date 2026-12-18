@@ -42,14 +42,14 @@ func TestTaskTypes(t *testing.T) {
 	if again, created, _ := s.AddTaskType(ctx, "Eigenwerte  Berechnen", 2); again != ty || created {
 		t.Errorf("the same type twice: %q %v", again, created)
 	}
-	t1, created, err := s.AddTask(ctx, "file:100/blatt2.pdf", "Blatt 2, Aufgabe 1", 4, false, 1)
+	t1, created, err := s.AddTask(ctx, "file:100/blatt2.pdf", "Blatt 2, Aufgabe 1", graph.TaskInfo{Points: 4}, 1)
 	if err != nil || !created || !strings.HasPrefix(t1, "task:") {
 		t.Fatalf("AddTask = %q %v %v", t1, created, err)
 	}
-	if again, created, _ := s.AddTask(ctx, "file:100/blatt2.pdf", "blatt 2,  aufgabe 1", 5, false, 2); again != t1 || created {
+	if again, created, _ := s.AddTask(ctx, "file:100/blatt2.pdf", "blatt 2,  aufgabe 1", graph.TaskInfo{Points: 5}, 2); again != t1 || created {
 		t.Errorf("the same task twice: %q %v", again, created)
 	}
-	t2, _, err := s.AddTask(ctx, "cm:200", "Altklausur 2025, Aufgabe 3", 10, true, 1)
+	t2, _, err := s.AddTask(ctx, "cm:200", "Altklausur 2025, Aufgabe 3", graph.TaskInfo{Points: 10, Doc: graph.DocExam}, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestTaskTypes(t *testing.T) {
 		{"course:1", "Aufgabe 1", graph.ErrSheet},
 		{"cm:100", "  ", graph.ErrTask},
 	} {
-		if _, _, err := s.AddTask(ctx, tc.sheet, tc.label, 0, false, 1); !errors.Is(err, tc.want) {
+		if _, _, err := s.AddTask(ctx, tc.sheet, tc.label, graph.TaskInfo{}, 1); !errors.Is(err, tc.want) {
 			t.Errorf("AddTask(%s, %q) = %v, want %v", tc.sheet, tc.label, err, tc.want)
 		}
 	}
@@ -82,12 +82,13 @@ func TestTaskTypes(t *testing.T) {
 			t.Errorf("Link(%s %s %s) = %v, want %v", tc.src, tc.kind, tc.dst, err, tc.want)
 		}
 	}
-	types, err := s.TaskTypes(ctx, []int64{1, 2}, 10)
+	types, _, err := s.TaskTypes(ctx, []int64{1, 2}, 10)
 	if err != nil || len(types) != 1 {
 		t.Fatalf("TaskTypes = %+v %v", types, err)
 	}
 	got := types[0]
-	if got.Type.ID != ty || got.Tasks != 2 || got.Sheets != 2 || got.Points != 15 || got.ExamTasks != 1 ||
+	if got.Type.ID != ty || got.Tasks != 2 || got.Sheet != (graph.Figures{Tasks: 1, Docs: 1, Points: 5, Share: 1}) ||
+		got.Exam != (graph.Figures{Tasks: 1, Docs: 1, Points: 10, Share: 1}) ||
 		!slices.Equal(got.Courses, []int64{1, 2}) || len(got.Topics) != 1 || got.Topics[0].ID != "topic:eigenwerte" ||
 		len(got.Examples) != 2 {
 		t.Errorf("task type: %+v", got)
@@ -97,11 +98,11 @@ func TestTaskTypes(t *testing.T) {
 			t.Errorf("an example lacks its sheet or points: %+v", ex)
 		}
 	}
-	one, _ := s.TaskTypes(ctx, []int64{1}, 10)
-	if len(one) != 1 || one[0].Tasks != 1 || one[0].ExamTasks != 0 || one[0].Points != 5 {
+	one, _, _ := s.TaskTypes(ctx, []int64{1}, 10)
+	if len(one) != 1 || one[0].Tasks != 1 || one[0].Exam.Tasks != 0 || one[0].Sheet.Points != 5 {
 		t.Errorf("course 1 only: %+v", one)
 	}
-	if none, err := s.TaskTypes(ctx, []int64{9}, 10); err != nil || len(none) != 0 {
+	if none, _, err := s.TaskTypes(ctx, []int64{9}, 10); err != nil || len(none) != 0 {
 		t.Errorf("a course without tasks: %+v %v", none, err)
 	}
 	// A sync keeps the agent's tasks, types and links.
@@ -111,7 +112,7 @@ func TestTaskTypes(t *testing.T) {
 			t.Errorf("after a sync %s: %+v %v", id, it, err)
 		}
 	}
-	if again, _ := s.TaskTypes(ctx, []int64{1, 2}, 10); len(again) != 1 || again[0].Tasks != 2 {
+	if again, _, _ := s.TaskTypes(ctx, []int64{1, 2}, 10); len(again) != 1 || again[0].Tasks != 2 {
 		t.Errorf("after a sync: %+v", again)
 	}
 	st, _ := s.Stats(ctx)
@@ -129,7 +130,7 @@ func TestTaskTypesExport(t *testing.T) {
 	ctx := t.Context()
 	seedTasks(t, s, 1000)
 	ty, _, _ := s.AddTaskType(ctx, "Eigenwerte berechnen", 1)
-	task, _, _ := s.AddTask(ctx, "file:100/blatt2.pdf", "Blatt 2, Aufgabe 1", 4, false, 1)
+	task, _, _ := s.AddTask(ctx, "file:100/blatt2.pdf", "Blatt 2, Aufgabe 1", graph.TaskInfo{Points: 4}, 1)
 	other, _, _ := s.AddTopic(ctx, "Charakteristisches Polynom", 1)
 	for _, l := range [][3]string{{task, ty, graph.EdgeOfType}, {ty, other, graph.EdgeCovers}} {
 		if _, err := s.Link(ctx, l[0], l[1], l[2], 1, "", 1); err != nil {
@@ -188,7 +189,7 @@ func TestTaskTypesSheetIsTheFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, from := range []string{"heading:file:100/blatt2.pdf#1", "heading:file:100/blatt2.pdf#2", "heading:file:100/blatt2.pdf#3", "cm:100"} {
-		id, _, err := s.AddTask(ctx, from, "Aufgabe von "+from, 2, false, 1)
+		id, _, err := s.AddTask(ctx, from, "Aufgabe von "+from, graph.TaskInfo{Points: 2}, 1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -196,13 +197,13 @@ func TestTaskTypesSheetIsTheFile(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := s.TaskTypes(ctx, []int64{1}, 10)
+	got, _, err := s.TaskTypes(ctx, []int64{1}, 10)
 	if err != nil || len(got) != 1 {
 		t.Fatalf("TaskTypes = %+v %v", got, err)
 	}
 	// The three heading tasks are on blatt2.pdf, the fourth on its activity.
-	if got[0].Tasks != 4 || got[0].Sheets != 2 {
-		t.Errorf("tasks %d sheets %d, want 4 and 2", got[0].Tasks, got[0].Sheets)
+	if got[0].Tasks != 4 || got[0].Sheet.Docs != 2 {
+		t.Errorf("tasks %d sheets %d, want 4 and 2", got[0].Tasks, got[0].Sheet.Docs)
 	}
 	for _, ex := range got[0].Examples {
 		if want := map[bool]string{true: "Übungsblatt 2", false: "blatt2.pdf"}[strings.HasSuffix(ex.Label, "cm:100")]; ex.In != want {
@@ -242,5 +243,155 @@ func TestSearchAnyWord(t *testing.T) {
 	// Only lone letters and digits: all of them are needed.
 	if got, err := s.Search(ctx, "1 l", 10); err != nil || len(got) != 2 {
 		t.Errorf("lone letters and digits: %v %v", got, err)
+	}
+}
+
+// SetType keeps one type per task; Remove takes back the agent's nodes
+// with their links, keeps a topic a sync derives too as the sync's, drops
+// the agent's aliases of a removed topic and refuses what a sync read.
+func TestSetTypeAndRemove(t *testing.T) {
+	t.Parallel()
+	s, _ := open(t)
+	ctx := t.Context()
+	seedTasks(t, s, 1000)
+	task, _, err := s.AddTask(ctx, "file:100/blatt2.pdf", "Aufgabe 1", graph.TaskInfo{}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _, _ := s.AddTaskType(ctx, "Eigenwerte berechnen", 1)
+	b, _, _ := s.AddTaskType(ctx, "Diagonalisieren", 1)
+	if r, err := s.SetType(ctx, task, a, "", 1); err != nil || len(r) != 0 {
+		t.Fatalf("SetType = %v %v", r, err)
+	}
+	if r, err := s.SetType(ctx, task, b, "", 2); err != nil || !slices.Equal(r, []string{a}) {
+		t.Fatalf("retype = %v %v", r, err)
+	}
+	if _, err := s.SetType(ctx, task, "topic:eigenwerte", "", 2); !errors.Is(err, graph.ErrKind) {
+		t.Errorf("SetType to a topic: %v", err)
+	}
+	if _, err := s.Link(ctx, b, "topic:eigenwerte", graph.EdgeCovers, 1, "", 3); err != nil {
+		t.Fatal(err)
+	}
+	own, _, _ := s.AddTopic(ctx, "Jordan-Normalform", 3)
+	if err := s.AddAlias(ctx, "Jordan normal form", own, "en"); err != nil {
+		t.Fatal(err)
+	}
+	// A topic the agent added that a sync derives as well.
+	shared, _, _ := s.AddTopic(ctx, "Basiswechsel", 3)
+	if _, err := s.Write(ctx, 4, func(y *graph.Sync) { y.Edge("section:10", y.Topic("Basiswechsel"), graph.EdgeCovers) }); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		id      string
+		removed bool
+		links   int
+		err     error
+	}{
+		{task, true, 2, nil},
+		{task, false, 0, nil},
+		{b, true, 1, nil},
+		{own, true, 0, nil},
+		{"file:100/blatt2.pdf", false, 0, graph.ErrNotOwn},
+		{"topic:eigenwerte", false, 0, graph.ErrNotOwn},
+		{shared, true, 0, nil},
+	} {
+		removed, links, err := s.Remove(ctx, tc.id)
+		if removed != tc.removed || links != tc.links || !errors.Is(err, tc.err) {
+			t.Errorf("Remove(%q) = %v %d %v, want %v %d %v", tc.id, removed, links, err, tc.removed, tc.links, tc.err)
+		}
+	}
+	if _, err := s.Get(ctx, own); !errors.Is(err, graph.ErrNoNode) {
+		t.Errorf("removed topic: %v", err)
+	}
+	if found, _ := s.Resolve(ctx, "Jordan normal form"); len(found) != 0 {
+		t.Errorf("alias of a removed topic: %v", found)
+	}
+	if it, err := s.Get(ctx, shared); err != nil || it.Source != graph.SourceDerived {
+		t.Errorf("shared topic after remove: %+v %v", it, err)
+	}
+	if hits, err := s.Search(ctx, "Jordan Aufgabe", 10); err != nil || len(hits) != 0 {
+		t.Errorf("search after remove: %v %v", hits, err)
+	}
+}
+
+// task_types splits sheet and exam figures: a mock exam counts as an
+// exam, practice material as a sheet; a share is the mean part of a
+// document's points (of its tasks when it has none), so courses of
+// different scales compare; types that exams weigh at least twice as
+// much as the sheets are gaps. 0 points with a source is known, without
+// one unknown.
+func TestTaskTypesSheetsAndExams(t *testing.T) {
+	t.Parallel()
+	s, _ := open(t)
+	ctx := t.Context()
+	seed(t, s, 1000, func(y *graph.Sync) {
+		for _, f := range []string{"file:1/blatt1.pdf", "file:1/blatt2.pdf", "file:1/praesenz.pdf", "file:1/probe.pdf", "file:1/alt.pdf"} {
+			y.Node(graph.Node{ID: f, Kind: graph.KindFile, Label: f[7:], CourseID: 1})
+			y.Edge("cm:100", f, graph.EdgeContains)
+		}
+	})
+	no := false
+	for _, tc := range []struct {
+		sheet, label, typ string
+		info              graph.TaskInfo
+	}{
+		{"file:1/blatt1.pdf", "1", "Induktionsbeweis", graph.TaskInfo{Points: 6, PointsSource: graph.PointsAssignment}},
+		{"file:1/blatt1.pdf", "2", "Schubfachprinzip", graph.TaskInfo{Points: 4, PointsSource: graph.PointsAssignment}},
+		{"file:1/blatt2.pdf", "1", "Induktionsbeweis", graph.TaskInfo{Points: 10, PointsSource: graph.PointsDocument}},
+		{"file:1/praesenz.pdf", "1", "Induktionsbeweis", graph.TaskInfo{Doc: graph.DocPractice, Graded: &no}},
+		{"file:1/praesenz.pdf", "2", "Schubfachprinzip", graph.TaskInfo{Doc: graph.DocPractice, Graded: &no, PointsSource: graph.PointsDocument}},
+		{"file:1/probe.pdf", "1a", "Schubfachprinzip", graph.TaskInfo{Points: 30, Doc: graph.DocMock}},
+		{"file:1/probe.pdf", "1b", "Rekursion auflösen", graph.TaskInfo{Points: 10, Doc: graph.DocMock}},
+		{"file:1/alt.pdf", "2", "Rekursion auflösen", graph.TaskInfo{Points: 20, Doc: graph.DocExam}},
+		{"file:1/alt.pdf", "3", "Induktionsbeweis", graph.TaskInfo{Points: 20, Doc: graph.DocExam}},
+		{"file:1/alt.pdf", "4", "", graph.TaskInfo{Points: 10, Doc: graph.DocExam}},
+	} {
+		id, _, err := s.AddTask(ctx, tc.sheet, tc.label, tc.info, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tc.typ == "" {
+			continue
+		}
+		ty, _, err := s.AddTaskType(ctx, tc.typ, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.SetType(ctx, id, ty, "", 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	types, gaps, err := s.TaskTypes(ctx, []int64{1}, 10)
+	if err != nil || len(types) != 3 {
+		t.Fatalf("TaskTypes = %+v %v", types, err)
+	}
+	by := map[string]graph.TaskType{}
+	for _, tt := range types {
+		by[tt.Type.Label] = tt
+	}
+	// Sheets: blatt1 (10 points), blatt2 (10), praesenz (no points: by
+	// tasks). Exams: probe (40), alt (50).
+	for _, tc := range []struct {
+		name              string
+		sheet, exam       graph.Figures
+		ungraded, unknown int
+	}{
+		{"Induktionsbeweis", graph.Figures{Tasks: 3, Docs: 3, Points: 16, Share: 0.7}, graph.Figures{Tasks: 1, Docs: 1, Points: 20, Share: 0.2}, 1, 1},
+		{"Schubfachprinzip", graph.Figures{Tasks: 2, Docs: 2, Points: 4, Share: 0.3}, graph.Figures{Tasks: 1, Docs: 1, Points: 30, Share: 0.38}, 1, 0},
+		{"Rekursion auflösen", graph.Figures{}, graph.Figures{Tasks: 2, Docs: 2, Points: 30, Share: 0.33}, 0, 0},
+	} {
+		got := by[tc.name]
+		if got.Sheet != tc.sheet || got.Exam != tc.exam || got.Ungraded != tc.ungraded || got.UnknownPoints != tc.unknown {
+			t.Errorf("%s: sheet %+v exam %+v ungraded %d unknown %d", tc.name, got.Sheet, got.Exam, got.Ungraded, got.UnknownPoints)
+		}
+	}
+	if len(gaps) != 1 || gaps[0].Label != "Rekursion auflösen" || gaps[0].ExamShare != 0.33 || gaps[0].SheetShare != 0 {
+		t.Errorf("gaps: %+v", gaps)
+	}
+	if types[0].Type.Label != "Induktionsbeweis" {
+		t.Errorf("order: %+v", types)
+	}
+	if top, _, _ := s.TaskTypes(ctx, []int64{1}, 1); len(top) != 1 {
+		t.Errorf("limit: %+v", top)
 	}
 }
