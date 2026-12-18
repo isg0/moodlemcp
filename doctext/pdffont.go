@@ -557,7 +557,11 @@ func (ft *pfont) guessLigatures(fam *metrics) {
 	}
 	for t, cs := range byText {
 		r, _ := utf8.DecodeRuneInString(t)
-		if r <= ' ' || r > '~' || unicode.IsLower(r) {
+		if r <= ' ' || r > '~' {
+			continue
+		}
+		if unicode.IsLower(r) {
+			ft.lowerStandIns(r, cs, fam, letter)
 			continue
 		}
 		for _, c := range cs {
@@ -587,6 +591,49 @@ func (ft *pfont) guessLigatures(fam *metrics) {
 				ft.ligs = map[uint32]ligGuess{}
 			}
 			ft.ligs[c] = ligGuess{text: lig, sure: sure}
+		}
+	}
+}
+
+// lowerOffTol: how far apart two codes of one lower-case letter must be
+// to be two glyphs (copies of one glyph have the same width).
+const lowerOffTol = 0.03
+
+// lowerStandIns finds the codes cs of the lower-case letter r that stand
+// for a ligature ("Mulhmedia": the "ti" glyph read as "h"), only where
+// the font proves it: another code of r has a clearly different width,
+// the code's width is a ligature's and further from r's own width than
+// from the ligature's. r's own width is the family table's (fam); without
+// one, only when no other code of r fits a ligature. They are never sure:
+// read so only inside a word.
+func (ft *pfont) lowerStandIns(r rune, cs []uint32, fam *metrics, letter func(rune) (float64, bool)) {
+	own, known := fam.width(r)
+	for _, c := range cs {
+		wc := ft.widths[c]
+		lig, diff := ft.closestLigature(wc, fam, letter)
+		if lig == "" {
+			continue
+		}
+		var others []float64
+		for _, o := range cs {
+			if w := ft.widths[o]; math.Abs(w-wc)/wc > lowerOffTol {
+				others = append(others, w)
+			}
+		}
+		ok := len(others) > 0
+		if known {
+			ok = ok && math.Abs(wc-own)/own > lowerOffTol && diff < math.Abs(wc-own)/own
+		}
+		for _, w := range others {
+			if l, _ := ft.closestLigature(w, fam, letter); !known && l != "" || diff >= math.Abs(wc-w)/w {
+				ok = false
+			}
+		}
+		if ok {
+			if ft.ligs == nil {
+				ft.ligs = map[uint32]ligGuess{}
+			}
+			ft.ligs[c] = ligGuess{text: lig}
 		}
 	}
 }

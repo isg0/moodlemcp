@@ -203,3 +203,44 @@ func TestFamilyMetrics(t *testing.T) {
 		}
 	}
 }
+
+// A lower-case letter stands in for a ligature only when the font proves
+// it: the same letter has another code at its own, different width, and
+// the stand-in's width is that of the ligature. A normal "h" never
+// changes.
+func TestPDFLowerCaseLigatureStandIn(t *testing.T) {
+	t.Parallel()
+	lines := []string{`Mul\005media`, `Mehrheit`, `\005e end`}
+	for _, tc := range []struct {
+		name, base string
+		width, h   int
+		drop       string
+		wants      []string
+	}{
+		{"ti width beside a real h", "Calibri", 557, 525, "", []string{"Multimedia", "Mehrheit", "he end"}},
+		{"same width as the real h", "Calibri", 525, 525, "", []string{"Mulhmedia", "Mehrheit"}},
+		{"no other h to compare", "Calibri", 557, 525, "h", []string{"Mulhmedia"}},
+		{"width of no ligature", "Calibri", 900, 525, "", []string{"Mulhmedia", "Mehrheit"}},
+		// Without a family table the real "h" must fit no ligature.
+		{"unknown font, real h fits fi", "Verdana", 557, 525, "", []string{"Mulhmedia", "Mehrheit"}},
+		{"unknown font, real h fits none", "Verdana", 557, 720, "", []string{"Multimedia", "Mehrheit"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			widths := byChar(calibriWidths, tc.drop)
+			widths[5] = tc.width
+			if tc.drop == "" {
+				widths['h'] = tc.h
+			}
+			tu := selfMap(widths)
+			tu[5] = 'h'
+			p := &pdfB{}
+			got := titleText(t, simpleTT(p, tc.base, widths, tu), p, lines...)
+			for _, w := range tc.wants {
+				if !strings.Contains(got, w) {
+					t.Errorf("got %q, want %q", got, w)
+				}
+			}
+		})
+	}
+}

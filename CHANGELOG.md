@@ -188,6 +188,10 @@ The first public release.
   heading. A symbol glyph (a lightning bolt on a diagram) never carries a
   sub- or superscript, and a script keeps no spaces inside its braces
   (`RTT_{EST}`). Sidecars are written again.
+- A ligature glyph that a font names as a lower-case letter reads as its
+  ligature ("Multimedia", not "Mulhmedia") when the font proves it: the
+  letter has another code at its own, different width, and the glyph's
+  width is the ligature's. A normal letter never changes.
 
 ### Upgrading from a development build
 
