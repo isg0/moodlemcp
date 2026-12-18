@@ -199,6 +199,9 @@ The first public release.
   ligature ("Multimedia", not "Mulhmedia") when the font proves it: the
   letter has another code at its own, different width, and the glyph's
   width is the ligature's. A normal letter never changes.
+- An image in a description, label, page or post leaves a mark with its
+  alt text or file name (`[image: image (1).png]`) instead of vanishing,
+  so a schedule set as a picture is not taken for missing text.
 
 ### Upgrading from a development build
 

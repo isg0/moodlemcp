@@ -313,6 +313,8 @@ text). A few fields can appear in any answer:
 | `course` | Calendar events, quizzes, assignments, groups and recordings name the course by its short name next to `courseId` (write previews name it in their summary) |
 | `truncated`, `omitted` | A list hit a cap (for example 60 assignments or 60 courses) and counts what it left out |
 | `term.excluded`, `term.note` | How many of your courses the term left out (names with `detail: "full"`), and how to reach the others |
+| `emailNote` | People's addresses in the text were kept because the course's participant list could not be read. See [E-mail addresses](#e-mail-addresses) |
+| `[image: …]` | In a description, label, page or post, an image's alt text or file name stands where the image was |
 | `rolesOmitted`, `note` | `moodle_my_courses` reads the roles of at most 60 courses, the ones that started last; the others show role `unknown`, counted in `rolesOmitted` and explained in `note` |
 
 More on some of them:

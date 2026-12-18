@@ -11,6 +11,7 @@ import (
 	"html"
 	"maps"
 	"net/url"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -360,10 +361,42 @@ var (
 	reBlank    = regexp.MustCompile(`\n\s*\n+`)
 )
 
+// reImg is an image tag; reAlt and reSrc its alt text and address.
+var (
+	reImg = regexp.MustCompile(`(?i)<\s*img\b[^>]*>`)
+	reAlt = regexp.MustCompile(`(?i)\balt\s*=\s*(?:"([^"]*)"|'([^']*)')`)
+	reSrc = regexp.MustCompile(`(?i)\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)')`)
+)
+
+// imageMark is the text of an image tag: "[image: alt text]", else
+// "[image: file name]" (never the address, which may carry a token),
+// else "[image]".
+func imageMark(tag string) string {
+	attr := func(re *regexp.Regexp) string {
+		m := re.FindStringSubmatch(tag)
+		if m == nil {
+			return ""
+		}
+		return strings.TrimSpace(m[1] + m[2])
+	}
+	name := attr(reAlt)
+	if src := attr(reSrc); name == "" && !strings.HasPrefix(strings.ToLower(src), "data:") {
+		if u, err := url.Parse(src); err == nil && strings.Trim(u.Path, "/") != "" {
+			name = path.Base(u.Path)
+		}
+	}
+	if name == "" {
+		return " [image] "
+	}
+	return " [image: " + Clip(name, 100) + "] "
+}
+
 // HTMLText reduces Moodle HTML to plain text: block tags (paragraphs,
 // lists, headings, rules, table rows) become line breaks, table cells
-// spaces, other tags go, entities are decoded, spaces collapse.
+// spaces, an image a mark with its alt text or file name (imageMark),
+// other tags go, entities are decoded, spaces collapse.
 func HTMLText(s string) string {
+	s = reImg.ReplaceAllStringFunc(s, imageMark)
 	s = reBlockTag.ReplaceAllString(s, "\n")
 	s = reCellTag.ReplaceAllString(s, " ")
 	s = reTag.ReplaceAllString(s, "")
