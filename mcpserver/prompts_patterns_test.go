@@ -28,6 +28,9 @@ func TestExercisePatternsRecipe(t *testing.T) {
 		`ask "task_types" first`, "reuse", "whole tasks", `pointsSource "assignment"`, `graded: false`,
 		// Formulas: the PDF page before quoting.
 		`as "original"`, "⟨bar?⟩", "mark the line",
+		// Figures: saved ones first, else look once and save.
+		"first check the saved figures", "described by the assistant", `op "figure"`, "stale",
+		"Quote a formula only after checking it against the page",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("exercise_patterns lacks %q", want)
@@ -62,6 +65,7 @@ func TestExamPatternsRecipe(t *testing.T) {
 		"exam_rules", `ask "task_types"`, `doc: "exam"`, `"mock"`, "subtasks", "gaps", "sheet and exam figures", "share",
 		"ask the user for it",
 		"signals, not certainty",
+		"first check the saved figures", `op "figure"`,
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("exam_patterns lacks %q", want)

@@ -76,11 +76,11 @@ func (k *kit) graphExportTool() *Tool {
 	schema := obj(map[string]any{
 		"formats":      map[string]any{"type": "array", "description": "default all", "items": map[string]any{"type": "string", "enum": graphFormats}},
 		"courseId":     intProp("only this course", 1, 0),
-		"includeStale": boolProp("also what Moodle no longer has"),
+		"includeStale": boolProp("also stale nodes"),
 	})
 	return graphTool(k, ToolGraphExport, "Export the course graph",
-		"Write the course graph into graph/export of the data folder: Obsidian vault, GraphML, Cytoscape.js JSON, Markdown with "+
-			"a Mermaid diagram per course. Never overwrites a file the user changed.",
+		"Write the course graph into graph/export of the data folder: Obsidian vault, GraphML, Cytoscape.js JSON, Mermaid "+
+			"Markdown per course. Never overwrites a file the user changed.",
 		schema, Annotations{Idempotent: true}, outSchema[graphExportOut](), func(c *call, st *graph.Store, in graphExportIn) (any, error) {
 			v, err := c.graphExport(k, st, in)
 			if err != nil {

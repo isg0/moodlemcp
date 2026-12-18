@@ -244,6 +244,13 @@ file link from a moodlemcp answer.
   - `source`: an SVG's markup or a sheet's formulas.
 - A file linked from the course's contents is read only when the link
   stays in that course.
+- An answer that covers pages with saved figure descriptions
+  (`moodle_graph_write` op `figure`) carries them as `figures`: `page`,
+  `kind`, `text`, `source: "assistant"` and `stale: true` when the file
+  changed since. A text read of a range covers its pages, `as:
+  "original"` with `pages` the pages sent, the whole file every page; at
+  most 10, a note counts the rest. The field is absent when there are
+  none, and the text is a model's description, not the file's.
 
 ### `moodle_search`
 
@@ -594,7 +601,14 @@ is made by the same reader as `moodle_read_file`:
   headings, slide titles, exercises) becomes Markdown headings.
 - A page that is mostly a figure gets a line under its marker that says
   how to see it: `moodle_read_file` with `as: "original"` and `pages:
-  "4"` (for a pptx or docx, the file itself).
+  "4"` (for a pptx or docx, the file itself), and how to save what it
+  shows (`moodle_graph_write` op `figure`).
+- A saved figure description follows its page's marker as a quote: `>
+  Figure (graph), page 4, described by the assistant; the page is the
+  source:`, then the text. One made from an earlier version of the file
+  says so (stale). Saving or removing a figure writes the Markdown file
+  again at once (when moodlemcp wrote it and nobody changed it since), and
+  every new Markdown file of the file carries its figures.
 
 The manifest records each Markdown file with the SHA-256 of the file it
 was made from. It is written again only when that file changed, when a
@@ -823,7 +837,22 @@ The agent's own additions, written to the file only:
 - `alias`: another German or English name of a topic; `lang` (`de` or
   `en`) is required. A name that belongs to another topic (its own name or
   an alias of the shipped list) is refused: link the two with
-  `same_topic_as` instead.
+  `same_topic_as` instead;
+- `figure`: the model's description of a figure or formula on a page,
+  after it looked at the page (`moodle_read_file` with `as: "original"`
+  and `pages`), so later sessions reuse it instead of looking again.
+  `from` is the file's node id, `page` the page (from 1), `kind` one of
+  `diagram`, `graph`, `plot`, `formula`, `table`, `image`, and `text` the
+  description in Markdown (at most 8 KB; LaTeX, tables, Mermaid or an
+  edge list are kept as written, never run or rendered). It becomes a
+  `figure` node the file `contains`, with the page, the kind and the
+  file's SHA-256 when the downloads hold it (else Moodle's time of the
+  file). The same file, page and kind written again replace the text
+  (`replaced: true`); `sidecar: true` says the file's Markdown file was
+  written again. When the file changes (a download fetches other bytes,
+  or a sync sees another time), its figures are marked stale, never
+  deleted; the same bytes again take the mark back. Figure texts are in
+  the search (`ask: "search"`), and `remove` takes a figure back.
 
 A prerequisite that closes a cycle is refused. The prompts
 `exercise_patterns` and `exam_patterns` record task types this way, one
@@ -841,7 +870,9 @@ Writes `graph/export`:
   name get a stable suffix Obsidian links to (`Slide (1f2e3d4c)`). Labels
   are text: HTML or links in a Moodle name never render. Task types are in
   `obsidian/task_type/` with the tag `moodlemcp/task_type`, linked to their
-  tasks and topics;
+  tasks and topics. A file's note lists its saved figures under
+  "Figures", by page, each text in a code fence so Obsidian shows it as
+  written; a stale one says so, and a stale figure stays in the export;
 - `moodle.graphml` (Gephi, yEd, Cytoscape, NetworkX);
 - `moodle.cytoscape.json` (Cytoscape.js elements);
 - `moodle-mermaid.md`: one Mermaid diagram per course (task types as

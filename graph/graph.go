@@ -5,7 +5,8 @@
 // data folder the user allows (modernc.org/sqlite, pure Go, so builds
 // stay without cgo). Tables: node (courses, sections, activities, files,
 // their headings, deadlines, exam rules, topics, and the tasks of sheets
-// and exams with their task types), edge (contains, covers,
+// and exams with their task types, the agent's descriptions of figures),
+// edge (contains, covers,
 // prerequisite_of, same_topic_as, has_deadline, of_type) and alias
 // (German and English names of a topic). Queries walk it with recursive
 // common table expressions; node labels are in an FTS5 index.
@@ -14,8 +15,8 @@
 // or edge the sync does not see again is marked stale, never deleted.
 // Topics and links an agent or the user adds (source agent or user)
 // survive every sync. The file holds structure, names, headings, links,
-// dates and short exam-rule sentences: never a file's text and never
-// other people's posts.
+// dates, short exam-rule sentences and the agent's own descriptions of
+// figures: never a file's text and never other people's posts.
 package graph
 
 import (
@@ -50,11 +51,14 @@ const (
 	// KindTaskType is the method a task asks for, not its wording
 	// (the agent's).
 	KindTaskType = "task_type"
+	// KindFigure is the agent's description of a figure or formula on a
+	// page of a file (figures.go).
+	KindFigure = "figure"
 )
 
 // Kinds lists the node kinds.
 var Kinds = []string{KindCourse, KindSection, KindActivity, KindFile, KindHeading, KindDeadline, KindExamRule, KindTopic, KindTask,
-	KindTaskType}
+	KindTaskType, KindFigure}
 
 // Edge kinds.
 const (
@@ -167,6 +171,8 @@ type Edge struct {
 type Store struct {
 	db   *sql.DB
 	norm func(string) string
+	// fold is norm without the cap of a label (a figure's text).
+	fold func(string) string
 	// generic holds genericNames folded.
 	generic map[string]bool
 }
@@ -242,7 +248,7 @@ func Open(ctx context.Context, path string, norm func(string) string) (*Store, e
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	s := &Store{db: db, norm: func(t string) string { return clipRunes(norm(t), MaxLabelRunes) }, generic: map[string]bool{}}
+	s := &Store{db: db, norm: func(t string) string { return clipRunes(norm(t), MaxLabelRunes) }, fold: norm, generic: map[string]bool{}}
 	for _, g := range genericNames {
 		s.generic[s.norm(g)] = true
 	}

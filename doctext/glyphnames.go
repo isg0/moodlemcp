@@ -52,6 +52,16 @@ func texGlyphRune(name string) rune {
 	return 0
 }
 
+// texTabled tells whether the generated tables read a glyph name in a
+// font of a family (texFamily): the family's own table, or the names of
+// TeX's math fonts, their size variants included.
+func texTabled(family, name string) bool {
+	if _, ok := texFamilyGlyphs[family][name]; ok {
+		return true
+	}
+	return texGlyphRune(name) != 0
+}
+
 // isTeXGlyphName tells whether only TeX's math fonts use a glyph name.
 func isTeXGlyphName(name string) bool {
 	if _, ok := texGlyphs[name]; ok {

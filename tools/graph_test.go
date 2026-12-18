@@ -130,7 +130,9 @@ func TestGraphToolsOnlyWithDataFolder(t *testing.T) {
 // task types and tasks (moodle_graph_write ops task_type and task,
 // moodle_graph_query ask task_types, 2026-12-18) brought them to 4 631;
 // detail on moodle_graph_query (2026-12-18), paid for by shorter
-// descriptions, leaves them at 4 701; the cap is 2% above 4 631.
+// descriptions, leaves them at 4 701; op figure on moodle_graph_write
+// (2026-12-19), paid for by shorter descriptions, at 4 680; the cap is
+// 2% above 4 631.
 func TestGraphToolListSize(t *testing.T) {
 	t.Parallel()
 	e, _ := graphEnv(t, testmoodle.DefaultLine())

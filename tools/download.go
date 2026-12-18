@@ -598,11 +598,14 @@ func (c *call) download(k *kit, in downloadIn) (any, error) {
 			"or use the command line (moodlemcp download) for large ones.")
 	case in.DryRun:
 	default:
+		figs := k.openFigures(c.ctx)
+		defer figs.close()
 		if files > 0 {
 			written = c.fetchAll(k, dl, man, items)
+			figs.versions(man, items)
 		}
 		if in.Markdown == nil || *in.Markdown {
-			written = c.sidecars(k, dl, man, items, shown, full, &out) || written
+			written = c.sidecars(k, dl, man, items, shown, full, &out, figs) || written
 		}
 	}
 	if written {

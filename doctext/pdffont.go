@@ -173,8 +173,12 @@ type simpleEnc struct {
 	multi map[uint32]string
 	named map[uint32]bool
 	// byName are the characters of the codes whose glyph the PDF's
-	// /Differences or the font program's own encoding names.
+	// /Differences or the font program's own encoding names, glyphs
+	// those names, and family the font's family of TeX's per-font
+	// readings (texFamily).
 	byName map[uint32]rune
+	glyphs map[uint32]string
+	family string
 	// texMath: a math font of TeX (by its name or by a glyph name only
 	// TeX's math fonts use).
 	texMath bool
@@ -190,6 +194,7 @@ func (f *pdfFile) simpleEncoding(d pdict) simpleEnc {
 		multi  map[uint32]string
 		named  map[uint32]bool
 		byName = map[uint32]rune{}
+		glyphs = map[uint32]string{}
 	)
 	base := "StandardEncoding"
 	if f.name(d["Subtype"]) == "TrueType" {
@@ -242,7 +247,8 @@ func (f *pdfFile) simpleEncoding(d pdict) simpleEnc {
 			texMath = true
 		}
 		if r != 0 {
-			byName[uint32(c)] = r //nolint:gosec // G115: codes are one byte.
+			byName[uint32(c)] = r    //nolint:gosec // G115: codes are one byte.
+			glyphs[uint32(c)] = name //nolint:gosec // G115: codes are one byte.
 		}
 	}
 	addMulti := func(c int, name string) {
@@ -275,7 +281,7 @@ func (f *pdfFile) simpleEncoding(d pdict) simpleEnc {
 		}
 	}
 	done := func() simpleEnc {
-		return simpleEnc{enc: enc, multi: multi, named: named, byName: byName, texMath: texMath}
+		return simpleEnc{enc: enc, multi: multi, named: named, byName: byName, glyphs: glyphs, family: fam, texMath: texMath}
 	}
 	if f.name(d["Subtype"]) == "Type3" {
 		return done()
@@ -317,20 +323,25 @@ var reTeXMath = regexp.MustCompile(`(?i)^(?:[A-Z]{6}\+)?(?:cm(?:sy|bsy|mi|mib|ex
 	`rsfs|stmary|wasy|esint|bbm|bbold|dsrom|txsy|pxsy|txex|pxex)`)
 
 // preferGlyphNames reads the codes of a TeX math font by their glyph
-// names where its ToUnicode gives a plain ASCII letter, digit, sign,
-// space or control character that the glyph name contradicts: producers
-// that write the code itself as its character read AMS "⫋" (code 0x26)
-// as "&", the blackboard "ℕ" as "N" and cmsy "≤" (code 0x14) as a
-// control character.
+// names over its ToUnicode in two cases. A glyph name the generated
+// tables read (texTabled) always wins: pdfTeX writes its ToUnicode from
+// one list for all fonts and reads msbm's "followsorequal" (\succapprox,
+// ⪸) as msam's ≿, msbm's "kappa" (\varkappa, ϰ) as κ and msam's
+// "triangle" (\vartriangle, ▵) as cmsy's △. Any other glyph name wins
+// where the ToUnicode gives a plain ASCII letter, digit, sign, space or
+// control character that it contradicts: producers that write the code
+// itself as its character read AMS "⫋" (code 0x26) as "&", the
+// blackboard "ℕ" as "N" and cmsy "≤" (code 0x14) as a control character.
+// Outside TeX's math fonts the ToUnicode stands.
 func (ft *pfont) preferGlyphNames(se simpleEnc) {
 	if !se.texMath {
 		return
 	}
 	for c, t := range ft.toUni {
-		if len(t) != 1 || t[0] > '~' {
-			continue
-		}
-		if r, ok := se.byName[c]; ok && r != rune(t[0]) {
+		r, ok := se.byName[c]
+		switch {
+		case !ok || t == string(r):
+		case texTabled(se.family, se.glyphs[c]), len(t) == 1 && t[0] <= '~':
 			ft.toUni[c] = string(r)
 		}
 	}

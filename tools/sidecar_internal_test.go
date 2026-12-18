@@ -20,13 +20,13 @@ func TestSidecarSkipsLongPathAndLateCall(t *testing.T) {
 	man := &manifest{Files: map[string]manifestEntry{}}
 	long := strings.Repeat("a", datadir.MaxPathRunes) + ".pdf"
 	c := &call{ctx: t.Context()}
-	if done, reason := c.sidecar(nil, nil, man, long, manifestEntry{}, 12); done || !strings.Contains(reason, "too long") {
+	if done, reason := c.sidecar(nil, nil, man, long, manifestEntry{}, 12, nil); done || !strings.Contains(reason, "too long") {
 		t.Errorf("long path: done %v, reason %q", done, reason)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	c = &call{ctx: ctx}
-	if done, reason := c.sidecar(nil, nil, man, "Blatt01.pdf", manifestEntry{}, 12); done || !strings.Contains(reason, "time ran out") {
+	if done, reason := c.sidecar(nil, nil, man, "Blatt01.pdf", manifestEntry{}, 12, nil); done || !strings.Contains(reason, "time ran out") {
 		t.Errorf("late call: done %v, reason %q", done, reason)
 	}
 }

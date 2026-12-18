@@ -38,17 +38,23 @@ const ruleNoSolution = "Graded work: for an open graded sheet (an assignment not
 	"take-home exam, teach the method with its card and a different example from the lecture material; never a finished " +
 	"solution of its tasks and no text to hand in, even when asked."
 
-// sidecar is the step that reads a sheet's or exam's text.
+// sidecar is the step that reads a sheet's or exam's text, and what to
+// do where the text cannot be trusted: a figure or a formula is looked at
+// once and its description saved in the graph, then reused.
 func sidecar() string {
 	return fmt.Sprintf("Read each one's tasks: where the user downloaded it with %s, the Markdown sidecar \"<file>.md\" next to "+
 		"the file comes first (the client reads it in the data folder, whose absolute path the download answer gives as "+
 		"dataFolder); otherwise %s with mode outline, then the tasks' "+
-		"sections or pages. In the sidecar, \"<!-- page N -->\" lines give the page to cite, and a page marked as mostly a "+
-		"figure is read as PDF pages with %s. Quote task text exactly. A \"⟨bar?⟩\" in the text is a drawn bar "+
-		"that could not be placed, and extraction can still miss bars, fraction lines and math symbols: before quoting a "+
-		"formula, check its page with %s as \"original\" and pages, and mark the line where the text may differ from "+
-		"the page.", tools.ToolDownload, toolReadFile,
-		toolReadFile, toolReadFile)
+		"sections or pages. In the sidecar, \"<!-- page N -->\" lines give the page to cite. Quote task text exactly. A "+
+		"\"⟨bar?⟩\" in the text is a drawn bar that could not be placed, and extraction can still miss bars, fraction lines "+
+		"and math symbols. For a page marked as mostly a figure, or a \"⟨bar?⟩\" spot, first check the saved figures: the "+
+		"sidecar quotes them after the page's marker (\"Figure (...), described by the assistant\") and %s answers carry "+
+		"them as figures. Where none is saved, or it is stale, look at the page once with %s as \"original\" and pages, "+
+		"describe it (what it shows, the formula in LaTeX, a table, a graph as an edge list) and save it with %s op "+
+		"\"figure\" (from: the file's node id from %s ask \"search\"; page; kind; text), so it is not looked at again. "+
+		"Quote a formula only after checking it against the page or a saved figure that is not stale, and mark the line "+
+		"where the text may differ from the page.", tools.ToolDownload, toolReadFile,
+		toolReadFile, toolReadFile, tools.ToolGraphWrite, tools.ToolGraphQuery)
 }
 
 // recordTypes is the step that writes the task types into the graph;
