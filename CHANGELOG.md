@@ -95,7 +95,10 @@ The first public release.
   activity's `cmid` (none for a course or group event).
 - `moodle_list_functions` answers small by default: counts and the names
   of the functions you can use; `detail: "full"`, `filter` or `access`
-  list every function with its access and reason.
+  list every function with its access and reason. Each count has one
+  name: `byAccess` counts by access (`read`, `write`, `curated`,
+  `denied`), `counts` by use (`usedByTools`, `callReadonly`, `other`,
+  `total`), with the names in `usedByTools` and `callReadonly`.
 
 ### Fixed
 

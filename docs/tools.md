@@ -412,11 +412,15 @@ have is `student` with a note instead of asking Moodle.
   tools are offered, and where the token came from as `credentialSource`
   (never the token).
 
-By default it then answers small: `counts` (`total`, `curated`,
-`readOnly`, `other`) and the names of the functions you can use,
-`curatedFunctions` (called by the curated tools offered to you) and
-`readOnlyFunctions` (the other read functions `moodle_call_readonly` may
-run; none when the generic call is off).
+Every answer has `byAccess`: the functions counted by their access
+(`read`, `write`, `curated`, `denied`, the values each function shows
+with `detail: "full"`). By default it then answers small: `counts` of
+how you can use them (`usedByTools`, `callReadonly`, `other`, adding up
+to `total`) and the names in `usedByTools` (called by the curated tools
+offered to you) and `callReadonly` (the other read functions
+`moodle_call_readonly` may run; none when the generic call is off). The
+two blocks count differently: a read function a curated tool calls is
+`read` in `byAccess` and `usedByTools` in `counts`.
 
 With `detail: "full"`, a `filter` (part of the name) or an `access` it
 lists the functions instead, each marked `read`, `write`, `curated` or

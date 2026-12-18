@@ -266,17 +266,19 @@ func (k *kit) listFunctionsTool() *Tool {
 				"support":  moodle.SupportText(i.Release),
 				"user":     map[string]any{"id": i.UserID, "username": i.Username, "fullName": i.FullName},
 				"callable": len(i.Functions), "batching": c.ws.Batching(),
-				"totals": counts, "stored": false,
+				"byAccess": counts, "stored": false,
 				"setup": k.setup(c),
 			}
 			if wantsFull(in.Detail) || filter != "" || in.Access != "" && in.Access != "all" {
 				out["functions"], out["count"] = list, len(list)
 				return c.result(out), nil
 			}
-			curated, readOnly := k.usableFunctions(c)
-			out["counts"] = map[string]int{"total": len(i.Functions), "curated": len(curated), "readOnly": len(readOnly),
-				"other": len(i.Functions) - len(curated) - len(readOnly)}
-			out["curatedFunctions"], out["readOnlyFunctions"] = curated, readOnly
+			// counts: the functions by how you can use them (byAccess: by
+			// their access, which a function in detail full shows).
+			byTools, readOnly := k.usableFunctions(c)
+			out["counts"] = map[string]int{"total": len(i.Functions), "usedByTools": len(byTools), "callReadonly": len(readOnly),
+				"other": len(i.Functions) - len(byTools) - len(readOnly)}
+			out["usedByTools"], out["callReadonly"] = byTools, readOnly
 			return c.result(out), nil
 		},
 	}

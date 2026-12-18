@@ -376,9 +376,9 @@ func TestDiscovery(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	v := e.ok(tools.ToolListFunctions, `{}`)
-	tot := obj(v["totals"])
+	tot := obj(v["byAccess"])
 	if tot["write"] != float64(5) || tot["denied"] == nil || tot["read"] == nil {
-		t.Errorf("totals: %v", tot)
+		t.Errorf("byAccess: %v", tot)
 	}
 	v = e.ok(tools.ToolListFunctions, `{"filter":"forum","access":"write"}`)
 	if fs := list(v["functions"]); len(fs) != 2 {
