@@ -197,7 +197,9 @@ only the first 1000 (in Moodle's order) were read.
 
 Subject, text, link, time and read state, newest first, with Moodle's
 unread count. `unread`, `since` and `limit` (default 20, at most 50)
-filter. Reading marks nothing read. The tool is not offered under a course
+filter. The text leaves out the mail footer (the link to the notification
+preferences) and is missing when it only repeats the subject. Reading
+marks nothing read. The tool is not offered under a course
 limit (`--courses`), since notifications span every course.
 
 ## Course files and search

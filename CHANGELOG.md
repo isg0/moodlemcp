@@ -65,6 +65,8 @@ The first public release.
 - `moodle_my_courses` and `moodle_my_groups` take `term`, `termFrom` and
   `termTo` like the other tools, current by default; concise
   `moodle_my_courses` leaves out the course summaries.
+- `moodle_notifications` leaves out a text that only repeats the subject
+  and cuts off the mail footer glued to it.
 
 ### Upgrading from a development build
 

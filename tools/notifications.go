@@ -4,7 +4,9 @@
 package tools
 
 import (
+	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/isg0/moodlemcp/moodle"
 )
@@ -122,12 +124,12 @@ func (k *kit) notificationsTool() *Tool {
 				}
 				it := notificationItem{Subject: moodle.Clip(n.Subject, 255), Link: moodle.RedactURL(n.ContextURL),
 					LinkName: moodle.Clip(n.ContextURLName, 255), At: c.at(n.TimeCreated), Read: n.TimeRead != nil}
+				body, most := notificationText(n.Text, n.Subject), 500
 				if isFull {
-					it.Text = text(n.Text, 2000)
+					most = 2000
 					it.ID, it.Component, it.EventType = n.ID, n.Component, n.EventType
-				} else {
-					it.Text = text(n.Text, 500)
 				}
+				it.Text = moodle.Clip(body, most)
 				budget -= len([]rune(it.Text))
 				out.Notifications = append(out.Notifications, it)
 			}
@@ -159,4 +161,29 @@ func readAll(ns moodle.Notifications, unread bool, since int64) bool {
 		}
 	}
 	return since > 0 && oldest >= 0 && oldest < since || unread && unreadSeen >= ns.UnreadCount
+}
+
+// rePrefsLink is the link to the notification preferences Moodle puts
+// into the footer of a notification's mail text; reDashLine is the line
+// of dashes before a plain mail footer.
+var (
+	rePrefsLink = regexp.MustCompile(`(?i)<a\b[^>]*notificationpreferences\.php`)
+	reDashLine  = regexp.MustCompile(`(?m)^\s*-{10,}\s*$`)
+)
+
+// notificationText is a notification's text for the answer: without the
+// mail footer (from the preferences link, or from a line of dashes, to
+// the end), and "" when it only repeats the subject.
+func notificationText(html, subject string) string {
+	if loc := rePrefsLink.FindStringIndex(html); loc != nil {
+		html = html[:loc[0]]
+	}
+	t := moodle.HTMLText(html)
+	if loc := reDashLine.FindStringIndex(t); loc != nil {
+		t = strings.TrimSpace(t[:loc[0]])
+	}
+	if strings.EqualFold(t, strings.TrimSpace(moodle.HTMLText(subject))) {
+		return ""
+	}
+	return t
 }
