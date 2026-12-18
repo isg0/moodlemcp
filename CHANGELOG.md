@@ -87,7 +87,10 @@ The first public release.
   end. Task type names pass the same filter.
 - `moodle_graph_sync` cleans a graph made under older topic rules once,
   though its files did not change, and counts it in `recleaned`; the
-  agent's topics, task types and links stay.
+  agent's topics, task types and links stay. It also reads a file's
+  outline again when it was read under older rules (`outlines.reread`),
+  so headings follow the current outline; a task anchored on a heading
+  that is gone moves to its file.
 - `moodle_list_functions` names enrollment and messaging reads as areas
   that are never reached, not as writes.
 - Calendar events link to their activity: `moodle_calendar_events` and

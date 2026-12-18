@@ -691,9 +691,14 @@ Topics come from section names and headings, folded the way
 
 `practice` ranks only what passes these rules. When a server update
 changes them, the next sync runs the stored section names and headings
-through the new rules once (files are not read again): topics they no
+through the new rules once (no file is fetched for that): topics they no
 longer give turn stale, trimmed names are renamed, and `recleaned` in the
 answer counts both. The agent's topics, task types, tasks and links stay.
+Each file keeps the rules version its outline was read under: a file read
+under older rules is read again though Moodle did not change it (within
+the 30 files a call; `outlines.reread` counts them), its old headings
+turn stale, and a task or link the agent anchored on one of them moves to
+the file.
 
 Courses are picked like the other tools (`courseId`, `term`, `semester`,
 `teacher`). `outlines: false` skips the files. At most 30 files' outlines
