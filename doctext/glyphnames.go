@@ -14,50 +14,20 @@ import (
 // after it (negate).
 const negation = '\u0338'
 
-// texGlyphs are the glyph names of TeX's math fonts (Computer Modern,
-// Latin Modern, the AMS fonts) that Adobe's glyph list lacks or names
-// differently.
-var texGlyphs = map[string]rune{
-	"negationslash": negation, "Rfractur": 'ℜ', "Ifractur": 'ℑ', "aleph": 'ℵ', "beth": 'ℶ', "gimel": 'ℷ',
-	"daleth": 'ℸ', "weierstrass": '℘', "lscript": 'ℓ', "planckover2pi": 'ℏ', "planckover2pi1": 'ℏ', "Finv": 'Ⅎ',
-	"Gmir": '⅁', "Omegainv": '℧', "epsilon1": 'ϵ', "epsiloninv": '϶', "pi1": 'ϖ', "rho1": 'ϱ', "Digamma": 'Ϝ',
-	"asteriskmath": '∗', "diamondmath": '⋄', "openbullet": '◦', "star": '⋆', "minusplus": '∓', "circleminus": '⊖',
-	"circledivide": '⊘', "circledot": '⊙', "circlecopyrt": '○', "circlering": '⊚', "circleasterisk": '⊛',
-	"circleequal": '⊜', "equivasymptotic": '≍', "similarequal": '≃', "precedes": '≺', "follows": '≻',
-	"precedesequal": '⪯', "followsequal": '⪰', "lessmuch": '≪', "greatermuch": '≫', "muchless": '⋘',
-	"muchgreater": '⋙', "owner": '∋', "mapsto": '↦', "arrownortheast": '↗', "arrownorthwest": '↖',
-	"arrowsoutheast": '↘', "arrowsouthwest": '↙', "arrowbothv": '↕', "arrowdblbothv": '⇕', "arrowhookleft": '↩',
-	"arrowhookright": '↪', "arrowlefttophalf": '↼', "arrowleftbothalf": '↽', "arrowrighttophalf": '⇀',
-	"arrowrightbothalf": '⇁', "arrowtailleft": '↢', "arrowtailright": '↣', "dblarrowheadleft": '↞',
-	"dblarrowheadright": '↠', "dblarrowleft": '⇇', "dblarrowright": '⇉', "dblarrowup": '⇈', "dblarrowdwn": '⇊',
-	"harpoonleftright": '⇌', "harpoonrightleft": '⇋', "shiftleft": '↰', "shiftright": '↱', "multimap": '⊸',
-	"notarrowleft": '↚', "notarrowright": '↛', "notarrowboth": '↮', "notdblarrowleft": '⇍', "notdblarrowright": '⇏',
-	"notdblarrowboth": '⇎', "latticetop": '⊤', "turnstileleft": '⊢', "turnstileright": '⊣', "forces": '⊩',
-	"satisfies": '⊨', "floorleft": '⌊', "floorright": '⌋', "ceilingleft": '⌈', "ceilingright": '⌉',
-	"angbracketleft": '⟨', "angbracketright": '⟩', "bardbl": '‖', "wreathproduct": '≀', "coproduct": '∐',
-	"unionmulti": '⊎', "unionsq": '⊔', "intersectionsq": '⊓', "subsetsqequal": '⊑', "supersetsqequal": '⊒',
-	"contintegral": '∮', "triangle": '△', "triangleinv": '▽', "triangleleft": '◁', "triangleright": '▷',
-	"square": '□', "squaresolid": '■', "squareplus": '⊞', "squareminus": '⊟', "squaremultiply": '⊠',
-	"squaredot": '⊡', "check": '✓', "because": '∵', "therefore": '∴', "complement": '∁', "circleR": '®',
-	"circleS": 'Ⓢ', "dotplus": '∔', "intercal": '⊺', "smile": '⌣', "frown": '⌢', "defines": '≜', "between": '≬',
-	"fork": '⋔', "approxorequal": '≊', "lessorsimilar": '≲', "greaterorsimilar": '≳',
-	"lessorequalslant": '⩽', "greaterorequalslant": '⩾', "lessorgreater": '≶', "greaterorless": '≷',
-	"subsetdbl": '⋐', "supersetdbl": '⋑', "uniondbl": '⋓', "intersectiondbl": '⋒', "subsetnoteql": '⊊',
-	"supersetnoteql": '⊋', "notsubseteql": '⊈', "notsuperseteql": '⊉', "notless": '≮', "notgreater": '≯',
-	"notlessequal": '≰', "notgreaterequal": '≱', "notsimilar": '≁', "notapproxequal": '≉', "notexistential": '∄',
-	"notprecedes": '⊀', "notfollows": '⊁', "notparallel": '∦', "parallel": '∥', "measuredangle": '∡',
-	"sphericalangle": '∢', "flat": '♭', "natural": '♮', "sharp": '♯', "club": '♣', "diamond": '♦', "heart": '♥',
-	"spade": '♠', "maltesecross": '✠', "Yen": '¥', "dotlessj": 'ȷ', "nbspace": ' ', "sfthyphen": '-',
-	"integerdivide": '∖',
-}
+//go:generate go run gen_glyphs.go
+
+// The names of TeX's math fonts are in glyphtable.go, generated from
+// published TeX Live files (gen_glyphs.go says which, with their
+// licenses): texGlyphs, texAdobeGlyphs and texFamilyGlyphs.
 
 // reSizedGlyph: the size variants of TeX's extensible symbols
 // ("parenleftBig", "summationdisplay", "integraltext", "sixoldstyle").
 var reSizedGlyph = regexp.MustCompile(`^(.+?)(?:big|Big|bigg|Bigg|display|text|oldstyle)$`)
 
 // rePiece: the pieces extensible delimiters are built of ("parenlefttp",
-// "braceex", "arrowvertex", "vextendsingle"); alone they show nothing.
-var rePiece = regexp.MustCompile(`^(?:(?:paren|bracket|brace|arrow|arrowdbl|radical)(?:left|right)?(?:tp|bt|ex|mid|vertex|vertexdbl)|vextend\w*|bracehtip\w*)$`)
+// "braceex", "arrowvertex", "vextendsingle") and the hooks LaTeX joins
+// with an arrow ("\\hookrightarrow"); alone they show nothing.
+var rePiece = regexp.MustCompile(`^(?:(?:paren|bracket|brace|arrow|arrowdbl|radical)(?:left|right)?(?:tp|bt|ex|mid|vertex|vertexdbl)|arrowhook(?:left|right)|vextend\w*|bracehtip\w*)$`)
 
 // isPiece tells whether a glyph name is a piece of a built-up symbol.
 func isPiece(name string) bool { return glyphRune(name) == 0 && rePiece.MatchString(name) }
@@ -66,6 +36,9 @@ func isPiece(name string) bool { return glyphRune(name) == 0 && rePiece.MatchStr
 // included; 0 when unknown.
 func texGlyphRune(name string) rune {
 	if r, ok := texGlyphs[name]; ok {
+		return r
+	}
+	if r, ok := texAdobeGlyphs[name]; ok {
 		return r
 	}
 	if m := reSizedGlyph.FindStringSubmatch(name); m != nil {
@@ -77,6 +50,63 @@ func texGlyphRune(name string) rune {
 		}
 	}
 	return 0
+}
+
+// isTeXGlyphName tells whether only TeX's math fonts use a glyph name.
+func isTeXGlyphName(name string) bool {
+	if _, ok := texGlyphs[name]; ok {
+		return true
+	}
+	for _, m := range texFamilyGlyphs {
+		if _, ok := m[name]; ok {
+			_, adobe := glyphs[name]
+			return !adobe
+		}
+	}
+	return false
+}
+
+// texFamilyPattern is a font family of texFamilyGlyphs and the pattern
+// of its font names.
+type texFamilyPattern struct {
+	family string
+	re     *regexp.Regexp
+}
+
+// texFamilies: the TeX math font families whose glyph names read their
+// own way (texFamilyGlyphs) by font name, a subset prefix aside: Computer
+// Modern and Latin Modern (Type 1 and PostScript names), bold included.
+var texFamilies = []texFamilyPattern{
+	{"cmsy", regexp.MustCompile(`(?i)^(?:[A-Z]{6}\+)?(?:(?:cm|lm)b?sy|LMMathSymbols)`)},
+	{"cmmi", regexp.MustCompile(`(?i)^(?:[A-Z]{6}\+)?(?:(?:cm|lm)mi|LMMathItalic)`)},
+	{"cmex", regexp.MustCompile(`(?i)^(?:[A-Z]{6}\+)?(?:(?:cm|lm)ex|LMMathExtension)`)},
+	{"msam", regexp.MustCompile(`(?i)^(?:[A-Z]{6}\+)?msam`)},
+	{"msbm", regexp.MustCompile(`(?i)^(?:[A-Z]{6}\+)?msbm`)},
+}
+
+// texFamily is the family of texFamilyGlyphs a font belongs to by its
+// name; "" for any other font.
+func texFamily(font string) string {
+	for _, f := range texFamilies {
+		if f.re.MatchString(font) {
+			return f.family
+		}
+	}
+	return ""
+}
+
+// fontGlyphRune is the character of a glyph name in a font of a family
+// (texFamily): the family's own reading (msbm "kappa" is ϰ), else
+// glyphRune. Adobe's ASCII names stay ASCII in every font: cmmi "slash"
+// is the "/" of "a/b".
+func fontGlyphRune(family, name string) rune {
+	if r, ok := glyphs[name]; ok && r < 0x80 {
+		return r
+	}
+	if r, ok := texFamilyGlyphs[family][name]; ok {
+		return r
+	}
+	return glyphRune(name)
 }
 
 // presentationLigatures are the letters of the Latin ligature
@@ -172,14 +202,16 @@ func negate(s string) string {
 }
 
 // alphabet is how a math font's letter glyphs read: plain, or the
-// double-struck letters of a blackboard font (AMS msbm: "R" is ℝ) or the
-// Fraktur letters of a Fraktur font (AMS eufm).
+// double-struck letters of a blackboard font (AMS msbm: "R" is ℝ), the
+// Fraktur letters of a Fraktur font (AMS eufm) or the script capitals of
+// TeX's symbol fonts (cmsy: "G" is 𝒢, as \mathcal sets it).
 type alphabet int
 
 const (
 	alphaPlain alphabet = iota
 	alphaDoubleStruck
 	alphaFraktur
+	alphaScript
 )
 
 // reBlackboard and reFraktur: the blackboard and Fraktur fonts of TeX
@@ -187,6 +219,9 @@ const (
 var (
 	reBlackboard = regexp.MustCompile(`(?i)^(?:[A-Z]{6}\+)?(?:msbm|bbm|bbold|dsrom)`)
 	reFraktur    = regexp.MustCompile(`(?i)^(?:[A-Z]{6}\+)?(?:eufm|eufb|yfrak|ufrak)`)
+	// reScript: TeX's symbol fonts, whose only letters are the capitals
+	// \mathcal draws, and the script font rsfs (\mathscr).
+	reScript = regexp.MustCompile(`(?i)^(?:[A-Z]{6}\+)?(?:(?:cm|lm)b?sy|LMMathSymbols|txsy|pxsy|rsfs)`)
 )
 
 // fontAlphabet is the alphabet of a font by its name.
@@ -196,6 +231,8 @@ func fontAlphabet(name string) alphabet {
 		return alphaDoubleStruck
 	case reFraktur.MatchString(name):
 		return alphaFraktur
+	case reScript.MatchString(name):
+		return alphaScript
 	}
 	return alphaPlain
 }
@@ -223,6 +260,14 @@ func (a alphabet) letter(r rune) rune {
 			return 0x1d504 + r - 'A'
 		}
 		return 0x1d51e + r - 'a'
+	case alphaScript:
+		if !upper {
+			return r // the fonts have no small letters; their codes are symbols
+		}
+		if r, ok := map[rune]rune{'B': 'ℬ', 'E': 'ℰ', 'F': 'ℱ', 'H': 'ℋ', 'I': 'ℐ', 'L': 'ℒ', 'M': 'ℳ', 'R': 'ℛ'}[r]; ok {
+			return r
+		}
+		return 0x1d49c + r - 'A'
 	case alphaPlain:
 	}
 	return r

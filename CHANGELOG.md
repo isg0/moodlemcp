@@ -289,6 +289,18 @@ The first public release.
 - A TeX math font whose ToUnicode map writes each code as its own ASCII
   character reads by its glyph names: AMS "⊊" no longer comes out as "&",
   nor "ℕ" as "N". Markdown sidecars are written again.
+- The glyph names of TeX's math fonts (cmsy, cmmi, cmex, msam, msbm) come
+  from a table generated from published TeX Live files (the fonts' AFM
+  files, LaTeX's symbol declarations, unicode-math's command table)
+  instead of a hand-made list, so every AMS name is known: msbm
+  "subsetornoteql" reads "⫋", not "&". Names that mean different
+  symbols in different fonts read by their font (AMS "triangle" is "▵",
+  cmsy's "△"), a ToUnicode entry that is a control character or space
+  gives way to the glyph name too, and `go generate ./doctext` rebuilds
+  the table.
+- Capital letters of TeX's symbol fonts (cmsy, lmsy, rsfs), which is how
+  `\mathcal` sets them, read as script capitals ("𝒢_n", "ℋ"). Markdown
+  sidecars are written again.
 
 ### Upgrading from a development build
 

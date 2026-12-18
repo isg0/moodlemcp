@@ -236,8 +236,9 @@ func (f *pdfFile) simpleEncoding(d pdict) simpleEnc {
 	}
 	alpha := fontAlphabet(bf)
 	texMath := reTeXMath.MatchString(bf)
+	fam := texFamily(bf)
 	noteName := func(c int, name string, r rune) {
-		if _, tex := texGlyphs[name]; tex {
+		if isTeXGlyphName(name) {
 			texMath = true
 		}
 		if r != 0 {
@@ -263,7 +264,7 @@ func (f *pdfFile) simpleEncoding(d pdict) simpleEnc {
 		case pname:
 			if code >= 0 && code < 256 {
 				diffed[code] = true
-				enc[code] = alpha.letter(glyphRune(string(x)))
+				enc[code] = alpha.letter(fontGlyphRune(fam, string(x)))
 				if m := reCodeName.FindStringSubmatch(string(x)); m != nil && m[1] == strconv.Itoa(code) {
 					enc[code] = t1Rune(code)
 				}
@@ -288,7 +289,7 @@ func (f *pdfFile) simpleEncoding(d pdict) simpleEnc {
 			continue
 		}
 		addMulti(c, name)
-		r := alpha.letter(glyphRune(name))
+		r := alpha.letter(fontGlyphRune(fam, name))
 		if r != 0 && ligatureName(name) == "" {
 			if named == nil {
 				named = map[uint32]bool{}
@@ -316,16 +317,17 @@ var reTeXMath = regexp.MustCompile(`(?i)^(?:[A-Z]{6}\+)?(?:cm(?:sy|bsy|mi|mib|ex
 	`rsfs|stmary|wasy|esint|bbm|bbold|dsrom|txsy|pxsy|txex|pxex)`)
 
 // preferGlyphNames reads the codes of a TeX math font by their glyph
-// names where its ToUnicode gives a plain ASCII letter, digit or sign
-// that the glyph name contradicts: producers that write the code itself
-// as its character read AMS "⊊" (code 0x26) as "&" and the blackboard
-// "ℕ" as "N".
+// names where its ToUnicode gives a plain ASCII letter, digit, sign,
+// space or control character that the glyph name contradicts: producers
+// that write the code itself as its character read AMS "⫋" (code 0x26)
+// as "&", the blackboard "ℕ" as "N" and cmsy "≤" (code 0x14) as a
+// control character.
 func (ft *pfont) preferGlyphNames(se simpleEnc) {
 	if !se.texMath {
 		return
 	}
 	for c, t := range ft.toUni {
-		if len(t) != 1 || t[0] <= ' ' || t[0] > '~' {
+		if len(t) != 1 || t[0] > '~' {
 			continue
 		}
 		if r, ok := se.byName[c]; ok && r != rune(t[0]) {
@@ -874,7 +876,7 @@ var glyphs = func() map[string]rune {
 		"acute": '´', "circumflex": 'ˆ', "tilde": '˜', "macron": '¯', "breve": '˘', "dotaccent": '˙', "ring": '˚',
 		"cedilla": '¸', "hungarumlaut": '˝', "ogonek": '˛', "caron": 'ˇ', "dotlessi": 'ı', "dotlessj": 'ȷ',
 		"fi": 'ﬁ', "fl": 'ﬂ', "ff": 'ﬀ', "ffi": 'ﬃ', "ffl": 'ﬄ', "germandbls": 'ß', "AE": 'Æ', "ae": 'æ', "OE": 'Œ',
-		"oe": 'œ', "Oslash": 'Ø', "oslash": 'ø', "Lslash": 'Ł', "lslash": 'ł', "visiblespace": '␣', "nbspace": ' ',
+		"oe": 'œ', "Oslash": 'Ø', "oslash": 'ø', "Lslash": 'Ł', "lslash": 'ł', "visiblespace": '␣', "nbspace": ' ', "sfthyphen": '-',
 		"zero": '0', "one": '1', "two": '2', "three": '3', "four": '4', "five": '5', "six": '6', "seven": '7',
 		"eight": '8', "nine": '9', "onehalf": '½', "onequarter": '¼', "threequarters": '¾', "mu": 'μ', "logicalnot": '¬',
 		"arrowright": '→', "arrowleft": '←', "arrowup": '↑', "arrowdown": '↓', "arrowboth": '↔', "arrowdblright": '⇒',
