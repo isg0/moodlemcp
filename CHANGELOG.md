@@ -57,6 +57,8 @@ The first public release.
 - `moodle_due` counts a quiz open now that closes after the window in
   `openLater` only, as `moodle_overview` does, so the two agree on
   `needsAction`.
+- `moodle_admission_progress` marks a sheet closed without a submission
+  `not_handed_in`, not `fail`, when no per-sheet minimum exists.
 
 ### Upgrading from a development build
 

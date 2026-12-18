@@ -62,6 +62,10 @@ const (
 	ResultFail  = "fail"
 	ResultOpen  = "open"
 	ResultBonus = "bonus"
+	// ResultNotHandedIn: closed without a submission where no per-sheet
+	// minimum or allowed fails exist (no rule to fail): its points are
+	// lost, nothing more.
+	ResultNotHandedIn = "not_handed_in"
 	// ResultHidden: the grade is hidden from the user.
 	ResultHidden = "hidden"
 	// ResultUnknown: graded on a scale, or graded while a percent minimum
@@ -80,7 +84,8 @@ type SheetStatus struct {
 	Bonus    bool   `json:"bonus,omitempty"`
 	Expected bool   `json:"expected,omitempty"`
 	Hidden   bool   `json:"hidden,omitempty"`
-	// Closed: not handed in before the cut-off; lost, result fail.
+	// Closed: not handed in before the cut-off; lost, result fail under
+	// a per-sheet minimum or allowed fails, else not_handed_in.
 	Closed bool `json:"closed,omitempty"`
 	// Scale: graded on a scale, no points; result unknown.
 	Scale    bool     `json:"scale,omitempty"`
@@ -619,6 +624,8 @@ func sheetResult(s *SheetStatus, per *Min, failsCounted bool) string {
 		return ResultBonus
 	case s.Hidden:
 		return ResultHidden
+	case s.Closed && per == nil && !failsCounted:
+		return ResultNotHandedIn
 	case s.Closed:
 		return ResultFail
 	case s.Scale:

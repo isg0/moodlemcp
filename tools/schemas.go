@@ -113,6 +113,6 @@ var (
 	admissionEnums = map[string][]string{
 		"state":      {"reached", "reachable", "missed", "unknown", "no_rule"},
 		"ruleSource": {"input", "host", "none"},
-		"result":     {"pass", "fail", "open", "bonus", "hidden", "unknown"},
+		"result":     {"pass", "fail", "open", "bonus", "hidden", "unknown", "not_handed_in"},
 	}
 )

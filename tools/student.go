@@ -542,7 +542,8 @@ type sheetLine struct {
 	Max      *float64 `json:"max"`
 	Result   string   `json:"result"`
 	Expected bool     `json:"expected,omitempty"`
-	// Closed: not handed in before the cut-off (result fail).
+	// Closed: not handed in before the cut-off (result fail under a
+	// per-sheet minimum or allowed fails, else not_handed_in).
 	Closed bool `json:"closed,omitempty"`
 	// Scale: graded on a scale, no points (result unknown).
 	Scale bool `json:"scale,omitempty"`
@@ -1152,6 +1153,8 @@ func admissionSummary(st admission.Status, withRule bool) string {
 		s += fmt.Sprintf("; %d sheets with a hidden grade", hidden)
 	}
 	switch {
+	case !withRule && closed > 0:
+		return s + "; no admission rule known. If this course collects sheets outside Moodle, ignore the lost points."
 	case !withRule:
 		return s + "; no admission rule known."
 	case t.Required != nil:

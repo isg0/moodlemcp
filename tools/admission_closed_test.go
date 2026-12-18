@@ -55,7 +55,8 @@ func TestAdmissionClosedSheetIsNotOpen(t *testing.T) {
 			waiting = s
 		}
 	}
-	if closed == nil || closed["result"] != "fail" || closed["closed"] != true {
+	// Without a rule there is no minimum to fail: the sheet is not handed in.
+	if closed == nil || closed["result"] != "not_handed_in" || closed["closed"] != true {
 		t.Errorf("closed sheet: %v", closed)
 	}
 	if waiting == nil || waiting["result"] != "open" || waiting["closed"] != nil {
@@ -64,6 +65,14 @@ func TestAdmissionClosedSheetIsNotOpen(t *testing.T) {
 	if s, _ := c["summary"].(string); !strings.Contains(s, "1 sheet closed without a submission") {
 		t.Errorf("summary: %q", s)
 	}
+	// Under a per-sheet minimum the same sheet misses the rule: fail.
+	v = e.ok(tools.ToolAdmission, `{"courseId":12,"detail":"full","rule":{"perSheet":{"value":5,"unit":"points"}}}`)
+	for _, s := range items(items(v, "courses")[0], "sheets") {
+		if s["title"] == "Sheet 0" && s["result"] != "fail" {
+			t.Errorf("closed sheet under a per-sheet rule: %v", s)
+		}
+	}
+	e.conforms(tools.ToolAdmission, `{"courseId":12,"detail":"full"}`)
 }
 
 // A saved rule of the app that is not valid is named, not dropped silently.
