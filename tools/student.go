@@ -258,6 +258,15 @@ type gradeSumIn struct {
 	Detail   string `json:"detail,omitempty"`
 }
 
+// total takes the course total item: a total that is no number (a Yes
+// or No display, a letter) goes to TotalText.
+func (gc *gradeCourse) total(g moodle.GradeItem) {
+	gc.Total, gc.Rank, gc.Users = moodle.HTMLText(g.GradeFormatted), g.Rank, g.NumUsers
+	if gc.Total != "-" && !strings.ContainsAny(gc.Total, "0123456789") {
+		gc.TotalText, gc.Total = gc.Total, ""
+	}
+}
+
 // leftOutItem is a graded item whose points are not added, and why.
 type leftOutItem struct {
 	Name   string `json:"name"`
@@ -381,10 +390,7 @@ func (k *kit) gradeSummaryTool() *Tool {
 						continue
 					}
 					if g.ItemType == "course" {
-						gc.Total, gc.Rank, gc.Users = moodle.HTMLText(g.GradeFormatted), g.Rank, g.NumUsers
-						if gc.Total != "-" && !strings.ContainsAny(gc.Total, "0123456789") {
-							gc.TotalText, gc.Total = gc.Total, ""
-						}
+						gc.total(g)
 						continue
 					}
 					if isFull {
