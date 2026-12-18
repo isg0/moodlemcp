@@ -140,6 +140,12 @@ The first public release.
   ("Initialisierung", not "Ini>alisierung"): a title font that names them
   as a sign or capital, and a kerned title that splits a word at the
   ligature. A Wingdings arrow in a composite font reads "→", not "•".
+- Slide titles from real office exports read their ligatures too
+  ("Selective", "Eigenschaften", not "Selec:ve", "EigenschaJen"): a
+  simple font's glyph that the encoding or ToUnicode reads as ">", ":" or
+  "J" counts as "ti" or "ft" when its width fits the ligature and not the
+  sign (by the font's own widths, else Calibri's or Arial's); real signs
+  and capitals stay. Markdown sidecars and graphs are made again.
 - PDF sub- and superscripts need short text right after its base and
   within the line: a caption under a table cell no longer turns a whole
   row into one subscript (`CWR_{...}`).
