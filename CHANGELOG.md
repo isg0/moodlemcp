@@ -182,6 +182,12 @@ The first public release.
   takes `type` and `topics` (ids or names) and writes the task, its type
   and the links in one change; the pattern prompts record a course in one
   call. The graph search matches any of the words, those with all first.
+- Markdown sidecars: a slide's table gets its separator row
+  (`| --- | --- |`), so it is a Markdown table; a PDF slide's title,
+  which the export puts last, is no longer written again under its
+  heading. A symbol glyph (a lightning bolt on a diagram) never carries a
+  sub- or superscript, and a script keeps no spaces inside its braces
+  (`RTT_{EST}`). Sidecars are written again.
 
 ### Upgrading from a development build
 

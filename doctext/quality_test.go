@@ -179,7 +179,7 @@ func TestPptxTableAfterTitle(t *testing.T) {
 	if got := outlineOf(d); got != "1:Aufgabe 1@1-1" {
 		t.Errorf("outline %q", got)
 	}
-	if got := readAll(t, d); !strings.Contains(got, "[slide 1: Aufgabe 1]\nAufgabe 1\n| Stunden | Tage |\n| 3 | 12 |") {
+	if got := readAll(t, d); !strings.Contains(got, "[slide 1: Aufgabe 1]\nAufgabe 1\n| Stunden | Tage |\n| --- | --- |\n| 3 | 12 |") {
 		t.Errorf("text %q", got)
 	}
 }
