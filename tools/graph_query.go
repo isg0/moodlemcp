@@ -8,6 +8,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/isg0/moodlemcp/graph"
 )
@@ -41,20 +42,21 @@ type graphQueryIn struct {
 }
 
 type graphQueryOut struct {
+	zoned
 	answerMeta
 	Ask    string       `json:"ask"`
 	Topics []graph.Item `json:"topics,omitempty"`
-	// Material answers material; Matches are the other topics the name
-	// matched.
-	Material *graph.Material `json:"material,omitempty"`
-	Matches  []graph.Item    `json:"matches,omitempty"`
-	Overlap  []graph.Overlap `json:"overlap,omitempty"`
-	Practice *graph.Practice `json:"practice,omitempty"`
-	Node     *graph.Item     `json:"node,omitempty"`
-	Links    []graph.Link    `json:"links,omitempty"`
-	Hits     []graph.Item    `json:"hits,omitempty"`
-	Stats    *graph.Stats    `json:"stats,omitempty"`
-	Note     string          `json:"note,omitempty"`
+	// Material answers material; OtherMatches are the other topics the
+	// name matched.
+	Material     *graph.Material `json:"material,omitempty"`
+	OtherMatches []graph.Item    `json:"otherMatches,omitempty"`
+	Overlap      []graph.Overlap `json:"overlap,omitempty"`
+	Practice     *graph.Practice `json:"practice,omitempty"`
+	Node         *graph.Item     `json:"node,omitempty"`
+	Links        []graph.Link    `json:"links,omitempty"`
+	Hits         []graph.Item    `json:"hits,omitempty"`
+	Stats        *graph.Stats    `json:"stats,omitempty"`
+	Note         string          `json:"note,omitempty"`
 }
 
 func (k *kit) graphQueryTool() *Tool {
@@ -72,7 +74,12 @@ func (k *kit) graphQueryTool() *Tool {
 		"Ask the local course graph (after moodle_graph_sync): a course's topics, material on a topic across courses, shared "+
 			"topics, what to practice for an exam, a node's links, a search.",
 		schema, Annotations{ReadOnly: true, Idempotent: true}, outSchema[graphQueryOut](), func(c *call, st *graph.Store, in graphQueryIn) (any, error) {
-			return c.graphQuery(st, in, k.now().Unix())
+			v, err := c.graphQuery(st, in, k.now().Unix())
+			if err != nil {
+				return nil, err
+			}
+			v.dueAt(c.graphZone(st))
+			return c.withZone(*v), nil
 		})
 }
 
@@ -81,7 +88,47 @@ func errGraphNeeds(ask, arg string) error { return inputError("ask " + ask + " n
 
 var errNoTopic = inputError("no topic of that name in the graph; ask topics or search, add it with moodle_graph_write, or sync first")
 
-func (c *call) graphQuery(st *graph.Store, in graphQueryIn, now int64) (any, error) {
+// Notes of an empty answer.
+const (
+	noteNoTopics  = "No topics for this course in the graph: run moodle_graph_sync first, or its section names and headings name none."
+	noteNoOverlap = "No topic appears in two courses; add same_topic_as links or aliases with moodle_graph_write, or sync more courses."
+	noteNoHits    = "Nothing in the graph matches; try fewer or other words, or run moodle_graph_sync first."
+)
+
+// dueAt writes the deadlines' times in loc.
+func (o *graphQueryOut) dueAt(loc *time.Location) {
+	set := func(l []graph.Item) {
+		for i := range l {
+			if l[i].Due > 0 {
+				l[i].DueAt = graph.FormatTime(l[i].Due, loc)
+			}
+		}
+	}
+	set(o.Topics)
+	set(o.OtherMatches)
+	set(o.Hits)
+	if o.Node != nil {
+		if o.Node.Due > 0 {
+			o.Node.DueAt = graph.FormatTime(o.Node.Due, loc)
+		}
+	}
+	for i := range o.Links {
+		if d := o.Links[i].Node.Due; d > 0 {
+			o.Links[i].Node.DueAt = graph.FormatTime(d, loc)
+		}
+	}
+	if m := o.Material; m != nil {
+		set(m.Group)
+		set(m.Material)
+		set(m.Prerequisites)
+	}
+	if p := o.Practice; p != nil {
+		set(p.Rules)
+		set(p.Deadlines)
+	}
+}
+
+func (c *call) graphQuery(st *graph.Store, in graphQueryIn, now int64) (*graphQueryOut, error) {
 	limit := cmp.Or(in.Limit, defaultGraphLimit)
 	out := graphQueryOut{Ask: in.Ask}
 	var err error
@@ -96,16 +143,25 @@ func (c *call) graphQuery(st *graph.Store, in graphQueryIn, now int64) (any, err
 		if in.Ask == askTopics {
 			out.Topics, err = st.Topics(c.ctx, in.CourseID, limit)
 			out.Topics = nonNil(out.Topics)
+			if len(out.Topics) == 0 {
+				out.Note = noteNoTopics
+			}
 			break
 		}
 		var p graph.Practice
 		p, err = st.Practice(c.ctx, in.CourseID, now, limit)
 		out.Practice = &p
+		if len(p.Topics) == 0 {
+			out.Note = noteNoTopics
+		}
 	case askMaterial:
 		err = c.graphMaterial(st, in.Topic, limit, &out)
 	case askOverlap:
 		out.Overlap, err = c.graphOverlap(st, in.CourseIDs, limit)
 		out.Overlap = nonNil(out.Overlap)
+		if len(out.Overlap) == 0 {
+			out.Note = noteNoOverlap
+		}
 	case askNode:
 		if in.ID == "" {
 			return nil, errGraphNeeds(in.Ask, "id")
@@ -123,6 +179,9 @@ func (c *call) graphQuery(st *graph.Store, in graphQueryIn, now int64) (any, err
 		}
 		out.Hits, err = st.Search(c.ctx, in.Text, limit)
 		out.Hits = c.graphKeep(out.Hits)
+		if len(out.Hits) == 0 {
+			out.Note = noteNoHits
+		}
 	default:
 		var s graph.Stats
 		s, err = st.Stats(c.ctx)
@@ -131,7 +190,7 @@ func (c *call) graphQuery(st *graph.Store, in graphQueryIn, now int64) (any, err
 	if err != nil {
 		return nil, err
 	}
-	return out, nil
+	return &out, nil
 }
 
 // nonNil is an empty list for nil.
@@ -166,7 +225,7 @@ func (c *call) graphMaterial(st *graph.Store, topic string, limit int, out *grap
 		if len(found) == 0 {
 			return errNoTopic
 		}
-		id, out.Matches = found[0].ID, found[1:]
+		id, out.OtherMatches = found[0].ID, found[1:]
 	}
 	m, err := st.Material(c.ctx, id, limit)
 	if errors.Is(err, graph.ErrNoNode) {
@@ -239,6 +298,8 @@ type graphResult struct {
 	OK      bool   `json:"ok"`
 	ID      string `json:"id,omitempty"`
 	Created bool   `json:"created,omitempty"`
+	// Removed: unlink removed the link (false: there was none).
+	Removed bool   `json:"removed,omitempty"`
 	Error   string `json:"error,omitempty"`
 }
 
@@ -259,9 +320,10 @@ func (k *kit) graphWriteTool() *Tool {
 			"description": "covers: material to topic; others: topic to topic"},
 		"confidence": map[string]any{"type": "number", "minimum": 0, "maximum": 1, "description": "default 1"},
 		"reason":     strProp("why, such as where the material says so", 1, graph.MaxReasonRunes),
-		"term":       strProp("alias: another name", 2, 200),
+		"term":       strProp("alias: another name, never another topic's", 2, 200),
 		"topic":      strProp("alias: topic id", 3, 400),
-		"lang":       map[string]any{"type": "string", "enum": []string{"de", "en"}},
+		"lang": map[string]any{"type": "string", "enum": []string{"de", "en"},
+			"description": "required for alias"},
 	}, "op")
 	schema := obj(map[string]any{"changes": map[string]any{"type": "array", "minItems": 1, "maxItems": maxGraphChanges, "items": change}}, "changes")
 	return graphTool(k, ToolGraphWrite, "Add topics and links to the course graph",
@@ -287,7 +349,7 @@ func (c *call) graphWrite(st *graph.Store, in graphWriteIn, now int64) (any, err
 			case ch.Op == opLink:
 				r.Created, err = st.Link(c.ctx, ch.From, ch.To, ch.Kind, *cmp.Or(ch.Confidence, new(1.0)), ch.Reason, now)
 			default:
-				r.Created, err = st.Unlink(c.ctx, ch.From, ch.To, ch.Kind)
+				r.Removed, err = st.Unlink(c.ctx, ch.From, ch.To, ch.Kind)
 			}
 		default:
 			err = st.AddAlias(c.ctx, ch.Term, ch.Topic, ch.Lang)

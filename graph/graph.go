@@ -25,6 +25,7 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	_ "modernc.org/sqlite" // the database/sql driver "sqlite"
@@ -77,6 +78,8 @@ const (
 	MaxReasonRunes = 300
 	// maxTopicRunes: a longer heading is a sentence, not a topic.
 	maxTopicRunes = 80
+	// maxTopicWords: a heading of more words is a sentence, not a topic.
+	maxTopicWords = 7
 	// maxDepth bounds the walks along prerequisite chains.
 	maxDepth = 8
 )
@@ -91,6 +94,9 @@ var (
 	ErrNotOwn = errors.New("only links the agent or the user added can be removed; what a sync read from Moodle stays")
 	ErrTopic  = errors.New("the topic name is empty or only numbering and generic words")
 	ErrLang   = errors.New("lang must be de or en")
+	// ErrAliasTaken: the name is another topic's (its own name or one
+	// of the shipped list); an alias never takes it over.
+	ErrAliasTaken = errors.New("that name belongs to another topic; to say the two are the same, link them with same_topic_as instead")
 )
 
 // Node is one node of the graph.
@@ -159,6 +165,10 @@ CREATE TABLE IF NOT EXISTS alias(
 	canon TEXT NOT NULL,
 	lang TEXT NOT NULL,
 	source TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS meta(
+	key TEXT PRIMARY KEY,
+	value TEXT NOT NULL
 );
 CREATE VIRTUAL TABLE IF NOT EXISTS node_fts USING fts5(label, norm, content='node', content_rowid='n',
 	tokenize='unicode61 remove_diacritics 2');
@@ -261,7 +271,22 @@ var topicPrefix = regexp.MustCompile(`(?i)^\s*(?:(?:` + structureWords + `)\s*(?
 
 // structureWords name a part of a course or a sheet, not a topic.
 const structureWords = `woche|week|kapitel|chapter|lecture|vorlesung|vl|teil|part|lektion|lesson|einheit|unit|thema|topic|abschnitt|` +
-	`section|sitzung|session|termin|modul|module|aufgabe|exercise|task|problem|übung|frage|question`
+	`section|sitzung|session|termin|modul|module|aufgabe|exercise|task|problem|übung|frage|question|slide|folie|seite|page`
+
+// topicPoints strips the points of a task: "(3 Punkte)", "(10 points)".
+var topicPoints = regexp.MustCompile(`(?i)\s*\(\s*[0-9]+(?:[.,][0-9]+)?\s*(?:punkte?|pkt\.?|p\.?|points?|pts\.?|marks?)\s*\)`)
+
+// topicCode marks a line of code or a formula: a call, a Prolog rule,
+// an assignment or comparison, list syntax, braces, semicolons, arrows.
+var topicCode = regexp.MustCompile(`[\p{L}\p{N}_]\(|:-|=|\[|\]|\||[{};]|->|=>`)
+
+// topicSubtask marks a subtask line: "(a) ...", "a) ...".
+var topicSubtask = regexp.MustCompile(`^\(?[a-z]\)\s`)
+
+// sentenceWords are (folded) verbs and pronouns of a sentence, never of
+// a topic's name: "Nehmen Sie an", "Was ist", "we show".
+var sentenceWords = []string{"ist", "sind", "wird", "werden", "hat", "haben", "kann", "koennen", "soll", "sollen", "muss", "muessen",
+	"sie", "wir", "ich", "du", "is", "are", "was", "were", "will", "can", "should", "must", "has", "have", "we", "you"}
 
 // topicDate strips a date at the end: "(12.10.)", "- 12.10.2026".
 var topicDate = regexp.MustCompile(`\s*[(\[\-–—,]?\s*[0-9]{1,2}\.[0-9]{1,2}\.(?:[0-9]{2,4})?\s*[)\]]?\s*$`)
@@ -280,15 +305,22 @@ var genericNames = []string{
 	"beispiele", "example", "examples", "definition", "satz", "theorem", "lemma", "beweis", "proof", "korollar", "corollary",
 	"bemerkung", "remark", "notation", "abbildung", "figure", "tabelle", "table", "hinweise", "notes", "aktuelles", "topic", "thema",
 	"woche", "week", "kapitel", "chapter", "abschnitt", "section", "teil", "part", "start", "willkommen", "welcome", "ende", "end",
+	"heute", "today", "letztes mal", "last time", "naechstes mal", "next time", "rueckblick", "diese woche", "this week", "slide",
+	"slides", "folie", "seite", "page",
 }
 
 // sheetWords start the name of an exercise sheet, never a topic.
 var sheetWords = []string{"blatt", "übungsblatt", "sheet", "exercise sheet", "aufgabenblatt", "problem set", "hausaufgabe", "homework"}
 
 // TopicKey is the topic a section name or heading names: its key (the
-// folded name, through the alias list) and the name to show. ok is false
-// for a name that is only numbering and generic words, a sheet's name or
-// a sentence.
+// folded name, through the alias list) and the name to show. Numbering
+// and structure words in front ("Woche 3:", "Aufgabe 1", "Slide 4 -"),
+// a date at the end and a task's points ("(3 Punkte)") are stripped. ok
+// is false for what names no topic: only numbering and generic words
+// (genericNames, such as "Einführung" or "Heute"), a sheet's name, a
+// subtask line ("(a) ..."), a line of code or a formula (topicCode), a
+// question, or a sentence (more than maxTopicWords words, more than
+// maxTopicRunes runes, or a verb or pronoun of sentenceWords).
 func (s *Store) TopicKey(ctx context.Context, name string) (key, label string, ok bool) {
 	return s.topicKey(ctx, s.db, name)
 }
@@ -296,11 +328,24 @@ func (s *Store) TopicKey(ctx context.Context, name string) (key, label string, o
 // topicKey is TopicKey through q (a sync's transaction holds the one
 // connection).
 func (s *Store) topicKey(ctx context.Context, q querier, name string) (key, label string, ok bool) {
+	name = strings.TrimSpace(name)
+	if topicSubtask.MatchString(name) || strings.HasSuffix(name, "?") {
+		return "", "", false
+	}
+	name = topicPoints.ReplaceAllString(name, "")
 	label = strings.TrimSpace(topicDate.ReplaceAllString(topicPrefix.ReplaceAllString(" "+strings.TrimSpace(name)+" ", ""), ""))
 	label = strings.Trim(label, " :.-–—|")
 	k := s.norm(label)
-	if utf8.RuneCountInString(label) > maxTopicRunes || utf8.RuneCountInString(k) < 3 || strings.Trim(k, "0123456789 ") == "" {
+	if utf8.RuneCountInString(label) > maxTopicRunes || utf8.RuneCountInString(k) < 3 || strings.Trim(k, "0123456789 ") == "" ||
+		topicCode.MatchString(label) || len(strings.Fields(k)) > maxTopicWords {
 		return "", "", false
+	}
+	for w := range strings.FieldsSeq(k) {
+		for _, v := range sentenceWords {
+			if w == s.norm(v) {
+				return "", "", false
+			}
+		}
 	}
 	for _, g := range genericNames {
 		if k == s.norm(g) {
@@ -329,6 +374,33 @@ func (s *Store) canon(ctx context.Context, q querier, k string) string {
 		return c
 	}
 	return k
+}
+
+// FormatTime is a Unix time in loc (nil: UTC) to the minute, as the
+// other answers write times ("2026-12-15T09:30+01:00").
+func FormatTime(sec int64, loc *time.Location) string {
+	if loc == nil {
+		loc = time.UTC
+	}
+	return time.Unix(sec, 0).In(loc).Format("2006-01-02T15:04Z07:00")
+}
+
+// SetMeta keeps a value of the graph file (such as the user's time zone
+// of the last sync).
+func (s *Store) SetMeta(ctx context.Context, key, value string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+		key, value)
+	return err
+}
+
+// Meta reads a value SetMeta kept, "" when there is none.
+func (s *Store) Meta(ctx context.Context, key string) (string, error) {
+	var v string
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, key).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return v, err
 }
 
 // TopicID is the id of the topic of a key.

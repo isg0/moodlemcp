@@ -52,6 +52,7 @@ type graphExportIn struct {
 }
 
 type graphExportOut struct {
+	zoned
 	answerMeta
 	// Folder is where the files are, relative to the data folder.
 	Folder string `json:"folder"`
@@ -80,7 +81,11 @@ func (k *kit) graphExportTool() *Tool {
 		"Write the course graph into graph/export of the data folder: Obsidian vault, GraphML, Cytoscape.js JSON, Markdown with "+
 			"a Mermaid diagram per course. Never overwrites a file the user changed.",
 		schema, Annotations{Idempotent: true}, outSchema[graphExportOut](), func(c *call, st *graph.Store, in graphExportIn) (any, error) {
-			return c.graphExport(k, st, in)
+			v, err := c.graphExport(k, st, in)
+			if err != nil {
+				return nil, err
+			}
+			return c.withZone(v), nil
 		})
 }
 
@@ -116,6 +121,7 @@ func (c *call) graphExport(k *kit, st *graph.Store, in graphExportIn) (any, erro
 	paths := map[string]string{fmtGraphML: base + ".graphml", fmtCytoscape: base + ".cytoscape.json", fmtMermaid: base + "-mermaid.md",
 		fmtObsidian: vault}
 	out := graphExportOut{Folder: GraphFolder + "/" + graphExportFolder, Paths: map[string]string{}, Nodes: len(nodes), Edges: len(edges)}
+	loc := c.graphZone(st)
 	var files []graph.Note
 	var owned []string // the paths (and folder prefixes) this export owns
 	for _, f := range graphFormats {
@@ -125,15 +131,15 @@ func (c *call) graphExport(k *kit, st *graph.Store, in graphExportIn) (any, erro
 		out.Paths[f] = paths[f]
 		switch f {
 		case fmtObsidian:
-			for _, n := range graph.AsObsidian(nodes, edges) {
+			for _, n := range graph.AsObsidian(nodes, edges, loc) {
 				files = append(files, graph.Note{Path: vault + "/" + n.Path, Data: n.Data})
 			}
 			owned = append(owned, vault+"/")
 		case fmtGraphML:
-			files = append(files, graph.Note{Path: paths[f], Data: graph.AsGraphML(nodes, edges)})
+			files = append(files, graph.Note{Path: paths[f], Data: graph.AsGraphML(nodes, edges, loc)})
 			owned = append(owned, paths[f])
 		case fmtCytoscape:
-			files = append(files, graph.Note{Path: paths[f], Data: graph.AsCytoscape(nodes, edges)})
+			files = append(files, graph.Note{Path: paths[f], Data: graph.AsCytoscape(nodes, edges, loc)})
 			owned = append(owned, paths[f])
 		default:
 			files = append(files, graph.Note{Path: paths[f], Data: graph.AsMermaid(nodes, edges)})
