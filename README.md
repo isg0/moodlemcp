@@ -18,6 +18,37 @@ request). Its Go packages can also be built into another app
 
 ## Quick start
 
+**Let your agent set it up.** Copy this into Claude Code, Codex, Cursor or
+another coding agent and replace the address with your Moodle's:
+
+```text
+Set up moodlemcp (https://github.com/isg0/moodlemcp), an MCP server for my
+own Moodle at https://moodle.example.org, for the agent and the system I'm
+using now. Follow the README there; do it all yourself, and stop only for
+the sign-in.
+
+1. Claude Code: run `claude plugin marketplace add isg0/moodlemcp` and
+   `claude plugin install moodlemcp@moodlemcp`; it needs no binary.
+   Any other agent: download the binary for my system and CPU
+   (moodlemcp-<linux|darwin|windows>-<amd64|arm64>[.exe]) and SHA256SUMS
+   from the latest release at https://github.com/isg0/moodlemcp/releases,
+   check the binary against SHA256SUMS, and put it as `moodlemcp` into a
+   folder on my PATH (~/.local/bin, or %LOCALAPPDATA%\Programs\moodlemcp
+   on Windows).
+2. Sign-in: ask me to run `moodlemcp login --browser --site
+   https://moodle.example.org` in my own terminal (with Claude Code, the
+   plugin's binary is under ~/.claude/plugins/data/, or download it as in
+   step 1). It stores the token and the site. Never ask me for my password
+   or token in the chat, and never read the token file or the keyring.
+3. Register the server with this agent as an MCP server named "moodle"
+   that runs the binary with no arguments (Codex: `codex mcp add moodle --
+   <path>`; other clients: the README's "Other MCP clients"). With the
+   Claude Code plugin, leave every plugin setting empty.
+4. Check: `moodlemcp check` must name my site; then tell me to restart the
+   agent or reload its MCP servers, and try "what is due this week?".
+Leave writes off unless I ask for them.
+```
+
 **As a Claude Code plugin** (no Go needed; the plugin downloads the release
 binary for your system and checks it):
 
