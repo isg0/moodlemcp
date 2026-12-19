@@ -91,6 +91,11 @@ func (r *textRun) box() (bot, top float64) {
 	if r.top > r.bot {
 		return r.bot, r.top
 	}
+	if r.hang {
+		// Shown at its top; a text-size operator reaches about a font
+		// height below (limits read the size from the line: opBox).
+		return r.y - r.h, r.y
+	}
 	up, down := 0.0, 0.0
 	for _, c := range r.text {
 		u, d := glyphExtent(c)
@@ -399,7 +404,7 @@ func (p *pageText) home(b bar, h float64, near []int) bool {
 	mid := (b.y0 + b.y1) / 2
 	for _, i := range near {
 		r := &p.runs[i]
-		if r.used || r.line < 0 || r.h < h || r.x1 > b.x0 && r.x0 < b.x1 {
+		if r.used || r.hang || r.line < 0 || r.h < h || r.x1 > b.x0 && r.x0 < b.x1 {
 			continue
 		}
 		if math.Max(b.x0-r.x1, r.x0-b.x1) > barHome*r.h {
@@ -486,7 +491,7 @@ func (p *pageText) crowded(b bar, is []int) bool {
 	}
 	for i := range p.runs {
 		r := &p.runs[i]
-		if r.used || r.line < 0 || slices.Contains(is, i) || r.x1 <= b.x0-barNear*h || r.x0 >= b.x1+barNear*h {
+		if r.used || r.hang || r.line < 0 || slices.Contains(is, i) || r.x1 <= b.x0-barNear*h || r.x0 >= b.x1+barNear*h {
 			continue
 		}
 		if r.y >= lo-barBaseline*h && r.y <= hi+barBaseline*h {
