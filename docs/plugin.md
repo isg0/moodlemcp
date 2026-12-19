@@ -1,9 +1,33 @@
-# The Claude Code plugin in detail
+# The plugins in detail
 
 Installing the plugin and its settings: see the
 [README](../README.md#install-as-a-claude-code-plugin). This page covers
 how the plugin finds the moodlemcp binary. Launcher messages and fixes:
 [Troubleshooting](troubleshooting.md#plugin-launcher).
+
+## Other agents
+
+The repository is also a plugin for Codex and GitHub Copilot CLI (the
+Agent Plugins format: `plugin.json` and `mcp.json` at its root, listed by
+`.claude-plugin/marketplace.json`, which both read) and a Gemini CLI
+extension (`gemini-extension.json`). All three run the same launcher, so
+the binary comes from the same place as for Claude Code (below); Codex
+and Copilot give it a data folder of their own (`PLUGIN_DATA`).
+
+| Agent | Install | Settings |
+| --- | --- | --- |
+| Codex | `codex plugin marketplace add isg0/moodlemcp`, then `codex plugin add moodlemcp@moodlemcp` | none |
+| GitHub Copilot CLI | `copilot plugin marketplace add isg0/moodlemcp`, then `copilot plugin install moodlemcp@moodlemcp` | none |
+| Gemini CLI | `gemini extensions install https://github.com/isg0/moodlemcp` | site, token, data folder; asked at install, all optional; change them with `gemini extensions config moodlemcp` |
+
+Codex and Copilot plugins cannot ask for settings and do not pass your
+shell's variables to the server. So the server starts without a site
+there, and `moodle_login` takes it: ask "log me in to Moodle at
+https://moodle.example.org". The site is saved in moodlemcp's config file,
+like the token, and later runs need nothing. Writes stay off; to allow
+them, or to set a data folder, use moodlemcp's config file
+([Configuration](../README.md#configuration)). A `moodlemcp login` or
+config file from before works in every agent at once.
 
 ## Where the binary comes from
 
@@ -24,7 +48,7 @@ the first of:
    `https://github.com/isg0/moodlemcp/releases/download/v<version>/<file>`.
    Only https is used, also across GitHub's redirect to its download host.
    The version is `MOODLEMCP_VERSION` if set, else the plugin's own version
-   (`version` in `.claude-plugin/plugin.json`, now `1.0.4`), so the plugin
+   (`version` in `.claude-plugin/plugin.json`, now `1.0.5`), so the plugin
    needs no Go. The download is checked against the release's `SHA256SUMS`
    and cached in the plugin's data directory together with that digest.
    The cached binary is checked again before every start.

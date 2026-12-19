@@ -204,8 +204,15 @@ or `failed`. The token is stored as `login` stores it (keyring or token
 file), the site is saved, and every tool works at once, without a
 restart.
 
+With no site set anywhere (the Codex and Copilot plugins have no
+settings), the server starts all the same: `moodle_login` answers
+`needs_site`, and the agent asks for your Moodle's address and passes it
+as `site` ("log me in to Moodle at https://moodle.example.org"). The site
+is saved in the config file once the sign-in worked. A server that has a
+site refuses another one; change the setting for that.
+
 It never asks for your password, the token or the link in the chat: the
-link holds the token. Where the link cannot come back by itself (macOS,
+link holds the token. The site's address is no secret. Where the link cannot come back by itself (macOS,
 or no link handler), it answers `use_terminal` with the
 `moodlemcp login --browser --site …` command to run in a terminal; the
 next tool call then reads the stored token. `moodle_login` stays offered

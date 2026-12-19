@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "moodlemcp",
+  "version": "1.0.5",
+  "description": "Live access to your own Moodle through the Moodle web service; read-only unless you allow writes, and every write asks for confirmation. Sign in by asking \"log me in to Moodle\".",
+  "license": "Apache-2.0",
+  "keywords": ["moodle", "mcp", "lms", "education"]
+}

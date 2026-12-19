@@ -68,16 +68,21 @@ func TestLimitsHoldOnBothSides(t *testing.T) {
 	}
 }
 
-// moodlemcp with no arguments is serve: without a site it says so and
-// exits, no crash.
+// moodlemcp with no arguments is serve: without a site it starts all the
+// same, says that moodle_login takes the site, and ends with its input;
+// check still needs a site.
 //
 //nolint:paralleltest // isolate sets environment variables (t.Setenv)
 func TestNoArgumentsIsServe(t *testing.T) {
 	isolate(t)
 	var out, errb bytes.Buffer
 	code := run(t.Context(), nil, envOf(nil), strings.NewReader(""), &out, &errb)
-	if code != 2 || !strings.Contains(errb.String(), "Moodle site") {
+	if code != 0 || !strings.Contains(errb.String(), "no Moodle site yet") {
 		t.Errorf("no arguments: %d %q", code, errb.String())
+	}
+	errb.Reset()
+	if code := run(t.Context(), []string{"check"}, envOf(nil), strings.NewReader(""), &out, &errb); code != 2 || !strings.Contains(errb.String(), "no Moodle site") {
+		t.Errorf("check without a site: %d %q", code, errb.String())
 	}
 }
 

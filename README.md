@@ -64,6 +64,24 @@ binary for your system and checks it):
 4. Run `/mcp`: the server shows up as `plugin:moodlemcp:moodle`. All
    settings: [Install as a Claude Code plugin](#install-as-a-claude-code-plugin).
 
+**As a plugin in Codex, GitHub Copilot CLI or Gemini CLI** (no Go and no
+binary to download either; the same launcher fetches and checks it):
+
+```sh
+# Codex
+codex plugin marketplace add isg0/moodlemcp
+codex plugin add moodlemcp@moodlemcp
+# GitHub Copilot CLI
+copilot plugin marketplace add isg0/moodlemcp
+copilot plugin install moodlemcp@moodlemcp
+# Gemini CLI (asks for the site; every setting may stay empty)
+gemini extensions install https://github.com/isg0/moodlemcp
+```
+
+Then ask "log me in to Moodle at https://moodle.example.org". Codex and
+Copilot plugins have no settings, so `moodle_login` takes the address and
+saves it for later runs. More: [docs/plugin.md](docs/plugin.md#other-agents).
+
 **For any other MCP client:**
 
 1. Get the binary: download it for your system from
@@ -337,7 +355,10 @@ key moodlemcp does not know.
 
 ## Other MCP clients
 
-Each client adds moodlemcp with its own command. Replace the address and
+Codex, GitHub Copilot CLI and Gemini CLI can install moodlemcp as a plugin
+instead, which fetches the binary itself
+([docs/plugin.md](docs/plugin.md#other-agents)). Otherwise each client
+adds moodlemcp with its own command. Replace the address and
 `/path/to/moodlemcp` (on Windows the `.exe` path) with yours:
 
 ```sh
@@ -711,7 +732,7 @@ moodlemcp does not use MCP sampling
 ```sh
 scripts/check.sh          # all checks: fmt, lint, tests, script linters, vulnerabilities, secrets, licenses, release age
 scripts/check.sh doctor   # which programs the steps need, and which are missing
-scripts/release.sh v1.0.4 # all release binaries into dist/
+scripts/release.sh v1.0.5 # all release binaries into dist/
 ```
 
 `scripts/check.sh` formats (shell syntax too), lints, runs the tests with

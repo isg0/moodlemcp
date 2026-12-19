@@ -4,6 +4,28 @@ All notable changes to moodlemcp are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [1.0.5] - 2026-12-19
+
+### Added
+
+- moodlemcp installs as a plugin in Codex and GitHub Copilot CLI (the
+  Agent Plugins format: `plugin.json` and `mcp.json`, listed by the
+  existing marketplace) and as a Gemini CLI extension
+  (`gemini-extension.json`, with the site, token and data folder as
+  optional settings). All run the same launcher, which downloads and
+  checks the release binary; under Codex and Copilot it caches it in the
+  plugin's data folder.
+- `moodle_login` takes the site: a server started without one (Codex and
+  Copilot plugins have no settings) answers `needs_site`, and "log me in to
+  Moodle at <address>" signs in and saves the site.
+
+### Changed
+
+- Serving over stdio, the server starts without a site too; the tools and
+  the start log say to sign in with the site's address.
+- The README and the agent setup page lead with the plugin installs for
+  Codex, Copilot CLI and Gemini CLI.
+
 ## [1.0.4] - 2026-12-19
 
 ### Fixed

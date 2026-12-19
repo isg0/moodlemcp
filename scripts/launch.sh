@@ -17,7 +17,7 @@
 #      on stderr and the next step.
 #   3. A released binary: MOODLEMCP_VERSION, else the plugin's own version
 #      (the "version" of .claude-plugin/plugin.json). Cached under
-#      CLAUDE_PLUGIN_DATA (else the user cache dir) with the digest it was
+#      CLAUDE_PLUGIN_DATA or PLUGIN_DATA (else the user cache dir) with the digest it was
 #      checked against, and checked again before every start. Downloaded
 #      from the project's GitHub Releases (tag v<version>, https only, also
 #      across the redirect to GitHub's download host) and checked against
@@ -182,6 +182,9 @@ fi
 
 if [ -n "${CLAUDE_PLUGIN_DATA:-}" ]; then
 	cache=$CLAUDE_PLUGIN_DATA/bin
+elif [ -n "${PLUGIN_DATA:-}" ]; then
+	# Codex and Copilot CLI (the Agent Plugins format) give this.
+	cache=$PLUGIN_DATA/bin
 elif [ "$os" = darwin ]; then
 	cache=$HOME/Library/Caches/moodlemcp/bin
 else

@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -15,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/isg0/moodlemcp/moodle"
 	"github.com/isg0/moodlemcp/tools"
 )
 
@@ -33,24 +35,33 @@ import (
 const toolLogin = "moodle_login"
 
 // noTokenHint is added to the error of a tool called before a sign-in.
-const noTokenHint = "sign in with moodle_login, which opens Moodle's sign-in page in the browser (or run \"moodlemcp login --browser\" in a terminal)" //nolint:gosec // an instruction to the user, no credential
+const noTokenHint = "sign in with moodle_login, which opens Moodle's sign-in page in the browser and takes the Moodle's address when none is set (or run \"moodlemcp login --browser --site URL\" in a terminal)" //nolint:gosec // an instruction to the user, no credential
 
 // hostSession is the binary's session: the site, the token and where it
 // came from (tools.TokenSourceSession; moodle_list_functions shows the
 // source, never the token). moodle_login sets a new token while the
 // server runs.
 type hostSession struct {
-	site *url.URL
 	mu   sync.RWMutex
+	site *url.URL // nil until moodle_login names one (no site setting)
 	tok  string
 	src  string
 }
 
-// ID implements tools.Session.
-func (s *hostSession) ID() string { return s.site.Host }
+// ID implements tools.Session: the site's host, "" before there is a site.
+func (s *hostSession) ID() string {
+	if u := s.Site(); u != nil {
+		return u.Host
+	}
+	return ""
+}
 
 // Site implements tools.Session.
-func (s *hostSession) Site() *url.URL { return s.site }
+func (s *hostSession) Site() *url.URL {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.site
+}
 
 // Token implements tools.Session ("" before a sign-in).
 func (s *hostSession) Token(context.Context) (string, error) { return s.token(), nil }
@@ -74,6 +85,13 @@ func (s *hostSession) set(tok, src string) {
 	s.tok, s.src = tok, src
 }
 
+// signedIn sets the site, the token and its source of a sign-in at once.
+func (s *hostSession) signedIn(site *url.URL, tok, src string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.site, s.tok, s.src = site, tok, src
+}
+
 // String and GoString keep the token out of %v and %#v.
 func (s *hostSession) String() string   { return "hostSession{" + s.ID() + "}" }
 func (s *hostSession) GoString() string { return s.String() }
@@ -92,6 +110,8 @@ type signIn struct {
 	mu      sync.Mutex
 	waiting bool
 	addr    string
+	// host is the site of the sign-in that waits or ended last.
+	host string
 	// ended is how the last sign-in ended, ok whether it worked; told is
 	// set once a call has reported it.
 	ended string
@@ -101,8 +121,8 @@ type signIn struct {
 
 // signInAnswer is moodle_login's answer.
 type signInAnswer struct {
-	Status        string `json:"status"` // waiting, signed_in, failed, use_terminal
-	Site          string `json:"site"`
+	Status        string `json:"status"` // waiting, signed_in, failed, use_terminal, needs_site
+	Site          string `json:"site,omitempty"`
 	Address       string `json:"address,omitempty"`
 	BrowserOpened bool   `json:"browserOpened,omitempty"`
 	Message       string `json:"message"`
@@ -116,46 +136,92 @@ func (si *signIn) loginTool() *tools.Tool {
 		Title: "Sign in to Moodle",
 		Description: "Sign the user in to their Moodle the way the Moodle app does, single sign-on included: opens Moodle's sign-in page in the browser; " +
 			"once the user signed in there and allowed the browser to open the moodlemcp link, every tool works, without a restart. " +
-			"Call it when a tool says there is no token or the token is not valid any more, or when the user asks to sign in. " +
+			"Call it when a tool says there is no token or no site, or the token is not valid any more, or when the user asks to sign in. " +
+			"Give site, the Moodle's address, when no site is set (status needs_site) or the user names it. " +
 			"It returns at once (status waiting); after the user says they signed in, call it again: it tells how the sign-in ended " +
 			"(signed_in or failed) without opening the page again. A call after that starts a new sign-in. " +
-			"Never ask the user for a password, a token or the link in the chat.",
-		Group:       tools.GroupLocal,
-		NoToken:     true,
-		InputSchema: map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
+			"Never ask the user for a password, a token or the link in the chat; the site's address is fine to ask for.",
+		Group:   tools.GroupLocal,
+		NoToken: true,
+		InputSchema: map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
+			"site": map[string]any{"type": "string", "minLength": 4, "maxLength": 300,
+				"description": "the Moodle's address, such as https://moodle.example.org; needed when no site is set"},
+		}},
 		Annotations: tools.Annotations{OpenWorld: true},
 		Handler:     si.handle,
 	}
 }
 
-func (si *signIn) handle(ctx context.Context, _ tools.Session, _ tools.Policy, _ tools.Request) (*tools.Result, error) {
+func (si *signIn) handle(ctx context.Context, _ tools.Session, _ tools.Policy, r tools.Request) (*tools.Result, error) {
+	var args struct {
+		Site string `json:"site"`
+	}
+	if len(r.Args) > 0 {
+		if err := json.Unmarshal(r.Args, &args); err != nil {
+			return nil, err
+		}
+	}
 	si.mu.Lock()
 	defer si.mu.Unlock()
-	host := si.sess.site.Host
 	switch {
 	case si.waiting:
-		return &tools.Result{Value: signInAnswer{Status: "waiting", Site: host, Address: si.addr,
+		return &tools.Result{Value: signInAnswer{Status: "waiting", Site: si.host, Address: si.addr,
 			Message: "The sign-in page is open: sign in there, then allow the browser to open the moodlemcp link. Call moodle_login again once that is done."}}, nil
-	case si.ended != "" && !si.told:
+	case si.ended != "" && !si.told && args.Site == "":
 		si.told = true
 		status := "failed"
 		if si.ok {
 			status = "signed_in"
 		}
-		return &tools.Result{Value: signInAnswer{Status: status, Site: host, Message: si.ended}}, nil
+		return &tools.Result{Value: signInAnswer{Status: status, Site: si.host, Message: si.ended}}, nil
 	}
-	return si.start(ctx)
+	site, answer := si.siteFor(args.Site)
+	if answer != nil {
+		return &tools.Result{Value: *answer}, nil
+	}
+	return si.start(ctx, site)
 }
 
-// start opens the sign-in page and waits for the link in the background;
-// si.mu is held.
-func (si *signIn) start(ctx context.Context) (*tools.Result, error) {
-	host := si.sess.site.Host
-	ts, _, err := targets(ctx, si.cfg, "", false)
+// siteFor is the site to sign in to: the session's, or the one the call
+// names when the session has none. A site other than the session's is
+// refused: the server's site is a setting.
+func (si *signIn) siteFor(arg string) (*url.URL, *signInAnswer) {
+	cur := si.sess.Site()
+	if arg == "" {
+		if cur == nil {
+			return nil, &signInAnswer{Status: "needs_site",
+				Message: "No Moodle site is set: ask the user for their Moodle's address (such as https://moodle.example.org) and call moodle_login with it as site."}
+		}
+		return cur, nil
+	}
+	u, err := moodle.ParseSite(strings.TrimSpace(arg), si.cfg.AllowPrivateSite)
+	if err != nil {
+		return nil, &signInAnswer{Status: "failed", Message: "That is not a Moodle address moodlemcp can use: " + tools.PublicError(err) +
+			". Ask the user for the address they open Moodle at, such as https://moodle.example.org."}
+	}
+	if cur != nil && canonicalSite(u) != canonicalSite(cur) {
+		return nil, &signInAnswer{Status: "failed", Site: cur.Host,
+			Message: "This server is set up for " + cur.String() + ", not " + u.String() + ": change the site setting (or MOODLE_URL) and restart it to use another Moodle."}
+	}
+	if cur != nil {
+		return cur, nil
+	}
+	return u, nil
+}
+
+// start opens the sign-in page of site and waits for the link in the
+// background; si.mu is held.
+func (si *signIn) start(ctx context.Context, site *url.URL) (*tools.Result, error) {
+	// The sign-in works on a copy of the config that names the site; the
+	// session takes the site only once the sign-in worked.
+	cfg := *si.cfg
+	cfg.Site = site.String()
+	host := site.Host
+	ts, _, err := targets(ctx, &cfg, "", false)
 	if err != nil {
 		return nil, err
 	}
-	pc, err := fetchPublicConfig(ctx, si.cfg, si.sess.site)
+	pc, err := fetchPublicConfig(ctx, &cfg, site)
 	if errors.Is(err, errNoApp) {
 		return nil, err
 	}
@@ -172,20 +238,20 @@ func (si *signIn) start(ctx context.Context) (*tools.Result, error) {
 		}
 		return &tools.Result{Value: signInAnswer{Status: "use_terminal", Site: host,
 			Message: "The link from Moodle's page cannot come back to this server: " + why + " " +
-				"Ask the user to run the command in their own terminal (with the plugin, its binary is under ~/.claude/plugins/data/moodlemcp-moodlemcp/bin/), " +
+				"Ask the user to run the command in their own terminal (with a plugin, its binary is in the plugin's data folder, such as ~/.claude/plugins/data/moodlemcp-moodlemcp/bin/), " +
 				"sign in in the browser and let the link come back or paste it there; then call any tool again.",
-			Command: "moodlemcp login --browser --site " + si.sess.site.String()}}, nil
+			Command: "moodlemcp login --browser --site " + site.String()}}, nil
 	}
-	addr := browserLoginURL(si.sess.site, passport)
+	addr := browserLoginURL(site, passport)
 	opened := si.desk.openURL(ctx, addr) == nil
 	check := func(link string) (string, error) {
 		if strings.TrimSpace(link) == "" {
 			return "", errBrowserEmpty
 		}
-		return decodeAppLink(si.sess.site, passport, link, pc.root())
+		return decodeAppLink(site, passport, link, pc.root())
 	}
-	si.waiting, si.addr, si.ended, si.told = true, addr, "", false
-	go si.await(ln, check, ts[0])
+	si.waiting, si.addr, si.host, si.ended, si.told = true, addr, host, "", false
+	go si.await(ln, check, &cfg, site, ts[0])
 	msg := "Opened Moodle's sign-in page in the browser: sign in there (single sign-on works), then allow the browser to open the moodlemcp link; it comes back by itself."
 	if !opened {
 		msg = "Could not open a browser: give the user the address to open. After signing in there, they allow the browser to open the moodlemcp link; it comes back by itself."
@@ -194,9 +260,9 @@ func (si *signIn) start(ctx context.Context) (*tools.Result, error) {
 		Message: msg + " Call moodle_login again once the user has signed in."}}, nil
 }
 
-// await takes the link a click hands over, stores the token as login
-// does and gives it to the session.
-func (si *signIn) await(ln net.Listener, check func(string) (string, error), t target) {
+// await takes the link a click hands over, stores the token (and a new
+// site) as login does and gives both to the session.
+func (si *signIn) await(ln net.Listener, check func(string) (string, error), cfg *config, site *url.URL, t target) {
 	timer := time.AfterFunc(si.wait, func() { _ = ln.Close() })
 	stop := context.AfterFunc(si.ctx, func() { _ = ln.Close() })
 	tok, err := serveHandoff(ln, check, func(err error) {
@@ -207,7 +273,7 @@ func (si *signIn) await(ln net.Listener, check func(string) (string, error), t t
 	_ = ln.Close()
 	var out bytes.Buffer
 	if err == nil {
-		err = save(si.ctx, si.cfg, t, tok, &out)
+		err = save(si.ctx, cfg, t, tok, &out)
 	}
 	si.mu.Lock()
 	defer si.mu.Unlock()
@@ -220,9 +286,10 @@ func (si *signIn) await(ln net.Listener, check func(string) (string, error), t t
 		si.log.WarnContext(si.ctx, "moodle_login: the sign-in did not finish", "why", si.ended)
 		return
 	}
-	si.sess.set(tok, t.source(si.cfg))
-	si.ended = "Signed in to " + si.sess.site.Host + "; every tool works now. " + strings.Join(strings.Fields(out.String()), " ")
-	si.log.InfoContext(si.ctx, "moodle_login: signed in", "site", si.sess.site.Host, "store", t.String())
+	si.cfg.Site = cfg.Site
+	si.sess.signedIn(site, tok, t.source(cfg))
+	si.ended = "Signed in to " + site.Host + "; every tool works now. " + strings.Join(strings.Fields(out.String()), " ")
+	si.log.InfoContext(si.ctx, "moodle_login: signed in", "site", site.Host, "store", t.String())
 }
 
 // slogWriter writes what listenForClick says into the log (stdout is the

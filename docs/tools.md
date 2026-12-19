@@ -409,13 +409,15 @@ have is `student` with a note instead of asking Moodle.
 
 ## Sign-in
 
-`moodle_login` (stdio only, no arguments) signs in the way `moodlemcp login
---browser` does: it opens Moodle's sign-in page in the browser and waits in
-the background for the `moodlemcp://` link Moodle hands back. Its answer:
+`moodle_login` (stdio only) signs in the way `moodlemcp login --browser`
+does. Its one argument, `site`, is the Moodle's address, needed only when
+the server has no site (status `needs_site`). It opens Moodle's sign-in
+page in the browser and waits in the background for the `moodlemcp://`
+link Moodle hands back. Its answer:
 
 | Field | Meaning |
 | --- | --- |
-| `status` | `waiting` (the page is open), `signed_in`, `failed`, or `use_terminal` (the link cannot come back here, as on macOS) |
+| `status` | `waiting` (the page is open), `signed_in`, `failed`, `needs_site` (call again with `site`), or `use_terminal` (the link cannot come back here, with the reason) |
 | `site` | The site's host |
 | `address` | The sign-in page, while it waits, to open by hand when no browser opened |
 | `browserOpened` | Whether a browser was started |

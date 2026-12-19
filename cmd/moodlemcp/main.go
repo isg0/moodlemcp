@@ -59,6 +59,9 @@ import (
 	"github.com/isg0/moodlemcp/tools"
 )
 
+// errNoSite is a run with no site setting and none detectSite found.
+var errNoSite = errors.New("no Moodle site: pass --site, set MOODLE_URL or put \"site\" in the config file")
+
 // version is set at build time (-ldflags "-X main.version=...").
 var version = "dev"
 
@@ -104,6 +107,10 @@ func run(ctx context.Context, args []string, getenv env, stdin io.Reader, stdout
 		return 2
 	}
 	cfg, err := loadConfig(ctx, args, getenv, stderr)
+	if errors.Is(err, errNoSite) && cmd == "serve" && cfg.HTTP == "" {
+		// moodle_login names the site (signin.go).
+		err = nil
+	}
 	if errors.Is(err, flag.ErrHelp) {
 		usage(stdout)
 		return 0
@@ -241,9 +248,17 @@ type app struct {
 }
 
 func newApp(ctx context.Context, cfg *config, log *slog.Logger) (*app, error) {
-	site, err := moodle.ParseSite(cfg.Site, cfg.AllowPrivateSite)
-	if err != nil {
-		return nil, withHint(err, cfg.hint(cfg.siteFromEnv, pluginSite))
+	var site *url.URL
+	if cfg.Site != "" || !cfg.signIn {
+		var err error
+		site, err = moodle.ParseSite(cfg.Site, cfg.AllowPrivateSite)
+		if err != nil {
+			return nil, withHint(err, cfg.hint(cfg.siteFromEnv, pluginSite))
+		}
+	}
+	sess := &hostSession{site: site}
+	if site == nil {
+		log.WarnContext(ctx, "no Moodle site yet: moodle_login takes the address and signs in")
 	}
 	tctx, cancel := context.WithTimeout(ctx, keyringStartTimeout)
 	token, source, err := cfg.tokenWithSource(tctx)
@@ -260,7 +275,7 @@ func newApp(ctx context.Context, cfg *config, log *slog.Logger) (*app, error) {
 	if runtime.GOOS == "windows" && cfg.tokenValue == "" {
 		log.WarnContext(ctx, "on Windows the token file's permissions and owner are not checked: keep it in your own profile folder")
 	}
-	nopts := netOptions(site, cfg.AllowPrivateSite, nil)
+	nopts := netOptionsFor(sess.Site, cfg.AllowPrivateSite, nil)
 	nopts.Timeout, nopts.MaxBytes = 20*time.Second, 10<<20
 	opts := tools.Options{Log: log, MaxOutputBytes: cfg.MaxOutput}
 	if cfg.signIn {
@@ -285,7 +300,7 @@ func newApp(ctx context.Context, cfg *config, log *slog.Logger) (*app, error) {
 		}
 		// Downloads to disk stream through a client of their own: more
 		// time and a size cap above the largest file.
-		fopts := netOptions(site, cfg.AllowPrivateSite, nil)
+		fopts := netOptionsFor(sess.Site, cfg.AllowPrivateSite, nil)
 		fopts.Timeout = max(cfg.downloadTimeout, tools.DefaultDownloadTimeout)
 		fopts.MaxBytes = tools.DefaultDownloadFileBytes + 1<<20
 		mc = moodle.NewWithFiles(netguard.New(nopts), netguard.New(fopts))
@@ -294,7 +309,7 @@ func newApp(ctx context.Context, cfg *config, log *slog.Logger) (*app, error) {
 	if err != nil {
 		return nil, err
 	}
-	sess := &hostSession{site: site, tok: token, src: source}
+	sess.set(token, source)
 	if cfg.signIn {
 		si := &signIn{cfg: cfg, log: log, sess: sess, ctx: ctx, desk: cfg.desk, wait: browserClickWait}
 		if err := reg.Add(si.loginTool()); err != nil {
@@ -317,7 +332,7 @@ func (a *app) options() mcpserver.Options {
 }
 
 func (a *app) serveStdio(ctx context.Context, stdin io.Reader, stdout io.Writer) int {
-	a.log.InfoContext(ctx, "serving MCP over stdio", "site", a.sess.site.Host, "write", a.cfg.AllowWrite)
+	a.log.InfoContext(ctx, "serving MCP over stdio", "site", a.sess.ID(), "write", a.cfg.AllowWrite)
 	srv := mcpserver.NewServerContext(ctx, a.reg, a.sess, a.pol, a.options())
 	err := srv.Run(ctx, &stdioTransport{in: stdin, out: stdout})
 	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, io.EOF) {
@@ -358,7 +373,7 @@ func (a *app) serveHTTP(ctx context.Context, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "moodlemcp: cannot listen on", a.cfg.HTTP)
 		return 1
 	}
-	a.log.InfoContext(ctx, "serving MCP over HTTP", "url", "http://"+ln.Addr().String()+"/mcp", "site", a.sess.site.Host, "write", a.cfg.AllowWrite)
+	a.log.InfoContext(ctx, "serving MCP over HTTP", "url", "http://"+ln.Addr().String()+"/mcp", "site", a.sess.ID(), "write", a.cfg.AllowWrite)
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
 	select {
@@ -458,7 +473,7 @@ func allowedHosts(addr string) []string {
 func (a *app) check(ctx context.Context, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	info, err := a.mc.SiteInfo(ctx, a.sess.site, a.sess.token())
+	info, err := a.mc.SiteInfo(ctx, a.sess.Site(), a.sess.token())
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "moodlemcp: check failed:", tools.PublicError(err))
 		return 1
@@ -481,7 +496,7 @@ func (a *app) check(ctx context.Context, stdout, stderr io.Writer) int {
 		data = a.cfg.DataDir + " (moodle_download saves course files into its downloads folder, the course graph lives in its graph folder; stdio only)"
 	}
 	_, _ = fmt.Fprintf(stdout, "Site:      %s (%s), Moodle %s\nSupport:   %s\nUser:      %s (%s, id %d)\nFunctions: %d available: %d readable by the generic call, %d writable by the write tools, %d denied\nBatching:  %s\nWrites:    %s\nData:      %s\nToken:     %s\n",
-		clean(info.SiteName), a.sess.site.Host, clean(info.Release), clean(moodle.SupportText(info.Release)),
+		clean(info.SiteName), a.sess.ID(), clean(info.Release), clean(moodle.SupportText(info.Release)),
 		clean(info.FullName), clean(info.Username), info.UserID,
 		len(info.Functions), counts[moodle.AccessRead], counts[moodle.AccessWrite], counts[moodle.AccessDenied],
 		batching, write, data, a.tokenSource)
@@ -611,6 +626,14 @@ const minBearer = mcpserver.MinBearerLength
 // to the site's own non-public addresses. lookup resolves names (nil: the
 // system resolver).
 func netOptions(site *url.URL, allowPrivate bool, lookup func(context.Context, string) ([]netip.Addr, error)) netguard.Options {
+	return netOptionsFor(func() *url.URL { return site }, allowPrivate, lookup)
+}
+
+// netOptionsFor is netOptions for a site read at each request, nil until
+// moodle_login names one (a server started without a site). Until then
+// only public addresses are allowed, and plain http only when the site
+// may still turn out to use it.
+func netOptionsFor(site func() *url.URL, allowPrivate bool, lookup func(context.Context, string) ([]netip.Addr, error)) netguard.Options {
 	if !allowPrivate {
 		return netguard.Options{}
 	}
@@ -619,23 +642,28 @@ func netOptions(site *url.URL, allowPrivate bool, lookup func(context.Context, s
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 		}
 	}
-	host := strings.Trim(site.Hostname(), "[]")
+	hostOf := func() string {
+		if u := site(); u != nil {
+			return strings.Trim(u.Hostname(), "[]")
+		}
+		return ""
+	}
 	var mu sync.Mutex
 	siteAddrs := map[netip.Addr]bool{}
-	if ip, err := netip.ParseAddr(host); err == nil {
-		siteAddrs[ip.Unmap()] = true
-	}
 	isSite := func(a netip.Addr) bool {
+		if ip, err := netip.ParseAddr(hostOf()); err == nil && ip.Unmap() == a.Unmap() {
+			return true
+		}
 		mu.Lock()
 		defer mu.Unlock()
 		return siteAddrs[a.Unmap()]
 	}
-	plainHTTP := site.Scheme == "http"
+	start := site()
 	return netguard.Options{
-		AllowHTTP: plainHTTP,
+		AllowHTTP: start == nil || start.Scheme == "http",
 		LookupIP: func(ctx context.Context, name string) ([]netip.Addr, error) {
 			addrs, err := lookup(ctx, name)
-			if err == nil && strings.EqualFold(name, host) {
+			if h := hostOf(); err == nil && h != "" && strings.EqualFold(name, h) {
 				mu.Lock()
 				for _, a := range addrs {
 					siteAddrs[a.Unmap()] = true
@@ -645,7 +673,11 @@ func netOptions(site *url.URL, allowPrivate bool, lookup func(context.Context, s
 			return addrs, err
 		},
 		AllowAddr: func(a netip.Addr) bool {
-			if plainHTTP {
+			u := site()
+			switch {
+			case u == nil:
+				return netguard.PublicAddr(a)
+			case u.Scheme == "http":
 				return isSite(a) && !netguard.PublicAddr(a)
 			}
 			return netguard.PublicAddr(a) || isSite(a)
@@ -910,7 +942,9 @@ func loadConfigWith(ctx context.Context, args []string, getenv env, extra func(*
 		c.Site, c.siteFrom = site, from
 	}
 	if c.Site == "" {
-		return nil, withHint(errors.New("no Moodle site: pass --site, set MOODLE_URL or put \"site\" in the config file"), c.hint(true, pluginNoSite))
+		// The config comes with the error: serving over stdio starts
+		// without a site, and moodle_login takes one (signin.go).
+		return c, withHint(errNoSite, c.hint(true, pluginNoSite))
 	}
 	return c, nil
 }

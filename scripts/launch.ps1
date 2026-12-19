@@ -84,7 +84,7 @@ if (Test-Path $dist) {
 	}
 }
 
-$cache = if ($env:CLAUDE_PLUGIN_DATA) { Join-Path $env:CLAUDE_PLUGIN_DATA 'bin' } else { Join-Path $env:LOCALAPPDATA 'moodlemcp\bin' }
+$cache = if ($env:CLAUDE_PLUGIN_DATA) { Join-Path $env:CLAUDE_PLUGIN_DATA 'bin' } elseif ($env:PLUGIN_DATA) { Join-Path $env:PLUGIN_DATA 'bin' } else { Join-Path $env:LOCALAPPDATA 'moodlemcp\bin' }
 New-Item -ItemType Directory -Force -Path $cache | Out-Null
 $goHint = 'install Go 1.27.4 or later (https://go.dev/dl/), set MOODLEMCP_VERSION to a released version, or set MOODLEMCP_BIN'
 

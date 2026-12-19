@@ -1,0 +1,35 @@
+{
+  "name": "moodlemcp",
+  "version": "1.0.5",
+  "description": "Live access to your own Moodle through the Moodle web service; read-only unless you allow writes. Sign in by asking \"log me in to Moodle\".",
+  "mcpServers": {
+    "moodle": {
+      "command": "sh",
+      "args": ["${extensionPath}${/}scripts${/}launch.sh"],
+      "cwd": "${extensionPath}",
+      "env": {
+        "MOODLE_URL": "${MOODLE_URL}",
+        "MOODLE_TOKEN": "${MOODLE_TOKEN}",
+        "MOODLEMCP_DATA_DIR": "${MOODLEMCP_DATA_DIR}"
+      }
+    }
+  },
+  "settings": [
+    {
+      "name": "Moodle site URL",
+      "description": "Your Moodle's address, such as https://moodle.example.org. Optional: leave empty and ask \"log me in to Moodle at <address>\", or if moodlemcp is set up already.",
+      "envVar": "MOODLE_URL"
+    },
+    {
+      "name": "Moodle token (optional)",
+      "description": "Only if you copy your key from Moodle's Security keys page. Leave empty and ask \"log me in to Moodle\" to sign in in the browser.",
+      "envVar": "MOODLE_TOKEN",
+      "sensitive": true
+    },
+    {
+      "name": "Data folder (optional)",
+      "description": "An existing folder for downloads and the course graph. Leave empty to skip.",
+      "envVar": "MOODLEMCP_DATA_DIR"
+    }
+  ]
+}
