@@ -69,33 +69,22 @@ binary for your system and checks it):
 1. Get the binary: download it for your system from
    [GitHub Releases](https://github.com/isg0/moodlemcp/releases) (check it
    with `sha256sum -c SHA256SUMS --ignore-missing`), or with Go 1.27.4 or
-   later:
-
-   ```sh
-   go install github.com/isg0/moodlemcp/cmd/moodlemcp@latest
-   ```
-
+   later: `go install github.com/isg0/moodlemcp/cmd/moodlemcp@latest`.
    Other ways: [Run the binary yourself](#run-the-binary-yourself).
 
-2. **Sign in to Moodle** once:
+2. Add it with your client's own command, for example Codex:
 
    ```sh
-   moodlemcp login --browser --site https://moodle.example.org
+   codex mcp add moodle --env MOODLE_URL=https://moodle.example.org -- "$(command -v moodlemcp)"
    ```
 
-   This stores the token in the system keyring or in a token file only you
-   can read, and saves the site in moodlemcp's config file, so no later
-   run needs `--site`. Password login and the Security keys page:
-   [Get a Moodle token](#get-a-moodle-token).
+   Gemini CLI, Copilot, OpenCode, VS Code, Cursor and Claude Desktop:
+   [Other MCP clients](#other-mcp-clients).
 
-3. **Add it to your client**, for example Claude Code without the plugin:
-
-   ```sh
-   claude mcp add moodle --scope user -- "$(command -v moodlemcp)"
-   ```
-
-   `moodlemcp check` tests the site and the token. Claude Desktop and
-   other clients: [Other MCP clients](#other-mcp-clients).
+3. Restart the client and ask "log me in to Moodle": `moodle_login` opens
+   Moodle's sign-in page in your browser and stores the token. Or sign in
+   once in a terminal with `moodlemcp login --browser --site
+   https://moodle.example.org` ([Get a Moodle token](#get-a-moodle-token)).
 
 Then ask your assistant, for example, "What do I have to hand in this
 week?" or "How many points do I still need for the exam admission?".
@@ -348,14 +337,29 @@ key moodlemcp does not know.
 
 ## Other MCP clients
 
-### Claude Code without the plugin
+Each client adds moodlemcp with its own command. Replace the address and
+`/path/to/moodlemcp` (on Windows the `.exe` path) with yours:
 
 ```sh
-claude mcp add moodle --scope user \
-  --env MOODLE_URL=https://moodle.example.org \
-  --env MOODLE_TOKEN_FILE="$HOME/.config/moodlemcp/token" \
-  -- /path/to/moodlemcp
+# Codex
+codex mcp add moodle --env MOODLE_URL=https://moodle.example.org -- /path/to/moodlemcp
+# Gemini CLI
+gemini mcp add -s user -e MOODLE_URL=https://moodle.example.org moodle /path/to/moodlemcp
+# GitHub Copilot CLI
+copilot mcp add moodle --env MOODLE_URL=https://moodle.example.org -- /path/to/moodlemcp
+# OpenCode
+opencode mcp add moodle --global --env MOODLE_URL=https://moodle.example.org -- /path/to/moodlemcp
+# Claude Code without the plugin
+claude mcp add moodle --scope user --env MOODLE_URL=https://moodle.example.org -- /path/to/moodlemcp
+# VS Code (Copilot Chat); Cursor takes the same with cursor --add-mcp
+code --add-mcp '{"name":"moodle","command":"/path/to/moodlemcp","env":{"MOODLE_URL":"https://moodle.example.org"}}'
 ```
+
+`MOODLE_URL` names the site; after a sign-in it is saved in moodlemcp's
+config file, so it may be left out from then on. Then ask "log me in to
+Moodle" ([docs/login.md](docs/login.md#from-the-chat-moodle_login)), or
+sign in once in a terminal with `moodlemcp login --browser`. A token from
+`MOODLE_TOKEN_FILE` or `MOODLE_TOKEN` in `env` works too.
 
 ### Claude Desktop
 
@@ -367,8 +371,7 @@ In `claude_desktop_config.json` (Settings, Developer, Edit Config):
     "moodle": {
       "command": "/path/to/moodlemcp",
       "env": {
-        "MOODLE_URL": "https://moodle.example.org",
-        "MOODLE_TOKEN_FILE": "/home/you/.config/moodlemcp/token"
+        "MOODLE_URL": "https://moodle.example.org"
       }
     }
   }

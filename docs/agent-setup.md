@@ -34,11 +34,28 @@ Configure options) and to leave both token fields empty.
 2. Check the binary against `SHA256SUMS`.
 3. Put it as `moodlemcp` into a folder on the user's PATH: `~/.local/bin`,
    or `%LOCALAPPDATA%\Programs\moodlemcp` on Windows.
-4. Register it with this agent as an MCP server named `moodle` that runs
-   the binary with no arguments and the environment variable `MOODLE_URL`
-   set to `<site>`. Codex: `codex mcp add moodle --env MOODLE_URL=<site> --
-   <path>`. Other clients: the README's
-   [Other MCP clients](../README.md#other-mcp-clients).
+4. Register it with this agent's own command as an MCP server named
+   `moodle` that runs the binary with no arguments and `MOODLE_URL` set to
+   `<site>`. Use the line for this agent, with the binary's full path:
+
+   ```sh
+   # Codex
+   codex mcp add moodle --env MOODLE_URL=<site> -- <path>
+   # Gemini CLI
+   gemini mcp add -s user -e MOODLE_URL=<site> moodle <path>
+   # GitHub Copilot CLI
+   copilot mcp add moodle --env MOODLE_URL=<site> -- <path>
+   # OpenCode
+   opencode mcp add moodle --global --env MOODLE_URL=<site> -- <path>
+   # Claude Code without the plugin
+   claude mcp add moodle --scope user --env MOODLE_URL=<site> -- <path>
+   # VS Code (Copilot Chat); Cursor takes the same with cursor --add-mcp
+   code --add-mcp '{"name":"moodle","command":"<path>","env":{"MOODLE_URL":"<site>"}}'
+   ```
+
+   Claude Desktop has no command: add the entry to
+   `claude_desktop_config.json` as the README's
+   [Claude Desktop](../README.md#claude-desktop) section shows.
 
 ## 2. Sign in
 
