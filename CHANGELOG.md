@@ -151,6 +151,12 @@ The first public release.
 
 ### Fixed
 
+- Calligraphic capitals with a subscript or superscript (`𝒢_{n}`,
+  `|ℋ_{n}|`) read as script letters, not as plain G and H: a font named
+  by its PostScript name (Latin Modern's `LMMathSymbols10-Regular`) is
+  read as a TeX math font even when its subset holds no glyph name only
+  TeX uses, so its glyph names win over a ToUnicode of plain letters.
+
 - Group submissions: when an assignment takes group submissions, the
   group's record decides in `moodle_assignments`, `moodle_due` and the
   write checks, as in `moodle_admission_progress`; the empty individual
