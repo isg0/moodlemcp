@@ -504,8 +504,8 @@ func TestLaunchPS1ChecksTheSignature(t *testing.T) {
 	}
 	// The stand-in accepts a signature file that says "good" for the
 	// plugin's key and prints the release the signature file names.
-	stub := "#!/bin/sh\nkey= sig=\nwhile [ $# -gt 0 ]; do case $1 in -p) key=$2; shift ;; -x) sig=$2; shift ;; esac; shift; done\n" +
-		"grep -q RWTEST \"$key\" && grep -q good \"$sig\" && echo 'Signature and comment signature verified' &&\n" +
+	stub := "#!/bin/sh\n[ \"$1\" = -v ] && { echo \"minisign ${STUB_MINISIGN:-2.0.1}\"; exit 0; }\nkey= sig=\nwhile [ $# -gt 0 ]; do case $1 in -p) key=$2; shift ;; -x) sig=$2; shift ;; esac; shift; done\n" +
+		"grep -q TEST \"$key\" && grep -q good \"$sig\" && echo 'Signature and comment signature verified' &&\n" +
 		"printf 'Trusted comment: moodlemcp %s SHA256SUMS\\r\\n' \"$(cut -d' ' -f2 \"$sig\")\"\n"
 	fake := t.TempDir()
 	writeExec(t, filepath.Join(fake, "minisign"), stub)
@@ -533,11 +533,24 @@ func TestLaunchPS1ChecksTheSignature(t *testing.T) {
 	if out, errs, _, err := try("good 1.2.3"); err != nil || out != "prebuilt s\n" || strings.Contains(errs, "no signing key") {
 		t.Errorf("good signature: %v %q %s", err, out, errs)
 	}
-	// A key but no minisign: no download at all.
-	n := rel.requests()
-	if _, errs, err := launchPS(t, root, rel.psEnv(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3", "PATH="+t.TempDir()), "x"); err == nil ||
-		!strings.Contains(errs, "minisign is missing") || rel.requests() != n {
-		t.Errorf("no minisign: %v %s", err, errs)
+	// A key but no minisign: SHA256SUMS alone is checked, with a note, so
+	// the plugin still installs.
+	rel.set("SHA256SUMS.minisig", "bad 1.2.3")
+	if out, errs, err := launchPS(t, root, rel.psEnv(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3", "PATH="+t.TempDir()), "n"); err != nil ||
+		out != "prebuilt n\n" || !strings.Contains(errs, "minisign is not installed") || strings.Contains(errs, "SLH-DSA") {
+		t.Errorf("no minisign: %v %q %s", err, out, errs)
+	}
+	// An SLH-DSA key (base64 "U0w...") needs minisign 2.0: 0.12 checks
+	// SHA256SUMS alone and says why; 2.0.1 checks the signature.
+	if err := os.WriteFile(filepath.Join(root, "scripts", "minisign.pub"), []byte("untrusted comment: minisign2 public key\nU0wTEST\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, errs, err := launchPS(t, root, rel.psEnv(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3", path, "STUB_MINISIGN=0.12"), "o"); err != nil ||
+		out != "prebuilt o\n" || !strings.Contains(errs, "minisign 0.12 is too old") || !strings.Contains(errs, "post-quantum") {
+		t.Errorf("SLH-DSA, minisign 0.12: %v %q %s", err, out, errs)
+	}
+	if _, errs, _, err := try("bad 1.2.3"); err == nil || !strings.Contains(errs, "no valid signature") {
+		t.Errorf("SLH-DSA, minisign 2.0.1, bad signature: %v %s", err, errs)
 	}
 }
 

@@ -617,9 +617,7 @@ func TestLauncherChecksTheSignature(t *testing.T) {
 	// The stand-in accepts a signature file that says "good" for the
 	// plugin's key.
 	fake := t.TempDir()
-	stub := "#!/bin/sh\nkey= sig=\nwhile [ $# -gt 0 ]; do case $1 in -p) key=$2; shift ;; -x) sig=$2; shift ;; esac; shift; done\n" +
-		"grep -q RWTEST \"$key\" && grep -q good \"$sig\" && echo 'Trusted comment: moodlemcp 1.2.3 SHA256SUMS'\n"
-	if err := writeExecutable(filepath.Join(fake, "minisign"), []byte(stub), 0o700); err != nil {
+	if err := writeExecutable(filepath.Join(fake, "minisign"), []byte(minisignStub), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	path := "PATH=" + fake + string(os.PathListSeparator) + os.Getenv("PATH")
@@ -637,10 +635,51 @@ func TestLauncherChecksTheSignature(t *testing.T) {
 	if err != nil || out != "prebuilt s\n" || strings.Contains(errs, "no signing key") {
 		t.Errorf("good signature: %v %q %s", err, out, errs)
 	}
-	// A key but no minisign: no download at all.
-	n := rel.requests()
-	if _, errs, err := launch(t, root, rel.env(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3", "PATH="+toolsOnly(t)), "x"); err == nil ||
-		!strings.Contains(errs, "minisign is missing") || rel.requests() != n {
+	// A key but no minisign: SHA256SUMS alone is checked, with a note, so
+	// the plugin still installs.
+	rel.set("SHA256SUMS.minisig", "bad")
+	out, errs, err = launch(t, root, rel.env(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3", "PATH="+toolsOnly(t)), "n")
+	if err != nil || out != "prebuilt n\n" || !strings.Contains(errs, "minisign is not installed") || strings.Contains(errs, "SLH-DSA") {
+		t.Errorf("no minisign: %v %q %s", err, out, errs)
+	}
+}
+
+// minisignStub stands in for minisign: -v prints the version in
+// STUB_MINISIGN (default 2.0.1); -V accepts a signature file that says
+// "good" for a key that holds TEST.
+const minisignStub = "#!/bin/sh\n[ \"$1\" = -v ] && { echo \"minisign ${STUB_MINISIGN:-2.0.1}\"; exit 0; }\n" +
+	"key= sig=\nwhile [ $# -gt 0 ]; do case $1 in -p) key=$2; shift ;; -x) sig=$2; shift ;; esac; shift; done\n" +
+	"grep -q TEST \"$key\" && grep -q good \"$sig\" && echo 'Trusted comment: moodlemcp 1.2.3 SHA256SUMS'\n"
+
+// An SLH-DSA key (base64 "U0w...") needs minisign 2.0: an older one
+// checks SHA256SUMS alone and says why; 2.0 checks the signature.
+func TestLauncherPostQuantumKeyNeedsMinisign2(t *testing.T) {
+	t.Parallel()
+	plat := launcherOS(t)
+	needCurl(t)
+	name := "moodlemcp-" + plat
+	rel := newRelease(t, "1.2.3", "")
+	rel.set("SHA256SUMS", sumsFor(name, fakeBinary))
+	rel.set(name, fakeBinary)
+	rel.set("SHA256SUMS.minisig", "bad")
+	root := fakeRoot(t)
+	if err := os.WriteFile(filepath.Join(root, "scripts", "minisign.pub"), []byte("untrusted comment: minisign2 public key\nU0wTEST\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fake := t.TempDir()
+	if err := writeExecutable(filepath.Join(fake, "minisign"), []byte(minisignStub), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := "PATH=" + fake + string(os.PathListSeparator) + os.Getenv("PATH")
+	out, errs, err := launch(t, root, rel.env(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3", path, "STUB_MINISIGN=0.12"), "o")
+	if err != nil || out != "prebuilt o\n" || !strings.Contains(errs, "minisign 0.12 is too old") || !strings.Contains(errs, "post-quantum") {
+		t.Errorf("minisign 0.12: %v %q %s", err, out, errs)
+	}
+	if _, errs, err := launch(t, root, rel.env(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3", path), "x"); err == nil || !strings.Contains(errs, "no valid signature") {
+		t.Errorf("minisign 2.0.1, bad signature: %v %s", err, errs)
+	}
+	if _, errs, err := launch(t, root, rel.env(root, t.TempDir(), "MOODLEMCP_VERSION=1.2.3", "PATH="+toolsOnly(t)), "x"); err != nil ||
+		!strings.Contains(errs, "needs minisign 2.0 or later") {
 		t.Errorf("no minisign: %v %s", err, errs)
 	}
 }
@@ -650,7 +689,7 @@ func toolsOnly(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	for _, tool := range []string{"sh", "uname", "cut", "awk", "sed", "head", "grep", "mkdir", "chmod", "mv", "cat", "dirname",
-		"curl", "sha256sum", "shasum", "openssl", "find", "sort", "env"} {
+		"curl", "sha256sum", "shasum", "openssl", "find", "sort", "env", "mktemp", "rm", "tr", "cp"} {
 		if p, err := exec.LookPath(tool); err == nil {
 			if err := os.Symlink(p, filepath.Join(dir, tool)); err != nil {
 				t.Fatal(err)

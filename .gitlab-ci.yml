@@ -138,7 +138,8 @@ release:build:
 # needed. Before anything is uploaded: the tag must match the plugin's
 # version and a dated CHANGELOG.md heading, and the repository must hold
 # scripts/minisign.pub (scripts/release-check.sh); SHA256SUMS is signed
-# (scripts/sign.sh), which fails without the CI variable
+# (scripts/sign.sh, with minisign 2 from scripts/get-minisign.sh: the key
+# is SLH-DSA), which fails without the CI variable
 # MINISIGN_SECRET_KEY. The project settings this relies on
 # (protected tags, protected variables, no duplicate packages) are in
 # CONTRIBUTING.md, "Releases".
@@ -151,7 +152,8 @@ release:publish:
   script:
     - sh scripts/release-check.sh "$CI_COMMIT_TAG"
     - version=${CI_COMMIT_TAG#v}
-    - apk add --no-cache curl minisign >/dev/null
+    - apk add --no-cache curl >/dev/null
+    - sh scripts/get-minisign.sh
     - sh scripts/sign.sh "$version"
     - |
       for f in dist/*; do

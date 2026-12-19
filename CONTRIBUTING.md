@@ -142,8 +142,10 @@ Each tag pipeline builds the binaries (`release-build`, `release:build`:
 
 - `scripts/release-check.sh vX.Y.Z` fails unless the tag is `vX.Y.Z`, the
   plugin version is `X.Y.Z`, `CHANGELOG.md` has the dated heading and
-  `scripts/minisign.pub` is in the repository (until the signing key is
-  made, every release fails here).
+  `scripts/minisign.pub` is in the repository.
+- `scripts/get-minisign.sh` installs minisign 2 (the official static
+  build, pinned by its SHA-256): the key is SLH-DSA, which Alpine's older
+  minisign cannot read.
 - `scripts/sign.sh X.Y.Z` signs `dist/SHA256SUMS` into
   `dist/SHA256SUMS.minisig` with the trusted comment
   `moodlemcp X.Y.Z SHA256SUMS`. On a tag it fails without the key. When
@@ -155,9 +157,11 @@ Each tag pipeline builds the binaries (`release-build`, `release:build`:
   the mirror the files go into its Generic Package Registry.
 
 The launcher checks the signature when the plugin holds
-`scripts/minisign.pub`, and accepts it only when the trusted comment names
-the release it downloads, so an older signed `SHA256SUMS` cannot stand in
-for a newer one.
+`scripts/minisign.pub` and a minisign that can read the key is installed
+(2.0 or later for the SLH-DSA key), and accepts it only when the trusted
+comment names the release it downloads, so an older signed `SHA256SUMS`
+cannot stand in for a newer one. Without such a minisign it says why and
+checks `SHA256SUMS` alone, so the plugin installs without extra tools.
 
 Only `vX.Y.Z` tags are published. A pre-release (a tag such as
 `v1.2.0-rc1`, or a plugin version such as `1.2.0-rc1`) is never uploaded:
@@ -208,14 +212,15 @@ On the GitLab mirror:
 ### Making the signing key
 
 Make it once, on your own machine and outside the repository, with a
-password:
+password and minisign 2.0 or later, which makes an SLH-DSA key (a
+post-quantum signature) by default:
 
 ```sh
 minisign -G -p scripts/minisign.pub -s /path/outside/the/repo/moodlemcp.key
 ```
 
-Commit `scripts/minisign.pub`; from then on every launcher that has it
-requires a valid signature (and the `minisign` tool). Put the secret key
+Commit `scripts/minisign.pub`; from then on every launcher that has it and
+finds minisign 2 requires a valid signature. Put the secret key
 file's content into `MINISIGN_SECRET_KEY` and its password into
 `MINISIGN_PASSWORD`, and keep an offline backup of both: a lost key means
 a new `scripts/minisign.pub` in a new plugin version, and the old plugin

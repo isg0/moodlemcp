@@ -7,7 +7,9 @@
 # MOODLEMCP_BIN, a checked prebuilt in dist\ of the wanted version, a
 # checked release (MOODLEMCP_VERSION, else the plugin's own version;
 # re-checked before every start; signed SHA256SUMS, whose trusted comment
-# names the release, when the plugin holds scripts\minisign.pub; from
+# names the release, when the plugin holds scripts\minisign.pub and
+# minisign can read it (2.0 or later for an SLH-DSA key), else a note and
+# SHA256SUMS alone; from
 # GitHub Releases, https only, also across redirects; a fork in
 # MOODLEMCP_GITHUB_REPO, MOODLEMCP_GITHUB_TOKEN only to the GitHub API for
 # such a fork and never across a redirect; MOODLEMCP_VERSION=source skips
@@ -116,120 +118,139 @@ if ($version -and $version -ne 'source') {
 		else { $token = $env:MOODLEMCP_GITHUB_TOKEN }
 	}
 	$sigKey = Join-Path $root 'scripts\minisign.pub'
-	$hasKey = Test-Path $sigKey
-	if ($hasKey -and -not (Get-Command minisign -ErrorAction SilentlyContinue)) {
-		Say "the plugin has a signing key but minisign is missing, so release $version cannot be checked; building from source instead"
-	} else {
-		New-Item -ItemType Directory -Force -Path $dir | Out-Null
-		# Windows PowerShell 5.1 may not offer TLS 1.2 by default.
-		[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-		Add-Type -AssemblyName System.Net.Http
-		# Get-Url follows redirects by hand: https only, at most 5. With
-		# -WithToken the first request goes to the GitHub API with the token;
-		# a redirect (GitHub's signed download address) is followed without it.
-		function Get-Url($url, $out, $accept, [switch]$WithToken) {
-			$handler = New-Object System.Net.Http.HttpClientHandler
-			$handler.AllowAutoRedirect = $false
-			$client = New-Object System.Net.Http.HttpClient($handler)
-			$client.Timeout = [TimeSpan]::FromMinutes(5)
-			$send = $WithToken -and $token
-			try {
-				$uri = [Uri]$url
-				for ($hop = 0; $hop -le 5; $hop++) {
-					$req = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Get, $uri)
-					if ($send) {
-						[void]$req.Headers.TryAddWithoutValidation('Authorization', "Bearer $token")
-						[void]$req.Headers.TryAddWithoutValidation('Accept', $accept)
-						[void]$req.Headers.TryAddWithoutValidation('X-GitHub-Api-Version', '2022-11-28')
-					}
-					$resp = $client.SendAsync($req).GetAwaiter().GetResult()
-					try {
-						$code = [int]$resp.StatusCode
-						if ($code -ge 300 -and $code -lt 400) {
-							$send = $false
-							$next = $resp.Headers.Location
-							if (-not $next) { throw 'a redirect without a location' }
-							if (-not $next.IsAbsoluteUri) { $next = New-Object Uri($uri, $next) }
-							if ($next.Scheme -ne 'https') { throw 'a redirect away from https' }
-							$uri = $next
-							continue
-						}
-						if ($code -ne 200) { throw "HTTP $code" }
-						$fs = [IO.File]::Create($out)
-						# The task's result would go to stdout, which is the MCP stream.
-						try { $null = $resp.Content.CopyToAsync($fs).GetAwaiter().GetResult() } finally { $fs.Dispose() }
-						return
-					} finally { $resp.Dispose() }
-				}
-				throw 'too many redirects'
-			} finally { $client.Dispose() }
+	# $signed: the signature of SHA256SUMS is checked. That needs minisign,
+	# 2.0 or later for an SLH-DSA key (its base64 starts with U0w, the
+	# bytes "SL"); without it the release is checked against its
+	# SHA256SUMS only, as without a key, so a plugin installs without it.
+	$signed = $false
+	if (Test-Path $sigKey) {
+		$need = if ("$((Get-Content $sigKey -TotalCount 2)[1])".StartsWith('U0w')) { 2 } else { 0 }
+		$ver = $null
+		if (Get-Command minisign -ErrorAction SilentlyContinue) {
+			# Windows PowerShell 5.1 turns a native tool's stderr into
+			# errors, which 'Stop' would throw.
+			$ErrorActionPreference = 'Continue'
+			$out = Invoke-Bare { & minisign -v 2> $null }
+			$ErrorActionPreference = 'Stop'
+			$m = [regex]::Match("$out", '^minisign (\d+(\.\d+)*)')
+			if ($m.Success) { $ver = $m.Groups[1].Value }
 		}
-		# A private fork's files are its release's assets, by id.
-		$assets = $null
-		function Get-File($file, $out) {
-			if ($token) {
-				$id = ($assets | Where-Object { $_.name -ceq $file } | Select-Object -First 1).id
-				if (-not ("$id" -match '^[0-9]+$')) { throw "no asset $file" }
-				Get-Url "$api/repos/$repo/releases/assets/$id" $out 'application/octet-stream' -WithToken
-			} else {
-				Get-Url "$web/$repo/releases/download/v$version/$file" $out
-			}
-		}
-		# Every run downloads into its own new directory; only checked
-		# files are moved out of it, and it is removed on every way out.
-		$tmp = Join-Path $dir ('download.' + [Guid]::NewGuid().ToString('N'))
-		New-Item -ItemType Directory -Path $tmp | Out-Null
-		$sums = Join-Path $tmp 'SHA256SUMS'
-		$part = Join-Path $tmp $name
-		$run = $false
-		try {
-			$ok = $false
-			try {
-				if ($token) {
-					Get-Url "$api/repos/$repo/releases/tags/v$version" (Join-Path $tmp 'release.json') 'application/vnd.github+json' -WithToken
-					$assets = (Get-Content -Raw (Join-Path $tmp 'release.json') | ConvertFrom-Json).assets
-				}
-				Get-File 'SHA256SUMS' $sums
-				Get-File $name $part
-				if ($hasKey) { Get-File 'SHA256SUMS.minisig' "$sums.minisig" }
-				$ok = $true
-			} catch { Say "could not download $name $version from GitHub; building from source instead (Go 1.27.4 or later; MOODLEMCP_VERSION names another release)" }
-			if ($ok) {
-				if ($hasKey) {
-					# The trusted comment is signed too: it must name this
-					# release, so an older signed SHA256SUMS cannot stand in
-					# for a newer one (scripts/sign.sh writes exactly this).
-					# Windows PowerShell 5.1 turns a native tool's stderr into
-					# errors, which 'Stop' would throw.
-					$ErrorActionPreference = 'Continue'
-					$checked = Invoke-Bare { & minisign -V -p $sigKey -m $sums -x "$sums.minisig" 2> $null }
-					$code = $LASTEXITCODE
-					$ErrorActionPreference = 'Stop'
-					if ($code -ne 0) { Say "the SHA256SUMS of release $version has no valid signature from the plugin's key; refusing it"; exit 1 }
-					$trusted = $checked | ForEach-Object { "$_".TrimEnd("`r") } | Where-Object { $_.StartsWith('Trusted comment: ') } | Select-Object -First 1
-					if (-not $trusted -or $trusted.Substring('Trusted comment: '.Length) -cne "moodlemcp $version SHA256SUMS") {
-						Say "the signed SHA256SUMS is not the one of release $version; refusing it"; exit 1
-					}
-				} else {
-					Say "the plugin has no signing key: release $version is checked against its SHA256SUMS only"
-				}
-				if (Test-Sum $part $sums) {
-					# The digest first, then the binary: an interrupted update
-					# leaves a mismatch, which the next start downloads again.
-					Set-Content -NoNewline -Path "$tmp\$name.sha256" -Value (Get-Sum $part)
-					Move-Item -Force "$tmp\$name.sha256" "$bin.sha256"
-					# pwsh on Linux or macOS (where the tests run this script)
-					# runs only a file with the execute bit; Windows needs none.
-					if ($IsLinux -or $IsMacOS) { [IO.File]::SetUnixFileMode($part, [IO.UnixFileMode]'UserRead, UserWrite, UserExecute') }
-					Move-InPlace $part $bin
-					$run = $true
-				} else {
-					Say "the download of $name $version does not match its SHA256SUMS; not using it"
-				}
-			}
-		} finally { Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $tmp }
-		if ($run) { & $bin @args; exit $LASTEXITCODE }
+		if (-not $ver) {
+			$why = if ($need -eq 2) { ' (the key is SLH-DSA, a post-quantum signature, which needs minisign 2.0 or later)' } else { '' }
+			Say "minisign is not installed, so the signature of release $version is not checked$why; checked against its SHA256SUMS only"
+		} elseif ([int]$ver.Split('.')[0] -lt $need) {
+			Say "minisign $ver is too old for the plugin's signing key: releases are signed with SLH-DSA, a post-quantum signature that minisign supports from 2.0 on; release $version is checked against its SHA256SUMS only"
+		} else { $signed = $true }
 	}
+	New-Item -ItemType Directory -Force -Path $dir | Out-Null
+	# Windows PowerShell 5.1 may not offer TLS 1.2 by default.
+	[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+	Add-Type -AssemblyName System.Net.Http
+	# Get-Url follows redirects by hand: https only, at most 5. With
+	# -WithToken the first request goes to the GitHub API with the token;
+	# a redirect (GitHub's signed download address) is followed without it.
+	function Get-Url($url, $out, $accept, [switch]$WithToken) {
+		$handler = New-Object System.Net.Http.HttpClientHandler
+		$handler.AllowAutoRedirect = $false
+		$client = New-Object System.Net.Http.HttpClient($handler)
+		$client.Timeout = [TimeSpan]::FromMinutes(5)
+		$send = $WithToken -and $token
+		try {
+			$uri = [Uri]$url
+			for ($hop = 0; $hop -le 5; $hop++) {
+				$req = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Get, $uri)
+				if ($send) {
+					[void]$req.Headers.TryAddWithoutValidation('Authorization', "Bearer $token")
+					[void]$req.Headers.TryAddWithoutValidation('Accept', $accept)
+					[void]$req.Headers.TryAddWithoutValidation('X-GitHub-Api-Version', '2022-11-28')
+				}
+				$resp = $client.SendAsync($req).GetAwaiter().GetResult()
+				try {
+					$code = [int]$resp.StatusCode
+					if ($code -ge 300 -and $code -lt 400) {
+						$send = $false
+						$next = $resp.Headers.Location
+						if (-not $next) { throw 'a redirect without a location' }
+						if (-not $next.IsAbsoluteUri) { $next = New-Object Uri($uri, $next) }
+						if ($next.Scheme -ne 'https') { throw 'a redirect away from https' }
+						$uri = $next
+						continue
+					}
+					if ($code -ne 200) { throw "HTTP $code" }
+					$fs = [IO.File]::Create($out)
+					# The task's result would go to stdout, which is the MCP stream.
+					try { $null = $resp.Content.CopyToAsync($fs).GetAwaiter().GetResult() } finally { $fs.Dispose() }
+					return
+				} finally { $resp.Dispose() }
+			}
+			throw 'too many redirects'
+		} finally { $client.Dispose() }
+	}
+	# A private fork's files are its release's assets, by id.
+	$assets = $null
+	function Get-File($file, $out) {
+		if ($token) {
+			$id = ($assets | Where-Object { $_.name -ceq $file } | Select-Object -First 1).id
+			if (-not ("$id" -match '^[0-9]+$')) { throw "no asset $file" }
+			Get-Url "$api/repos/$repo/releases/assets/$id" $out 'application/octet-stream' -WithToken
+		} else {
+			Get-Url "$web/$repo/releases/download/v$version/$file" $out
+		}
+	}
+	# Every run downloads into its own new directory; only checked
+	# files are moved out of it, and it is removed on every way out.
+	$tmp = Join-Path $dir ('download.' + [Guid]::NewGuid().ToString('N'))
+	New-Item -ItemType Directory -Path $tmp | Out-Null
+	$sums = Join-Path $tmp 'SHA256SUMS'
+	$part = Join-Path $tmp $name
+	$run = $false
+	try {
+		$ok = $false
+		try {
+			if ($token) {
+				Get-Url "$api/repos/$repo/releases/tags/v$version" (Join-Path $tmp 'release.json') 'application/vnd.github+json' -WithToken
+				$assets = (Get-Content -Raw (Join-Path $tmp 'release.json') | ConvertFrom-Json).assets
+			}
+			Get-File 'SHA256SUMS' $sums
+			Get-File $name $part
+			if ($signed) { Get-File 'SHA256SUMS.minisig' "$sums.minisig" }
+			$ok = $true
+		} catch { Say "could not download $name $version from GitHub; building from source instead (Go 1.27.4 or later; MOODLEMCP_VERSION names another release)" }
+		if ($ok) {
+			if ($signed) {
+				# The trusted comment is signed too: it must name this
+				# release, so an older signed SHA256SUMS cannot stand in
+				# for a newer one (scripts/sign.sh writes exactly this).
+				# Windows PowerShell 5.1 turns a native tool's stderr into
+				# errors, which 'Stop' would throw.
+				$ErrorActionPreference = 'Continue'
+				$checked = Invoke-Bare { & minisign -V -p $sigKey -m $sums -x "$sums.minisig" 2> $null }
+				$code = $LASTEXITCODE
+				$ErrorActionPreference = 'Stop'
+				if ($code -ne 0) { Say "the SHA256SUMS of release $version has no valid signature from the plugin's key; refusing it"; exit 1 }
+				$trusted = $checked | ForEach-Object { "$_".TrimEnd("`r") } | Where-Object { $_.StartsWith('Trusted comment: ') } | Select-Object -First 1
+				if (-not $trusted -or $trusted.Substring('Trusted comment: '.Length) -cne "moodlemcp $version SHA256SUMS") {
+					Say "the signed SHA256SUMS is not the one of release $version; refusing it"; exit 1
+				}
+			} elseif (-not (Test-Path $sigKey)) {
+				Say "the plugin has no signing key: release $version is checked against its SHA256SUMS only"
+			}
+			if (Test-Sum $part $sums) {
+				# The digest first, then the binary: an interrupted update
+				# leaves a mismatch, which the next start downloads again.
+				Set-Content -NoNewline -Path "$tmp\$name.sha256" -Value (Get-Sum $part)
+				Move-Item -Force "$tmp\$name.sha256" "$bin.sha256"
+				# pwsh on Linux or macOS (where the tests run this script)
+				# runs only a file with the execute bit; Windows needs none.
+				if ($IsLinux -or $IsMacOS) { [IO.File]::SetUnixFileMode($part, [IO.UnixFileMode]'UserRead, UserWrite, UserExecute') }
+				Move-InPlace $part $bin
+				$run = $true
+			} else {
+				Say "the download of $name $version does not match its SHA256SUMS; not using it"
+			}
+		}
+	} finally { Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $tmp }
+	if ($run) { & $bin @args; exit $LASTEXITCODE }
 }
 
 if (-not (Test-Path "$root\go.mod")) { Say "no prebuilt binary and no source in $root"; exit 1 }

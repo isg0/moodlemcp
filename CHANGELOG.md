@@ -71,7 +71,10 @@ The first public release.
   token storage in the system keyring or a token file.
 - A Claude Code plugin whose launcher downloads a release from GitHub
   Releases and checks it, plus release binaries for Linux, macOS and
-  Windows with `SHA256SUMS`.
+  Windows with `SHA256SUMS`. `SHA256SUMS` is signed with an SLH-DSA key
+  (a post-quantum signature); the launcher checks the signature where
+  minisign 2.0 or later is installed, and otherwise says why and checks
+  `SHA256SUMS` alone, so the plugin installs without extra tools.
 - `moodle_read_file` with `as: "original"` and `pages` (`"7"`, `"3-5"`,
   `"4,9,12-14"`, at most 10) sends only those pages of a PDF, as a new
   small PDF without links, forms, bookmarks, JavaScript or embedded

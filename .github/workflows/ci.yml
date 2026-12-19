@@ -193,7 +193,8 @@ jobs:
 
   # On a tag vX.Y.Z: the tag must match the plugin's version and a dated
   # CHANGELOG.md heading, the repository must hold scripts/minisign.pub
-  # (scripts/release-check.sh), and SHA256SUMS is signed (scripts/sign.sh)
+  # (scripts/release-check.sh), and SHA256SUMS is signed (scripts/sign.sh,
+  # with minisign 2 from scripts/get-minisign.sh: the key is SLH-DSA)
   # with the repository secret MINISIGN_SECRET_KEY (the key file's
   # content) and MINISIGN_PASSWORD, if the key has one. Then dist/ becomes
   # a GitHub release. Protect the tags (a ruleset) and keep both secrets
@@ -236,7 +237,7 @@ jobs:
           docker run --rm -v "$GITHUB_WORKSPACE":/w -w /w
           -e TAG -e SIGNING_KEY -e MINISIGN_PASSWORD="$SIGNING_PASSWORD" -e CI_COMMIT_TAG="$TAG"
           "$GO_IMAGE" sh -c
-          'sh scripts/release-check.sh "$TAG" && apk add --no-cache minisign >/dev/null &&
+          'sh scripts/release-check.sh "$TAG" && sh scripts/get-minisign.sh &&
           umask 077 && printf "%s\n" "$SIGNING_KEY" > /tmp/signing.key && unset SIGNING_KEY &&
           MINISIGN_SECRET_KEY=/tmp/signing.key sh scripts/sign.sh "${TAG#v}"'
       - if: steps.tag.outputs.publish == 'true'

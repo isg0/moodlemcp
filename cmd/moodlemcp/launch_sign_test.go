@@ -335,4 +335,20 @@ func TestReleaseJobChecksAndSigns(t *testing.T) {
 	if strings.Contains(job[:upload], "if [ -n \"${MINISIGN_SECRET_KEY") {
 		t.Error("release:publish signs only when the key exists; sign.sh must decide (and fail on a tag)")
 	}
+	// Both hosts sign with minisign 2 (the key is SLH-DSA), never with
+	// Alpine's older package.
+	gh, err := os.ReadFile(filepath.Join(repoRoot(t), ".github", "workflows", "ci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ghJob := string(gh)
+	if k := strings.Index(ghJob, "\n  release-publish:"); k >= 0 {
+		ghJob = ghJob[k:]
+	}
+	for name, j := range map[string]string{".gitlab-ci.yml": job, "ci.yml": ghJob} {
+		get, sign := strings.Index(j, "scripts/get-minisign.sh"), strings.Index(j, "scripts/sign.sh")
+		if get < 0 || get > sign || strings.Contains(j, "apk add --no-cache minisign") || strings.Contains(j, "curl minisign") {
+			t.Errorf("%s must install minisign with scripts/get-minisign.sh before sign.sh", name)
+		}
+	}
 }

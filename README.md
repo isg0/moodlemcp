@@ -194,7 +194,10 @@ Get a binary in one of these ways:
   as package `moodlemcp`. The first release is not out yet. Check the
   digest with `sha256sum -c SHA256SUMS --ignore-missing`, and a signed
   release's `SHA256SUMS.minisig` with
-  `minisign -V -p minisign.pub -m SHA256SUMS -x SHA256SUMS.minisig`.
+  `minisign -V -p minisign.pub -m SHA256SUMS -x SHA256SUMS.minisig`. The
+  key is SLH-DSA, a post-quantum signature, so this needs minisign 2.0 or
+  later; the launcher checks the signature itself where such a minisign is
+  installed, and otherwise checks `SHA256SUMS` alone and says so.
 - **From source:** `go build -trimpath -o moodlemcp ./cmd/moodlemcp`, or
   `scripts/release.sh` for every platform into `dist/`.
 

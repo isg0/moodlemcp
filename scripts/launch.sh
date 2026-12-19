@@ -22,9 +22,11 @@
 #      from the project's GitHub Releases (tag v<version>, https only, also
 #      across the redirect to GitHub's download host) and checked against
 #      the SHA256SUMS of that release; when the plugin holds a signing key
-#      (scripts/minisign.pub), SHA256SUMS must also carry a valid minisign
+#      (scripts/minisign.pub) and minisign can read it (2.0 or later for
+#      an SLH-DSA key), SHA256SUMS must also carry a valid minisign
 #      signature (SHA256SUMS.minisig) whose trusted comment names this
-#      release ("moodlemcp <version> SHA256SUMS"). The project is public,
+#      release ("moodlemcp <version> SHA256SUMS"); without such a minisign
+#      a note says so and SHA256SUMS alone is checked. The project is public,
 #      so no token is needed. A fork sets MOODLEMCP_GITHUB_REPO=owner/name;
 #      a private fork also MOODLEMCP_GITHUB_TOKEN, which goes only to the
 #      GitHub API (MOODLEMCP_GITHUB_API_URL) for that repository, never
@@ -201,6 +203,24 @@ if [ -n "$version" ] && [ "$version" != source ]; then
 		say "the cached $name $version no longer matches its digest; downloading it again"
 	fi
 	sigkey=$root/scripts/minisign.pub
+	# signed: the signature of SHA256SUMS is checked. That needs minisign,
+	# 2.0 or later for an SLH-DSA key (its base64 starts with U0w, the
+	# bytes "SL"); without it the release is checked against its
+	# SHA256SUMS only, as without a key, so a plugin installs without it.
+	signed=
+	if [ -f "$sigkey" ]; then
+		need=0
+		sed -n 2p "$sigkey" | grep -q '^U0w' && need=2
+		ver=$(bare minisign -v 2>/dev/null | sed -n 's/^minisign \([0-9][0-9]*\(\.[0-9][0-9]*\)*\).*/\1/p' | head -n 1) || ver=
+		have=${ver%%.*}
+		if [ -z "$have" ]; then
+			say "minisign is not installed, so the signature of release $version is not checked$([ "$need" = 2 ] && printf ' (the key is SLH-DSA, a post-quantum signature, which needs minisign 2.0 or later)'); checked against its SHA256SUMS only"
+		elif [ "$have" -lt "$need" ]; then
+			say "minisign $ver is too old for the plugin's signing key: releases are signed with SLH-DSA, a post-quantum signature that minisign supports from 2.0 on; release $version is checked against its SHA256SUMS only"
+		else
+			signed=1
+		fi
+	fi
 	token=
 	if [ -n "${MOODLEMCP_GITHUB_TOKEN:-}" ]; then
 		if [ "$repo" = "$default_repo" ]; then
@@ -226,8 +246,6 @@ if [ -n "$version" ] && [ "$version" != source ]; then
 	esac
 	if ! command -v curl >/dev/null 2>&1; then
 		say "curl is missing, so release $version cannot be downloaded; building from source instead"
-	elif [ -f "$sigkey" ] && ! command -v minisign >/dev/null 2>&1; then
-		say "the plugin has a signing key but minisign is missing, so release $version cannot be checked; building from source instead"
 	else
 		mkdir -p "$dir"
 		# Every run downloads into its own new private directory in the
@@ -275,8 +293,8 @@ if [ -n "$version" ] && [ "$version" != source ]; then
 			fi
 		}
 		sums=$tmp/SHA256SUMS
-		if { [ -z "$token" ] || release; } && get SHA256SUMS "$sums" && get "$name" "$tmp/$name" && { [ ! -f "$sigkey" ] || get SHA256SUMS.minisig "$sums.minisig"; }; then
-			if [ -f "$sigkey" ]; then
+		if { [ -z "$token" ] || release; } && get SHA256SUMS "$sums" && get "$name" "$tmp/$name" && { [ -z "$signed" ] || get SHA256SUMS.minisig "$sums.minisig"; }; then
+			if [ -n "$signed" ]; then
 				# The trusted comment is signed too: it must name this
 				# release, so an older signed SHA256SUMS cannot stand in
 				# for a newer one (scripts/sign.sh writes exactly this).
@@ -285,7 +303,7 @@ if [ -n "$version" ] && [ "$version" != source ]; then
 				trusted=$(printf '%s\n' "$checked" | tr -d '\r' | sed -n 's/^Trusted comment: //p' | head -n 1)
 				[ "$trusted" = "moodlemcp $version SHA256SUMS" ] ||
 					die "the signed SHA256SUMS is not the one of release $version; refusing it"
-			else
+			elif [ ! -f "$sigkey" ]; then
 				say "the plugin has no signing key: release $version is checked against its SHA256SUMS only"
 			fi
 			if verify "$tmp/$name" "$sums"; then
