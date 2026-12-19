@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/isg0/moodlemcp/doctext"
 	"github.com/isg0/moodlemcp/graph"
 )
 
@@ -25,7 +26,8 @@ func TestSidecarFiguresPlacesAndReplaces(t *testing.T) {
 		"Intro\n> a quoted line of the file\n\n<!-- page 2 -->\n" +
 		"> Figure (plot), page 2, described by the assistant; the page is the source:\n> x axis: t\n>\n> y axis: v\n\n" +
 		"> Figure (formula), page 2, described by the assistant for an earlier version of the file (stale); check the page:\n> $v = at$\n\n" +
-		"> Page 2 is mostly a figure: fetch it.\n"
+		"> Page 2 is mostly a figure: fetch it.\n" +
+		"\n<!-- figures -->\n## Figures\n\n> Figure (table), page 9, described by the assistant; the page is the source:\n> no marker for it\n\n"
 	if got != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 	}
@@ -82,5 +84,61 @@ func TestFigureGraphWithoutGraph(t *testing.T) {
 	k.readFigures(t.Context(), &out)
 	if out.Figures != nil {
 		t.Error("figures without a graph")
+	}
+}
+
+// A sidecar's header counts the pages; a partial read counts none, and
+// a header without a count (a line document) is unknown.
+func TestSidecarUnits(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		text string
+		n    int
+		ok   bool
+	}{
+		{"# a.pdf\n\n- Pages: 4\n- Moodle: x\n\n<!-- page 1 -->\n- Pages: 9\n", 4, true},
+		{"# a.pptx\n\n- Slides: 12\n\n<!-- slide 1 -->\n", 12, true},
+		{"# a.pdf\n\n- Pages: 40\n- Notes: " + doctext.NoteCapped + "\n\n<!-- page 1 -->\n", 0, false},
+		{"# a.pdf\n\n- Pages: 3\n- Notes: " + doctext.NoteEncrypted + "\n", 0, false},
+		{"# a.pdf\n\n- Pages: 3\n- Notes: " + doctext.NoteFonts + "\n\n<!-- page 1 -->\n", 3, true},
+		{"# a.docx\n\n- Lines: 80\n\nText\n", 0, false},
+		{"# a.pdf\n\n- Pages: 0\n", 0, false},
+	} {
+		if n, ok := sidecarUnits(c.text); n != c.n || ok != c.ok {
+			t.Errorf("%q: %d %v, want %d %v", c.text, n, ok, c.n, c.ok)
+		}
+	}
+}
+
+// The hint of a figure page says to save a description, or with one
+// saved for that page to check it; a figure of a page without a marker
+// (a docx has none) goes into the Figures section at the end, which a
+// heading "Figures" of the file is never taken for.
+func TestSidecarFiguresHintAndSection(t *testing.T) {
+	t.Parallel()
+	text := "<!-- page 1 -->\n> Page 1 is mostly a figure: fetch it {}" + hintSave + "\n<!-- page 2 -->\n> Page 2 is mostly a figure: fetch it {}" +
+		hintSave + "\n## Figures\nThe file's own section.\n"
+	got := sidecarFigures(text, []graph.Figure{{Page: 2, Kind: "plot", Text: "curve"}}, "")
+	if !strings.Contains(got, "> Page 1 is mostly a figure: fetch it {}"+hintSave+"\n") ||
+		!strings.Contains(got, "> Page 2 is mostly a figure: fetch it {}"+hintSaved+"\n") || !strings.Contains(got, "The file's own section.") {
+		t.Errorf("hints:\n%s", got)
+	}
+	if back := sidecarFigures(got, nil, ""); back != text {
+		t.Errorf("without figures:\n%s", back)
+	}
+	doc := "# a.docx\n\nSome text.\n## Figures\nMore of the file.\n"
+	figs := []graph.Figure{{Page: 3, Kind: "table", Text: "a | b"}, {Page: 1, Kind: "image", Text: "photo"}}
+	got = sidecarFigures(doc, figs, "")
+	want := doc + "\n<!-- figures -->\n## Figures\n\n" +
+		"> Figure (table), page 3, described by the assistant; the page is the source:\n> a | b\n\n" +
+		"> Figure (image), page 1, described by the assistant; the page is the source:\n> photo\n\n"
+	if got != want {
+		t.Errorf("docx:\n%s\nwant:\n%s", got, want)
+	}
+	if again := sidecarFigures(got, figs, ""); again != got {
+		t.Errorf("not stable:\n%s", again)
+	}
+	if none := sidecarFigures(got, nil, ""); none != doc {
+		t.Errorf("without figures:\n%s", none)
 	}
 }

@@ -602,13 +602,17 @@ is made by the same reader as `moodle_read_file`:
 - A page that is mostly a figure gets a line under its marker that says
   how to see it: `moodle_read_file` with `as: "original"` and `pages:
   "4"` (for a pptx or docx, the file itself), and how to save what it
-  shows (`moodle_graph_write` op `figure`).
+  shows (`moodle_graph_write` op `figure`); once a figure of that page is
+  saved, the line says to check the saved description against the page
+  instead.
 - A saved figure description follows its page's marker as a quote: `>
   Figure (graph), page 4, described by the assistant; the page is the
   source:`, then the text. One made from an earlier version of the file
-  says so (stale). Saving or removing a figure writes the Markdown file
-  again at once (when moodlemcp wrote it and nobody changed it since), and
-  every new Markdown file of the file carries its figures.
+  says so (stale). A figure of a page without a marker (a docx has none)
+  goes into a section "Figures" at the end. Saving or removing a figure
+  writes the Markdown file again at once (when moodlemcp wrote it and
+  nobody changed it since), and every new Markdown file of the file
+  carries its figures.
 
 The manifest records each Markdown file with the SHA-256 of the file it
 was made from. It is written again only when that file changed, when a
@@ -752,10 +756,16 @@ are read per call; the rest follow on the next sync.
 - `node`: one node and its links in groups by direction, edge and kind
   of linked node (`dir`, `kind`, `nodeKind`), each with its `total`, at
   most `limit` links (default 10) and the rest counted in `more`, so a
-  file's tasks show beside its many headings;
+  file's tasks show beside its many headings. Each group follows the
+  document: headings and figures by page and outline order, other nodes
+  by label with numbers by value ("Task 2" before "Task 10"). A figure
+  node's answer adds `figure`: its `page`, `kind`, full `text`, `file`
+  and `stale`;
 - `search`: words of labels (SQLite FTS5, word prefixes): any of the
   words matches, nodes with all of them come first (a lone letter or
-  digit alone never matches);
+  digit alone never matches). With `courseId` or `courseIds`, only the
+  nodes of those courses and the topics and task types they link to;
+  without, the whole graph;
 - `stats`;
 - `task_types`: the task types of the tasks in `courseId` and `courseIds`
   (the same course in earlier semesters), answered per course in
@@ -778,8 +788,10 @@ are read per call; the rest follow on the next sync.
   or more courses, `taskTypes.combined` averages the shares per type over
   `averagedOver`, the courses with both sheets and exams with points
   (`sheetShare`, `examShare`), so both means compare the same courses;
-  each type lists its `tasks` and `courses` over every course asked.
-  When no course has both, the types have no shares and `note` says to
+  each type lists its `tasks` and `courses` over every course asked. A
+  type of no course in `averagedOver` has no shares there (absent, not
+  0); its courses' own shares stand per course. When no course has
+  both, the types have no shares and `note` says to
   compare each course's own shares. The
   default `detail: "concise"` stops there; with `detail: "full"`, each
   type of a course adds the `topics` it covers and
@@ -843,13 +855,19 @@ The agent's own additions, written to the file only:
   and `pages`), so later sessions reuse it instead of looking again.
   `from` is the file's node id, `page` the page (from 1), `kind` one of
   `diagram`, `graph`, `plot`, `formula`, `table`, `image`, and `text` the
-  description in Markdown (at most 8 KB; LaTeX, tables, Mermaid or an
-  edge list are kept as written, never run or rendered). It becomes a
+  description (at most 8 KB; LaTeX, tables, Mermaid or an edge list are
+  kept and shown verbatim, as plain text, never run or rendered). A page
+  beyond the file's page count is refused when the count is known (from
+  the Markdown file's header, else from a downloaded PDF's page tree);
+  when it is unknown (the file is not downloaded), the figure is saved
+  with a `note` that says so. It becomes a
   `figure` node the file `contains`, with the page, the kind and the
-  file's SHA-256 when the downloads hold it (else Moodle's time of the
-  file). The same file, page and kind written again replace the text
-  (`replaced: true`); `sidecar: true` says the file's Markdown file was
-  written again. When the file changes (a download fetches other bytes,
+  file's SHA-256 when the downloads hold it; one saved without either
+  takes the version of the next download or read of the file. A new
+  figure answers `created: true`, the same file, page and kind written
+  again replace the text (`replaced: true`), and every figure write
+  answers `sidecar`: whether the file's Markdown file was written
+  again. When the file changes (a download fetches other bytes,
   or a sync sees another time), its figures are marked stale, never
   deleted; the same bytes again take the mark back. Figure texts are in
   the search (`ask: "search"`), and `remove` takes a figure back.
@@ -871,8 +889,11 @@ Writes `graph/export`:
   are text: HTML or links in a Moodle name never render. Task types are in
   `obsidian/task_type/` with the tag `moodlemcp/task_type`, linked to their
   tasks and topics. A file's note lists its saved figures under
-  "Figures", by page, each text in a code fence so Obsidian shows it as
-  written; a stale one says so, and a stale figure stays in the export;
+  "Figures", by page, each text in a plain code fence so Obsidian shows
+  it verbatim and never renders it (Mermaid included); a stale one says
+  so, and a stale figure stays in the export. A figure's own note is
+  named by its file, page and kind (`Blatt3.pdf page 4 graph.md`), so the
+  name stays when the text changes;
 - `moodle.graphml` (Gephi, yEd, Cytoscape, NetworkX);
 - `moodle.cytoscape.json` (Cytoscape.js elements);
 - `moodle-mermaid.md`: one Mermaid diagram per course (task types as

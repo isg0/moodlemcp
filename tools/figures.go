@@ -5,13 +5,17 @@ package tools
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"net/url"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/isg0/moodlemcp/datadir"
+	"github.com/isg0/moodlemcp/doctext"
 	"github.com/isg0/moodlemcp/graph"
 	"github.com/isg0/moodlemcp/moodle"
 )
@@ -111,22 +115,26 @@ func (g *figureGraph) of(source string) []graph.Figure {
 }
 
 // versions tells the figures of the files a download fetched their new
-// version (graph.FigureVersion).
+// version (graph.FigureVersion), and gives the figures saved without a
+// version the one the download holds (graph.FigureAdopt), fetched or
+// not.
 func (g *figureGraph) versions(man *manifest, items []*dlItem) {
 	if g == nil {
 		return
 	}
 	for _, it := range items {
-		if it.written == 0 {
-			continue
-		}
 		rel := it.rel
 		if it.status == dlKept && it.sibling != "" {
 			rel = it.sibling
 		}
-		if e, ok := man.Files[rel]; ok {
+		e, ok := man.Files[rel]
+		if !ok {
+			continue
+		}
+		if it.written > 0 {
 			_ = g.st.FigureVersion(g.ctx, e.Source, e.SHA256, e.Modified)
 		}
+		_ = g.st.FigureAdopt(g.ctx, e.Source, e.SHA256, e.Modified)
 	}
 }
 
@@ -147,6 +155,83 @@ func (k *kit) manifestVersion(source string) (sha string, modified int64) {
 	}
 	return sha, modified
 }
+
+// reSidecarUnits is the header line of a sidecar that counts its file's
+// pages, slides or sheets.
+var reSidecarUnits = regexp.MustCompile(`(?m)^- (?:Pages|Slides|Sheets): ([0-9]+)$`)
+
+// partialNotes are the notes of a text read that may have left out
+// pages: a sidecar's count is then no page count.
+var partialNotes = []string{doctext.NoteCapped, doctext.NoteTimeout, doctext.NoteBroken, doctext.NoteEncrypted}
+
+// figurePages is the number of pages (slides, sheets) of the file at
+// source as the data folder's downloads know it: from the header of the
+// sidecar made from the version they hold, else for a PDF from its page
+// tree. ok is false when it is unknown (not downloaded, no sidecar and
+// no PDF, a partial read).
+func (c *call) figurePages(k *kit, source string) (n int, ok bool) {
+	dl, closeAll, has := k.downloads()
+	if !has || source == "" {
+		return 0, false
+	}
+	defer closeAll()
+	man, _ := readManifest(dl)
+	rel, e, found := "", manifestEntry{}, false
+	for r, m := range man.Files {
+		if m.Source == source && m.SHA256 != "" && (!found || m.Modified > e.Modified || m.Modified == e.Modified && r < rel) {
+			rel, e, found = r, m, true
+		}
+	}
+	if !found {
+		return 0, false
+	}
+	if s := e.Markdown; s != nil && s.From == e.SHA256 {
+		if h, _, err := dl.Hash(rel + ".md"); err == nil && h == s.SHA256 {
+			if text, err := dl.ReadFile(rel+".md", maxMarkdownBytes); err == nil {
+				return sidecarUnits(string(text))
+			}
+		}
+	}
+	if !strings.EqualFold(path.Ext(rel), ".pdf") || !k.reg.files.tryAcquire(maxFileBytes) {
+		return 0, false
+	}
+	defer k.reg.files.release(maxFileBytes)
+	data, err := dl.ReadFile(rel, maxFileBytes)
+	if err != nil {
+		return 0, false
+	}
+	if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != e.SHA256 {
+		return 0, false // changed here: not the version the manifest names
+	}
+	n, err = doctext.PDFPageCount(c.ctx, data, doctext.DefaultLimits())
+	return n, err == nil && n > 0
+}
+
+// sidecarUnits reads the page count of a sidecar's header; a header
+// whose notes say the read was partial counts no pages.
+func sidecarUnits(text string) (int, bool) {
+	head, _, _ := strings.Cut(text, "\n<!-- ")
+	m := reSidecarUnits.FindStringSubmatch(head)
+	if m == nil {
+		return 0, false
+	}
+	for _, note := range partialNotes {
+		if strings.Contains(head, note) {
+			return 0, false
+		}
+	}
+	n, err := strconv.Atoi(m[1])
+	return n, err == nil && n > 0
+}
+
+// errFigureBeyond refuses a figure on a page the file does not have.
+func errFigureBeyond(pages int) error {
+	return inputError("page is beyond the file: it has " + strconv.Itoa(pages) + " pages")
+}
+
+// noteFigurePages is the note of a figure whose page could not be
+// checked.
+const noteFigurePages = "saved without a check of the page: the file's page count is unknown (download it to check)"
 
 // graphFigure saves the agent's description of a figure (op figure):
 // from is the file, page, kind and text the figure; the version of the
@@ -169,12 +254,22 @@ func (c *call) graphFigure(k *kit, st *graph.Store, ch graphChange, now int64, r
 	if source != "" {
 		info.SHA256, info.Modified = k.manifestVersion(source)
 	}
+	pages, known := c.figurePages(k, source)
+	if known && ch.Page > pages {
+		return "", errFigureBeyond(pages)
+	}
 	id, replaced, err := st.AddFigure(c.ctx, ch.From, info, now)
-	r.ID = id
+	if err != nil {
+		return "", err
+	}
+	r.ID, r.Created = id, !replaced
 	if replaced {
 		r.Replaced = true
 	}
-	return source, err
+	if !known {
+		r.Note = noteFigurePages
+	}
+	return source, nil
 }
 
 // figureSidecars writes the saved figures into the sidecars of the files
@@ -239,6 +334,13 @@ var (
 	figureStale   = "described by the assistant for an earlier version of the file (stale); check the page:"
 )
 
+// The end of the hint of a page that is mostly a figure (sidecarText):
+// to save a description, or with one saved, to check it.
+var (
+	hintSave  = ", then save what it shows with " + ToolGraphWrite + " op \"figure\"."
+	hintSaved = " to check the figure description saved above against it."
+)
+
 // figureStaleFor is whether a figure is stale for the file of SHA-256
 // sha: described from another version; without its version known, its
 // own mark.
@@ -251,11 +353,16 @@ func figureStaleFor(f graph.Figure, sha string) bool {
 
 // sidecarFigures writes the figures into a sidecar's text (of the file
 // of SHA-256 sha): the blocks of an earlier write go, and each figure's
-// block follows its page's marker. A figure of a page the text has no
-// marker for is left out (the graph keeps it).
+// block follows its page's marker; the hint of a page that is mostly a
+// figure says to check the saved description instead of to save one. A
+// figure of a page the text has no marker for (a docx has none) goes
+// into a section "Figures" at the end.
 func sidecarFigures(text string, figs []graph.Figure, sha string) string {
+	text, _, _ = strings.Cut(text, figuresHead)
 	lines := strings.SplitAfter(text, "\n")
 	var b strings.Builder
+	placed := map[int]bool{}
+	unit, saved := "page", false
 	for i := 0; i < len(lines); i++ {
 		l := strings.TrimSuffix(lines[i], "\n")
 		if reFigureHead.MatchString(l) {
@@ -265,28 +372,76 @@ func sidecarFigures(text string, figs []graph.Figure, sha string) string {
 			i++ // the empty line that ends the block
 			continue
 		}
-		b.WriteString(lines[i])
 		m := reUnitMarker.FindStringSubmatch(l)
 		if m == nil {
+			b.WriteString(figureHint(lines[i], saved))
 			continue
 		}
+		b.WriteString(lines[i])
 		n, _ := strconv.Atoi(m[2])
+		unit, saved = m[1], false
 		for _, f := range figs {
-			if f.Page != n {
-				continue
+			if f.Page == n {
+				writeFigureBlock(&b, f, m[1], sha)
+				placed[f.Page], saved = true, true
 			}
-			how := figureSidecar
-			if figureStaleFor(f, sha) {
-				how = figureStale
-			}
-			b.WriteString("> Figure (" + f.Kind + "), " + m[1] + " " + m[2] + ", " + how + "\n")
-			for t := range strings.SplitSeq(f.Text, "\n") {
-				b.WriteString(strings.TrimRight(">"+" "+t, " ") + "\n")
-			}
-			b.WriteString("\n")
 		}
 	}
+	var rest []graph.Figure
+	for _, f := range figs {
+		if !placed[f.Page] {
+			rest = append(rest, f)
+		}
+	}
+	if len(rest) == 0 {
+		return b.String()
+	}
+	b.WriteString(figuresHead)
+	for _, f := range rest {
+		writeFigureBlock(&b, f, unit, sha)
+	}
 	return b.String()
+}
+
+// figuresHead starts the section of the figures of pages the sidecar has
+// no marker for; it is the sidecar's last section. The comment line
+// cannot come from a file's text (Markdown escapes a line that starts
+// like a marker), so a heading "Figures" of the file is never taken
+// for it.
+const figuresHead = "\n<!-- figures -->\n## Figures\n\n"
+
+// writeFigureBlock writes the block of a figure on a unit (page, slide,
+// sheet) of the file of SHA-256 sha.
+func writeFigureBlock(b *strings.Builder, f graph.Figure, unit, sha string) {
+	how := figureSidecar
+	if figureStaleFor(f, sha) {
+		how = figureStale
+	}
+	b.WriteString("> Figure (" + f.Kind + "), " + unit + " " + strconv.Itoa(f.Page) + ", " + how + "\n")
+	for t := range strings.SplitSeq(f.Text, "\n") {
+		b.WriteString(strings.TrimRight(">"+" "+t, " ") + "\n")
+	}
+	b.WriteString("\n")
+}
+
+// figureHint is a sidecar line with the end of a figure page's hint set
+// for whether a figure of the page is saved; other lines stay.
+func figureHint(line string, saved bool) string {
+	if !strings.HasPrefix(line, "> ") || !strings.Contains(line, " is mostly a figure: ") {
+		return line
+	}
+	body, nl := strings.CutSuffix(line, "\n")
+	from, to := hintSaved, hintSave
+	if saved {
+		from, to = hintSave, hintSaved
+	}
+	if rest, ok := strings.CutSuffix(body, from); ok {
+		body = rest + to
+	}
+	if nl {
+		body += "\n"
+	}
+	return body
 }
 
 // fileFigure is a saved figure in a moodle_read_file answer.
@@ -329,6 +484,8 @@ func (k *kit) readFigures(ctx context.Context, out *readFileOut) {
 		return
 	}
 	defer g.close()
+	// A figure saved without a version takes the one read.
+	_ = g.st.FigureAdopt(ctx, out.source, out.sha, out.modified)
 	more := 0
 	for _, f := range g.of(out.source) {
 		if !covers(f.Page) {

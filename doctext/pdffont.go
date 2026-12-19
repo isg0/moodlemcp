@@ -240,8 +240,11 @@ func (f *pdfFile) simpleEncoding(d pdict) simpleEnc {
 		}
 	}
 	alpha := fontAlphabet(bf)
-	texMath := reTeXMath.MatchString(bf)
 	fam := texFamily(bf)
+	// A font of a TeX family or alphabet is a TeX math font by its name,
+	// also when its subset holds no glyph name only TeX uses (the
+	// capitals of a symbol font and a bar: \mathcal{G}_n).
+	texMath := reTeXMath.MatchString(bf) || fam != "" || alpha != alphaPlain
 	noteName := func(c int, name string, r rune) {
 		if isTeXGlyphName(name) {
 			texMath = true

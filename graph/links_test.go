@@ -74,3 +74,83 @@ func TestNeighborsGroupsLinks(t *testing.T) {
 		t.Errorf("without keep: %d groups", len(all))
 	}
 }
+
+// A group's links follow the document: headings by their first page and
+// outline index ("#2" before "#10", a string sort cut "#2" to "#9"),
+// figures by page, tasks by their label with numbers by value; live
+// links come before stale ones.
+func TestNeighborsDocumentOrder(t *testing.T) {
+	t.Parallel()
+	s, _ := open(t)
+	ctx := t.Context()
+	const file = "file:1/blatt.pdf"
+	if _, err := s.Write(ctx, 1000, func(y *graph.Sync) {
+		y.Node(graph.Node{ID: "course:1", Kind: graph.KindCourse, Label: "Course", CourseID: 1})
+		y.Node(graph.Node{ID: file, Kind: graph.KindFile, Label: "blatt.pdf", CourseID: 1})
+		y.Edge("course:1", file, graph.EdgeContains)
+		for i := 1; i <= 18; i++ {
+			id := fmt.Sprintf("heading:%s#%d", file, i)
+			// Labels that sort against the document: z before a.
+			y.Node(graph.Node{ID: id, Kind: graph.KindHeading, Label: string(rune('z' - i)), CourseID: 1,
+				Props: map[string]any{"from": 1 + i/4}})
+			y.Edge(file, id, graph.EdgeContains)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, label := range []string{"Aufgabe 10", "Aufgabe 2", "Aufgabe 1", "Aufgabe 9"} {
+		if _, err := s.AddTask(ctx, file, label, graph.TaskInfo{}, 1001); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, page := range []int{12, 3, 1} {
+		if _, _, err := s.AddFigure(ctx, file, graph.FigureInfo{Page: page, Kind: graph.FigureGraph, Text: "x"}, 1001); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, groups, err := s.Neighbors(ctx, file, 10, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string][]string{}
+	for _, g := range groups {
+		for _, l := range g.Links {
+			v := l.Node.ID
+			switch l.Node.Kind {
+			case graph.KindTask:
+				v = l.Node.Label
+			case graph.KindFigure:
+				v = l.Node.Label[len("Figure (graph), page "):]
+			}
+			got[g.NodeKind] = append(got[g.NodeKind], v)
+		}
+	}
+	var heads []string
+	for i := 1; i <= 10; i++ {
+		heads = append(heads, fmt.Sprintf("heading:%s#%d", file, i))
+	}
+	for kind, want := range map[string][]string{
+		graph.KindHeading: heads,
+		graph.KindTask:    {"Aufgabe 1", "Aufgabe 2", "Aufgabe 9", "Aufgabe 10"},
+		graph.KindFigure:  {"1: x", "3: x", "12: x"},
+	} {
+		if fmt.Sprint(got[kind]) != fmt.Sprint(want) {
+			t.Errorf("%s: %v, want %v", kind, got[kind], want)
+		}
+	}
+}
+
+func TestNaturalCompare(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		a, b string
+		want int
+	}{
+		{"#2", "#10", -1}, {"#10", "#2", 1}, {"#02", "#2", 0}, {"a2b", "a2c", -1}, {"a", "a1", -1}, {"Aufgabe 9", "Aufgabe 10", -1},
+		{"x", "x", 0}, {"b", "a10", 1}, {"ä1", "ä01", 0},
+	} {
+		if got := graph.NaturalCompare(c.a, c.b); got != c.want {
+			t.Errorf("%q vs %q: %d, want %d", c.a, c.b, got, c.want)
+		}
+	}
+}

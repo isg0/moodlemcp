@@ -58,6 +58,8 @@ type graphQueryOut struct {
 	Overlap      []graph.Overlap `json:"overlap,omitempty"`
 	Practice     *graph.Practice `json:"practice,omitempty"`
 	Node         *graph.Item     `json:"node,omitempty"`
+	// Figure is a figure node's page, kind, full text and stale mark.
+	Figure *graph.Figure `json:"figure,omitempty"`
 	// Links are the node's links by direction, edge and node kind.
 	Links []graph.LinkGroup `json:"links,omitempty"`
 	Hits  []graph.Item      `json:"hits,omitempty"`
@@ -70,9 +72,9 @@ type graphQueryOut struct {
 func (k *kit) graphQueryTool() *Tool {
 	schema := obj(map[string]any{
 		"ask": map[string]any{"type": "string", "enum": []string{askTopics, askMaterial, askOverlap, askPractice, askNode, askSearch, askStats, askTypes},
-			"description": "topics, practice: of courseId; material: of topic; overlap: shared topics; node: id, links; search: text; task_types: per course"},
+			"description": "topics, practice: of courseId; material: of topic; overlap: shared topics; node: id, links; search: text, in courseId(s); task_types: per course"},
 		"courseId": courseIDProp,
-		"courseIds": map[string]any{"type": "array", "description": "overlap: only these; task_types: also these",
+		"courseIds": map[string]any{"type": "array", "description": "overlap, search: only these; task_types: also these",
 			"items": map[string]any{"type": "integer", "minimum": 1}},
 		"topic":  strProp("topic id or name", 2, 200),
 		"id":     strProp("node id", 3, 400),
@@ -197,11 +199,22 @@ func (c *call) graphQuery(st *graph.Store, in graphQueryIn, now int64) (*graphQu
 			err, out.Links = graph.ErrNoNode, nil
 		}
 		out.Node = &n
+		if err == nil && n.Kind == graph.KindFigure {
+			var f graph.Figure
+			if f, err = st.GetFigure(c.ctx, n.ID); err == nil {
+				out.Figure = &f
+			}
+		}
 	case askSearch:
 		if in.Text == "" {
 			return nil, errGraphNeeds(in.Ask, "text")
 		}
-		out.Hits, err = st.Search(c.ctx, in.Text, limit)
+		var courses []int64
+		courses, err = c.graphCourses(in)
+		if err != nil {
+			return nil, err
+		}
+		out.Hits, err = st.Search(c.ctx, in.Text, limit, courses...)
 		out.Hits = c.graphKeep(out.Hits)
 		if len(out.Hits) == 0 {
 			out.Note = noteNoHits
@@ -217,20 +230,29 @@ func (c *call) graphQuery(st *graph.Store, in graphQueryIn, now int64) (*graphQu
 	return &out, nil
 }
 
-// graphTaskTypes answers the task types of courseId and courseIds (the
-// same course of earlier semesters), each course allowed by the policy.
-func (c *call) graphTaskTypes(st *graph.Store, in graphQueryIn, limit int, out *graphQueryOut) error {
+// graphCourses are courseId and courseIds, each allowed by the policy.
+func (c *call) graphCourses(in graphQueryIn) ([]int64, error) {
 	ids := slices.Clone(in.CourseIDs)
 	if in.CourseID > 0 {
 		ids = append(ids, in.CourseID)
 	}
-	if len(ids) == 0 {
-		return errGraphNeeds(askTypes, "courseId")
-	}
 	for _, id := range ids {
 		if err := c.allowed(id); err != nil {
-			return err
+			return nil, err
 		}
+	}
+	return ids, nil
+}
+
+// graphTaskTypes answers the task types of courseId and courseIds (the
+// same course of earlier semesters), each course allowed by the policy.
+func (c *call) graphTaskTypes(st *graph.Store, in graphQueryIn, limit int, out *graphQueryOut) error {
+	if in.CourseID <= 0 && len(in.CourseIDs) == 0 {
+		return errGraphNeeds(askTypes, "courseId")
+	}
+	ids, err := c.graphCourses(in)
+	if err != nil {
+		return err
 	}
 	tt, err := st.TaskTypes(c.ctx, ids, limit, wantsFull(in.Detail))
 	if err != nil {
@@ -382,9 +404,11 @@ type graphResult struct {
 	Type     string   `json:"type,omitempty"`
 	Topics   []string `json:"topics,omitempty"`
 	Replaced any      `json:"replaced,omitempty"`
-	// Sidecar: the Markdown sidecar of the figure's file was written
-	// again.
-	Sidecar bool `json:"sidecar,omitempty"`
+	// Sidecar: whether the Markdown sidecar of the figure's file was
+	// written again (every figure write, a figure's remove).
+	Sidecar *bool `json:"sidecar,omitempty"`
+	// Note: a figure saved without a check of its page.
+	Note string `json:"note,omitempty"`
 	// Moved: the task was on another anchor of its file before; Merged
 	// counts the copies of it (the same name in the same file) merged
 	// into it.
@@ -409,7 +433,7 @@ func (k *kit) graphWriteTool() *Tool {
 		"kind": map[string]any{"type": "string", "enum": append([]string{graph.EdgeCovers, graph.EdgePrereq, graph.EdgeSame, graph.EdgeOfType},
 			graph.FigureKinds...), "description": "covers: to topic; of_type: task to type; else topic to topic"},
 		"page":         map[string]any{"type": "integer", "minimum": 1},
-		"text":         map[string]any{"type": "string", "maxLength": graph.MaxFigureBytes, "description": "figure: Markdown"},
+		"text":         map[string]any{"type": "string", "maxLength": graph.MaxFigureBytes, "description": "figure: plain text"},
 		"type":         strProp("task: type id or name", 2, 400),
 		"topics":       map[string]any{"type": "array", "maxItems": 10, "description": "task: its type's topics", "items": map[string]any{"type": "string"}},
 		"points":       map[string]any{"type": "number", "minimum": 0},
@@ -445,13 +469,13 @@ func (c *call) graphWrite(k *kit, st *graph.Store, in graphWriteIn, now int64) (
 			err = c.graphTask(st, ch, now, &r)
 		case opRemove:
 			var source string
-			if source, err = c.graphRemove(st, ch, &r); err == nil && r.Removed {
-				r.Sidecar = c.figureSidecars(k, st, source)
+			if source, err = c.graphRemove(st, ch, &r); err == nil && r.Removed && source != "" {
+				r.Sidecar = new(c.figureSidecars(k, st, source))
 			}
 		case opFigure:
 			var source string
 			if source, err = c.graphFigure(k, st, ch, now, &r); err == nil {
-				r.Sidecar = c.figureSidecars(k, st, source)
+				r.Sidecar = new(c.figureSidecars(k, st, source))
 			}
 		case opLink, opUnlink:
 			err = c.graphNodesAllowed(st, ch.From, ch.To)

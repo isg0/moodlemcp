@@ -146,7 +146,9 @@ func TestTaskTypesPerCourse(t *testing.T) {
 	}
 	// Combined: only course 1 has both sheets and exams with points, so
 	// the shares are its own; course 2's sheets and course 3's exam make
-	// up no gaps. Tasks and courses still count every course asked.
+	// up no gaps. Tasks and courses still count every course asked. A type
+	// of no averaged course has no shares at all (not a made-up 0); a
+	// type the averaged course lacks has a real 0 there.
 	cb := three.Combined
 	if cb == nil || !slices.Equal(cb.AveragedOver, []int64{1}) || cb.Note != "" {
 		t.Fatalf("combined: %+v", cb)
@@ -157,19 +159,28 @@ func TestTaskTypesPerCourse(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		label       string
+		shares      bool
 		sheet, exam float64
 		tasks       int
 		courses     []int64
 	}{
-		{"Induktionsbeweis", 0.42, 0.33, 4, []int64{1, 2}},
-		{"Schubfachprinzip", 0.58, 0, 2, []int64{1}},
-		{"Rekursion auflösen", 0, 0.67, 2, []int64{1, 3}},
-		{"Solving recurrences", 0, 0, 4, []int64{2, 3}},
-		{"Erwartungswert berechnen", 0, 0, 1, []int64{3}},
+		{"Induktionsbeweis", true, 0.42, 0.33, 4, []int64{1, 2}},
+		{"Schubfachprinzip", true, 0.58, 0, 2, []int64{1}},
+		{"Rekursion auflösen", true, 0, 0.67, 2, []int64{1, 3}},
+		{"Solving recurrences", false, 0, 0, 4, []int64{2, 3}},
+		{"Erwartungswert berechnen", false, 0, 0, 1, []int64{3}},
 	} {
 		got := byLabel[tc.label]
-		if got.SheetShare == nil || got.ExamShare == nil || *got.SheetShare != tc.sheet || *got.ExamShare != tc.exam ||
-			got.Tasks != tc.tasks || !slices.Equal(got.Courses, tc.courses) {
+		if got.Tasks != tc.tasks || !slices.Equal(got.Courses, tc.courses) {
+			t.Errorf("combined %s: %+v", tc.label, got)
+		}
+		if !tc.shares {
+			if got.SheetShare != nil || got.ExamShare != nil {
+				t.Errorf("combined %s of no averaged course has shares: %+v", tc.label, got)
+			}
+			continue
+		}
+		if got.SheetShare == nil || got.ExamShare == nil || *got.SheetShare != tc.sheet || *got.ExamShare != tc.exam {
 			t.Errorf("combined %s: %+v", tc.label, got)
 		}
 	}

@@ -51,7 +51,8 @@ The first public release.
   never pool their points; several courses are combined by averaging the
   shares of the courses with both sheets and exams with points
   (`averagedOver`, a note when there are none), so a course without
-  exams no longer changes the comparison. Shares come from recorded
+  exams no longer changes the comparison; a type of no averaged course
+  has no combined shares (absent, not 0). Shares come from recorded
   points only: ungraded tasks and tasks of unknown points have none, and
   no task count stands in.
   The answer is concise by default (shares, counts and gaps per course);
@@ -85,9 +86,20 @@ The first public release.
   file changes, the figure is marked stale, never deleted.
   `moodle_read_file` answers carry the figures of the pages they cover
   (`figures`, source `assistant`), the Markdown sidecar quotes them after
-  the page's marker (Markdown version 7), the search finds their text and
+  the page's marker (Markdown version 8), the search finds their text and
   the Obsidian export shows them on the file's note. The pattern prompts
   check saved figures first and save a figure once they looked at a page.
+  The text is shown verbatim (plain text in exports, Mermaid included).
+  A page beyond the file's page count is refused when the count is known
+  (the sidecar's header or a downloaded PDF's page tree), else the figure
+  is saved with a note. A new figure answers `created: true`, and every
+  figure write answers `sidecar`. With a figure saved, the sidecar's hint
+  for that page says to check the description instead of to save one; a
+  figure of a page without a marker (docx) goes into a "Figures" section
+  at the end. A figure saved before any download or read takes the
+  version of the next one, so a later change marks it stale. A `node`
+  answer for a figure carries its page, kind, full text and stale mark,
+  and its Obsidian note is named by file, page and kind.
 
 ### Changed
 
@@ -150,6 +162,18 @@ The first public release.
   `total`), with the names in `usedByTools` and `callReadonly`.
 
 ### Fixed
+
+- `moodle_graph_query` with `ask: "search"` keeps to `courseId` and
+  `courseIds` when they are set (with the topics and task types those
+  courses link to); before, it searched every course.
+- Calligraphic capitals with a subscript or superscript (`𝒢_{n}`,
+  `|ℋ_{n}|`) read as script letters, not as plain G and H: a font named
+  by its PostScript name (Latin Modern's `LMMathSymbols10-Regular`) is
+  read as a TeX math font even when its subset holds no glyph name only
+  TeX uses, so its glyph names win over a ToUnicode of plain letters.
+- `moodle_graph_query` node links follow the document: a file's headings
+  by page and outline order (`#2` before `#10`, which a string sort cut
+  off), tasks by label with numbers by value.
 
 - Group submissions: when an assignment takes group submissions, the
   group's record decides in `moodle_assignments`, `moodle_due` and the

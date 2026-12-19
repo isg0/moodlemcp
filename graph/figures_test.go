@@ -5,6 +5,7 @@ package graph_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -238,8 +239,110 @@ func TestFigureExport(t *testing.T) {
 	if !strings.Contains(fig, "````text\n") || !strings.Contains(fig, "kind: figure") {
 		t.Errorf("figure note:\n%s", fig)
 	}
+	// Figure notes are named by file, page and kind, not by the cut text.
+	var paths []string
+	for _, n := range graph.AsObsidian(nodes, edges, time.UTC) {
+		if strings.HasPrefix(n.Path, "figure/") {
+			paths = append(paths, n.Path)
+		}
+	}
+	slices.Sort(paths)
+	if want := []string{"figure/blatt2.pdf page 2 table.md", "figure/blatt2.pdf page 4 diagram.md"}; !slices.Equal(paths, want) {
+		t.Errorf("figure notes %q, want %q", paths, want)
+	}
 	// Mermaid draws a figure as its activity, never as a node of its own.
 	if m := string(graph.AsMermaid(nodes, edges)); strings.Contains(m, "Figure (") {
 		t.Errorf("mermaid draws the figure:\n%s", m)
+	}
+}
+
+// Figure note names stay the same when the text changes, are safe file
+// names, and two files of one name (in two courses) keep their figure
+// notes apart.
+func TestFigureNoteNames(t *testing.T) {
+	t.Parallel()
+	s, _ := open(t)
+	ctx := t.Context()
+	seed(t, s, 1000, func(y *graph.Sync) {
+		y.Node(graph.Node{ID: "file:200/blatt2.pdf", Kind: graph.KindFile, Label: "blatt2.pdf", CourseID: 2})
+		y.Edge("course:2", "file:200/blatt2.pdf", graph.EdgeContains)
+		y.Node(graph.Node{ID: "file:100/a|b#c.pdf", Kind: graph.KindFile, Label: "a|b#c?.pdf", CourseID: 1})
+		y.Edge("cm:100", "file:100/a|b#c.pdf", graph.EdgeContains)
+	})
+	names := func() []string {
+		t.Helper()
+		nodes, edges, err := s.Snapshot(ctx, 0, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, n := range graph.AsObsidian(nodes, edges, time.UTC) {
+			if strings.HasPrefix(n.Path, "figure/") {
+				out = append(out, n.Path)
+			}
+		}
+		slices.Sort(out)
+		return out
+	}
+	for _, f := range []struct {
+		file, text string
+	}{{figFile, "edges 1-2, 1-3, 2-. H (directed,"}, {"file:200/blatt2.pdf", "another"}, {"file:100/a|b#c.pdf", "x"}} {
+		if _, _, err := s.AddFigure(ctx, f.file, graph.FigureInfo{Page: 4, Kind: graph.FigureGraph, Text: f.text}, 1100); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := names()
+	if len(first) != 3 || !strings.HasPrefix(first[1], "figure/blatt2.pdf page 4 graph") ||
+		!strings.HasPrefix(first[2], "figure/blatt2.pdf page 4 graph") || first[1] == first[2] {
+		t.Fatalf("names %q", first)
+	}
+	for _, p := range first {
+		if strings.ContainsAny(strings.TrimPrefix(p, "figure/"), `|#^[]?:*<>"\/`) {
+			t.Errorf("unsafe name %q", p)
+		}
+	}
+	if _, _, err := s.AddFigure(ctx, figFile, graph.FigureInfo{Page: 4, Kind: graph.FigureGraph, Text: "quite another text now"}, 1200); err != nil {
+		t.Fatal(err)
+	}
+	if again := names(); !slices.Equal(again, first) {
+		t.Errorf("names changed with the text: %q, then %q", first, again)
+	}
+}
+
+// FigureAdopt versions only the figures saved without any version, and
+// nothing without a version to give.
+func TestFigureAdopt(t *testing.T) {
+	t.Parallel()
+	s, _ := open(t)
+	seed(t, s, 1000, nil)
+	ctx := t.Context()
+	bare, _ := addFigure(t, s, graph.FigureInfo{Page: 1, Kind: graph.FigurePlot, Text: "x", Source: figSource}, 1100)
+	known, _ := addFigure(t, s, graph.FigureInfo{Page: 2, Kind: graph.FigurePlot, Text: "y", Source: figSource, SHA256: "aa", Modified: 5}, 1100)
+	for _, c := range []struct {
+		source, sha string
+		modified    int64
+	}{{"", "bb", 9}, {figSource, "", 0}, {"/other.pdf", "bb", 9}} {
+		if err := s.FigureAdopt(ctx, c.source, c.sha, c.modified); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f, _ := s.GetFigure(ctx, bare); f.SHA256 != "" || f.Modified != 0 {
+		t.Fatalf("versioned without a version to give: %+v", f)
+	}
+	if err := s.FigureAdopt(ctx, figSource, "bb", 9); err != nil {
+		t.Fatal(err)
+	}
+	if f, _ := s.GetFigure(ctx, bare); f.SHA256 != "bb" || f.Modified != 9 || f.Stale {
+		t.Errorf("bare figure: %+v", f)
+	}
+	if f, _ := s.GetFigure(ctx, known); f.SHA256 != "aa" || f.Modified != 5 {
+		t.Errorf("a versioned figure changed: %+v", f)
+	}
+	// Then a new version of the file marks it stale.
+	if err := s.FigureVersion(ctx, figSource, "cc", 10); err != nil {
+		t.Fatal(err)
+	}
+	if f, _ := s.GetFigure(ctx, bare); !f.Stale {
+		t.Errorf("not stale after a change: %+v", f)
 	}
 }

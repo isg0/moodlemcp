@@ -233,7 +233,7 @@ func (k *kit) graphSyncTool() *Tool {
 	})
 	t := readTool(k, ToolGraphSync, "Sync the course graph",
 		"Read courses into the local course graph: sections, activities, files, headings, deadlines, exam rules, topics. "+
-			"Gone items turn stale; the agent's additions stay.",
+			"Gone items turn stale; agent additions stay.",
 		obj(filterProps(props)),
 		[]string{moodle.FnUsersCourses, moodle.FnContents, moodle.FnAssignments, moodle.FnQuizzes, moodle.FnCoursesByField},
 		func(c *call, in graphSyncIn) (any, error) { return c.graphSync(k, in) })

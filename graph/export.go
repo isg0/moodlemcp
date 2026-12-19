@@ -294,8 +294,18 @@ func AsObsidian(nodes []Node, edges []Edge, loc *time.Location) []Note {
 	labels := map[string]string{}
 	for _, n := range nodes {
 		labels[n.ID] = n.Label
+	}
+	// A figure's note is named by its file, page and kind (its label
+	// holds the start of its text, cut).
+	fileOf := map[string]string{}
+	for _, e := range edges {
+		if e.Kind == EdgeContains {
+			fileOf[e.Dst] = e.Src
+		}
+	}
+	for _, n := range nodes {
 		h := sha256.Sum256([]byte(n.ID))
-		name := strings.TrimSuffix(names.Name(n.Kind, noteName(n.Label), hex.EncodeToString(h[:4])), ".md")
+		name := strings.TrimSuffix(names.Name(n.Kind, noteName(noteLabel(n, labels[fileOf[n.ID]])), hex.EncodeToString(h[:4])), ".md")
 		path[n.ID] = n.Kind + "/" + name
 		// A name with an extension of its own ("skript.pdf") links with
 		// .md, or Obsidian would open the file of that name.
@@ -372,6 +382,17 @@ func AsObsidian(nodes []Node, edges []Edge, loc *time.Location) []Note {
 		out = append(out, Note{Path: path[n.ID] + ".md", Data: []byte(b.String())})
 	}
 	return out
+}
+
+// noteLabel is what names a node's note: its label, or for a figure its
+// file's label (file), page and kind, which stay the same when its text
+// changes.
+func noteLabel(n Node, file string) string {
+	if n.Kind != KindFigure {
+		return n.Label
+	}
+	page, kind := figureProp(n)
+	return strings.TrimSpace(cmp.Or(file, "figure") + " page " + strconv.Itoa(page) + " " + kind)
 }
 
 // figureProp reads a figure's page and kind.

@@ -33,7 +33,7 @@ import (
 const (
 	// markdownVersion is the generator version; a sidecar of an older
 	// one is written again.
-	markdownVersion = 7
+	markdownVersion = 8
 	// maxMarkdownBytes caps a sidecar (the reader keeps at most 32 MB of
 	// text).
 	maxMarkdownBytes = 64 << 20
@@ -217,7 +217,7 @@ func sidecarText(d *doctext.Doc, name string, e manifestEntry, course int64, fil
 		}
 		j, _ := json.Marshal(args) // strings and numbers only: it cannot fail
 		return "> " + strings.ToUpper(d.Unit[:1]) + d.Unit[1:] + " " + strconv.Itoa(n) + " is mostly a figure: " + how +
-			" with " + ToolReadFile + " " + string(j) + ", then save what it shows with " + ToolGraphWrite + " op \"figure\"."
+			" with " + ToolReadFile + " " + string(j) + hintSave
 	}))
 	return b.String()
 }
