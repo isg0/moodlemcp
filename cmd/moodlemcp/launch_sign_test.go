@@ -345,6 +345,11 @@ func TestReleaseJobChecksAndSigns(t *testing.T) {
 	if k := strings.Index(ghJob, "\n  release-publish:"); k >= 0 {
 		ghJob = ghJob[k:]
 	}
+	// A umask for the key file must not reach sign.sh: the upload outside
+	// the container then cannot read the signature.
+	if strings.Contains(ghJob, "umask 077 &&") && !strings.Contains(ghJob, "(umask 077 &&") {
+		t.Error("ci.yml: the umask for the key file must stay in a subshell, or SHA256SUMS.minisig is unreadable for the upload")
+	}
 	for name, j := range map[string]string{".gitlab-ci.yml": job, "ci.yml": ghJob} {
 		get, sign := strings.Index(j, "scripts/get-minisign.sh"), strings.Index(j, "scripts/sign.sh")
 		if get < 0 || get > sign || strings.Contains(j, "apk add --no-cache minisign") || strings.Contains(j, "curl minisign") {

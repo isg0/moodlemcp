@@ -226,7 +226,9 @@ jobs:
           name: moodlemcp-${{ github.ref_name }}
           path: dist/
       # The key goes into a file only this container sees (sign.sh wants a
-      # file, as GitLab's File variable gives); it is never printed.
+      # file, as GitLab's File variable gives); it is never printed. The
+      # umask is for the key alone: the signature must stay readable for
+      # the upload, which runs outside the container.
       - if: steps.tag.outputs.publish == 'true'
         name: Check and sign
         env:
@@ -238,7 +240,7 @@ jobs:
           -e TAG -e SIGNING_KEY -e MINISIGN_PASSWORD="$SIGNING_PASSWORD" -e CI_COMMIT_TAG="$TAG"
           "$GO_IMAGE" sh -c
           'sh scripts/release-check.sh "$TAG" && sh scripts/get-minisign.sh &&
-          umask 077 && printf "%s\n" "$SIGNING_KEY" > /tmp/signing.key && unset SIGNING_KEY &&
+          (umask 077 && printf "%s\n" "$SIGNING_KEY" > /tmp/signing.key) && unset SIGNING_KEY &&
           MINISIGN_SECRET_KEY=/tmp/signing.key sh scripts/sign.sh "${TAG#v}"'
       - if: steps.tag.outputs.publish == 'true'
         name: Publish the GitHub release
