@@ -18,38 +18,12 @@ request). Its Go packages can also be built into another app
 
 ## Quick start
 
-**Let your agent set it up.** Copy this into Claude Code, Codex, Cursor or
-another coding agent and replace the address with your Moodle's:
+**Let your agent set it up.** Paste this into Claude Code, Codex, Cursor or
+another coding agent, with your Moodle's address:
 
 ```text
-Set up moodlemcp (https://github.com/isg0/moodlemcp), an MCP server for my
-own Moodle at https://moodle.example.org, for the agent and the system I'm
-using now. Follow the README there; do it all yourself, and stop only for
-the sign-in.
-
-1. Claude Code: run `claude plugin marketplace add isg0/moodlemcp` and
-   `claude plugin install moodlemcp@moodlemcp`; it needs no binary. Tell
-   me to enter only the site address in the plugin's settings (/plugin,
-   Installed, moodlemcp, Configure options) and to leave the token fields
-   empty.
-   Any other agent: download the binary for my system and CPU
-   (moodlemcp-<linux|darwin|windows>-<amd64|arm64>[.exe]) and SHA256SUMS
-   from the latest release at https://github.com/isg0/moodlemcp/releases,
-   check the binary against SHA256SUMS, put it as `moodlemcp` into a
-   folder on my PATH (~/.local/bin, or %LOCALAPPDATA%\Programs\moodlemcp
-   on Windows), and register it with this agent as an MCP server named
-   "moodle" that runs the binary with no arguments and the environment
-   variable MOODLE_URL set to my site (Codex: `codex mcp add moodle --env
-   MOODLE_URL=<site> -- <path>`; other clients: the README's "Other MCP
-   clients").
-2. Tell me to restart the agent or reload its MCP servers, then to ask
-   "log me in to Moodle": the moodle_login tool opens Moodle's sign-in
-   page in my browser and stores the token and the site. If it answers
-   use_terminal (macOS), ask me to run the command it names in my own
-   terminal. Never ask me for my password, token or the link in the chat,
-   and never read the token file or the keyring.
-3. Try "what is due this week?".
-Leave writes off unless I ask for them.
+Set up moodlemcp for my Moodle at https://moodle.example.org by following
+https://github.com/isg0/moodlemcp/blob/main/docs/agent-setup.md
 ```
 
 **As a Claude Code plugin** (no Go needed; the plugin downloads the release
