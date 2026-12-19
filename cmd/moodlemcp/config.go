@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
@@ -219,3 +220,67 @@ func (t *stdioTransport) Connect(ctx context.Context) (mcp.Connection, error) {
 type nopWriteCloser struct{ io.Writer }
 
 func (nopWriteCloser) Close() error { return nil }
+
+// rememberSite adds "site" to the config file at path when the file has
+// no site yet, making the file (mode 600, its folder 700) when there is
+// none, so that a run without a site setting (the plugin with its fields
+// left empty) finds the site a token was stored for. Every other key and
+// the file's layout stay as they are; a file that is not a JSON object,
+// or that has a "site" key already, is left alone. It reports whether it
+// wrote.
+func rememberSite(path, site string) (bool, error) {
+	site = strings.TrimSpace(site)
+	if path == "" || site == "" {
+		return false, nil
+	}
+	fail := fmt.Errorf("cannot write the config file %s", path)
+	mode := os.FileMode(0o600)
+	text := "{\n  \"site\": " + jsonText(site) + "\n}\n"
+	st, err := os.Lstat(path) //nolint:gosec // the user's own config path
+	switch {
+	case err == nil && !st.Mode().IsRegular():
+		return false, fmt.Errorf("the config file %s is not a regular file", path)
+	case err == nil:
+		raw, err := os.ReadFile(path) //nolint:gosec // the user's own config path
+		if err != nil {
+			return false, fail
+		}
+		var keys map[string]json.RawMessage
+		if json.Unmarshal(raw, &keys) != nil || keys == nil {
+			return false, nil
+		}
+		for k := range keys {
+			if strings.EqualFold(k, "site") {
+				return false, nil
+			}
+		}
+		if len(keys) > 0 {
+			at := bytes.IndexByte(raw, '{') + 1
+			text = string(raw[:at]) + "\n  \"site\": " + jsonText(site) + "," + string(raw[at:])
+		}
+		mode = st.Mode().Perm()
+	case !absent(err):
+		return false, fail
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil { //nolint:gosec // the user's own config folder
+		return false, fail
+	}
+	f, err := os.CreateTemp(dir, ".config-*")
+	if err != nil {
+		return false, fail
+	}
+	_, werr := f.WriteString(text)
+	// The new file takes the old one's place only when it is whole.
+	if errors.Join(werr, f.Chmod(mode), f.Sync(), f.Close()) != nil || os.Rename(f.Name(), path) != nil { //nolint:gosec // the user's own config path
+		_ = os.Remove(f.Name()) //nolint:gosec // the temp file this call made
+		return false, fail
+	}
+	return true, nil
+}
+
+// jsonText is s as a JSON string.
+func jsonText(s string) string {
+	b, _ := json.Marshal(s) //nolint:errchkjson // a string always encodes
+	return string(b)
+}

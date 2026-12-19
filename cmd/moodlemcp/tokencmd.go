@@ -300,6 +300,14 @@ func save(ctx context.Context, cfg *config, t target, tok string, stdout io.Writ
 		return err
 	}
 	_, _ = fmt.Fprintf(stdout, "Saved the token in %s.\n", t)
+	if !cfg.siteInFile {
+		switch wrote, err := rememberSite(cfg.cfgPath, cfg.Site); {
+		case err != nil:
+			_, _ = fmt.Fprintf(stdout, "Note: the site is not saved (%v): name it with --site, MOODLE_URL or the plugin's site setting.\n", err)
+		case wrote:
+			_, _ = fmt.Fprintf(stdout, "Saved the site in %s, so moodlemcp and the plugin need no site setting.\n", cfg.cfgPath)
+		}
+	}
 	if _, used, err := cfg.tokenWithSource(ctx); err == nil && used != t.source(cfg) {
 		_, _ = fmt.Fprintf(stdout, "Note: %s is set and comes first; moodlemcp uses that token until you remove it.\n", used)
 	}

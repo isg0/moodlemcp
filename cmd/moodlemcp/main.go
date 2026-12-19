@@ -550,6 +550,10 @@ type config struct {
 	// force: token set and login may replace a token file of another
 	// site (--force).
 	force bool
+	// cfgPath is the config file this run reads (it may not exist yet);
+	// siteInFile: that file names the site.
+	cfgPath    string
+	siteInFile bool
 }
 
 func (c *config) logLevel() slog.Level {
@@ -652,6 +656,7 @@ func withHint(err error, hint string) error {
 // The plugin settings named in startup errors.
 const (
 	pluginSite       = "(plugin: the Moodle site URL setting)"
+	pluginNoSite     = "(plugin: fill in the Moodle site URL setting, or run \"moodlemcp login --site URL\" once, which saves the site for every run)"
 	pluginToken      = "(plugin: the Moodle token setting)"      //nolint:gosec // a setting's name, not a credential
 	pluginTokenFile  = "(plugin: the Moodle token file setting)" //nolint:gosec // a setting's name, not a credential
 	pluginAllowWrite = "(plugin: the Allow writes setting)"
@@ -777,10 +782,12 @@ func loadConfigWith(args []string, getenv env, extra func(*flag.FlagSet)) (*conf
 	if !explicit {
 		path = defaultConfigPath()
 	}
+	c.cfgPath = path
 	if path != "" {
 		err := readConfigFile(path, c)
 		switch {
 		case err == nil:
+			c.siteInFile = strings.TrimSpace(c.Site) != ""
 		case absent(err) && explicit:
 			return nil, fmt.Errorf("the config file %s does not exist (--config)", path)
 		case absent(err):
@@ -875,7 +882,7 @@ func loadConfigWith(args []string, getenv env, extra func(*flag.FlagSet)) (*conf
 		c.RatePerMinute = 60
 	}
 	if c.Site == "" {
-		return nil, withHint(errors.New("no Moodle site: pass --site, set MOODLE_URL or put \"site\" in the config file"), c.hint(true, pluginSite))
+		return nil, withHint(errors.New("no Moodle site: pass --site, set MOODLE_URL or put \"site\" in the config file"), c.hint(true, pluginNoSite))
 	}
 	return c, nil
 }

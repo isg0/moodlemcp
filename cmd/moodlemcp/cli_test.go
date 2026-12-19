@@ -73,7 +73,7 @@ func TestStartupErrorsNameThePluginSetting(t *testing.T) {
 		return e
 	}
 	_, _, errs := runCmd(t, []string{"check"}, plugin(nil), "")
-	if !strings.Contains(errs, "(plugin: the Moodle site URL setting)") {
+	if !strings.Contains(errs, "(plugin: fill in the Moodle site URL setting, or run \"moodlemcp login --site URL\" once") {
 		t.Errorf("no site: %s", errs)
 	}
 	_, _, errs = runCmd(t, []string{"check"}, plugin(map[string]string{"MOODLE_URL": "https://moodle.example.org"}), "")

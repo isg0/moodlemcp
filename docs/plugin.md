@@ -24,7 +24,7 @@ the first of:
    `https://github.com/isg0/moodlemcp/releases/download/v<version>/<file>`.
    Only https is used, also across GitHub's redirect to its download host.
    The version is `MOODLEMCP_VERSION` if set, else the plugin's own version
-   (`version` in `.claude-plugin/plugin.json`, now `1.0.1`), so the plugin
+   (`version` in `.claude-plugin/plugin.json`, now `1.0.2`), so the plugin
    needs no Go. The download is checked against the release's `SHA256SUMS`
    and cached in the plugin's data directory together with that digest.
    The cached binary is checked again before every start.

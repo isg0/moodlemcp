@@ -4,6 +4,24 @@ All notable changes to moodlemcp are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [1.0.2] - 2026-12-19
+
+### Added
+
+- The plugin has a **Data folder** setting (`MOODLEMCP_DATA_DIR`), so
+  `moodle_download` and the course graph work in the plugin too. Empty, it
+  takes `dataDir` from the config file.
+- `moodlemcp login` and `moodlemcp token set` save the site in the config
+  file when it names none, so later runs need no `--site` or `MOODLE_URL`.
+
+### Changed
+
+- Every plugin setting is optional, the site URL too: left empty, the
+  plugin uses what moodlemcp is already set up with (the saved site and
+  token, the config file), so after a `moodlemcp login` it needs no
+  setting at all. Without a site anywhere, the error names the setting
+  and `moodlemcp login --site URL`.
+
 ## [1.0.1] - 2026-12-19
 
 The first public release. Version 1.0.0 was never published: its

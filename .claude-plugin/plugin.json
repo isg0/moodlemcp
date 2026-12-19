@@ -1,7 +1,7 @@
 {
   "name": "moodlemcp",
   "displayName": "Moodle (moodlemcp)",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Live access to your own Moodle through the Moodle web service, read-only by default: courses, contents and course files, search, assignments, grades, calendar, forums, notifications and more, plus study prompts.",
   "author": { "name": "Alexander Butenschön" },
   "repository": "https://github.com/isg0/moodlemcp",
@@ -11,8 +11,8 @@
     "site_url": {
       "type": "string",
       "title": "Moodle site URL",
-      "description": "The base address of your Moodle, such as https://moodle.example.org",
-      "required": true
+      "description": "The base address of your Moodle, such as https://moodle.example.org. Leave empty if moodlemcp is set up already: the site that moodlemcp login or moodlemcp token set saved, or \"site\" in moodlemcp's config file.",
+      "default": ""
     },
     "token_file": {
       "type": "file",
@@ -25,6 +25,12 @@
       "title": "Moodle token",
       "description": "Your Moodle web service token (Moodle: profile, Preferences, Security keys, the Moodle mobile web service key). Stored in Claude Code's credential store. Leave empty when you use a token file or the token moodlemcp login stored.",
       "sensitive": true,
+      "default": ""
+    },
+    "data_dir": {
+      "type": "directory",
+      "title": "Data folder",
+      "description": "An existing folder moodlemcp may write to without asking: moodle_download saves course files there, and the course graph (moodle_graph_*) lives there. Leave empty to use \"dataDir\" from moodlemcp's config file; without either, downloads ask for a folder each time and the graph tools are off.",
       "default": ""
     },
     "allow_write": {

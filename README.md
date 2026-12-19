@@ -18,47 +18,58 @@ request). Its Go packages can also be built into another app
 
 ## Quick start
 
-1. **Install the binary** (Go 1.27.4 or later):
+**As a Claude Code plugin** (no Go needed; the plugin downloads the release
+binary for your system and checks it):
+
+1. In Claude Code:
+
+   ```text
+   /plugin marketplace add isg0/moodlemcp
+   /plugin install moodlemcp@moodlemcp
+   ```
+
+2. Fill in the settings Claude Code asks for: your Moodle's address and
+   your token (in Moodle: profile menu, **Preferences**, **Security keys**,
+   the key of the **Moodle mobile web service**). If moodlemcp is already
+   set up on this computer (`moodlemcp login`), leave every field empty:
+   the plugin finds the site and the token on its own. The **Data folder**
+   is optional; name one for downloads and the course graph.
+
+3. Run `/mcp`: the server shows up as `plugin:moodlemcp:moodle`. All
+   settings: [Install as a Claude Code plugin](#install-as-a-claude-code-plugin).
+
+**For any other MCP client:**
+
+1. Get the binary: download it for your system from
+   [GitHub Releases](https://github.com/isg0/moodlemcp/releases) (check it
+   with `sha256sum -c SHA256SUMS --ignore-missing`), or with Go 1.27.4 or
+   later:
 
    ```sh
    go install github.com/isg0/moodlemcp/cmd/moodlemcp@latest
    ```
 
-   This puts `moodlemcp` into `$(go env GOPATH)/bin`; make sure that
-   folder is on your `PATH`. Or build it from a clone:
+   Other ways: [Run the binary yourself](#run-the-binary-yourself).
 
-   ```sh
-   git clone https://github.com/isg0/moodlemcp.git
-   cd moodlemcp
-   go build -trimpath -o moodlemcp ./cmd/moodlemcp
-   ```
-
-   Then use `./moodlemcp` in place of `moodlemcp` below. Other ways:
-   [Run the binary yourself](#run-the-binary-yourself).
-
-2. **Sign in to Moodle** and store the token:
+2. **Sign in to Moodle** once:
 
    ```sh
    moodlemcp login --browser --site https://moodle.example.org
    ```
 
-   The token goes to the system keyring or a token file only you can
-   read. Password login and the Security keys page:
+   This stores the token in the system keyring or in a token file only you
+   can read, and saves the site in moodlemcp's config file, so no later
+   run needs `--site`. Password login and the Security keys page:
    [Get a Moodle token](#get-a-moodle-token).
 
-3. **Add it to your MCP client**, for example Claude Code:
+3. **Add it to your client**, for example Claude Code without the plugin:
 
    ```sh
-   claude mcp add moodle --scope user \
-     --env MOODLE_URL=https://moodle.example.org \
-     -- "$(command -v moodlemcp)"
+   claude mcp add moodle --scope user -- "$(command -v moodlemcp)"
    ```
 
-   From a clone, use `"$PWD/moodlemcp"` as the last argument.
-   `moodlemcp check` (with `MOODLE_URL` set) tests the site and the token.
-   Claude Desktop and other clients: [Other MCP clients](#other-mcp-clients).
-   As a Claude Code plugin:
-   [Install as a Claude Code plugin](#install-as-a-claude-code-plugin).
+   `moodlemcp check` tests the site and the token. Claude Desktop and
+   other clients: [Other MCP clients](#other-mcp-clients).
 
 Then ask your assistant, for example, "What do I have to hand in this
 week?" or "How many points do I still need for the exam admission?".
@@ -118,15 +129,21 @@ When you enable the plugin, Claude Code asks for:
 
 | Setting | What to enter |
 | --- | --- |
-| Moodle site URL | The base address of your Moodle, such as `https://moodle.example.org` |
+| Moodle site URL | The base address of your Moodle, such as `https://moodle.example.org`. Leave empty if `moodlemcp login` or `moodlemcp token set` saved it, or the config file names it |
 | Moodle token file | A file holding your token, readable only by you (`chmod 600`). Leave empty if you enter the token instead |
 | Moodle token | The token itself; Claude Code keeps it in its credential store. Leave empty if you use a token file |
+| Data folder | An existing folder moodlemcp may write to: downloads go there and the course graph lives there. Leave empty to use `dataDir` from the config file; without either, downloads ask for a folder and the graph tools are off |
 | Allow writes | Off by default. See [Security model](#security-model) |
 | Tools | Offer only these tools: tool names or the groups `read`, `discovery`, `teach`, `write`, comma-separated. Empty: every tool |
 | Denied tools | Never offer these tools or groups. Wins over Tools. Empty: none |
 
-Leave both token settings empty to use the token that `moodlemcp login` or
-`moodlemcp token set` stored ([Get a Moodle token](#get-a-moodle-token)).
+Every setting is optional. An empty one means "use what moodlemcp is
+already set up with": the site and the token that `moodlemcp login` or
+`moodlemcp token set` stored ([Get a Moodle token](#get-a-moodle-token)),
+and the config file ([Configuration](#configuration)). So after a
+`moodlemcp login` on this computer, leave every field empty. Change the
+settings later under `/plugin`, Installed, moodlemcp, **Configure
+options**, or in `/config`.
 
 The server shows up in `/mcp` as `plugin:moodlemcp:moodle`.
 
@@ -246,7 +263,7 @@ the first one that sets a value wins.
 
 | Flag | Environment | Config file key | Meaning |
 | --- | --- | --- | --- |
-| `--site` | `MOODLE_URL` | `site` | Moodle base URL (required). `https://` only; a bare host gets it. The address of a Moodle page (`/my`, `/login/index.php`, `/course/view.php?id=5`, `/index.php`) is cut back to the base address |
+| `--site` | `MOODLE_URL` | `site` | Moodle base URL (required; `login` and `token set` save it in the config file when it names none). `https://` only; a bare host gets it. The address of a Moodle page (`/my`, `/login/index.php`, `/course/view.php?id=5`, `/index.php`) is cut back to the base address |
 | `--token-file` | `MOODLE_TOKEN_FILE` | `tokenFile` | File with the token; refused if group or others can read it or another user owns it (Unix) |
 | | `MOODLE_TOKEN` | | The token itself (wins over a token file from the environment or config file; `--token-file` wins over it) |
 | `--allow-write` | `MOODLEMCP_ALLOW_WRITE` | `allowWrite` | Offer the write tools (default off). The variable takes `true`, `false`, `1` or `0`; anything else is an error |
@@ -652,7 +669,7 @@ moodlemcp does not use MCP sampling
 ```sh
 scripts/check.sh          # all checks: fmt, lint, tests, script linters, vulnerabilities, secrets, licenses, release age
 scripts/check.sh doctor   # which programs the steps need, and which are missing
-scripts/release.sh v1.0.1 # all release binaries into dist/
+scripts/release.sh v1.0.2 # all release binaries into dist/
 ```
 
 `scripts/check.sh` formats (shell syntax too), lints, runs the tests with

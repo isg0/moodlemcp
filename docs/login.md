@@ -146,6 +146,18 @@ The keyring tools:
 moodlemcp takes macOS's `security` from `/usr/bin` only, and `secret-tool`
 from `/usr/bin` first, then from the `PATH`.
 
+## The site is saved too
+
+When the config file (`config.json` in the `moodlemcp` folder of your user
+config directory, or the one `--config` names) has no `"site"` yet,
+`login` and `token set` add it, making the file (mode 600) if there is
+none. Later runs, the Claude Code plugin with its site setting left empty
+among them, then find the site and the token stored for it without
+`--site` or `MOODLE_URL`. They add only `"site"` and keep every other key
+and the file's layout. A file that names a site already is left alone,
+also when you log in to another site; that site then needs `--site` or
+`MOODLE_URL` on each run, or its own `--config`.
+
 ## Which token is used
 
 The first of these that holds one:
