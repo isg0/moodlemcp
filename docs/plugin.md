@@ -56,21 +56,22 @@ launcher says so on stderr and builds from source.
 
 A generic `GITHUB_TOKEN` is not used.
 
-## Signed releases (optional)
+## Signed releases
 
-When the plugin holds a public key in `scripts/minisign.pub`, the launcher
-also downloads `SHA256SUMS.minisig`. It refuses a release whose
-`SHA256SUMS` has no valid signature from that key. It needs the `minisign`
-tool then; without it, it builds from source.
+The plugin holds the project's public key in `scripts/minisign.pub`. It
+is an SLH-DSA key, a post-quantum signature that minisign reads from 2.0
+on. When such a minisign is installed, the launcher also downloads
+`SHA256SUMS.minisig` and refuses a release whose `SHA256SUMS` has no
+valid signature from that key. Without minisign, or with an older one,
+it says why on stderr and checks the digests only, so the plugin
+installs without extra tools.
 
 The signature's trusted comment must name the release it downloads
 (`moodlemcp 1.2.3 SHA256SUMS`), so an older signed `SHA256SUMS` cannot
 stand in for a newer release.
 
-Without a key the launcher checks the digests only and says so on stderr.
-The project does not ship a key yet. CI signs every tagged release with
-`scripts/sign.sh` and fails the release without the key (see
-[CONTRIBUTING.md](../CONTRIBUTING.md#releases)).
+CI signs every release with `scripts/sign.sh` and fails the release
+without the key (see [CONTRIBUTING.md](../CONTRIBUTING.md#releases)).
 
 ## Windows
 

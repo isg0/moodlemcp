@@ -124,23 +124,32 @@ it anyway and the reason.
 
 ## Releases
 
-A release is a tag `vX.Y.Z` on `main`, pushed to GitHub and to the GitLab
-mirror: GitHub's workflow publishes the GitHub release the plugin's
-launcher downloads from (its secrets `MINISIGN_SECRET_KEY`, the key file's
-content, and `MINISIGN_PASSWORD` live in the environment `release`), and
-the mirror's pipeline puts a copy into its Package Registry. Both run the
-same checks and sign the same way. Before you tag:
+A release is started by hand on GitHub and makes its own tag: GitHub's
+workflow publishes the GitHub release the plugin's launcher downloads
+from (its secrets `MINISIGN_SECRET_KEY`, the key file's content, and
+`MINISIGN_PASSWORD` live in the environment `release`). Nobody pushes a
+`v*` tag to GitHub. Before you start it:
 
 1. Set `"version": "X.Y.Z"` in `.claude-plugin/plugin.json`. The launcher
    downloads the plugin's own version, so the tag and this field must agree.
 2. Give the release its date in `CHANGELOG.md`: `## [X.Y.Z] - YYYY-MM-DD`
    (not `Unreleased`).
+3. Push this to `main` and wait for its pipeline to pass.
 
-Each tag pipeline builds the binaries (`release-build`, `release:build`:
-`scripts/release.sh`) and then publishes them (`release-publish`,
-`release:publish`):
+Then, under Actions, ci, "Run workflow" on `main` with the version
+`X.Y.Z`. The run checks and builds that commit (`release-build`:
+`scripts/release.sh`), waits for a reviewer's approval of the environment
+`release`, and publishes (`release-publish`). The tag `vX.Y.Z` comes into
+being only when the release is published, on the commit that was built,
+so a failed run leaves neither tag nor release and can simply be run
+again. Once it has passed, `git fetch github --tags` and push the tag to
+the GitLab mirror, whose tag pipeline (`release:build`,
+`release:publish`) puts a copy into its Package Registry with the same
+checks and signing.
 
-- `scripts/release-check.sh vX.Y.Z` fails unless the tag is `vX.Y.Z`, the
+Both publish jobs go through these steps:
+
+- `scripts/release-check.sh vX.Y.Z` fails unless the version is `vX.Y.Z`, the
   plugin version is `X.Y.Z`, `CHANGELOG.md` has the dated heading and
   `scripts/minisign.pub` is in the repository.
 - `scripts/get-minisign.sh` installs minisign 2 (the official static
@@ -155,9 +164,9 @@ Each tag pipeline builds the binaries (`release-build`, `release:build`:
   unless every file in `dist/` is readable and not empty, `SHA256SUMS`
   lists exactly the other files and matches them, and the signature
   names release X.Y.Z. A published release cannot be changed, and GitHub
-  keeps the tag name of a failed attempt, so a version cannot be tagged
-  again after a failure past this point; the GitHub release is made as a
-  draft and published only once every file is uploaded.
+  keeps the tag name of a release attempt for good, so the GitHub release
+  is made as a draft and published, which creates its tag, only once
+  every file is uploaded; a failed run deletes its draft.
 - Only then does `dist/` become the GitHub release `vX.Y.Z` (its files
   are what the launcher fetches from
   `https://github.com/isg0/moodlemcp/releases/download/vX.Y.Z/`), and on
@@ -170,8 +179,8 @@ comment names the release it downloads, so an older signed `SHA256SUMS`
 cannot stand in for a newer one. Without such a minisign it says why and
 checks `SHA256SUMS` alone, so the plugin installs without extra tools.
 
-Only `vX.Y.Z` tags are published. A pre-release (a tag such as
-`v1.2.0-rc1`, or a plugin version such as `1.2.0-rc1`) is never uploaded:
+Only versions `X.Y.Z` are published. A pre-release (a version such as
+`1.2.0-rc1`, in the plugin or as a tag on the mirror) is never uploaded:
 a plugin at such a version finds no release, so its launcher builds from
 source (Go 1.27.4 or later), as it does with `MOODLEMCP_VERSION=source`.
 A `dist/` directory in a checkout is used only when its binary reports the
@@ -192,11 +201,14 @@ PowerShell 5.1 needs for the non-ASCII letter in its header.
 
 CI cannot set these; the release relies on them. On GitHub:
 
-- **Protected tags:** a tag ruleset for `v*` that only maintainers may
-  create, update or delete.
+- **Protected tags:** a tag ruleset for `v*` that blocks moving and
+  deleting them (admins may bypass). Creating stays allowed: the release
+  workflow creates the tag, a repository ruleset cannot exempt GitHub
+  Actions alone, and a tag pushed by hand starts nothing.
 - **The signing key:** the secrets `MINISIGN_SECRET_KEY` and
   `MINISIGN_PASSWORD` in the environment `release`, which only the
-  `release-publish` job uses; limit the environment to `v*` tags.
+  `release-publish` job uses; limit the environment to the branch `main`
+  and give it a required reviewer.
 - **No replaced files:** turn on immutable releases (Settings, General,
   Releases), so a published release's files can never be swapped.
 

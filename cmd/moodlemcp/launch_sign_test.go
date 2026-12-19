@@ -361,10 +361,17 @@ func TestReleaseJobChecksAndSigns(t *testing.T) {
 			t.Errorf("%s must run scripts/publish-check.sh after sign.sh", name)
 		}
 	}
-	// GitHub publishes only once every file is up.
-	create, publish := strings.Index(ghJob, "gh release create"), strings.Index(ghJob, "gh release edit \"$TAG\" --draft=false")
-	if create < 0 || publish < create || !strings.Contains(ghJob[create:publish], "--draft") {
-		t.Error("ci.yml must make the release as a draft and publish it after the upload")
+	// GitHub releases start by hand, and the tag comes into being only
+	// when a draft holding every file is published: no tag push starts a
+	// release, and the job never needs a tag that exists already.
+	create, publish := strings.Index(ghJob, "gh release create"), strings.Index(ghJob, "gh release edit \"v$VERSION\" --draft=false")
+	if create < 0 || publish < create || !strings.Contains(ghJob[create:publish], "--draft") || !strings.Contains(ghJob[create:publish], "--target \"$GITHUB_SHA\"") {
+		t.Error("ci.yml must make the release as a draft on the built commit and publish it after the upload")
+	}
+	on := string(gh)[strings.Index(string(gh), "\non:"):strings.Index(string(gh), "\npermissions:")]
+	if strings.Contains(on, "tags:") || !strings.Contains(on, "workflow_dispatch:") || strings.Contains(ghJob, "--verify-tag") ||
+		!strings.Contains(ghJob, "if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'") {
+		t.Error("ci.yml must start a release by hand on main and not from a pushed tag")
 	}
 }
 
