@@ -43,6 +43,60 @@ type PageSet struct {
 // unpacking (an encrypted file that opens without a password is
 // decrypted); the file is read with the same limits as text extraction.
 func PDFPages(ctx context.Context, data []byte, ranges []PageRange, maxPages, maxBytes int, lim Limits) (*PageSet, error) {
+	t, err := pageTree(ctx, data, lim)
+	if err != nil {
+		return nil, err
+	}
+	f, direct, pages, refs := t.f, t.direct, t.pages, t.refs
+	chosen, err := choosePages(ranges, len(pages), maxPages)
+	if err != nil {
+		return nil, err
+	}
+	nums := make(map[int]int64, len(refs))
+	for n, p := range refs {
+		nums[p] = n
+	}
+	w := &subsetWriter{f: f, direct: direct, ids: map[int64]int64{}, maxBytes: maxBytes}
+	w.next = int64(3 + len(chosen))
+	var kids []any
+	for i, p := range chosen {
+		pg := pages[p-1]
+		ref := pref{n: nums[p]}
+		w.objs = append(w.objs, subsetObj{n: int64(3 + i), v: w.page(pg, ref)})
+		kids = append(kids, pref{n: int64(3 + i)})
+	}
+	if err := w.copyAll(); err != nil {
+		return nil, err
+	}
+	out, err := w.write(kids)
+	if err != nil {
+		return nil, err
+	}
+	return &PageSet{Data: out, Pages: chosen, Total: len(pages)}, nil
+}
+
+// PDFPageCount is the number of pages of a PDF, from its page tree
+// alone (no page's content is read), with the same limits as text
+// extraction.
+func PDFPageCount(ctx context.Context, data []byte, lim Limits) (int, error) {
+	t, err := pageTree(ctx, data, lim)
+	if err != nil {
+		return 0, err
+	}
+	return len(t.pages), nil
+}
+
+// openTree is a PDF opened up to its pages: the file, its objects as
+// they stand in the file (direct), the pages and their object numbers.
+type openTree struct {
+	f      *pdfFile
+	direct map[int64]bool
+	pages  []page
+	refs   map[int64]int
+}
+
+// pageTree opens a PDF up to its pages.
+func pageTree(ctx context.Context, data []byte, lim Limits) (*openTree, error) {
 	if !bytes.Contains(data[:min(len(data), 1024)], []byte("%PDF-")) {
 		return nil, ErrBroken
 	}
@@ -71,31 +125,7 @@ func PDFPages(ctx context.Context, data []byte, ranges []PageRange, maxPages, ma
 	if len(pages) == 0 {
 		return nil, ErrBroken
 	}
-	chosen, err := choosePages(ranges, len(pages), maxPages)
-	if err != nil {
-		return nil, err
-	}
-	nums := make(map[int]int64, len(refs))
-	for n, p := range refs {
-		nums[p] = n
-	}
-	w := &subsetWriter{f: f, direct: direct, ids: map[int64]int64{}, maxBytes: maxBytes}
-	w.next = int64(3 + len(chosen))
-	var kids []any
-	for i, p := range chosen {
-		pg := pages[p-1]
-		ref := pref{n: nums[p]}
-		w.objs = append(w.objs, subsetObj{n: int64(3 + i), v: w.page(pg, ref)})
-		kids = append(kids, pref{n: int64(3 + i)})
-	}
-	if err := w.copyAll(); err != nil {
-		return nil, err
-	}
-	out, err := w.write(kids)
-	if err != nil {
-		return nil, err
-	}
-	return &PageSet{Data: out, Pages: chosen, Total: len(pages)}, nil
+	return &openTree{f: f, direct: direct, pages: pages, refs: refs}, nil
 }
 
 // choosePages turns ranges into the pages asked for, in order and each

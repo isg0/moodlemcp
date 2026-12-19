@@ -133,7 +133,8 @@ func TestGraphToolsOnlyWithDataFolder(t *testing.T) {
 // descriptions, leaves them at 4 701; op figure on moodle_graph_write
 // (2026-12-19), paid for by shorter descriptions, at 4 680; search in
 // courseId and courseIds (2026-12-19), paid for the same way, at 4 677;
-// the cap is 2% above 4 631.
+// a figure's text called plain text (2026-12-19) at 4 679; the cap is
+// 2% above 4 631.
 func TestGraphToolListSize(t *testing.T) {
 	t.Parallel()
 	e, _ := graphEnv(t, testmoodle.DefaultLine())

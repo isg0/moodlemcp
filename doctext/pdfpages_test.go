@@ -271,3 +271,26 @@ func FuzzPDFPages(f *testing.F) {
 		})
 	})
 }
+
+// PDFPageCount counts the pages of the page tree, packed or not; a file
+// that is no PDF or has no pages has no count.
+func TestPDFPageCount(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	for _, c := range []struct {
+		data []byte
+		want int
+	}{
+		{buildPDF(t, nil, helv, true, textOps("a"), textOps("b"), textOps("c")), 3},
+		{buildPDF(t, &pdfB{packed: map[int]bool{1: true, 2: true}}, helv, true, textOps("one")), 1},
+	} {
+		if n, err := PDFPageCount(ctx, c.data, DefaultLimits()); err != nil || n != c.want {
+			t.Errorf("count %d %v, want %d", n, err, c.want)
+		}
+	}
+	for _, bad := range [][]byte{nil, []byte("not a pdf"), []byte("%PDF-1.4\n1 0 obj << /Type /Font >> endobj")} {
+		if n, err := PDFPageCount(ctx, bad, DefaultLimits()); !errors.Is(err, ErrBroken) || n != 0 {
+			t.Errorf("%q: %d %v", bad, n, err)
+		}
+	}
+}

@@ -86,9 +86,20 @@ The first public release.
   file changes, the figure is marked stale, never deleted.
   `moodle_read_file` answers carry the figures of the pages they cover
   (`figures`, source `assistant`), the Markdown sidecar quotes them after
-  the page's marker (Markdown version 7), the search finds their text and
+  the page's marker (Markdown version 8), the search finds their text and
   the Obsidian export shows them on the file's note. The pattern prompts
   check saved figures first and save a figure once they looked at a page.
+  The text is shown verbatim (plain text in exports, Mermaid included).
+  A page beyond the file's page count is refused when the count is known
+  (the sidecar's header or a downloaded PDF's page tree), else the figure
+  is saved with a note. A new figure answers `created: true`, and every
+  figure write answers `sidecar`. With a figure saved, the sidecar's hint
+  for that page says to check the description instead of to save one; a
+  figure of a page without a marker (docx) goes into a "Figures" section
+  at the end. A figure saved before any download or read takes the
+  version of the next one, so a later change marks it stale. A `node`
+  answer for a figure carries its page, kind, full text and stale mark,
+  and its Obsidian note is named by file, page and kind.
 
 ### Changed
 

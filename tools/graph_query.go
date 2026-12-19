@@ -58,6 +58,8 @@ type graphQueryOut struct {
 	Overlap      []graph.Overlap `json:"overlap,omitempty"`
 	Practice     *graph.Practice `json:"practice,omitempty"`
 	Node         *graph.Item     `json:"node,omitempty"`
+	// Figure is a figure node's page, kind, full text and stale mark.
+	Figure *graph.Figure `json:"figure,omitempty"`
 	// Links are the node's links by direction, edge and node kind.
 	Links []graph.LinkGroup `json:"links,omitempty"`
 	Hits  []graph.Item      `json:"hits,omitempty"`
@@ -197,6 +199,12 @@ func (c *call) graphQuery(st *graph.Store, in graphQueryIn, now int64) (*graphQu
 			err, out.Links = graph.ErrNoNode, nil
 		}
 		out.Node = &n
+		if err == nil && n.Kind == graph.KindFigure {
+			var f graph.Figure
+			if f, err = st.GetFigure(c.ctx, n.ID); err == nil {
+				out.Figure = &f
+			}
+		}
 	case askSearch:
 		if in.Text == "" {
 			return nil, errGraphNeeds(in.Ask, "text")
@@ -396,9 +404,11 @@ type graphResult struct {
 	Type     string   `json:"type,omitempty"`
 	Topics   []string `json:"topics,omitempty"`
 	Replaced any      `json:"replaced,omitempty"`
-	// Sidecar: the Markdown sidecar of the figure's file was written
-	// again.
-	Sidecar bool `json:"sidecar,omitempty"`
+	// Sidecar: whether the Markdown sidecar of the figure's file was
+	// written again (every figure write, a figure's remove).
+	Sidecar *bool `json:"sidecar,omitempty"`
+	// Note: a figure saved without a check of its page.
+	Note string `json:"note,omitempty"`
 	// Moved: the task was on another anchor of its file before; Merged
 	// counts the copies of it (the same name in the same file) merged
 	// into it.
@@ -423,7 +433,7 @@ func (k *kit) graphWriteTool() *Tool {
 		"kind": map[string]any{"type": "string", "enum": append([]string{graph.EdgeCovers, graph.EdgePrereq, graph.EdgeSame, graph.EdgeOfType},
 			graph.FigureKinds...), "description": "covers: to topic; of_type: task to type; else topic to topic"},
 		"page":         map[string]any{"type": "integer", "minimum": 1},
-		"text":         map[string]any{"type": "string", "maxLength": graph.MaxFigureBytes, "description": "figure: Markdown"},
+		"text":         map[string]any{"type": "string", "maxLength": graph.MaxFigureBytes, "description": "figure: plain text"},
 		"type":         strProp("task: type id or name", 2, 400),
 		"topics":       map[string]any{"type": "array", "maxItems": 10, "description": "task: its type's topics", "items": map[string]any{"type": "string"}},
 		"points":       map[string]any{"type": "number", "minimum": 0},
@@ -459,13 +469,13 @@ func (c *call) graphWrite(k *kit, st *graph.Store, in graphWriteIn, now int64) (
 			err = c.graphTask(st, ch, now, &r)
 		case opRemove:
 			var source string
-			if source, err = c.graphRemove(st, ch, &r); err == nil && r.Removed {
-				r.Sidecar = c.figureSidecars(k, st, source)
+			if source, err = c.graphRemove(st, ch, &r); err == nil && r.Removed && source != "" {
+				r.Sidecar = new(c.figureSidecars(k, st, source))
 			}
 		case opFigure:
 			var source string
 			if source, err = c.graphFigure(k, st, ch, now, &r); err == nil {
-				r.Sidecar = c.figureSidecars(k, st, source)
+				r.Sidecar = new(c.figureSidecars(k, st, source))
 			}
 		case opLink, opUnlink:
 			err = c.graphNodesAllowed(st, ch.From, ch.To)

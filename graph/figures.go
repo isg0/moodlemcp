@@ -20,11 +20,11 @@ import (
 // a page as an image (moodle_read_file as original with pages) and
 // describes a figure or formula on it once; the graph keeps that
 // description as a figure node (source agent) that its file contains,
-// so later sessions reuse it instead of looking again. The text is
-// Markdown (it may hold LaTeX, tables, Mermaid or edge lists): stored and
-// returned as it is, never run or rendered. When the file changes, its
-// figures turn stale (FigureVersion, Sync.FileModified): kept with the
-// mark, never deleted.
+// so later sessions reuse it instead of looking again. The text may
+// hold Markdown, LaTeX, tables, Mermaid or edge lists: stored and
+// returned as it is, shown verbatim, never run or rendered. When the
+// file changes, its figures turn stale (FigureVersion, FigureAdopt,
+// Sync.FileModified): kept with the mark, never deleted.
 
 // Figure kinds (FigureInfo.Kind).
 const (
@@ -61,7 +61,7 @@ var (
 type FigureInfo struct {
 	Page int
 	Kind string
-	// Text is the description (Markdown).
+	// Text is the description, shown verbatim.
 	Text string
 	// SHA256 is the file's SHA-256 when it was described ("" when
 	// unknown); Modified Moodle's time of that version (0 when unknown);
@@ -249,6 +249,21 @@ func (s *Store) FigureVersion(ctx context.Context, source, sha string, modified 
 		}
 	}
 	return nil
+}
+
+// FigureAdopt gives the figures of the file at source that were saved
+// without any version (no SHA-256, no Moodle time) the version of the
+// file at hand, the one a download holds or a read read: from then on a
+// change of the file marks them stale. sha or modified may be unknown
+// ("" or 0); the stale mark stays as it is.
+func (s *Store) FigureAdopt(ctx context.Context, source, sha string, modified int64) error {
+	if source == "" || sha == "" && modified <= 0 {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE node SET props = json_set(props, '$.sha256', ?1, '$.modified', ?2)
+		WHERE kind = 'figure' AND json_extract(props, '$.source') = ?3 AND COALESCE(json_extract(props, '$.sha256'), '') = ''
+			AND COALESCE(json_extract(props, '$.modified'), 0) = 0`, sha, max(modified, 0), source)
+	return err
 }
 
 // FileModified marks the figures of a file stale when Moodle's time of
