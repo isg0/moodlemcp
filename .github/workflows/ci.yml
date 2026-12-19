@@ -242,9 +242,20 @@ jobs:
           'sh scripts/release-check.sh "$TAG" && sh scripts/get-minisign.sh &&
           (umask 077 && printf "%s\n" "$SIGNING_KEY" > /tmp/signing.key) && unset SIGNING_KEY &&
           MINISIGN_SECRET_KEY=/tmp/signing.key sh scripts/sign.sh "${TAG#v}"'
+      # A published release cannot be changed and GitHub keeps its tag name
+      # even after a failed attempt, so dist/ is checked here, where the
+      # upload runs, and the release is made as a draft first: only once
+      # every file is uploaded is it published.
+      - if: steps.tag.outputs.publish == 'true'
+        name: Check what will be published
+        env:
+          TAG: ${{ github.ref_name }}
+        run: sh scripts/publish-check.sh "${TAG#v}"
       - if: steps.tag.outputs.publish == 'true'
         name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" dist/* --verify-tag --title "$TAG" --notes "See CHANGELOG.md for $TAG."
+        run: |
+          gh release create "$TAG" dist/* --draft --verify-tag --title "$TAG" --notes "See CHANGELOG.md for $TAG."
+          gh release edit "$TAG" --draft=false

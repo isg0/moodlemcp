@@ -651,7 +651,7 @@ moodlemcp does not use MCP sampling
 ```sh
 scripts/check.sh          # all checks: fmt, lint, tests, script linters, vulnerabilities, secrets, licenses, release age
 scripts/check.sh doctor   # which programs the steps need, and which are missing
-scripts/release.sh v1.0.0 # all release binaries into dist/
+scripts/release.sh v1.0.1 # all release binaries into dist/
 ```
 
 `scripts/check.sh` formats (shell syntax too), lints, runs the tests with

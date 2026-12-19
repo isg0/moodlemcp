@@ -4,9 +4,11 @@ All notable changes to moodlemcp are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions
 follow [Semantic Versioning](https://semver.org/).
 
-## [1.0.0] - 2026-12-19
+## [1.0.1] - 2026-12-19
 
-The first public release.
+The first public release. Version 1.0.0 was never published: its
+release job stopped before the upload, and GitHub keeps the tag name of
+a release attempt.
 
 ### Added
 

@@ -151,6 +151,13 @@ Each tag pipeline builds the binaries (`release-build`, `release:build`:
   `moodlemcp X.Y.Z SHA256SUMS`. On a tag it fails without the key. When
   `scripts/minisign.pub` is in the repository, the new signature must
   verify with it.
+- `scripts/publish-check.sh X.Y.Z`, run where the upload runs, fails
+  unless every file in `dist/` is readable and not empty, `SHA256SUMS`
+  lists exactly the other files and matches them, and the signature
+  names release X.Y.Z. A published release cannot be changed, and GitHub
+  keeps the tag name of a failed attempt, so a version cannot be tagged
+  again after a failure past this point; the GitHub release is made as a
+  draft and published only once every file is uploaded.
 - Only then does `dist/` become the GitHub release `vX.Y.Z` (its files
   are what the launcher fetches from
   `https://github.com/isg0/moodlemcp/releases/download/vX.Y.Z/`), and on

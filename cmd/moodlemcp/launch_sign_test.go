@@ -355,5 +355,78 @@ func TestReleaseJobChecksAndSigns(t *testing.T) {
 		if get < 0 || get > sign || strings.Contains(j, "apk add --no-cache minisign") || strings.Contains(j, "curl minisign") {
 			t.Errorf("%s must install minisign with scripts/get-minisign.sh before sign.sh", name)
 		}
+		// A failed upload must not burn the version: dist/ is checked
+		// after signing and before anything is sent.
+		if pc := strings.Index(j, "sh scripts/publish-check.sh"); pc < sign {
+			t.Errorf("%s must run scripts/publish-check.sh after sign.sh", name)
+		}
 	}
+	// GitHub publishes only once every file is up.
+	create, publish := strings.Index(ghJob, "gh release create"), strings.Index(ghJob, "gh release edit \"$TAG\" --draft=false")
+	if create < 0 || publish < create || !strings.Contains(ghJob[create:publish], "--draft") {
+		t.Error("ci.yml must make the release as a draft and publish it after the upload")
+	}
+}
+
+// publish-check.sh refuses a dist/ that would fail or mislead mid-upload:
+// an unreadable or empty file, a file SHA256SUMS does not list or match,
+// and a missing signature or one of another release.
+func TestPublishCheck(t *testing.T) {
+	t.Parallel()
+	root := scriptRoot(t, "publish-check.sh")
+	dist := filepath.Join(root, "dist")
+	write := func(name, s string, mode os.FileMode) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dist, name), []byte(s), mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(filepath.Join(dist, name), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reset := func() {
+		t.Helper()
+		if err := os.RemoveAll(dist); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(dist, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		write("moodlemcp-linux-amd64", fakeBinary, 0o644)
+		write("moodlemcp-windows-amd64.exe", "exe", 0o644)
+		write("SHA256SUMS", sumsFor("moodlemcp-linux-amd64", fakeBinary)+sumsFor("moodlemcp-windows-amd64.exe", "exe"), 0o644)
+		write("SHA256SUMS.minisig", "untrusted comment: x\nsig\ntrusted comment: moodlemcp 1.0.1 SHA256SUMS\nsig\n", 0o644)
+	}
+	check := func(what, want string) {
+		t.Helper()
+		out, errs, err := runScript(t, root, "publish-check.sh", scriptEnv(), "1.0.1")
+		if want == "" {
+			if err != nil || !strings.Contains(out, "2 files") {
+				t.Errorf("%s: %v %s %s", what, err, out, errs)
+			}
+		} else if err == nil || !strings.Contains(errs, want) {
+			t.Errorf("%s: want %q, got %v %s", what, want, err, errs)
+		}
+		reset()
+	}
+	reset()
+	check("a good dist/", "")
+	if os.Geteuid() > 0 { // root reads any file
+		write("SHA256SUMS.minisig", "trusted comment: moodlemcp 1.0.1 SHA256SUMS\n", 0o200)
+		check("an unreadable signature", "not readable")
+	}
+	write("moodlemcp-linux-amd64", "", 0o644)
+	check("an empty file", "is empty")
+	write("extra", "x", 0o644)
+	check("a file SHA256SUMS does not list", "extra is not in SHA256SUMS")
+	write("moodlemcp-linux-amd64", "changed", 0o644)
+	check("a file that does not match", "does not match")
+	write("SHA256SUMS", sumsFor("moodlemcp-linux-amd64", fakeBinary)+sumsFor("moodlemcp-windows-amd64.exe", "exe")+sumsFor("gone", "x"), 0o644)
+	check("SHA256SUMS lists a missing file", "not in dist/")
+	if err := os.Remove(filepath.Join(dist, "SHA256SUMS.minisig")); err != nil {
+		t.Fatal(err)
+	}
+	check("no signature", "SHA256SUMS.minisig is missing")
+	write("SHA256SUMS.minisig", "trusted comment: moodlemcp 1.0.0 SHA256SUMS\n", 0o644)
+	check("another release's signature", "not the signature of release 1.0.1")
 }

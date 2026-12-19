@@ -155,6 +155,7 @@ release:publish:
     - apk add --no-cache curl >/dev/null
     - sh scripts/get-minisign.sh
     - sh scripts/sign.sh "$version"
+    - sh scripts/publish-check.sh "$version"
     - |
       for f in dist/*; do
         curl -fsS --header "JOB-TOKEN: ${CI_JOB_TOKEN}" --upload-file "$f" "${PACKAGE_URL}/${version}/$(basename "$f")"
