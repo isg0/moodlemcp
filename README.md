@@ -191,7 +191,7 @@ Get a binary in one of these ways:
   artifacts. Tagged versions go to
   [GitHub Releases](https://github.com/isg0/moodlemcp/releases), where the
   plugin's launcher downloads from, and to the mirror's Package Registry
-  as package `moodlemcp`. The first release is not out yet. Check the
+  as package `moodlemcp`. Check the
   digest with `sha256sum -c SHA256SUMS --ignore-missing`, and a signed
   release's `SHA256SUMS.minisig` with
   `minisign -V -p minisign.pub -m SHA256SUMS -x SHA256SUMS.minisig`. The
@@ -651,7 +651,7 @@ moodlemcp does not use MCP sampling
 ```sh
 scripts/check.sh          # all checks: fmt, lint, tests, script linters, vulnerabilities, secrets, licenses, release age
 scripts/check.sh doctor   # which programs the steps need, and which are missing
-scripts/release.sh v0.1.0 # all release binaries into dist/
+scripts/release.sh v1.0.0 # all release binaries into dist/
 ```
 
 `scripts/check.sh` formats (shell syntax too), lints, runs the tests with
