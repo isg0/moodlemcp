@@ -35,7 +35,7 @@ const (
 	// extracted text or the sidecar layout changes; a sidecar of an
 	// older one is written again, and a sync reads the outlines of
 	// files read under an older one again (outlineVersion).
-	markdownVersion = 8
+	markdownVersion = 9
 	// maxMarkdownBytes caps a sidecar (the reader keeps at most 32 MB of
 	// text).
 	maxMarkdownBytes = 64 << 20

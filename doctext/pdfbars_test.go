@@ -262,8 +262,8 @@ func TestBarBookkeeping(t *testing.T) {
 	p := newPageText(nil, nil)
 	p.cur.WriteString("abc")
 	p.runs = make([]textRun, maxRuns)
-	p.addRun(0, 0, 0, 10)
-	p.addRun(9, 0, 0, 10)
+	p.addRun(0, 0, 0, 10, false)
+	p.addRun(9, 0, 0, 10, false)
 	if len(p.runs) != maxRuns {
 		t.Errorf("runs %d", len(p.runs))
 	}

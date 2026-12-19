@@ -40,6 +40,10 @@ type pfont struct {
 	ligs map[uint32]ligGuess
 	// bold: the font's name says it is a bold face.
 	bold bool
+	// hang: a math extension font of TeX, whose glyphs hang below the
+	// point they are shown at (a big operator's or delimiter's top);
+	// texMath: a math font of TeX, whose radical sign hangs so too.
+	hang, texMath bool
 	// named are the codes whose glyph the embedded font program names
 	// as one character: never a ligature.
 	named map[uint32]bool
@@ -117,6 +121,8 @@ func (f *pdfFile) font(v any, cache map[any]*pfont) *pfont {
 	}
 	ft.sym, ft.symOther = symbolFont(bf)
 	ft.bold = reBoldFont.MatchString(bf)
+	ft.hang = reTeXExtension.MatchString(bf) || extensionGlyphs(se.glyphs)
+	ft.texMath = se.texMath
 	ft.guessLigatures(familyMetrics(bf))
 	if key != nil {
 		cache[key] = ft
@@ -161,6 +167,27 @@ var reBoldFont = regexp.MustCompile(`(?i)bold|black|heavy|semibold|demi|^(?:[A-Z
 // reTeXText: the text fonts of Computer Modern and Latin Modern in their
 // built-in (OT1) encoding.
 var reTeXText = regexp.MustCompile(`^(?:[A-Z]{6}\+)?(?:CM|LM)(?:R|BX|TI|SL|SS|SSBX|SSI|TT|CSC|B|BXTI|DUNH|FIB|FF|U|VTT|ITT|SLTT|TEX|SSDC|SSQ|SSQI)\d+$`)
+
+// reTeXExtension: the math extension fonts of TeX (Computer Modern,
+// Latin Modern, the txfonts and pxfonts, esint), a subset prefix aside.
+// TeX sets their glyphs with the reference point at the top: a big
+// operator hangs below the point it is shown at.
+var reTeXExtension = regexp.MustCompile(`(?i)^(?:[A-Z]{6}\+)?(?:cmex|lmex|txex|pxex|esint|LMMathExtension)`)
+
+// reExtensionGlyph: the size variants and pieces only a math extension
+// font names ("summationtext", "integraldisplay", "parenleftBigg").
+var reExtensionGlyph = regexp.MustCompile(`(?:big|Big|bigg|Bigg|display|text)$`)
+
+// extensionGlyphs tells whether a font's glyph names are those of a
+// math extension font: a size variant of a symbol, or a piece of one.
+func extensionGlyphs(names map[uint32]string) bool {
+	for _, n := range names {
+		if rePiece.MatchString(n) || reExtensionGlyph.MatchString(n) && texGlyphRune(n) != 0 {
+			return true
+		}
+	}
+	return false
+}
 
 // simpleEnc is how a simple font's codes read by its encoding.
 type simpleEnc struct {

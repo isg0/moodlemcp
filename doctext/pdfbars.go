@@ -25,6 +25,9 @@ type textRun struct {
 	// used: a drawn bar has taken it into a group (a fraction or an
 	// overlined text), which is a run of its own from then on.
 	used bool
+	// hang: a glyph of a math extension font, shown at its top (y is no
+	// baseline: pfont.hang).
+	hang bool
 }
 
 // bar is a thin straight line the page draws, as a filled rectangle or
@@ -54,7 +57,7 @@ func upright(m [6]float64) bool {
 
 // addRun keeps the text the current string wrote to the line from byte
 // start on, shown from x0 at baseline y in a font of height h.
-func (p *pageText) addRun(start int, x0, y, h float64) {
+func (p *pageText) addRun(start int, x0, y, h float64, hang bool) {
 	s := p.cur.String()
 	if start > len(s) || len(p.runs) >= maxRuns {
 		return
@@ -65,7 +68,7 @@ func (p *pageText) addRun(start int, x0, y, h float64) {
 	if trimmed = strings.TrimRightFunc(trimmed, unicode.IsSpace); trimmed == "" {
 		return
 	}
-	p.runs = append(p.runs, textRun{line: len(p.lines), at: start, text: trimmed, x0: min(x0, p.x), x1: max(x0, p.x), y: y, h: h})
+	p.runs = append(p.runs, textRun{line: len(p.lines), at: start, text: trimmed, x0: min(x0, p.x), x1: max(x0, p.x), y: y, h: h, hang: hang})
 }
 
 // endRuns places the runs of the line just ended: lead bytes were
@@ -364,16 +367,20 @@ func (p *pageText) move(from, to int) {
 }
 
 // dropEmptyLines removes the lines bars emptied, with their heights,
-// baselines and faces.
+// baselines and faces, and makes the single spaces of the lines they
+// changed; the runs follow their lines.
 func (p *pageText) dropEmptyLines() {
 	keep := 0
+	to := make([]int, len(p.lines))
 	for i, t := range p.lines {
+		to[i] = -1
 		if t = strings.TrimSpace(t); t == "" {
 			continue
 		}
 		if p.edited[i] {
-			t = strings.Join(strings.Fields(t), " ")
+			t = p.singleSpaces(i)
 		}
+		to[i] = keep
 		p.lines[keep] = t
 		if i < len(p.heights) && i < len(p.ys) && i < len(p.bolds) {
 			p.heights[keep], p.ys[keep], p.bolds[keep] = p.heights[i], p.ys[i], p.bolds[i]
@@ -381,7 +388,42 @@ func (p *pageText) dropEmptyLines() {
 		keep++
 	}
 	p.lines = p.lines[:keep]
+	for i := range p.runs {
+		if r := &p.runs[i]; r.line >= 0 && r.line < len(to) {
+			r.line = to[r.line]
+		}
+	}
+	p.edited = nil
 	p.heights, p.ys, p.bolds = p.heights[:min(keep, len(p.heights))], p.ys[:min(keep, len(p.ys))], p.bolds[:min(keep, len(p.bolds))]
+}
+
+// singleSpaces is line i's text with its spaces made single and
+// trimmed (strings.Fields); its runs move with their text.
+func (p *pageText) singleSpaces(i int) string {
+	raw := p.lines[i]
+	var b strings.Builder
+	to := make([]int, len(raw)+1)
+	space := false
+	for k, c := range raw {
+		to[k] = b.Len()
+		if unicode.IsSpace(c) {
+			space = b.Len() > 0
+			continue
+		}
+		if space {
+			b.WriteByte(' ')
+			to[k] = b.Len()
+			space = false
+		}
+		b.WriteRune(c)
+	}
+	to[len(raw)] = b.Len()
+	for k := range p.runs {
+		if r := &p.runs[k]; r.line == i && r.at >= 0 && r.at <= len(raw) {
+			r.at = to[r.at]
+		}
+	}
+	return b.String()
 }
 
 // wrapPart is a fraction's part or an overlined text: as it is when it

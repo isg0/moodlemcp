@@ -345,6 +345,20 @@ The first public release.
 - Capital letters of TeX's symbol fonts (cmsy, lmsy, rsfs), which is how
   `\mathcal` sets them, read as script capitals ("𝒢_n", "ℋ"). Markdown
   sidecars are written again.
+- Scripts in PDF text nest to any depth, each level with its own
+  baseline and size: "2^{n^{2}}", "e^{x_{i}}", "a_{i_{j}}", a subscript
+  and a superscript of one base read "x_{i}^{2}", and primes read "f'",
+  "g''(t)". A footnote mark, an ordinal ("2^{nd}"), a chemical formula
+  and a drop cap stay what they were.
+- Big operators read with their limits: a sum, product, integral, union
+  or a named operator ("lim", "max") takes the small text centered over
+  and under it as "∑_{i=1}^{n}", "⋃_{n} 𝒢_{n}", "lim_{n→∞}", limits in
+  rows as "∑_{i<m \\ 0<j<n}", and an integral its limits beside it as
+  "∫_{a}^{b}". TeX's extension fonts are known by name and glyph names,
+  other fonts' operators by their size against the text; all distances
+  are measured in the operator's size. Big delimiters and radical signs
+  of those fonts stay in the line of the formula. Markdown sidecars are
+  written again.
 - LaTeXiT payloads that figure programs write into a formula's label
   (`<latexit sha1_base64="...">AAAB...</latexit>`) and other base64 runs
   of 120 characters or more leave PDF text; invisible text, such as the

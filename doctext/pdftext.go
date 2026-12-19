@@ -42,12 +42,19 @@ type pageText struct {
 	x, y float64
 	have bool
 	// lineH is the font height of the current line's own text (not its
-	// scripts); script is +1 inside a superscript, -1 inside a
-	// subscript; moved: Td, Tm or T* moved the text since the last
-	// string.
-	lineH  float64
-	script int
-	moved  bool
+	// scripts); levels are the scripts open, innermost last; hung: a
+	// glyph of an extension font began the line, so y is that glyph's
+	// top and the baseline is not known yet; hangBase is the last such
+	// glyph while its scripts may follow, pendHang the one being shown;
+	// moved: Td, Tm or T* moved the text since the last string.
+	lineH    float64
+	levels   []scriptLevel
+	hung     bool
+	hangBase *hangGlyph
+	pendHang *hangGlyph
+	moved    bool
+	// hang: the string being shown hangs below its point (pfont.hang).
+	hang bool
 	// heights holds the lineH of each line of lines, ys its baseline.
 	heights, ys []float64
 	// bolds tells for each line of lines whether all of its text is set
@@ -110,7 +117,7 @@ func (p *pageText) fontHeight() float64 {
 
 // newline ends the current line.
 func (p *pageText) newline() {
-	p.closeScript()
+	p.closeTo(0)
 	raw := negate(p.cur.String())
 	t := strings.TrimSpace(raw)
 	p.cur.Reset()
@@ -121,149 +128,7 @@ func (p *pageText) newline() {
 		p.bolds = append(p.bolds, !p.thin)
 	}
 	p.endRuns(len(raw)-len(strings.TrimLeftFunc(raw, unicode.IsSpace)), t != "")
-	p.lineH, p.thin = 0, false
-}
-
-// closeScript ends a superscript or subscript (an empty one is dropped).
-func (p *pageText) closeScript() {
-	if p.script == 0 {
-		return
-	}
-	p.script = 0
-	s := p.cur.String()
-	if t := strings.TrimRight(s, " "); strings.HasSuffix(t, "^{") || strings.HasSuffix(t, "_{") {
-		p.cur.Reset()
-		p.cur.WriteString(t[:len(t)-2])
-		if len(t) < len(s) {
-			p.cur.WriteByte(' ')
-		}
-		return
-	}
-	// A long run of several words is no script but text set smaller
-	// (a note, a caption): it stays plain text after a space.
-	if i := max(strings.LastIndex(s, "^{"), strings.LastIndex(s, "_{")); i >= 0 {
-		if run := strings.TrimSpace(s[i+2:]); utf8.RuneCountInString(run) > maxScriptRunes && strings.Contains(run, " ") {
-			left := strings.TrimRight(s[:i], " ")
-			p.cur.Reset()
-			p.cur.WriteString(left)
-			p.cur.WriteByte(' ')
-			p.cur.WriteString(s[i+2:])
-			p.shiftRuns(i+2, len(left)+1-(i+2))
-			return
-		}
-	}
-	// No spaces inside the braces: "RTT_{EST  }" is "RTT_{EST}".
-	i := max(strings.LastIndex(s, "^{"), strings.LastIndex(s, "_{")) + 2
-	run := strings.TrimSpace(s[i:])
-	p.cur.Reset()
-	p.cur.WriteString(s[:i] + run + "}")
-	p.shiftRuns(i, len(strings.TrimLeft(s[i:], " "))-len(s[i:]))
-	if strings.HasSuffix(s, " ") {
-		p.cur.WriteByte(' ')
-	}
-}
-
-// shiftRuns moves the runs of the current line that start at byte from
-// or later by delta bytes: the line's text before them changed.
-func (p *pageText) shiftRuns(from, delta int) {
-	for i := len(p.runs) - 1; i >= 0 && p.runs[i].line == len(p.lines); i-- {
-		if p.runs[i].at >= from {
-			p.runs[i].at += delta
-		}
-	}
-}
-
-// scriptBase is whether r can carry a script: not a symbol or emoji (a
-// lightning bolt beside a diagram label), nor a private-use glyph.
-func scriptBase(r rune) bool {
-	return !unicode.In(r, unicode.So, unicode.Sk, unicode.Sc, unicode.Co)
-}
-
-// Scripts: text set smaller (at most scriptSize of the line's height)
-// and raised by scriptMin to scriptMax of it, or lowered by scriptMin to
-// subMax, is a superscript or a subscript of the line when it starts
-// right after the text before it (at most scriptGap of the line's height
-// away, or overlapping by a little). Deeper lowered text lies below the
-// line (a caption under a table cell), and a run of several words over
-// maxScriptRunes characters is plain text set smaller.
-const (
-	scriptSize, scriptMin, scriptMax, subMax = 0.85, 0.12, 0.75, 0.45
-	scriptGap                                = 0.3
-	maxScriptRunes                           = 4
-)
-
-func (p *pageText) space() {
-	s := p.cur.String()
-	if s != "" && !strings.HasSuffix(s, " ") {
-		p.cur.WriteByte(' ')
-	}
-}
-
-// moveTo sets the text matrix; the next string decides between a new
-// line, a script, a word gap and nothing (place).
-func (p *pageText) moveTo(m [6]float64) {
-	p.tm = m
-	p.moved = true
-}
-
-// place decides where the text about to be shown goes: a new line (the
-// baseline moved by more than about half a line), a superscript or
-// subscript (smaller and a little raised or lowered), back from one, a
-// word gap after a move, or nothing.
-func (p *pageText) place() {
-	h := p.fontHeight()
-	d := p.onPage(p.tm)
-	moved := p.moved
-	p.moved = false
-	if !p.have {
-		p.y, p.have, p.lineH = d[5], true, h
-		return
-	}
-	dy := d[5] - p.y
-	base := p.lineH
-	switch {
-	case base > 0 && h <= base*scriptSize && (p.script != 0 || scriptBase(p.lastRune())) && p.scriptAt(dy, d[4]-p.x, base):
-		want := 1
-		if dy < 0 {
-			want = -1
-		}
-		if p.script != want {
-			p.closeScript()
-			if want > 0 {
-				p.cur.WriteString("^{")
-			} else {
-				p.cur.WriteString("_{")
-			}
-			p.script = want
-			return
-		}
-	case math.Abs(dy) > h*0.6:
-		p.newline()
-		p.y, p.lineH = d[5], h
-		return
-	default:
-		if p.script != 0 && math.Abs(dy) < base*scriptMin {
-			p.closeScript()
-		}
-		if p.script == 0 {
-			p.lineH = max(p.lineH, h)
-		}
-	}
-	if moved && (d[4]-p.x > h*0.15 || p.x-d[4] > h) {
-		p.space()
-	}
-}
-
-// scriptAt tells whether smaller text dy above the line's baseline
-// (below when negative) and gap after the text before it is a script of
-// a line of height base. Inside a script only the height counts: its
-// text goes on where the script's last glyph ended.
-func (p *pageText) scriptAt(dy, gap, base float64) bool {
-	up := math.Abs(dy)
-	if up < base*scriptMin || dy > 0 && up > base*scriptMax || dy < 0 && up > base*subMax {
-		return false
-	}
-	return p.script != 0 || gap >= -base*0.1 && gap <= base*scriptGap
+	p.lineH, p.thin, p.hung, p.hangBase = 0, false, false, nil
 }
 
 // show adds the text of a string and moves past it.
@@ -271,9 +136,12 @@ func (p *pageText) show(s []byte) {
 	if p.font == nil {
 		p.font = &pfont{codeLen: 1, dw: 0.5, spaceCode: 32}
 	}
+	p.glyphs = p.font.decode(s, p.glyphs[:0])
+	// TeX's radical sign hangs below the point it is shown at, as the
+	// glyphs of an extension font do.
+	p.hang = p.font.hang || p.font.texMath && len(p.glyphs) == 1 && p.glyphs[0].text == "√"
 	p.place()
 	start, at, h := p.cur.Len(), p.onPage(p.tm), p.fontHeight()
-	p.glyphs = p.font.decode(s, p.glyphs[:0])
 	if p.pendLig != "" {
 		p.resolveLigature()
 	}
@@ -297,8 +165,15 @@ func (p *pageText) show(s []byte) {
 		}
 		p.advance(w * p.th)
 	}
+	if g := p.pendHang; g != nil {
+		g.x1, p.hangBase, p.pendHang = p.x, g, nil
+		if len(p.glyphs) > 0 {
+			r, _ := utf8.DecodeRuneInString(p.glyphs[0].text)
+			g.opens = unicode.Is(unicode.Ps, r)
+		}
+	}
 	if upright(at) {
-		p.addRun(start, at[4], at[5], h)
+		p.addRun(start, at[4], at[5], h, p.hang)
 	}
 }
 
@@ -508,7 +383,7 @@ func (p *pageText) nextLine() {
 	p.tm = p.tlm
 	if p.have {
 		p.newline()
-		p.y, p.lineH = p.onPage(p.tm)[5], p.fontHeight()
+		p.startLine(p.onPage(p.tm)[5], p.fontHeight(), false)
 	}
 }
 
