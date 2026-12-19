@@ -358,8 +358,10 @@ The first public release.
   other fonts' operators by their size against the text; all distances
   are measured in the operator's size. Big delimiters and radical signs
   of those fonts stay in the line of the formula. Operators side by side
-  each take the limits centered on them ("∑_{k=2}^{4} ∏_{ℓ=1}^{3} kℓ").
-  Markdown sidecars are written again.
+  each take the limits centered on them ("∑_{k=2}^{4} ∏_{ℓ=1}^{3} kℓ"),
+  and an operator of a text font set up to three times larger than its
+  text keeps the text after it, not as a limit. Markdown sidecars and
+  the graph's file headings are read again.
 - A bar over part of one string (a root's vinculum over "3" of "3i") is
   placed: the string splits where a glyph ends at the bar's end, and a
   part that closes up with the text after it is set off: "√(3)i",

@@ -39,6 +39,9 @@ const (
 	opLarge, homeReach, homeMin, homeTol  = 1.2, 3.0, 0.5, 0.3
 	limSize, limGap, limInside, limCenter = scriptSize, 0.45, 0.15, 0.3
 	limReach                              = 1 + limGap
+	// opMax is how much larger than the text beside it an operator of
+	// another font may be set.
+	opMax = 3.0
 )
 
 // bigOps are the big operators of Unicode; hangOps are the glyphs an
@@ -389,7 +392,7 @@ func (p *pageText) lookOp(i int) (opLook, bool) {
 		// beside it, by opLarge, is measured against that text).
 		l.home = p.homeRun(i, op.y-homeTol*h, op.y+homeTol*h, h)
 		if l.home < 0 && !named {
-			if l.home = p.homeRun(i, op.y-homeTol*h, op.y+homeTol*h, limSize*h/opLarge); l.home >= 0 && op.h < opLarge*p.runs[l.home].h {
+			if l.home = p.homeRun(i, op.y-homeTol*h, op.y+homeTol*h, h/(opMax*limSize)); l.home >= 0 && op.h < opLarge*p.runs[l.home].h {
 				l.home = -1
 			}
 		}

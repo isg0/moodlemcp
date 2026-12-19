@@ -348,6 +348,21 @@ func scriptCases(s float64) []scriptCase {
 			p.txt(x+w+0.17*s, y0, s, "x holds")
 		}, []string{"so ∑_{i=1}^{n} x holds"})
 	}
+	// Set up to opMax times larger than its text, an operator with only
+	// an upper limit keeps the text after it as text, not as a lower
+	// limit beside it.
+	for _, big := range []float64{1.5, 2, 2.8} {
+		for _, drop := range []float64{0.3, 0.45} {
+			add(fmt.Sprintf("operator %gx the text %g", big, drop), func(p *mpage) {
+				x := p.txt(x0, y0, s, "so ")
+				size, y := big*s, y0-drop*s
+				fmt.Fprintf(&p.b, "BT /F3 %.3f Tf 1 0 0 1 %.3f %.3f Tm (\\345) Tj ET\n", size, x, y)
+				w := 0.713 * size
+				p.txt(x+w/2-width("n", ss)/2, y+0.8*size, ss, "n")
+				p.txt(x+w+0.17*s, y0, s, "x holds")
+			}, []string{"so ∑^{n} x holds"}, "_{")
+		}
+	}
 	add("named operator", func(p *mpage) {
 		p.txt(x0, y0+3*s, s, "Text before.")
 		x := p.txt(x0+4*s, y0, s, "so ")
