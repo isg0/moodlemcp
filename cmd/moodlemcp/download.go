@@ -116,7 +116,7 @@ func (d *downloadFlags) args() json.RawMessage {
 // folder's downloads folder.
 func downloadCommand(ctx context.Context, args []string, getenv env, stdout, stderr io.Writer) int {
 	var d downloadFlags
-	cfg, err := loadConfigWith(args, getenv, d.define)
+	cfg, err := loadConfigWith(ctx, args, getenv, d.define)
 	if errors.Is(err, flag.ErrHelp) {
 		usage(stdout)
 		return 0

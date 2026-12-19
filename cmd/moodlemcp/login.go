@@ -98,7 +98,7 @@ func loginCommand(ctx context.Context, args []string, getenv env, stdin io.Reade
 	}
 	var store, username string
 	var browser, noOpen, paste bool
-	cfg, err := storeConfig(args, getenv, &store, &loginFlags{username: &username, browser: &browser, noOpen: &noOpen, paste: &paste})
+	cfg, err := storeConfig(ctx, args, getenv, &store, &loginFlags{username: &username, browser: &browser, noOpen: &noOpen, paste: &paste})
 	if err != nil {
 		return exitCode(err, stderr)
 	}

@@ -38,7 +38,7 @@ func TestDenyListsAddUp(t *testing.T) {
 	}
 	// A wrong name is reported with the setting it came from.
 	e["MOODLEMCP_DENY_TOOLS"] = "moodle_nope"
-	c, err := loadConfig([]string{"--config", path, "--deny-tools", "moodle_due"}, envOf(e), io.Discard)
+	c, err := loadConfig(t.Context(), []string{"--config", path, "--deny-tools", "moodle_due"}, envOf(e), io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}

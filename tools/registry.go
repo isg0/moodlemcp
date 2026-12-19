@@ -290,6 +290,10 @@ type Tool struct {
 	Handler      Handler
 	// Functions are the Moodle web service functions the tool may call.
 	Functions []string
+	// NoToken marks a host's tool that runs without the user's token, such
+	// as a sign-in: Call does not ask the Session for one, and the handler
+	// must not open a Moodle session. It cannot be a write tool.
+	NoToken bool
 	// args is InputSchema compiled by Add; Call checks the arguments
 	// against it before the handler runs.
 	args *argSchema
@@ -368,6 +372,9 @@ type Options struct {
 	Now func() time.Time
 	// Log receives operational messages, never tokens or content.
 	Log *slog.Logger
+	// NoTokenHint is added to the error of a call the Session has no token
+	// for, such as how the user signs in (a host with a sign-in tool).
+	NoTokenHint string
 }
 
 // Registry holds the tools. It is safe for concurrent use: Add may run
@@ -462,6 +469,9 @@ func New(client *moodle.Client, opts Options) (*Registry, error) {
 func (r *Registry) Add(t *Tool) error {
 	if t == nil || t.Name == "" || t.Handler == nil || t.InputSchema == nil {
 		return errors.New("tools: a tool needs a name, a schema and a handler")
+	}
+	if t.NoToken && t.AsksUser() {
+		return fmt.Errorf("tools: tool %s runs without a token and cannot write or ask", t.Name)
 	}
 	if t.Group == GroupWrite && (t.Annotations.ReadOnly || !t.Annotations.Destructive) {
 		return fmt.Errorf("tools: write tool %s must be destructive and not read-only", t.Name)
@@ -734,12 +744,19 @@ func (cr *callRun) do(ctx context.Context, args json.RawMessage, c Confirm) (a *
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	token, err := cr.s.Token(ctx)
-	if err != nil || token == "" {
-		if err != nil {
-			cr.r.opts.Log.DebugContext(ctx, "the session gave no token", "tool", cr.t.Name, "cause", fmt.Sprintf("%T", err))
+	var token string
+	if !cr.t.NoToken {
+		var err error
+		token, err = cr.s.Token(ctx)
+		if err != nil || token == "" {
+			if err != nil {
+				cr.r.opts.Log.DebugContext(ctx, "the session gave no token", "tool", cr.t.Name, "cause", fmt.Sprintf("%T", err))
+			}
+			if cr.r.opts.NoTokenHint != "" {
+				return cr.fail(inputError(errNoToken.Error()+": "+cr.r.opts.NoTokenHint), 0)
+			}
+			return cr.fail(errNoToken, 0)
 		}
-		return cr.fail(errNoToken, 0)
 	}
 	req := Request{Args: args, tool: cr.t, kit: cr.r.kit, roots: c.Roots}
 	var bind string

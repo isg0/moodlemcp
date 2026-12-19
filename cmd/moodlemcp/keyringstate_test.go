@@ -154,7 +154,7 @@ func TestASlowKeyringEndsTheStartWithAnError(t *testing.T) {
 		t.Errorf("start wait %v, command wait %v", keyringStartTimeout, keyringTimeout)
 	}
 	e := sessionEnv("https://moodle.example.org", writeStandIn(t, "secret-tool", "sleep 30 &\nsleep 30\n"))
-	c, err := loadConfig(nil, envOf(e), io.Discard)
+	c, err := loadConfig(t.Context(), nil, envOf(e), io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}

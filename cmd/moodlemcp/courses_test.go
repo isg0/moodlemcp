@@ -20,11 +20,11 @@ func TestCoursesFlagIsStrict(t *testing.T) {
 	isolate(t)
 	site := map[string]string{"MOODLE_URL": "https://moodle.example.org"}
 	for _, bad := range []string{"12abc", "1x", "0x10", "1e3", "", " ", ",", "1,,abc", "-1", "0", "99999999999999999999"} {
-		if c, err := loadConfig([]string{"--courses", bad}, envOf(site), io.Discard); err == nil {
+		if c, err := loadConfig(t.Context(), []string{"--courses", bad}, envOf(site), io.Discard); err == nil {
 			t.Errorf("--courses %q accepted: %v", bad, c.Courses)
 		}
 	}
-	c, err := loadConfig([]string{"--courses", " 7, 12 ,9223372036854775807"}, envOf(site), io.Discard)
+	c, err := loadConfig(t.Context(), []string{"--courses", " 7, 12 ,9223372036854775807"}, envOf(site), io.Discard)
 	if err != nil || !slices.Equal(c.Courses, []int64{7, 12, 9223372036854775807}) {
 		t.Errorf("good list: %v %v", c, err)
 	}
@@ -38,17 +38,17 @@ func TestCoursesConfigEmptyIsAnError(t *testing.T) {
 		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		_, err := loadConfig([]string{"--config", path}, envOf(nil), io.Discard)
+		_, err := loadConfig(t.Context(), []string{"--config", path}, envOf(nil), io.Discard)
 		if err == nil || !strings.Contains(err.Error(), "courses") {
 			t.Errorf("%s: %v", body, err)
 		}
 	}
 	_ = os.WriteFile(path, []byte(`{"site":"https://x.example.org","courses":[0]}`), 0o600)
-	if _, err := loadConfig([]string{"--config", path}, envOf(nil), io.Discard); err == nil {
+	if _, err := loadConfig(t.Context(), []string{"--config", path}, envOf(nil), io.Discard); err == nil {
 		t.Error("course id 0 in the config accepted")
 	}
 	_ = os.WriteFile(path, []byte(`{"site":"https://x.example.org"}`), 0o600)
-	if c, err := loadConfig([]string{"--config", path}, envOf(nil), io.Discard); err != nil || c.Courses != nil {
+	if c, err := loadConfig(t.Context(), []string{"--config", path}, envOf(nil), io.Discard); err != nil || c.Courses != nil {
 		t.Errorf("no courses key: %v %v", c, err)
 	}
 }

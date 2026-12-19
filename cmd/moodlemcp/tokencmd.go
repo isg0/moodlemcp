@@ -69,9 +69,9 @@ type loginFlags struct {
 
 // storeConfig reads the settings of a token command (the serve flags
 // plus --store and --force, and login's --username and --browser).
-func storeConfig(args []string, getenv env, store *string, lf *loginFlags) (*config, error) {
+func storeConfig(ctx context.Context, args []string, getenv env, store *string, lf *loginFlags) (*config, error) {
 	var force bool
-	cfg, err := loadConfigWith(args, getenv, func(fs *flag.FlagSet) {
+	cfg, err := loadConfigWith(ctx, args, getenv, func(fs *flag.FlagSet) {
 		fs.StringVar(store, "store", "", "where the token goes: keyring or file (default: the keyring when this system has one, else the default token file)")
 		fs.BoolVar(&force, "force", false, "token set and login: replace a token file that holds the token of another Moodle site")
 		if lf != nil {
@@ -98,7 +98,7 @@ func tokenCommand(ctx context.Context, args []string, getenv env, stdin io.Reade
 	}
 	sub, args := args[0], args[1:]
 	var store string
-	cfg, err := storeConfig(args, getenv, &store, nil)
+	cfg, err := storeConfig(ctx, args, getenv, &store, nil)
 	if err != nil {
 		return exitCode(err, stderr)
 	}

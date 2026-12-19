@@ -22,22 +22,22 @@ func TestDataDirSetting(t *testing.T) {
 	if err := os.WriteFile(cfgPath, []byte(`{"site":"https://x.example.org","dataDir":"/from/file"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c, err := loadConfig([]string{"--config", cfgPath}, envOf(nil), io.Discard)
+	c, err := loadConfig(t.Context(), []string{"--config", cfgPath}, envOf(nil), io.Discard)
 	if err != nil || c.DataDir != "/from/file" {
 		t.Fatalf("config file: %v %v", c, err)
 	}
-	c, _ = loadConfig([]string{"--config", cfgPath}, envOf(map[string]string{"MOODLEMCP_DATA_DIR": "/from/env"}), io.Discard)
+	c, _ = loadConfig(t.Context(), []string{"--config", cfgPath}, envOf(map[string]string{"MOODLEMCP_DATA_DIR": "/from/env"}), io.Discard)
 	if c.DataDir != "/from/env" {
 		t.Errorf("the environment wins over the file: %q", c.DataDir)
 	}
-	c, _ = loadConfig([]string{"--config", cfgPath, "--data-dir", "/from/flag"}, envOf(map[string]string{"MOODLEMCP_DATA_DIR": "/from/env"}), io.Discard)
+	c, _ = loadConfig(t.Context(), []string{"--config", cfgPath, "--data-dir", "/from/flag"}, envOf(map[string]string{"MOODLEMCP_DATA_DIR": "/from/env"}), io.Discard)
 	if c.DataDir != "/from/flag" {
 		t.Errorf("the flag wins: %q", c.DataDir)
 	}
 	if err := os.WriteFile(cfgPath, []byte(`{"site":"https://x.example.org","dataDir":3}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := loadConfig([]string{"--config", cfgPath}, envOf(nil), io.Discard); err == nil || !strings.Contains(err.Error(), `"dataDir" must be a text`) {
+	if _, err := loadConfig(t.Context(), []string{"--config", cfgPath}, envOf(nil), io.Discard); err == nil || !strings.Contains(err.Error(), `"dataDir" must be a text`) {
 		t.Errorf("dataDir of the wrong type: %v", err)
 	}
 }
@@ -46,7 +46,7 @@ func TestDataDirSetting(t *testing.T) {
 func appFor(t *testing.T, f *testmoodle.Fake, args ...string) (*app, error) {
 	t.Helper()
 	e := envOf(map[string]string{"MOODLE_URL": f.URL(), "MOODLE_TOKEN": testmoodle.Token})
-	cfg, err := loadConfig(append([]string{"--allow-private-site"}, args...), e, io.Discard)
+	cfg, err := loadConfig(t.Context(), append([]string{"--allow-private-site"}, args...), e, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -19,23 +19,23 @@ func TestSettingsAreValidated(t *testing.T) {
 	isolate(t)
 	site := map[string]string{"MOODLE_URL": "https://moodle.example.org"}
 	for _, args := range [][]string{{"--rate", "0"}, {"--rate", "-5"}, {"--log-level", "verbose"}, {"--log-level", "warning"}} {
-		if _, err := loadConfig(args, envOf(site), io.Discard); err == nil {
+		if _, err := loadConfig(t.Context(), args, envOf(site), io.Discard); err == nil {
 			t.Errorf("%v accepted", args)
 		}
 	}
-	if c, err := loadConfig([]string{"--log-level", "DEBUG", "--rate", "1"}, envOf(site), io.Discard); err != nil || c.RatePerMinute != 1 {
+	if c, err := loadConfig(t.Context(), []string{"--log-level", "DEBUG", "--rate", "1"}, envOf(site), io.Discard); err != nil || c.RatePerMinute != 1 {
 		t.Errorf("good settings refused: %v", err)
 	}
 	for _, v := range []string{"ture", "yes please", "2"} {
 		e := map[string]string{"MOODLE_URL": "https://moodle.example.org", "MOODLEMCP_ALLOW_WRITE": v}
-		if _, err := loadConfig(nil, envOf(e), io.Discard); err == nil || !strings.Contains(err.Error(), "MOODLEMCP_ALLOW_WRITE") {
+		if _, err := loadConfig(t.Context(), nil, envOf(e), io.Discard); err == nil || !strings.Contains(err.Error(), "MOODLEMCP_ALLOW_WRITE") {
 			t.Errorf("MOODLEMCP_ALLOW_WRITE=%q: %v", v, err)
 		}
 	}
 	//nolint:gocritic // mapKey: " false " tests that surrounding spaces are trimmed.
 	for v, want := range map[string]bool{"true": true, "TRUE": true, "1": true, "false": false, "0": false, "": false, " false ": false} {
 		e := map[string]string{"MOODLE_URL": "https://moodle.example.org", "MOODLEMCP_ALLOW_WRITE": v}
-		if c, err := loadConfig(nil, envOf(e), io.Discard); err != nil || c.AllowWrite != want {
+		if c, err := loadConfig(t.Context(), nil, envOf(e), io.Discard); err != nil || c.AllowWrite != want {
 			t.Errorf("MOODLEMCP_ALLOW_WRITE=%q: %v %v", v, c, err)
 		}
 	}
@@ -51,12 +51,12 @@ func TestConfigFileSettingsAreValidated(t *testing.T) {
 		`{"site":"https://x.example.org","logLevel":"loud"}`,
 	} {
 		_ = os.WriteFile(path, []byte(body), 0o600)
-		if _, err := loadConfig([]string{"--config", path}, envOf(nil), io.Discard); err == nil {
+		if _, err := loadConfig(t.Context(), []string{"--config", path}, envOf(nil), io.Discard); err == nil {
 			t.Errorf("%s accepted", body)
 		}
 	}
 	missing := filepath.Join(dir, "nope", "config.json")
-	_, err := loadConfig([]string{"--config", missing}, envOf(nil), io.Discard)
+	_, err := loadConfig(t.Context(), []string{"--config", missing}, envOf(nil), io.Discard)
 	if err == nil || err.Error() != "the config file "+missing+" does not exist (--config)" {
 		t.Errorf("missing config: %v", err)
 	}

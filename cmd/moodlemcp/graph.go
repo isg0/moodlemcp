@@ -83,7 +83,7 @@ func graphCommand(ctx context.Context, args []string, getenv env, stdout, stderr
 	}
 	sub := args[0]
 	var g graphFlags
-	cfg, err := loadConfigWith(args[1:], getenv, g.define)
+	cfg, err := loadConfigWith(ctx, args[1:], getenv, g.define)
 	if errors.Is(err, flag.ErrHelp) {
 		usage(stdout)
 		return 0

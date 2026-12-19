@@ -28,24 +28,27 @@ using now. Follow the README there; do it all yourself, and stop only for
 the sign-in.
 
 1. Claude Code: run `claude plugin marketplace add isg0/moodlemcp` and
-   `claude plugin install moodlemcp@moodlemcp`; it needs no binary.
+   `claude plugin install moodlemcp@moodlemcp`; it needs no binary. Tell
+   me to enter only the site address in the plugin's settings (/plugin,
+   Installed, moodlemcp, Configure options) and to leave the token fields
+   empty.
    Any other agent: download the binary for my system and CPU
    (moodlemcp-<linux|darwin|windows>-<amd64|arm64>[.exe]) and SHA256SUMS
    from the latest release at https://github.com/isg0/moodlemcp/releases,
-   check the binary against SHA256SUMS, and put it as `moodlemcp` into a
+   check the binary against SHA256SUMS, put it as `moodlemcp` into a
    folder on my PATH (~/.local/bin, or %LOCALAPPDATA%\Programs\moodlemcp
-   on Windows).
-2. Sign-in: ask me to run `moodlemcp login --browser --site
-   https://moodle.example.org` in my own terminal (with Claude Code, the
-   plugin's binary is under ~/.claude/plugins/data/, or download it as in
-   step 1). It stores the token and the site. Never ask me for my password
-   or token in the chat, and never read the token file or the keyring.
-3. Register the server with this agent as an MCP server named "moodle"
-   that runs the binary with no arguments (Codex: `codex mcp add moodle --
-   <path>`; other clients: the README's "Other MCP clients"). With the
-   Claude Code plugin, leave every plugin setting empty.
-4. Check: `moodlemcp check` must name my site; then tell me to restart the
-   agent or reload its MCP servers, and try "what is due this week?".
+   on Windows), and register it with this agent as an MCP server named
+   "moodle" that runs the binary with no arguments and the environment
+   variable MOODLE_URL set to my site (Codex: `codex mcp add moodle --env
+   MOODLE_URL=<site> -- <path>`; other clients: the README's "Other MCP
+   clients").
+2. Tell me to restart the agent or reload its MCP servers, then to ask
+   "log me in to Moodle": the moodle_login tool opens Moodle's sign-in
+   page in my browser and stores the token and the site. If it answers
+   use_terminal (macOS), ask me to run the command it names in my own
+   terminal. Never ask me for my password, token or the link in the chat,
+   and never read the token file or the keyring.
+3. Try "what is due this week?".
 Leave writes off unless I ask for them.
 ```
 
@@ -59,14 +62,20 @@ binary for your system and checks it):
    /plugin install moodlemcp@moodlemcp
    ```
 
-2. Fill in the settings Claude Code asks for: your Moodle's address and
-   your token (in Moodle: profile menu, **Preferences**, **Security keys**,
-   the key of the **Moodle mobile web service**). If moodlemcp is already
-   set up on this computer (`moodlemcp login`), leave every field empty:
-   the plugin finds the site and the token on its own. The **Data folder**
-   is optional; name one for downloads and the course graph.
+2. Enter your Moodle's address in the plugin's settings and leave the two
+   token fields empty. If moodlemcp is already set up on this computer
+   (`moodlemcp login`), leave every field empty: the plugin finds the site
+   and the token on its own. The **Data folder** is optional; name one for
+   downloads and the course graph.
 
-3. Run `/mcp`: the server shows up as `plugin:moodlemcp:moodle`. All
+3. Ask Claude "log me in to Moodle". The `moodle_login` tool opens Moodle's
+   sign-in page in your browser, single sign-on included; sign in and allow
+   the browser to open the `moodlemcp://` link. The token is stored like
+   `moodlemcp login` stores it, and every tool works without a restart. On
+   macOS, run the `moodlemcp login --browser` command it names in a
+   terminal instead.
+
+4. Run `/mcp`: the server shows up as `plugin:moodlemcp:moodle`. All
    settings: [Install as a Claude Code plugin](#install-as-a-claude-code-plugin).
 
 **For any other MCP client:**
@@ -161,8 +170,8 @@ When you enable the plugin, Claude Code asks for:
 | Setting | What to enter |
 | --- | --- |
 | Moodle site URL | The base address of your Moodle, such as `https://moodle.example.org`. Leave empty if `moodlemcp login` or `moodlemcp token set` saved it, or the config file names it |
-| Moodle token file | A file holding your token, readable only by you (`chmod 600`). Leave empty if you enter the token instead |
-| Moodle token | The token itself; Claude Code keeps it in its credential store. Leave empty if you use a token file |
+| Moodle token file | Optional. A file holding your token, readable only by you (`chmod 600`). Most people leave it empty and sign in with `moodle_login` |
+| Moodle token | Optional, only if you copy your key from Moodle's **Security keys** page; Claude Code keeps it in its credential store. Leave empty to sign in with `moodle_login` (sites with single sign-on often have no such page) |
 | Data folder | An existing folder moodlemcp may write to: downloads go there and the course graph lives there. Leave empty to use `dataDir` from the config file; without either, downloads ask for a folder and the graph tools are off |
 | Allow writes | Off by default. See [Security model](#security-model) |
 | Tools | Offer only these tools: tool names or the groups `read`, `discovery`, `teach`, `write`, comma-separated. Empty: every tool |
@@ -172,7 +181,12 @@ Every setting is optional. An empty one means "use what moodlemcp is
 already set up with": the site and the token that `moodlemcp login` or
 `moodlemcp token set` stored ([Get a Moodle token](#get-a-moodle-token)),
 and the config file ([Configuration](#configuration)). So after a
-`moodlemcp login` on this computer, leave every field empty. Change the
+`moodlemcp login` on this computer, leave every field empty. Without a
+token the server starts all the same: the tools say to sign in, and
+`moodle_login` does it in the browser
+([docs/login.md](docs/login.md#from-the-chat-moodle_login)). With no site
+anywhere, moodlemcp takes the one site a stored login is for
+([docs/login.md](docs/login.md#finding-the-site)). Change the
 settings later under `/plugin`, Installed, moodlemcp, **Configure
 options**, or in `/config`.
 
@@ -470,6 +484,14 @@ name only, live, never stored:
 | `moodle_read_file` | One course file as text: PDF, Word, slides with speaker notes, spreadsheets, OpenDocument, HTML, code, LaTeX, notebooks, archives and more. Large files come as an outline first, then in parts; chosen PDF pages (diagrams, scans) can come as a small PDF to look at. See [docs/reading-files.md](docs/reading-files.md) |
 | `moodle_search` | Words in your courses: descriptions, text blocks, sections, activities, pages, forum discussions and file names; with `includeFiles` also inside files. Case, accents and written-out umlauts do not matter |
 
+**Sign-in** (stdio only): `moodle_login` opens Moodle's sign-in page in the
+browser and takes the token from the link Moodle hands back, as
+`moodlemcp login --browser` does; it never asks for a password, token or
+link in the chat. It stays offered after a sign-in to renew an expired
+token, also when Tools limits the list (only naming it in Denied tools
+hides it). See
+[docs/login.md](docs/login.md#from-the-chat-moodle_login).
+
 **Discovery** (group `discovery`): `moodle_list_functions` shows the site,
 your account, the setup and the Moodle functions you can use (every
 function the token may call with `detail: "full"` or a `filter`).
@@ -700,7 +722,7 @@ moodlemcp does not use MCP sampling
 ```sh
 scripts/check.sh          # all checks: fmt, lint, tests, script linters, vulnerabilities, secrets, licenses, release age
 scripts/check.sh doctor   # which programs the steps need, and which are missing
-scripts/release.sh v1.0.2 # all release binaries into dist/
+scripts/release.sh v1.0.3 # all release binaries into dist/
 ```
 
 `scripts/check.sh` formats (shell syntax too), lints, runs the tests with

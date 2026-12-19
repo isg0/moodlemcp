@@ -18,7 +18,7 @@ import (
 // offered is the names of the tools the app's policy offers.
 func offered(t *testing.T, args []string, e map[string]string) []string {
 	t.Helper()
-	c, err := loadConfig(args, envOf(e), io.Discard)
+	c, err := loadConfig(t.Context(), args, envOf(e), io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestToolsNamesAreChecked(t *testing.T) {
 	path := filepath.Join(dir, "c.json")
 	for _, body := range []string{`{"site":"https://x.example.org","tools":[]}`, `{"site":"https://x.example.org","denyTools":"moodle_due"}`} {
 		_ = os.WriteFile(path, []byte(body), 0o600)
-		if _, err := loadConfig([]string{"--config", path}, envOf(nil), io.Discard); err == nil {
+		if _, err := loadConfig(t.Context(), []string{"--config", path}, envOf(nil), io.Discard); err == nil {
 			t.Errorf("%s accepted", body)
 		}
 	}

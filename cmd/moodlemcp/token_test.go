@@ -43,8 +43,14 @@ while [ $# -gt 0 ]; do
 done
 f="$STORE/$(printf %s "$key" | od -An -tx1 | tr -d ' \n')"
 case $cmd in
-store) cat > "$f" ;;
+store) cat > "$f"; printf '%s' "$key" > "$f.site" ;;
 lookup) [ -s "$f" ] || exit 1; cat "$f" ;;
+search)
+	for s in "$STORE"/*.site; do
+		[ -s "${s%.site}" ] || continue
+		printf '[/org/freedesktop/secrets/collection/login/1]\nlabel = moodlemcp\nsecret = %s\n' "$(cat "${s%.site}")"
+		printf 'attribute.service = moodlemcp\nattribute.site = %s\n' "$(cat "$s")" >&2
+	done ;;
 clear) : > "$f" ;;
 *) exit 2 ;;
 esac
@@ -327,7 +333,7 @@ func TestListFunctionsNamesTheTokenSource(t *testing.T) {
 	if code, _, errs := runCmd(t, []string{"token", "set", "--allow-private-site"}, e, testmoodle.Token); code != 0 {
 		t.Fatal(errs)
 	}
-	c, err := loadConfig([]string{"--allow-private-site", "--allow-write", "--deny-tools", "moodle_forum_post"}, envOf(e), io.Discard)
+	c, err := loadConfig(t.Context(), []string{"--allow-private-site", "--allow-write", "--deny-tools", "moodle_forum_post"}, envOf(e), io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -55,14 +55,14 @@ func TestLimitsHoldOnBothSides(t *testing.T) {
 	if err := os.WriteFile(cfg, []byte(`{"site":"https://x.example.org","ratePerMinute":1,"courses":[1]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if c, err := loadConfig([]string{"--config", cfg}, envOf(nil), io.Discard); err != nil || c.RatePerMinute != 1 {
+	if c, err := loadConfig(t.Context(), []string{"--config", cfg}, envOf(nil), io.Discard); err != nil || c.RatePerMinute != 1 {
 		t.Errorf("ratePerMinute 1 and course 1: %v", err)
 	}
 	for _, c := range []struct {
 		flag string
 		ok   bool
 	}{{"--rate=1", true}, {"--rate=0", false}, {"--max-output=10000", true}, {"--max-output=9999", false}} {
-		if _, err := loadConfig([]string{"--site", "https://x.example.org", c.flag}, envOf(nil), io.Discard); (err == nil) != c.ok {
+		if _, err := loadConfig(t.Context(), []string{"--site", "https://x.example.org", c.flag}, envOf(nil), io.Discard); (err == nil) != c.ok {
 			t.Errorf("%s: %v", c.flag, err)
 		}
 	}

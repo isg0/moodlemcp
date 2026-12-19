@@ -4,6 +4,28 @@ All notable changes to moodlemcp are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [1.0.3] - 2026-12-19
+
+### Added
+
+- `moodle_login` signs in from the chat: it opens Moodle's sign-in page in
+  the browser, single sign-on included, and takes the token from the link
+  Moodle hands back, like `moodlemcp login --browser`. The token is stored
+  as `login` stores it and used at once, without a restart. It never asks
+  for a password, token or link in the chat; on macOS it names the
+  terminal command instead. Over stdio only.
+- With no site setting, moodlemcp takes the one site a stored login is for
+  (a token file's site line, or the keyring entries on Linux and the BSDs)
+  and saves it in the config file. Tokens for several sites are an error
+  that lists them.
+
+### Changed
+
+- Serving over stdio, the server starts without a token: the tools say to
+  sign in with `moodle_login` instead of the server failing to start.
+- The plugin's two token settings are marked optional; the quick start and
+  the setup prompt sign in with "log me in to Moodle".
+
 ## [1.0.2] - 2026-12-19
 
 ### Added

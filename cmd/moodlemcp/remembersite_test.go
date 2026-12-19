@@ -35,7 +35,7 @@ func TestTokenSetRemembersTheSite(t *testing.T) {
 		t.Errorf("config file mode %v", st.Mode().Perm())
 	}
 	// No site anywhere but the file now: the run finds site and token.
-	c, err := loadConfig([]string{"--allow-private-site"}, envOf(map[string]string{}), nil)
+	c, err := loadConfig(t.Context(), []string{"--allow-private-site"}, envOf(map[string]string{}), nil)
 	if err != nil || c.Site != f.URL() {
 		t.Fatalf("a run without a site setting: %v %+v", err, c)
 	}

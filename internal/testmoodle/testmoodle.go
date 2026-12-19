@@ -121,6 +121,9 @@ type Fake struct {
 	Requests    int
 	Writes      []Write
 	BatchOrders [][]string
+	// AlsoToken, when set, is taken like Token: a token in Moodle's own
+	// form (32 hex characters), as a browser sign-in hands over.
+	AlsoToken string
 	// Data per function family (seeded by New; tests may change it under
 	// Lock).
 	Courses      []map[string]any
@@ -374,7 +377,7 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, o.Body)
 		return
 	}
-	if form.Get("wstoken") != Token {
+	if tok := form.Get("wstoken"); tok != Token && (f.AlsoToken == "" || tok != f.AlsoToken) {
 		f.Calls[fn]++
 		writeJSON(w, map[string]any{"exception": "moodle_exception", "errorcode": "invalidtoken", "message": "Invalid token - token not found"})
 		return

@@ -1,7 +1,7 @@
 {
   "name": "moodlemcp",
   "displayName": "Moodle (moodlemcp)",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Live access to your own Moodle through the Moodle web service, read-only by default: courses, contents and course files, search, assignments, grades, calendar, forums, notifications and more, plus study prompts.",
   "author": { "name": "Alexander Butenschön" },
   "repository": "https://github.com/isg0/moodlemcp",
@@ -16,14 +16,14 @@
     },
     "token_file": {
       "type": "file",
-      "title": "Moodle token file",
-      "description": "A file that holds your Moodle web service token and is readable only by you (chmod 600). Leave empty when you enter the token below, or leave both empty to use the token moodlemcp login or moodlemcp token set stored (keyring or default token file).",
+      "title": "Moodle token file (optional)",
+      "description": "Optional; most people leave it empty and ask Claude \"log me in to Moodle\", which signs in in the browser. A file that holds your Moodle web service token and is readable only by you (chmod 600). Empty, moodlemcp uses the token moodle_login, moodlemcp login or moodlemcp token set stored.",
       "default": ""
     },
     "moodle_token": {
       "type": "string",
-      "title": "Moodle token",
-      "description": "Your Moodle web service token (Moodle: profile, Preferences, Security keys, the Moodle mobile web service key). Stored in Claude Code's credential store. Leave empty when you use a token file or the token moodlemcp login stored.",
+      "title": "Moodle token (optional)",
+      "description": "Optional, only if you copy your key from Moodle (profile, Preferences, Security keys, the Moodle mobile web service key); sites with single sign-on often have no such page. Leave empty and ask Claude \"log me in to Moodle\": it signs in in the browser and stores the token. Kept in Claude Code's credential store.",
       "sensitive": true,
       "default": ""
     },

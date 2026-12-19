@@ -74,21 +74,21 @@ func TestConfigPrecedence(t *testing.T) {
 		}
 	}
 	write(`{"site":"https://file.example.org","tokenFile":"` + filepath.ToSlash(tf) + `","allowWrite":true,"courses":[12],"ratePerMinute":5}`)
-	c, err := loadConfig([]string{"--config", cfgPath}, envOf(nil), io.Discard)
+	c, err := loadConfig(t.Context(), []string{"--config", cfgPath}, envOf(nil), io.Discard)
 	if err != nil || c.Site != "https://file.example.org" || !c.AllowWrite || c.RatePerMinute != 5 || len(c.Courses) != 1 {
 		t.Fatalf("file: %+v %v", c, err)
 	}
 	if tok, err := c.token(); err != nil || tok != testmoodle.Token {
 		t.Fatalf("token file: %v", err)
 	}
-	c, _ = loadConfig([]string{"--config", cfgPath}, envOf(map[string]string{"MOODLE_URL": "https://env.example.org", "MOODLE_TOKEN": "envtoken-123456"}), io.Discard)
+	c, _ = loadConfig(t.Context(), []string{"--config", cfgPath}, envOf(map[string]string{"MOODLE_URL": "https://env.example.org", "MOODLE_TOKEN": "envtoken-123456"}), io.Discard)
 	if c.Site != "https://env.example.org" {
 		t.Errorf("env over file: %s", c.Site)
 	}
 	if tok, _ := c.token(); tok != "envtoken-123456" {
 		t.Error("MOODLE_TOKEN does not win over the file's tokenFile")
 	}
-	c, _ = loadConfig([]string{"--config", cfgPath, "--site", "https://flag.example.org", "--allow-write=false", "--courses", "1, 2", "--token-file", tf},
+	c, _ = loadConfig(t.Context(), []string{"--config", cfgPath, "--site", "https://flag.example.org", "--allow-write=false", "--courses", "1, 2", "--token-file", tf},
 		envOf(map[string]string{"MOODLE_URL": "https://env.example.org", "MOODLE_TOKEN": "envtoken-123456"}), io.Discard)
 	if c.Site != "https://flag.example.org" || c.AllowWrite || len(c.Courses) != 2 {
 		t.Errorf("flags over env: %+v", c)
@@ -100,31 +100,31 @@ func TestConfigPrecedence(t *testing.T) {
 		t.Error("config prints a token")
 	}
 	// The default path is used without --config.
-	c, err = loadConfig(nil, envOf(nil), io.Discard)
+	c, err = loadConfig(t.Context(), nil, envOf(nil), io.Discard)
 	if runtime.GOOS == "linux" && (err != nil || c.Site != "https://file.example.org") {
 		t.Errorf("default config path: %v %v", c, err)
 	}
 	write(`{"site":"https://x.example.org","token":"abcdefgh123"}`)
-	if _, err := loadConfig([]string{"--config", cfgPath}, envOf(nil), io.Discard); err == nil || !strings.Contains(err.Error(), "must not hold a token") || strings.Contains(err.Error(), "abcdefgh123") {
+	if _, err := loadConfig(t.Context(), []string{"--config", cfgPath}, envOf(nil), io.Discard); err == nil || !strings.Contains(err.Error(), "must not hold a token") || strings.Contains(err.Error(), "abcdefgh123") {
 		t.Errorf("token in config: %v", err)
 	}
 	write(`{"site":"https://x.example.org","unknown":1}`)
-	if _, err := loadConfig([]string{"--config", cfgPath}, envOf(nil), io.Discard); err == nil {
+	if _, err := loadConfig(t.Context(), []string{"--config", cfgPath}, envOf(nil), io.Discard); err == nil {
 		t.Error("unknown key accepted")
 	}
 	write(`[1]`)
-	if _, err := loadConfig([]string{"--config", cfgPath}, envOf(nil), io.Discard); err == nil {
+	if _, err := loadConfig(t.Context(), []string{"--config", cfgPath}, envOf(nil), io.Discard); err == nil {
 		t.Error("non-object accepted")
 	}
-	if _, err := loadConfig([]string{"--config", filepath.Join(dir, "none.json")}, envOf(nil), io.Discard); err == nil {
+	if _, err := loadConfig(t.Context(), []string{"--config", filepath.Join(dir, "none.json")}, envOf(nil), io.Discard); err == nil {
 		t.Error("a missing explicit config is ignored")
 	}
 	write(`{}`)
-	if _, err := loadConfig([]string{"--config", cfgPath}, envOf(nil), io.Discard); err == nil || !strings.Contains(err.Error(), "no Moodle site") {
+	if _, err := loadConfig(t.Context(), []string{"--config", cfgPath}, envOf(nil), io.Discard); err == nil || !strings.Contains(err.Error(), "no Moodle site") {
 		t.Errorf("no site: %v", err)
 	}
 	for _, bad := range [][]string{{"--courses", "x"}, {"--courses", "-3"}, {"extra"}, {"--nope"}} {
-		if _, err := loadConfig(append([]string{"--config", cfgPath}, bad...), envOf(nil), io.Discard); err == nil {
+		if _, err := loadConfig(t.Context(), append([]string{"--config", cfgPath}, bad...), envOf(nil), io.Discard); err == nil {
 			t.Errorf("accepted %v", bad)
 		}
 	}
@@ -211,7 +211,9 @@ func TestServeStdioInProcess(t *testing.T) {
 	if strings.Contains(errb.String()+out, testmoodle.Token) {
 		t.Error("token in output")
 	}
-	if code, _, errs := runCmd(t, []string{"--allow-private-site"}, map[string]string{"MOODLE_URL": f.URL()}, ""); code != 2 || !strings.Contains(errs, "no Moodle token") {
+	// Without a token "check" fails; serving over stdio starts and offers
+	// moodle_login (signin_test.go).
+	if code, _, errs := runCmd(t, []string{"check", "--allow-private-site"}, map[string]string{"MOODLE_URL": f.URL()}, ""); code != 2 || !strings.Contains(errs, "no Moodle token") {
 		t.Errorf("no token: %d %s", code, errs)
 	}
 }

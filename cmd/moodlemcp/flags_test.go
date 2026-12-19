@@ -16,15 +16,15 @@ func TestMaxOutputFlag(t *testing.T) {
 	isolate(t)
 	site := envOf(map[string]string{"MOODLE_URL": "https://moodle.example.org"})
 	for _, v := range []string{"9999", "0", "-1", "lots"} {
-		if _, err := loadConfig([]string{"--max-output", v}, site, io.Discard); err == nil || !strings.Contains(err.Error(), "max-output") {
+		if _, err := loadConfig(t.Context(), []string{"--max-output", v}, site, io.Discard); err == nil || !strings.Contains(err.Error(), "max-output") {
 			t.Errorf("--max-output %s: %v", v, err)
 		}
 	}
-	c, err := loadConfig([]string{"--max-output", "120000"}, site, io.Discard)
+	c, err := loadConfig(t.Context(), []string{"--max-output", "120000"}, site, io.Discard)
 	if err != nil || c.MaxOutput != 120_000 {
 		t.Fatalf("--max-output 120000: %v", err)
 	}
-	if c, _ := loadConfig(nil, site, io.Discard); c.MaxOutput != 0 {
+	if c, _ := loadConfig(t.Context(), nil, site, io.Discard); c.MaxOutput != 0 {
 		t.Errorf("default max output %d, want 0 (the registry's default)", c.MaxOutput)
 	}
 }
@@ -53,7 +53,7 @@ func TestConfigDecodeErrorsAreFixedTexts(t *testing.T) {
 		`{"site":"https://x.example.org","MARKEDVAL":1}`:            "has an unknown key; the keys are site, tokenFile",
 	} {
 		_ = os.WriteFile(path, []byte(body), 0o600)
-		_, err := loadConfig([]string{"--config", path}, envOf(nil), io.Discard)
+		_, err := loadConfig(t.Context(), []string{"--config", path}, envOf(nil), io.Discard)
 		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "MARKED") || strings.Contains(err.Error(), "Go ") {
 			t.Errorf("%s: %v, want %q", body, err, want)
 		}
@@ -64,12 +64,12 @@ func TestConfigDecodeErrorsAreFixedTexts(t *testing.T) {
 func TestAllowedHostFlag(t *testing.T) {
 	isolate(t)
 	site := envOf(map[string]string{"MOODLE_URL": "https://moodle.example.org"})
-	c, err := loadConfig([]string{"--allowed-host", "mcp.example.org", "--allowed-host", "Box.Local"}, site, io.Discard)
+	c, err := loadConfig(t.Context(), []string{"--allowed-host", "mcp.example.org", "--allowed-host", "Box.Local"}, site, io.Discard)
 	if err != nil || strings.Join(c.AllowedHosts, ",") != "mcp.example.org,box.local" {
 		t.Fatalf("--allowed-host: %v %v", c, err)
 	}
 	for _, bad := range []string{"", "a b", "x:80", "http://x"} {
-		if _, err := loadConfig([]string{"--allowed-host", bad}, site, io.Discard); err == nil || !strings.Contains(err.Error(), "--allowed-host") {
+		if _, err := loadConfig(t.Context(), []string{"--allowed-host", bad}, site, io.Discard); err == nil || !strings.Contains(err.Error(), "--allowed-host") {
 			t.Errorf("--allowed-host %q: %v", bad, err)
 		}
 	}

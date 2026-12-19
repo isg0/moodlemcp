@@ -165,12 +165,14 @@ func childEnv() []string {
 }
 
 // ran is what one run of the keyring tool gave: its stdout (capped), its
-// exit code, and whether it wrote to stderr. The stderr text itself is
-// never kept or shown.
+// exit code, and whether it wrote to stderr. The stderr text is kept
+// (capped) only for sites, which reads entry attributes from it; it is
+// never shown.
 type ran struct {
-	out    []byte
-	code   int
-	stderr bool
+	out     []byte
+	code    int
+	stderr  bool
+	errText []byte
 }
 
 // run runs the keyring tool with stdin. The error is a fixed one when the
@@ -192,12 +194,12 @@ func (k *keyring) run(ctx context.Context, stdin string, args ...string) (ran, e
 		return ran{code: -1}, errCanceled
 	}
 	if ee, ok := errors.AsType[*exec.ExitError](err); ok {
-		return ran{out: out.Bytes(), code: ee.ExitCode(), stderr: errOut.buf.Len() > 0}, nil
+		return ran{out: out.Bytes(), code: ee.ExitCode(), stderr: errOut.buf.Len() > 0, errText: errOut.Bytes()}, nil
 	}
 	if err != nil {
 		return ran{code: -1}, errKeyringFailed
 	}
-	return ran{out: out.Bytes(), stderr: errOut.buf.Len() > 0}, nil
+	return ran{out: out.Bytes(), stderr: errOut.buf.Len() > 0, errText: errOut.Bytes()}, nil
 }
 
 // capped keeps the first maxKeyringOut+1 bytes written to it. The buffer

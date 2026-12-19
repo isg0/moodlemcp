@@ -103,7 +103,7 @@ func run(ctx context.Context, args []string, getenv env, stdin io.Reader, stdout
 		_, _ = fmt.Fprintf(stderr, "moodlemcp: unknown command %q (run \"moodlemcp help\")\n", cmd)
 		return 2
 	}
-	cfg, err := loadConfig(args, getenv, stderr)
+	cfg, err := loadConfig(ctx, args, getenv, stderr)
 	if errors.Is(err, flag.ErrHelp) {
 		usage(stdout)
 		return 0
@@ -116,6 +116,13 @@ func run(ctx context.Context, args []string, getenv env, stdin io.Reader, stdout
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "moodlemcp:", err)
 		return 2
+	}
+	// Serving over stdio, the server starts without a token too and
+	// offers moodle_login (signin.go): the browser is the local user's.
+	cfg.signIn = cmd == "serve" && cfg.HTTP == ""
+	cfg.desk = newDesktop(getenv)
+	if note := cfg.saveDetectedSite(); note != "" {
+		_, _ = fmt.Fprintln(stderr, note)
 	}
 	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: cfg.logLevel()}))
 	app, err := newApp(ctx, cfg, log)
@@ -242,7 +249,13 @@ func newApp(ctx context.Context, cfg *config, log *slog.Logger) (*app, error) {
 	token, source, err := cfg.tokenWithSource(tctx)
 	cancel()
 	if err != nil {
-		return nil, err
+		if !cfg.signIn {
+			return nil, err
+		}
+		// No token yet (or none that can be read): the tools say to sign
+		// in, and moodle_login does it.
+		log.WarnContext(ctx, "no Moodle token yet: moodle_login signs in", "why", err.Error())
+		token, source = "", ""
 	}
 	if runtime.GOOS == "windows" && cfg.tokenValue == "" {
 		log.WarnContext(ctx, "on Windows the token file's permissions and owner are not checked: keep it in your own profile folder")
@@ -250,6 +263,9 @@ func newApp(ctx context.Context, cfg *config, log *slog.Logger) (*app, error) {
 	nopts := netOptions(site, cfg.AllowPrivateSite, nil)
 	nopts.Timeout, nopts.MaxBytes = 20*time.Second, 10<<20
 	opts := tools.Options{Log: log, MaxOutputBytes: cfg.MaxOutput}
+	if cfg.signIn {
+		opts.NoTokenHint = noTokenHint
+	}
 	mc := moodle.New(netguard.New(nopts))
 	if cfg.DataDir != "" && cfg.HTTP != "" {
 		// The folder is the local user's: an HTTP client never gets it.
@@ -278,6 +294,13 @@ func newApp(ctx context.Context, cfg *config, log *slog.Logger) (*app, error) {
 	if err != nil {
 		return nil, err
 	}
+	sess := &hostSession{site: site, tok: token, src: source}
+	if cfg.signIn {
+		si := &signIn{cfg: cfg, log: log, sess: sess, ctx: ctx, desk: cfg.desk, wait: browserClickWait}
+		if err := reg.Add(si.loginTool()); err != nil {
+			return nil, err
+		}
+	}
 	if err := cfg.Tools.check(reg, cfg.toolSources, cfg.plugin); err != nil {
 		return nil, err
 	}
@@ -286,27 +309,15 @@ func newApp(ctx context.Context, cfg *config, log *slog.Logger) (*app, error) {
 		static.Limit = tools.NewLimiter(cfg.RatePerMinute, time.Minute)
 	}
 	pol := &filteredPolicy{StaticPolicy: static, filter: cfg.Tools}
-	return &app{cfg: cfg, log: log, reg: reg, mc: mc, pol: pol, tokenSource: source,
-		sess: &hostSession{StaticSession: &tools.StaticSession{SiteURL: site, TokenValue: token}, source: source}}, nil
+	return &app{cfg: cfg, log: log, reg: reg, mc: mc, pol: pol, tokenSource: source, sess: sess}, nil
 }
-
-// hostSession is the binary's session: the token and where it came from
-// (tools.TokenSourceSession; moodle_list_functions shows the source, never
-// the token).
-type hostSession struct {
-	*tools.StaticSession
-	source string
-}
-
-// TokenSource implements tools.TokenSourceSession.
-func (s *hostSession) TokenSource() string { return s.source }
 
 func (a *app) options() mcpserver.Options {
 	return mcpserver.Options{Name: "moodlemcp", Version: version, Log: a.log}
 }
 
 func (a *app) serveStdio(ctx context.Context, stdin io.Reader, stdout io.Writer) int {
-	a.log.InfoContext(ctx, "serving MCP over stdio", "site", a.sess.SiteURL.Host, "write", a.cfg.AllowWrite)
+	a.log.InfoContext(ctx, "serving MCP over stdio", "site", a.sess.site.Host, "write", a.cfg.AllowWrite)
 	srv := mcpserver.NewServerContext(ctx, a.reg, a.sess, a.pol, a.options())
 	err := srv.Run(ctx, &stdioTransport{in: stdin, out: stdout})
 	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, io.EOF) {
@@ -347,7 +358,7 @@ func (a *app) serveHTTP(ctx context.Context, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "moodlemcp: cannot listen on", a.cfg.HTTP)
 		return 1
 	}
-	a.log.InfoContext(ctx, "serving MCP over HTTP", "url", "http://"+ln.Addr().String()+"/mcp", "site", a.sess.SiteURL.Host, "write", a.cfg.AllowWrite)
+	a.log.InfoContext(ctx, "serving MCP over HTTP", "url", "http://"+ln.Addr().String()+"/mcp", "site", a.sess.site.Host, "write", a.cfg.AllowWrite)
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
 	select {
@@ -447,7 +458,7 @@ func allowedHosts(addr string) []string {
 func (a *app) check(ctx context.Context, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	info, err := a.mc.SiteInfo(ctx, a.sess.SiteURL, a.sess.TokenValue)
+	info, err := a.mc.SiteInfo(ctx, a.sess.site, a.sess.token())
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "moodlemcp: check failed:", tools.PublicError(err))
 		return 1
@@ -464,13 +475,13 @@ func (a *app) check(ctx context.Context, stdout, stderr io.Writer) int {
 	if !info.Has(moodle.BatchFunction) {
 		batching = "off (slower)"
 	}
-	clean := func(s string) string { return moodle.RedactString(s, a.sess.TokenValue) }
+	clean := func(s string) string { return moodle.RedactString(s, a.sess.token()) }
 	data := "none: moodle_download asks the user to approve each folder (stdio only); --data-dir DIR or MOODLEMCP_DATA_DIR saves into DIR/downloads without asking"
 	if a.cfg.DataDir != "" {
 		data = a.cfg.DataDir + " (moodle_download saves course files into its downloads folder, the course graph lives in its graph folder; stdio only)"
 	}
 	_, _ = fmt.Fprintf(stdout, "Site:      %s (%s), Moodle %s\nSupport:   %s\nUser:      %s (%s, id %d)\nFunctions: %d available: %d readable by the generic call, %d writable by the write tools, %d denied\nBatching:  %s\nWrites:    %s\nData:      %s\nToken:     %s\n",
-		clean(info.SiteName), a.sess.SiteURL.Host, clean(info.Release), clean(moodle.SupportText(info.Release)),
+		clean(info.SiteName), a.sess.site.Host, clean(info.Release), clean(moodle.SupportText(info.Release)),
 		clean(info.FullName), clean(info.Username), info.UserID,
 		len(info.Functions), counts[moodle.AccessRead], counts[moodle.AccessWrite], counts[moodle.AccessDenied],
 		batching, write, data, a.tokenSource)
@@ -554,6 +565,13 @@ type config struct {
 	// siteInFile: that file names the site.
 	cfgPath    string
 	siteInFile bool
+	// signIn: serving over stdio, where a missing token does not stop the
+	// start and moodle_login is offered; desk is its browser and link
+	// handler.
+	signIn bool
+	desk   desktop
+	// siteFrom names where detectSite found the site ("" when it was set).
+	siteFrom string
 }
 
 func (c *config) logLevel() slog.Level {
@@ -749,13 +767,13 @@ func defineFlags(fs *flag.FlagSet) *flagValues {
 }
 
 // loadConfig reads flags, then the environment, then the config file.
-func loadConfig(args []string, getenv env, _ io.Writer) (*config, error) {
-	return loadConfigWith(args, getenv, nil)
+func loadConfig(ctx context.Context, args []string, getenv env, _ io.Writer) (*config, error) {
+	return loadConfigWith(ctx, args, getenv, nil)
 }
 
 // loadConfigWith is loadConfig with a command's own further flags (extra
 // defines them; nil: none).
-func loadConfigWith(args []string, getenv env, extra func(*flag.FlagSet)) (*config, error) {
+func loadConfigWith(ctx context.Context, args []string, getenv env, extra func(*flag.FlagSet)) (*config, error) {
 	fs := flag.NewFlagSet("moodlemcp", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.Usage = func() {}
@@ -880,6 +898,16 @@ func loadConfigWith(args []string, getenv env, extra func(*flag.FlagSet)) (*conf
 	}
 	if c.RatePerMinute == 0 {
 		c.RatePerMinute = 60
+	}
+	if c.Site == "" {
+		// The site of a stored login (sitedetect.go).
+		ctx, cancel := context.WithTimeout(ctx, keyringStartTimeout)
+		site, from, err := c.detectSite(ctx)
+		cancel()
+		if err != nil {
+			return nil, withHint(err, c.hint(true, pluginNoSite))
+		}
+		c.Site, c.siteFrom = site, from
 	}
 	if c.Site == "" {
 		return nil, withHint(errors.New("no Moodle site: pass --site, set MOODLE_URL or put \"site\" in the config file"), c.hint(true, pluginNoSite))

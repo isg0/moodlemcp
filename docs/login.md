@@ -158,6 +158,52 @@ and the file's layout. A file that names a site already is left alone,
 also when you log in to another site; that site then needs `--site` or
 `MOODLE_URL` on each run, or its own `--config`.
 
+## Finding the site
+
+With no site setting at all (no `--site`, `MOODLE_URL`, plugin setting
+or `"site"` in the config file), moodlemcp takes the site a stored login
+is for, when there is exactly one:
+
+- A token file you named (`--token-file`, `MOODLE_TOKEN_FILE`, the config
+  file's `tokenFile`) that names its site on its second line: that site.
+- Otherwise the default token file's site line and the keyring entries.
+  On Linux and the BSDs moodlemcp runs `secret-tool search --all service
+  moodlemcp` and reads only the site of each entry; the tokens that
+  command prints go unread. It never asks to unlock the keyring for this.
+
+When it finds the site, it says so on stderr and saves it in the config
+file as `login` does. Tokens for several sites are an error that lists
+them; pick one with `--site`, `MOODLE_URL` or the plugin's site setting.
+moodlemcp never guesses where a token goes, so nothing is looked up while
+`MOODLE_TOKEN` or a token file without a site line gives the token. The
+macOS Keychain is not searched, because `security` returns only the first
+matching entry; there, and on Windows, set the site once or log in with
+`--site`, which saves it.
+
+## From the chat: moodle_login
+
+Serving over stdio (the Claude Code plugin, Codex, any local client),
+moodlemcp starts without a token too. Every tool then answers "no Moodle
+token … sign in with moodle_login", and the `moodle_login` tool signs in
+exactly like `moodlemcp login --browser`: it opens Moodle's sign-in page
+in your browser, and the `moodlemcp://` link Moodle opens after you signed
+in comes back through the link handler
+([Linux, the BSDs and Windows](#linux-the-bsds-and-windows)). The call
+returns at once with status `waiting`; a later call reports `signed_in`
+or `failed`. The token is stored as `login` stores it (keyring or token
+file), the site is saved, and every tool works at once, without a
+restart.
+
+It never asks for your password, the token or the link in the chat: the
+link holds the token. Where the link cannot come back by itself (macOS,
+or no link handler), it answers `use_terminal` with the
+`moodlemcp login --browser --site …` command to run in a terminal; the
+next tool call then reads the stored token. `moodle_login` stays offered
+after a sign-in, so it can renew a token Moodle no longer takes. The
+Tools setting and a denied group never hide it; only naming it in Denied
+tools (`MOODLEMCP_DENY_TOOLS`, `--deny-tools`) does. It is not offered over HTTP, where the
+browser is not the server's.
+
 ## Which token is used
 
 The first of these that holds one:
@@ -173,7 +219,8 @@ The first of these that holds one:
 `moodlemcp check` prints it as `Token:`. Neither ever shows the token. A
 setting that is set but loses to an earlier one reads "set, but X comes
 first" (for example `set, but --token-file comes first`). With the plugin,
-leave its two token settings empty to use the stored token.
+leave its two token settings empty to use the stored token. A token that
+`moodle_login` stores while the server runs is used at once.
 
 ## A token file is bound to its site
 

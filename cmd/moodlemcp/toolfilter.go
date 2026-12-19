@@ -120,6 +120,11 @@ type filteredPolicy struct {
 
 // ToolAllowed implements tools.Policy.
 func (p *filteredPolicy) ToolAllowed(t *tools.Tool) bool {
+	// moodle_login is how a filtered server gets its token at all: only
+	// denying it by name hides it, not an allow list or its group.
+	if t.Name == toolLogin {
+		return p.StaticPolicy.ToolAllowed(t) && !slices.Contains(p.filter.Deny, toolLogin)
+	}
 	return p.StaticPolicy.ToolAllowed(t) && p.filter.allows(t)
 }
 

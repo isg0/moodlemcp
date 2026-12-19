@@ -407,6 +407,25 @@ The teacher tools leave the decision to Moodle's own capability checks.
 Only `moodle_assignment_submissions` answers a course where every role you
 have is `student` with a note instead of asking Moodle.
 
+## Sign-in
+
+`moodle_login` (stdio only, no arguments) signs in the way `moodlemcp login
+--browser` does: it opens Moodle's sign-in page in the browser and waits in
+the background for the `moodlemcp://` link Moodle hands back. Its answer:
+
+| Field | Meaning |
+| --- | --- |
+| `status` | `waiting` (the page is open), `signed_in`, `failed`, or `use_terminal` (the link cannot come back here, as on macOS) |
+| `site` | The site's host |
+| `address` | The sign-in page, while it waits, to open by hand when no browser opened |
+| `browserOpened` | Whether a browser was started |
+| `message` | What to tell the user; after a sign-in, where the token and the site were saved |
+| `command` | With `use_terminal`: the command to run in a terminal |
+
+A call while it waits opens nothing new; the first call after the wait
+reports how it ended, and a call after that starts a new sign-in. Details:
+[login.md](login.md#from-the-chat-moodle_login).
+
 ## Discovery
 
 `moodle_list_functions` starts with:
