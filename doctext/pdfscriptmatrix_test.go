@@ -302,6 +302,29 @@ func scriptCases(s float64) []scriptCase {
 		p.txt(e+0.17*s, y0, s, "f dx")
 		p.txt(x0, y0-3*s, s, "Some text after it.")
 	}, []string{"Some text before it.\nF = ∫_{a}^{b} f dx\nSome text after it."})
+	// Scripts shown after the text that follows a display integral stand
+	// on lines of their own: they are its scripts beside it all the same.
+	add("display integral, scripts shown last", func(p *mpage) {
+		p.txt(x0, y0+3*s, s, "Some text before it.")
+		x := p.txt(x0+4*s, y0, s, "F = ")
+		top := y0 + texAxis*s + intDisp.d*s/2
+		e := p.op(x, top, s, intDisp)
+		p.txt(e+0.8*s, y0, s, "f dx")
+		p.txt(e+intDisp.ital*s, top-0.386*ss, ss, "b")
+		p.txt(e, top-intDisp.d*s-0.05*ss, ss, "a")
+		p.txt(x0, y0-3*s, s, "Some text after it.")
+	}, []string{"Some text before it.\nF = ∫_{a}^{b} f dx\nSome text after it."})
+	// A big delimiter that begins a display, before a sum's upper limit,
+	// stands alone on a line at first: it joins the line of the sum.
+	add("delimiter before a sum's limit", func(p *mpage) {
+		p.txt(x0, y0+4*s, s, "Text before.")
+		top := y0 + texAxis*s + 1.5*s
+		x := p.delim(x0+4*s, top, s, 18, 0.736)
+		x = limits(p, x, y0, sumDisp, "i=1", "n")
+		x = p.txt(x, y0, s, "x")
+		p.delim(x, top, s, 19, 0.736)
+		p.txt(x0, y0-4*s, s, "Text after.")
+	}, []string{"Text before.\n( ∑_{i=1}^{n} x", "Text after."}, "(\n", "\n)")
 	// A display operator next to a displayed fraction and an overline.
 	add("operator next to a fraction", func(p *mpage) {
 		x := p.txt(x0, y0, s, "so ")
@@ -363,6 +386,19 @@ func scriptCases(s float64) []scriptCase {
 			}, []string{"so ∑^{n} x holds"}, "_{")
 		}
 	}
+	// A display that begins with the upper limit of an operator of a text
+	// font, set larger and lower than the text after it: the line reads
+	// that text as the operator's superscript first ("∑^{x}").
+	add("display begun by a limit", func(p *mpage) {
+		p.txt(x0, y0+3*s, s, "Some text before it.")
+		size, x := 1.4*s, x0+6*s
+		y := y0 - 0.21*s
+		w := 0.713 * size
+		p.txt(x+w/2-width("n", ss)/2, y+1.29*s, ss, "n")
+		fmt.Fprintf(&p.b, "BT /F3 %.3f Tf 1 0 0 1 %.3f %.3f Tm (\\345) Tj ET\n", size, x, y)
+		p.txt(x+w+0.2*s, y0, s, "x")
+		p.txt(x0, y0-3*s, s, "Some text after it.")
+	}, []string{"Some text before it.\n∑^{n} x\nSome text after it."}, "^{x}")
 	add("named operator", func(p *mpage) {
 		p.txt(x0, y0+3*s, s, "Text before.")
 		x := p.txt(x0+4*s, y0, s, "so ")
