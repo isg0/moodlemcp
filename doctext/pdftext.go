@@ -63,12 +63,15 @@ type pageText struct {
 	thin  bool
 	// paths counts the painted paths, segs the segments of the path
 	// being built (vector drawings).
-	paths, segs  int
-	images       int
-	known, unkn  int
-	ops          int
-	stopped      bool
-	glyphs       []glyph
+	paths, segs int
+	images      int
+	known, unkn int
+	ops         int
+	stopped     bool
+	glyphs      []glyph
+	// ends are where each glyph of the string being shown ends: its
+	// offset in cur and x on the page (runCut).
+	ends         []runCut
 	visitedForms map[pref]bool
 	// pendLig is the ligature a glyph that ended the last string may
 	// stand for, pendRaw that glyph's text (pfont.ligatures).
@@ -148,6 +151,7 @@ func (p *pageText) show(s []byte) {
 	if lig := p.font.ligatures(p.glyphs, p.lastRune()); lig != "" {
 		p.pendLig, p.pendRaw = lig, p.glyphs[len(p.glyphs)-1].text
 	}
+	p.ends = p.ends[:0]
 	for _, g := range p.glyphs {
 		if g.known {
 			p.known++
@@ -164,6 +168,7 @@ func (p *pageText) show(s []byte) {
 			w += p.tw
 		}
 		p.advance(w * p.th)
+		p.ends = append(p.ends, runCut{p.cur.Len(), p.x})
 	}
 	if g := p.pendHang; g != nil {
 		g.x1, p.hangBase, p.pendHang = p.x, g, nil

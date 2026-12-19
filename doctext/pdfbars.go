@@ -28,6 +28,15 @@ type textRun struct {
 	// hang: a glyph of a math extension font, shown at its top (y is no
 	// baseline: pfont.hang).
 	hang bool
+	// cuts are where its glyphs end inside it (splitRun).
+	cuts []runCut
+}
+
+// runCut is the end of a glyph inside a run: the byte offset in its text
+// where the next glyph starts and the x where it ends.
+type runCut struct {
+	at int
+	x  float64
 }
 
 // bar is a thin straight line the page draws, as a filled rectangle or
@@ -68,7 +77,47 @@ func (p *pageText) addRun(start int, x0, y, h float64, hang bool) {
 	if trimmed = strings.TrimRightFunc(trimmed, unicode.IsSpace); trimmed == "" {
 		return
 	}
-	p.runs = append(p.runs, textRun{line: len(p.lines), at: start, text: trimmed, x0: min(x0, p.x), x1: max(x0, p.x), y: y, h: h, hang: hang})
+	var cuts []runCut
+	for _, c := range p.ends {
+		if c.at > start && c.at < start+len(trimmed) {
+			cuts = append(cuts, runCut{c.at - start, c.x})
+		}
+	}
+	p.runs = append(p.runs, textRun{line: len(p.lines), at: start, text: trimmed, x0: min(x0, p.x), x1: max(x0, p.x), y: y, h: h, hang: hang, cuts: cuts})
+}
+
+// splitRun splits run i where its glyphs end nearest to x, when that is
+// within slack of x and inside the run: a bar over part of a string ("3"
+// of "3i" under a root's vinculum) then lies over runs of its own. It
+// tells whether it split.
+func (p *pageText) splitRun(i int, x, slack float64) bool {
+	r := &p.runs[i]
+	k := -1
+	for j, c := range r.cuts {
+		if math.Abs(c.x-x) <= slack && (k < 0 || math.Abs(c.x-x) < math.Abs(r.cuts[k].x-x)) {
+			k = j
+		}
+	}
+	if k < 0 || r.x1 <= r.x0 {
+		return false
+	}
+	c := r.cuts[k]
+	left := strings.TrimRightFunc(r.text[:c.at], unicode.IsSpace)
+	right := strings.TrimLeftFunc(r.text[c.at:], unicode.IsSpace)
+	if left == "" || right == "" {
+		return false
+	}
+	rest := *r
+	rest.at, rest.text, rest.x0 = r.at+len(r.text)-len(right), right, c.x
+	rest.cuts = nil
+	for _, d := range r.cuts[k+1:] {
+		if off := d.at - (len(r.text) - len(right)); off > 0 {
+			rest.cuts = append(rest.cuts, runCut{off, d.x})
+		}
+	}
+	r.text, r.x1, r.cuts = left, c.x, r.cuts[:k]
+	p.runs = append(p.runs, rest)
+	return true
 }
 
 // endRuns places the runs of the line just ended: lead bytes were

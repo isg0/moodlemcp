@@ -411,6 +411,23 @@ func scriptCases(s float64) []scriptCase {
 		fmt.Fprintf(&p.b, "%.3f %.3f %.3f %.3f re f\n", x, top-0.04*s, e-x, 0.04*s)
 		p.txt(e+0.2*s, y0, s, "holds")
 	}, []string{"so √(x+1) holds"})
+	// A root's vinculum over part of a string, stroked: TeX shows the
+	// radicand and what follows as one string when the rule comes after.
+	add("radical over part of a string", func(p *mpage) {
+		x := p.txt(x0, y0, s, "so w = 1 + ")
+		top := y0 + 0.8*s
+		fmt.Fprintf(&p.b, "BT /F4 %.3f Tf 1 0 0 1 %.3f %.3f Tm (p) Tj ET\n", s, x, top)
+		x += 0.833 * s
+		p.txt(x, y0, s, "3i holds")
+		fmt.Fprintf(&p.b, "%.3f w %.3f %.3f m %.3f %.3f l S\n", 0.04*s, x, top-0.02*s, x+width("3", s), top-0.02*s)
+	}, []string{"so w = 1 + √(3)i holds"}, barMarker)
+	// An overline over the middle of a string: "a‾bc".
+	add("overline inside a string", func(p *mpage) {
+		x := p.txt(x0, y0, s, "so ")
+		p.txt(x, y0, s, "a+b+c holds")
+		bx := x + width("a+", s)
+		fmt.Fprintf(&p.b, "%.3f %.3f %.3f %.3f re f\n", bx, y0+0.8*s, width("b", s), 0.04*s)
+	}, []string{"so a+‾b+c holds"}, barMarker)
 	// An opening delimiter takes no scripts: the parts of a fraction
 	// after it are no subscript.
 	add("fraction after a delimiter", func(p *mpage) {

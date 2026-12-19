@@ -294,14 +294,22 @@ func texCases(s float64) []barCase {
 		p.rule(x0, y0-1.6*s, x0+40*s, y0-1.56*s)
 		p.text(x0, y0-2.8*s, s, "After the rule.")
 	}, []string{"end of one part.", "Start of the next part.", "After the rule."}, "‾", "/", barMarker)
-	// A bar over part of one string (the text cannot be split there)
-	// is marked, not dropped.
+	// A bar over part of one string splits it where a glyph ends; the
+	// part closes up with what follows, so it is set off.
 	add("bar over part of a string", func(p *tex) {
 		x := p.text(x0, y0, s, "so ")
 		p.text(x, y0, s, "AB")
 		p.rule(x, y0+0.8*s, x+width("A", s), y0+0.84*s)
 		p.text(x+width("AB", s), y0, s, " holds")
-	}, []string{"so " + barMarker + "AB holds"}, "‾")
+	}, []string{"so ‾(A)B holds"}, barMarker)
+	// One that ends inside a glyph cannot be split there: it is marked,
+	// not dropped.
+	add("bar ending inside a glyph", func(p *tex) {
+		x := p.text(x0, y0, s, "so ")
+		p.text(x, y0, s, "ABCD")
+		p.rule(x, y0+0.8*s, x+1.35*width("A", s), y0+0.84*s)
+		p.text(x+width("ABCD", s), y0, s, " holds")
+	}, []string{"so " + barMarker + "ABCD holds"}, "‾")
 	return cs
 }
 

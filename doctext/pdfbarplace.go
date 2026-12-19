@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Drawn bars are placed by the glyphs around them, every distance
@@ -164,6 +165,9 @@ func (p *pageText) applyBars() {
 	bs := make([]bar, len(cs))
 	for i, c := range cs {
 		bs[i] = c.b
+	}
+	for _, c := range cs {
+		p.splitUnder(c.b)
 	}
 	reach := barReach * maxH
 	for _, c := range cs {
@@ -590,7 +594,12 @@ func (p *pageText) overline(b bar, below []int) (int, bool) {
 	if found {
 		sign = "√" // the bar is a root's vinculum: "√(x + 1)"
 	}
-	text := sign + wrapPart(p.lines[l][s:e])
+	part := wrapPart(p.lines[l][s:e])
+	// Text right after it closes up: "√(3)i", not "√3i" (a root of 3i).
+	if next, _ := utf8.DecodeRuneInString(p.lines[l][e:]); (unicode.IsLetter(next) || unicode.IsDigit(next)) && !enclosed(part) {
+		part = "(" + part + ")"
+	}
+	text := sign + part
 	y := 0.0
 	_, _, h := p.extent(below)
 	for _, i := range below {
@@ -642,6 +651,33 @@ func (p *pageText) flat(t string, is []int) string {
 		}
 	}
 	return b.String()
+}
+
+// barSplit is how near, in font heights, a bar's end must come to where
+// a glyph ends to split the run there: TeX's rules end at glyph edges.
+const barSplit = 0.15
+
+// splitUnder splits the runs just below bar b that one of its ends lies
+// inside, where a glyph ends: TeX shows "3i" of "√3 i" as one string
+// when the vinculum's rule comes after it, and the bar lies over the "3".
+func (p *pageText) splitUnder(b bar) {
+	for i := 0; i < len(p.runs); i++ { //nolint:intrange // the pieces split off are looked at too
+		if r := &p.runs[i]; r.cuts == nil || r.used || r.hang || r.line < 0 {
+			continue
+		}
+		r := &p.runs[i]
+		_, top := r.box()
+		if gap := b.y0 - top; gap < -barInside*r.h || gap > barOverGap*r.h || b.y0-r.y < barStrike*r.h {
+			continue
+		}
+		slack := barSplit * r.h
+		for _, x := range []float64{b.x0, b.x1} {
+			if x > r.x0+slack && x < r.x1-slack {
+				p.splitRun(i, x, slack)
+				r = &p.runs[i]
+			}
+		}
+	}
 }
 
 // radical is the run of a lone radical sign whose glyph ends where a

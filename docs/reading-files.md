@@ -94,11 +94,13 @@ is the `doctext` package; it works in memory and writes nothing to disk.
   docx and pptx becomes linear LaTeX-like text (`\frac{1}{16}`,
   `∑_{i=1}^{16}`, `x_i`, `K^{N×N}`, `\sqrt{2}`). In a PDF, smaller text set
   a little higher or lower on the line becomes `^{…}` or `_{…}` (never
-  after a symbol such as a lightning bolt on a diagram); limits
-  set above or below a sum and matrices come out line by line, and
-  `⟨bar?⟩` marks a drawn bar that could be read neither as a fraction
-  bar nor as an overline, so check formulas in a PDF against the page
-  itself.
+  after a symbol such as a lightning bolt on a diagram), scripts nest
+  (`2^{n^{2}}`), limits set above or below a big operator attach to it
+  (`∑_{i=1}^{n}`, `⋃_{n} A_{n}`), and drawn bars become fractions,
+  overlines and roots (`√(3)i`). Matrices and binomials come out line by
+  line, and `⟨bar?⟩` marks a drawn bar that could be read neither as a
+  fraction bar nor as an overline, so check formulas in a PDF against the
+  page itself.
 - **Figures** are not text: a diagram, plot or a formula drawn as an
   image reads as little or nothing. A client that looked at a page
   (`as: "original"` with `pages`) can save its description with

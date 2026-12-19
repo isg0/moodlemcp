@@ -360,6 +360,10 @@ The first public release.
   of those fonts stay in the line of the formula. Operators side by side
   each take the limits centered on them ("∑_{k=2}^{4} ∏_{ℓ=1}^{3} kℓ").
   Markdown sidecars are written again.
+- A bar over part of one string (a root's vinculum over "3" of "3i") is
+  placed: the string splits where a glyph ends at the bar's end, and a
+  part that closes up with the text after it is set off: "√(3)i",
+  "‾(A)B". A bar that ends inside a glyph is still marked.
 - LaTeXiT payloads that figure programs write into a formula's label
   (`<latexit sha1_base64="...">AAAB...</latexit>`) and other base64 runs
   of 120 characters or more leave PDF text; invisible text, such as the
