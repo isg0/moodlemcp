@@ -130,9 +130,9 @@ func (y *Sync) Topic(name string) string {
 }
 
 // FileSeen is the time Moodle last changed a file (props modified) as
-// the graph has it, the rules version its outline was read under (props
-// outline, RulesVersion; "" before versions were kept) and whether its
-// outline was read.
+// the graph has it, the stamp its outline was read under (props
+// outline: the rules and reader versions tools write; "" before
+// versions were kept) and whether its outline was read.
 func (y *Sync) FileSeen(id string) (modified int64, rules string, ok bool) {
 	var m sql.NullInt64
 	var v sql.NullString

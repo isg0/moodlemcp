@@ -120,6 +120,42 @@ func TestGraphSyncRereadsOutlinesAfterRulesChange(t *testing.T) {
 	}
 }
 
+// A file read under the same heading rules but an older text reader
+// (a stamp of the rules version alone, as before the reader was part
+// of it) is read again once, so a reader fix reaches stored headings;
+// the next sync reads nothing again.
+func TestGraphSyncRereadsOutlinesAfterReaderChange(t *testing.T) {
+	t.Parallel()
+	e, root := graphEnv(t, testmoodle.DefaultLine())
+	graphCall(t, e, tools.ToolGraphSync, `{"courseId":13}`)
+	ctx := t.Context()
+	db, err := sql.Open("sqlite", filepath.Join(root, "graph", "moodle.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stamp string
+	if err := db.QueryRowContext(ctx, `SELECT json_extract(props, '$.outline') FROM node WHERE kind = 'file' LIMIT 1`).Scan(&stamp); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(stamp, graph.RulesVersion+"/md") {
+		t.Fatalf("outline stamp %q does not name rules and reader", stamp)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE node SET props = json_set(props, '$.outline', ?) WHERE kind = 'file'`, graph.RulesVersion); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	v := graphCall(t, e, tools.ToolGraphSync, `{"courseId":13}`)
+	if o := obj(v["outlines"]); o["reread"] != float64(2) || o["read"] != float64(2) {
+		t.Fatalf("outlines after a reader change: %v", o)
+	}
+	v = graphCall(t, e, tools.ToolGraphSync, `{"courseId":13}`)
+	if o := obj(v["outlines"]); o["reread"] != nil || o["unchanged"] != float64(2) {
+		t.Errorf("sync under the same reader: %v", o)
+	}
+}
+
 // A file's headings are read together: a table of contents gives its
 // topics without the page numbers and slide counters give none, at the
 // first sync and when a graph made under older rules is cleaned.

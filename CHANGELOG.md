@@ -146,7 +146,8 @@ The first public release.
   page numbers and slide counters are found from a file's headings
   together (rising numbers after different names; one word with three
   or more numbers), in any language. It also reads a file's
-  outline again when it was read under older rules (`outlines.reread`),
+  outline again when it was read under older rules or by an older text
+  reader (`outlines.reread`),
   so headings follow the current outline; a task anchored on a heading
   that is gone moves to its file.
 - `moodle_list_functions` names enrollment and messaging reads as areas

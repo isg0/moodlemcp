@@ -192,7 +192,8 @@ type graphOutlines struct {
 	// Later ones are read on a next sync (the cap of a call or the
 	// budget for files); Failed ones could not be read. Reread counts
 	// the read files Moodle did not change, read again because their
-	// outline was read under other rules (graph.RulesVersion).
+	// outline was read under other rules or another reader
+	// (outlineVersion).
 	Read      int `json:"read"`
 	Unchanged int `json:"unchanged"`
 	Later     int `json:"later"`
@@ -497,7 +498,7 @@ func (sy *graphSyncer) file(y *graph.Sync, course int64, cm string, mod moodle.M
 		write()
 		y.Keep(id)
 		return
-	case known && prev == f.TimeModified && rules == graph.RulesVersion:
+	case known && prev == f.TimeModified && rules == outlineVersion():
 		sy.out.Outlines.Unchanged++
 		write()
 		y.Keep(id)
@@ -509,7 +510,7 @@ func (sy *graphSyncer) file(y *graph.Sync, course int64, cm string, mod moodle.M
 		y.Keep(id)
 		return
 	}
-	props["modified"], props["outline"] = f.TimeModified, graph.RulesVersion
+	props["modified"], props["outline"] = f.TimeModified, outlineVersion()
 	write()
 	sy.out.Outlines.Read++
 	if known && prev == f.TimeModified {
@@ -629,3 +630,12 @@ func sentences(text string) []string {
 // digitBefore: a dot after a number (an ordinal, "3. Woche") ends no
 // sentence.
 func digitBefore(rs []rune, i int) bool { return rs[i] == '.' && i > 0 && unicode.IsDigit(rs[i-1]) }
+
+// outlineVersion stamps a file's outline with what it was read under:
+// the heading rules (graph.RulesVersion) and the text reader
+// (markdownVersion, bumped whenever extracted text changes). A sync
+// reads a file Moodle did not change again when either differs, so a
+// reader fix reaches the graph's headings, not only new reads.
+func outlineVersion() string {
+	return graph.RulesVersion + "/md" + strconv.Itoa(markdownVersion)
+}

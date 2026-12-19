@@ -31,8 +31,10 @@ import (
 // never replaces a file moodlemcp did not write.
 
 const (
-	// markdownVersion is the generator version; a sidecar of an older
-	// one is written again.
+	// markdownVersion is the generator version, bumped whenever the
+	// extracted text or the sidecar layout changes; a sidecar of an
+	// older one is written again, and a sync reads the outlines of
+	// files read under an older one again (outlineVersion).
 	markdownVersion = 8
 	// maxMarkdownBytes caps a sidecar (the reader keeps at most 32 MB of
 	// text).
