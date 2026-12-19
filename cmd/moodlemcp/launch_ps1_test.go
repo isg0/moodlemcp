@@ -580,6 +580,7 @@ func TestLaunchPS1AcceptsASignatureOfSignScript(t *testing.T) {
 // own, rename it into place and all run the binary; no part file is left.
 func TestLaunchPS1ConcurrentBuilds(t *testing.T) {
 	t.Parallel()
+	pwshPath(t) // skips here: a Skip in the starts' goroutines ends only those
 	root := psRoot(t)
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/x\n"), 0o600); err != nil {
 		t.Fatal(err)
