@@ -259,6 +259,24 @@ func scriptCases(s float64) []scriptCase {
 			p.txt(x0, y0-3*s, s, "Some text after it.")
 		}, []string{"Some text before it.\n" + tc.want + "\nSome text after it."}, "^{^", "_{_")
 	}
+	// Operators side by side, their limits wider than they are: the limits
+	// of each stand a thin space apart on one baseline, and each operator
+	// takes the ones centered on it.
+	add("operators side by side", func(p *mpage) {
+		p.txt(x0, y0+3*s, s, "Some text before it.")
+		x := p.txt(x0+4*s, y0, s, "x = ")
+		x = limits(p, x, y0, sumDisp, "i,k=2", "4")
+		x = limits(p, x, y0, prodDisp, "j,l=1", "3")
+		p.txt(x, y0, s, "kl holds")
+		p.txt(x0, y0-3*s, s, "Some text after it.")
+	}, []string{"Some text before it.\nx = ∑_{i,k=2}^{4} ∏_{j,l=1}^{3} kl holds\nSome text after it."})
+	add("three operators side by side", func(p *mpage) {
+		x := p.txt(x0, y0, s, "so ")
+		x = limits(p, x, y0, cupDisp, "i<5", "")
+		x = limits(p, x, y0, sumDisp, "j<6", "m")
+		x = limits(p, x, y0, prodDisp, "k<7", "n")
+		p.txt(x, y0, s, "a holds")
+	}, []string{"so ⋃_{i<5} ∑_{j<6}^{m} ∏_{k<7}^{n} a holds"})
 	// Limits stacked in rows (\substack).
 	add("stacked limits", func(p *mpage) {
 		x := p.txt(x0, y0, s, "so ")

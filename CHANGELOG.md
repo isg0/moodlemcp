@@ -357,8 +357,9 @@ The first public release.
   "∫_{a}^{b}". TeX's extension fonts are known by name and glyph names,
   other fonts' operators by their size against the text; all distances
   are measured in the operator's size. Big delimiters and radical signs
-  of those fonts stay in the line of the formula. Markdown sidecars are
-  written again.
+  of those fonts stay in the line of the formula. Operators side by side
+  each take the limits centered on them ("∑_{k=2}^{4} ∏_{ℓ=1}^{3} kℓ").
+  Markdown sidecars are written again.
 - LaTeXiT payloads that figure programs write into a formula's label
   (`<latexit sha1_base64="...">AAAB...</latexit>`) and other base64 runs
   of 120 characters or more leave PDF text; invisible text, such as the

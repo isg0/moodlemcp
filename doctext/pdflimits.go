@@ -570,9 +570,11 @@ func (p *pageText) growRow(i, seed int, taken map[int]bool) []int {
 	row := []int{seed}
 	var pool []int
 	sh := p.runs[seed].h
+	others := p.neighborOps(i)
 	for j := range p.runs {
 		r := &p.runs[j]
-		if j != i && j != seed && !taken[j] && !r.used && r.line >= 0 && r.h <= sh/scriptSize && r.x1 >= op.x0-reach && r.x0 <= op.x1+reach {
+		if j != i && j != seed && !taken[j] && !r.used && r.line >= 0 && r.h <= sh/scriptSize && r.x1 >= op.x0-reach && r.x0 <= op.x1+reach &&
+			!p.nearerOther(i, j, others) {
 			pool = append(pool, j)
 		}
 	}
@@ -603,7 +605,7 @@ func (p *pageText) growRow(i, seed int, taken map[int]bool) []int {
 		// (A hanging glyph's y is its top, no baseline: a big delimiter
 		// beside a limit leaves it one, and its scripts were placed as it
 		// was shown.)
-		if j == i || in[j] || r.used || r.line < 0 || r.hang {
+		if j == i || in[j] || r.used || r.line < 0 || r.hang || p.nearerOther(i, j, others) {
 			continue
 		}
 		if math.Abs(r.y-y) <= barBaseline*rh && r.x1 > x0-barNear*rh && r.x0 < x1+barNear*rh {
@@ -618,4 +620,32 @@ func (p *pageText) growRow(i, seed int, taken map[int]bool) []int {
 	}
 	slices.Sort(row)
 	return row
+}
+
+// neighborOps are the other operators in operator i's line, not yet
+// given their limits.
+func (p *pageText) neighborOps(i int) []int {
+	op := &p.runs[i]
+	var ks []int
+	for k := range p.runs {
+		if r := &p.runs[k]; k != i && !r.used && r.line >= 0 && math.Abs(r.y-op.y) <= homeTol*op.h && p.isOperator(k) {
+			ks = append(ks, k)
+		}
+	}
+	return ks
+}
+
+// nearerOther tells whether run j is centered nearer to one of the
+// operators others than to operator i: a limit of that operator, which
+// may stand a thin space from i's limits on their baseline.
+func (p *pageText) nearerOther(i, j int, others []int) bool {
+	c := func(r *textRun) float64 { return (r.x0 + r.x1) / 2 }
+	cj := c(&p.runs[j])
+	d := math.Abs(cj - c(&p.runs[i]))
+	for _, k := range others {
+		if math.Abs(cj-c(&p.runs[k])) < d {
+			return true
+		}
+	}
+	return false
 }
