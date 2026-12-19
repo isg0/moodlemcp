@@ -70,9 +70,9 @@ type graphQueryOut struct {
 func (k *kit) graphQueryTool() *Tool {
 	schema := obj(map[string]any{
 		"ask": map[string]any{"type": "string", "enum": []string{askTopics, askMaterial, askOverlap, askPractice, askNode, askSearch, askStats, askTypes},
-			"description": "topics, practice: of courseId; material: of topic; overlap: shared topics; node: id, links; search: text; task_types: per course"},
+			"description": "topics, practice: of courseId; material: of topic; overlap: shared topics; node: id, links; search: text, in courseId(s); task_types: per course"},
 		"courseId": courseIDProp,
-		"courseIds": map[string]any{"type": "array", "description": "overlap: only these; task_types: also these",
+		"courseIds": map[string]any{"type": "array", "description": "overlap, search: only these; task_types: also these",
 			"items": map[string]any{"type": "integer", "minimum": 1}},
 		"topic":  strProp("topic id or name", 2, 200),
 		"id":     strProp("node id", 3, 400),
@@ -201,7 +201,12 @@ func (c *call) graphQuery(st *graph.Store, in graphQueryIn, now int64) (*graphQu
 		if in.Text == "" {
 			return nil, errGraphNeeds(in.Ask, "text")
 		}
-		out.Hits, err = st.Search(c.ctx, in.Text, limit)
+		var courses []int64
+		courses, err = c.graphCourses(in)
+		if err != nil {
+			return nil, err
+		}
+		out.Hits, err = st.Search(c.ctx, in.Text, limit, courses...)
 		out.Hits = c.graphKeep(out.Hits)
 		if len(out.Hits) == 0 {
 			out.Note = noteNoHits
@@ -217,20 +222,29 @@ func (c *call) graphQuery(st *graph.Store, in graphQueryIn, now int64) (*graphQu
 	return &out, nil
 }
 
-// graphTaskTypes answers the task types of courseId and courseIds (the
-// same course of earlier semesters), each course allowed by the policy.
-func (c *call) graphTaskTypes(st *graph.Store, in graphQueryIn, limit int, out *graphQueryOut) error {
+// graphCourses are courseId and courseIds, each allowed by the policy.
+func (c *call) graphCourses(in graphQueryIn) ([]int64, error) {
 	ids := slices.Clone(in.CourseIDs)
 	if in.CourseID > 0 {
 		ids = append(ids, in.CourseID)
 	}
-	if len(ids) == 0 {
-		return errGraphNeeds(askTypes, "courseId")
-	}
 	for _, id := range ids {
 		if err := c.allowed(id); err != nil {
-			return err
+			return nil, err
 		}
+	}
+	return ids, nil
+}
+
+// graphTaskTypes answers the task types of courseId and courseIds (the
+// same course of earlier semesters), each course allowed by the policy.
+func (c *call) graphTaskTypes(st *graph.Store, in graphQueryIn, limit int, out *graphQueryOut) error {
+	if in.CourseID <= 0 && len(in.CourseIDs) == 0 {
+		return errGraphNeeds(askTypes, "courseId")
+	}
+	ids, err := c.graphCourses(in)
+	if err != nil {
+		return err
 	}
 	tt, err := st.TaskTypes(c.ctx, ids, limit, wantsFull(in.Detail))
 	if err != nil {

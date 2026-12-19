@@ -752,10 +752,14 @@ are read per call; the rest follow on the next sync.
 - `node`: one node and its links in groups by direction, edge and kind
   of linked node (`dir`, `kind`, `nodeKind`), each with its `total`, at
   most `limit` links (default 10) and the rest counted in `more`, so a
-  file's tasks show beside its many headings;
+  file's tasks show beside its many headings. Each group follows the
+  document: headings and figures by page and outline order, other nodes
+  by label with numbers by value ("Task 2" before "Task 10");
 - `search`: words of labels (SQLite FTS5, word prefixes): any of the
   words matches, nodes with all of them come first (a lone letter or
-  digit alone never matches);
+  digit alone never matches). With `courseId` or `courseIds`, only the
+  nodes of those courses and the topics and task types they link to;
+  without, the whole graph;
 - `stats`;
 - `task_types`: the task types of the tasks in `courseId` and `courseIds`
   (the same course in earlier semesters), answered per course in
@@ -778,8 +782,10 @@ are read per call; the rest follow on the next sync.
   or more courses, `taskTypes.combined` averages the shares per type over
   `averagedOver`, the courses with both sheets and exams with points
   (`sheetShare`, `examShare`), so both means compare the same courses;
-  each type lists its `tasks` and `courses` over every course asked.
-  When no course has both, the types have no shares and `note` says to
+  each type lists its `tasks` and `courses` over every course asked. A
+  type of no course in `averagedOver` has no shares there (absent, not
+  0); its courses' own shares stand per course. When no course has
+  both, the types have no shares and `note` says to
   compare each course's own shares. The
   default `detail: "concise"` stops there; with `detail: "full"`, each
   type of a course adds the `topics` it covers and

@@ -51,7 +51,8 @@ The first public release.
   never pool their points; several courses are combined by averaging the
   shares of the courses with both sheets and exams with points
   (`averagedOver`, a note when there are none), so a course without
-  exams no longer changes the comparison. Shares come from recorded
+  exams no longer changes the comparison; a type of no averaged course
+  has no combined shares (absent, not 0). Shares come from recorded
   points only: ungraded tasks and tasks of unknown points have none, and
   no task count stands in.
   The answer is concise by default (shares, counts and gaps per course);
@@ -151,11 +152,17 @@ The first public release.
 
 ### Fixed
 
+- `moodle_graph_query` with `ask: "search"` keeps to `courseId` and
+  `courseIds` when they are set (with the topics and task types those
+  courses link to); before, it searched every course.
 - Calligraphic capitals with a subscript or superscript (`𝒢_{n}`,
   `|ℋ_{n}|`) read as script letters, not as plain G and H: a font named
   by its PostScript name (Latin Modern's `LMMathSymbols10-Regular`) is
   read as a TeX math font even when its subset holds no glyph name only
   TeX uses, so its glyph names win over a ToUnicode of plain letters.
+- `moodle_graph_query` node links follow the document: a file's headings
+  by page and outline order (`#2` before `#10`, which a string sort cut
+  off), tasks by label with numbers by value.
 
 - Group submissions: when an assignment takes group submissions, the
   group's record decides in `moodle_assignments`, `moodle_due` and the

@@ -131,8 +131,9 @@ func TestGraphToolsOnlyWithDataFolder(t *testing.T) {
 // moodle_graph_query ask task_types, 2026-12-18) brought them to 4 631;
 // detail on moodle_graph_query (2026-12-18), paid for by shorter
 // descriptions, leaves them at 4 701; op figure on moodle_graph_write
-// (2026-12-19), paid for by shorter descriptions, at 4 680; the cap is
-// 2% above 4 631.
+// (2026-12-19), paid for by shorter descriptions, at 4 680; search in
+// courseId and courseIds (2026-12-19), paid for the same way, at 4 677;
+// the cap is 2% above 4 631.
 func TestGraphToolListSize(t *testing.T) {
 	t.Parallel()
 	e, _ := graphEnv(t, testmoodle.DefaultLine())
@@ -267,6 +268,30 @@ func TestGraphOverlapAcrossCourses(t *testing.T) {
 	over := list(q["overlap"])
 	if len(over) == 0 || obj(obj(over[0])["topic"])["id"] != "topic:relationale algebra" {
 		t.Fatalf("overlap: %v", q)
+	}
+	// Search in one course, in both, and in all: only the asked courses'
+	// nodes (and the topics they cover).
+	courses := func(q map[string]any) map[float64]bool {
+		m := map[float64]bool{}
+		for _, h := range list(q["hits"]) {
+			c, _ := obj(h)["courseId"].(float64) // a topic: none
+			m[c] = true
+		}
+		return m
+	}
+	algo, db := float64(testmoodle.CourseAlgo), float64(testmoodle.CourseDB)
+	q = graphCall(t, e, tools.ToolGraphQuery, `{"ask":"search","text":"relational algebra"}`)
+	if c := courses(q); !c[algo] || !c[db] {
+		t.Fatalf("search in all courses: %v", q)
+	}
+	q = graphCall(t, e, tools.ToolGraphQuery, `{"ask":"search","text":"relational algebra","courseId":`+itoa(testmoodle.CourseAlgo)+`}`)
+	if c := courses(q); !c[algo] || c[db] {
+		t.Errorf("search in one course: %v", q)
+	}
+	q = graphCall(t, e, tools.ToolGraphQuery, `{"ask":"search","text":"relational algebra","courseIds":[`+itoa(testmoodle.CourseAlgo)+`,`+
+		itoa(testmoodle.CourseDB)+`]}`)
+	if c := courses(q); !c[algo] || !c[db] {
+		t.Errorf("search in two courses: %v", q)
 	}
 	// A policy limited to one course sees no overlap with another.
 	e.pol.Courses = []int64{testmoodle.CourseDB}

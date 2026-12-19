@@ -417,3 +417,54 @@ func TestTaskTypesSheetsAndExams(t *testing.T) {
 		t.Errorf("limit (the gaps still from every type): %+v", top)
 	}
 }
+
+// Search with courses keeps the nodes of those courses and the nodes of
+// no course they link to; without courses it searches everything.
+func TestSearchInCourses(t *testing.T) {
+	t.Parallel()
+	s, _ := open(t)
+	ctx := t.Context()
+	seed(t, s, 1000, func(y *graph.Sync) {
+		y.Node(graph.Node{ID: "course:3", Kind: graph.KindCourse, Label: "Rechnernetze", CourseID: 3})
+		for _, n := range []graph.Node{
+			{ID: "file:1/quokka-a.pdf", Kind: graph.KindFile, Label: "quokka a.pdf", CourseID: 1},
+			{ID: "file:2/quokka-b.pdf", Kind: graph.KindFile, Label: "quokka b.pdf", CourseID: 2},
+			{ID: "file:3/quokka-c.pdf", Kind: graph.KindFile, Label: "quokka c.pdf", CourseID: 3},
+			{ID: graph.TopicID("quokka linked"), Kind: graph.KindTopic, Label: "quokka linked"},
+			{ID: graph.TopicID("quokka alone"), Kind: graph.KindTopic, Label: "quokka alone"},
+		} {
+			y.Node(n)
+		}
+		y.Edge("cm:100", "file:1/quokka-a.pdf", graph.EdgeContains)
+		y.Edge("course:2", "file:2/quokka-b.pdf", graph.EdgeContains)
+		y.Edge("course:3", "file:3/quokka-c.pdf", graph.EdgeContains)
+		y.Edge("file:1/quokka-a.pdf", graph.TopicID("quokka linked"), graph.EdgeCovers)
+	})
+	ids := func(courses ...int64) []string {
+		t.Helper()
+		got, err := s.Search(ctx, "quokka", 20, courses...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var l []string
+		for _, it := range got {
+			l = append(l, it.ID)
+		}
+		slices.Sort(l)
+		return l
+	}
+	for _, c := range []struct {
+		courses []int64
+		want    []string
+	}{
+		{nil, []string{"file:1/quokka-a.pdf", "file:2/quokka-b.pdf", "file:3/quokka-c.pdf", "topic:quokka alone", "topic:quokka linked"}},
+		{[]int64{1}, []string{"file:1/quokka-a.pdf", "topic:quokka linked"}},
+		{[]int64{2}, []string{"file:2/quokka-b.pdf"}},
+		{[]int64{2, 3}, []string{"file:2/quokka-b.pdf", "file:3/quokka-c.pdf"}},
+		{[]int64{99}, nil},
+	} {
+		if got := ids(c.courses...); !slices.Equal(got, c.want) {
+			t.Errorf("courses %v: %v, want %v", c.courses, got, c.want)
+		}
+	}
+}

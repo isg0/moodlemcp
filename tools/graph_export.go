@@ -79,8 +79,8 @@ func (k *kit) graphExportTool() *Tool {
 		"includeStale": boolProp("also stale nodes"),
 	})
 	return graphTool(k, ToolGraphExport, "Export the course graph",
-		"Write the course graph into graph/export of the data folder: Obsidian vault, GraphML, Cytoscape.js JSON, Mermaid "+
-			"Markdown per course. Never overwrites a file the user changed.",
+		"Write the course graph to graph/export in the data folder: Obsidian vault, GraphML, Cytoscape.js JSON, Mermaid "+
+			"per course. Never overwrites a user's edit.",
 		schema, Annotations{Idempotent: true}, outSchema[graphExportOut](), func(c *call, st *graph.Store, in graphExportIn) (any, error) {
 			v, err := c.graphExport(k, st, in)
 			if err != nil {

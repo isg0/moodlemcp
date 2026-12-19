@@ -346,6 +346,65 @@ type LinkGroup struct {
 	Links    []Link `json:"links"`
 }
 
+// edgeRow is a link of a node as Neighbors reads it: the linked node's
+// kind, course, stale mark, label and position (a figure's page, a
+// heading's first page; 0 for none).
+type edgeRow struct {
+	link     Link
+	nodeKind string
+	courseID int64
+	stale    bool
+	label    string
+	pos      int
+}
+
+// compareLinks orders links by group (direction, edge kind, node kind),
+// live ones first, then in document order: by position where both have
+// one, then by id (a heading's id ends in its outline index); else by
+// label, numbers by their value ("Task 2" before "Task 10").
+func compareLinks(a, b edgeRow) int {
+	if c := cmp.Or(-cmp.Compare(a.link.Dir, b.link.Dir), cmp.Compare(a.link.Kind, b.link.Kind), cmp.Compare(a.nodeKind, b.nodeKind),
+		cmp.Compare(b2i(a.stale), b2i(b.stale))); c != 0 {
+		return c
+	}
+	if a.pos > 0 && b.pos > 0 {
+		return cmp.Or(cmp.Compare(a.pos, b.pos), naturalCompare(a.link.Node.ID, b.link.Node.ID))
+	}
+	return cmp.Or(naturalCompare(a.label, b.label), naturalCompare(a.link.Node.ID, b.link.Node.ID))
+}
+
+// naturalCompare compares strings with their runs of digits by value:
+// "#2" before "#10".
+func naturalCompare(a, b string) int {
+	for a != "" && b != "" {
+		da, db := digitRun(a), digitRun(b)
+		if da > 0 && db > 0 {
+			na, nb := strings.TrimLeft(a[:da], "0"), strings.TrimLeft(b[:db], "0")
+			if c := cmp.Or(cmp.Compare(len(na), len(nb)), cmp.Compare(na, nb)); c != 0 {
+				return c
+			}
+			a, b = a[da:], b[db:]
+			continue
+		}
+		ra, sa := utf8.DecodeRuneInString(a)
+		rb, sb := utf8.DecodeRuneInString(b)
+		if ra != rb {
+			return cmp.Compare(ra, rb)
+		}
+		a, b = a[sa:], b[sb:]
+	}
+	return cmp.Compare(len(a), len(b))
+}
+
+// digitRun is the length of the ASCII digits s starts with.
+func digitRun(s string) int {
+	n := 0
+	for n < len(s) && s[n] >= '0' && s[n] <= '9' {
+		n++
+	}
+	return n
+}
+
 // Neighbors answers a node and its links (stale ones too) in groups
 // (LinkGroup), at most perGroup links a group. keep, when set, tells
 // which courses' nodes count (a node of no course always does); the
@@ -355,24 +414,20 @@ func (s *Store) Neighbors(ctx context.Context, id string, perGroup int, keep fun
 	if err != nil {
 		return Item{}, nil, err
 	}
-	type edgeRow struct {
-		link     Link
-		nodeKind string
-		courseID int64
-	}
 	rows, err := s.db.QueryContext(ctx, `SELECT x.dir, x.kind, x.source, x.reason, x.confidence, x.other, COALESCE(n.kind, ''),
-		COALESCE(n.course_id, 0) FROM (
+		COALESCE(n.course_id, 0), COALESCE(n.stale, 0), COALESCE(n.label, ''),
+		COALESCE(json_extract(n.props, '$.page'), json_extract(n.props, '$.from'), 0) FROM (
 			SELECT 'out' AS dir, e.kind, e.source, e.reason, e.confidence, e.dst AS other FROM edge e WHERE e.src = ?
 			UNION ALL SELECT 'in', e.kind, e.source, e.reason, e.confidence, e.src FROM edge e WHERE e.dst = ?) x
-		LEFT JOIN node n ON n.id = x.other
-		ORDER BY x.dir DESC, x.kind, 7, COALESCE(n.stale, 0), x.other`, id, id)
+		LEFT JOIN node n ON n.id = x.other`, id, id)
 	all, err := collect(rows, err, func(r *sql.Rows, e *edgeRow) error {
 		l := &e.link
-		return r.Scan(&l.Dir, &l.Kind, &l.Source, &l.Reason, &l.Conf, &l.Node.ID, &e.nodeKind, &e.courseID)
+		return r.Scan(&l.Dir, &l.Kind, &l.Source, &l.Reason, &l.Conf, &l.Node.ID, &e.nodeKind, &e.courseID, &e.stale, &e.label, &e.pos)
 	})
 	if err != nil {
 		return self, nil, err
 	}
+	slices.SortFunc(all, compareLinks)
 	var groups []LinkGroup
 	for _, e := range all {
 		if keep != nil && e.courseID != 0 && !keep(e.courseID) {
@@ -399,8 +454,10 @@ func (s *Store) Neighbors(ctx context.Context, id string, perGroup int, keep fun
 }
 
 // Search finds nodes by any of the words of their labels (FTS5, word
-// prefixes): those with all the words first, then live ones first.
-func (s *Store) Search(ctx context.Context, text string, limit int) ([]Item, error) {
+// prefixes): those with all the words first, then live ones first. With
+// courses, only the nodes of those courses, and the nodes of no course
+// (topics, task types) a node of those courses links to or from.
+func (s *Store) Search(ctx context.Context, text string, limit int, courses ...int64) ([]Item, error) {
 	all := ftsQuery(s.norm(text))
 	if all == "" {
 		return nil, nil
@@ -414,9 +471,20 @@ func (s *Store) Search(ctx context.Context, text string, limit int) ([]Item, err
 		}
 	}
 	anyWord := cmp.Or(strings.Join(words, " OR "), all)
+	args := []any{anyWord}
+	scope := ""
+	if len(courses) > 0 {
+		// in holds only "?" placeholders; the ids go in args.
+		in, ids := courseList(courses)
+		scope = ` AND (n.course_id IN (` + in + `) OR n.course_id IS NULL AND EXISTS (SELECT 1 FROM edge e JOIN node m
+			ON m.id = CASE WHEN e.src = n.id THEN e.dst ELSE e.src END
+			WHERE (e.src = n.id OR e.dst = n.id) AND e.stale = 0 AND m.course_id IN (` + in + `)))`
+		args = append(append(args, ids...), ids...)
+	}
+	args = append(args, all, limit)
 	return s.list(ctx, `SELECT `+itemCols+` FROM node_fts f JOIN node n ON n.n = f.rowid
-		WHERE node_fts MATCH ? ORDER BY n.n NOT IN (SELECT rowid FROM node_fts WHERE node_fts MATCH ?), n.stale, f.rank LIMIT ?`,
-		anyWord, all, limit)
+		WHERE node_fts MATCH ?`+scope+` ORDER BY n.n NOT IN (SELECT rowid FROM node_fts WHERE node_fts MATCH ?), n.stale, f.rank LIMIT ?`,
+		args...)
 }
 
 // Stats counts the live nodes by kind and the live edges by kind.

@@ -437,8 +437,9 @@ type Combined struct {
 }
 
 // CombinedType is one task type across the asked courses: Tasks and
-// Courses over all of them, the shares over Combined.AveragedOver (none
-// when that is empty).
+// Courses over all of them, the shares over Combined.AveragedOver. A type
+// of no course in AveragedOver has no shares (absent, not 0): nothing
+// was averaged for it, and its own courses' shares stand in Courses.
 type CombinedType struct {
 	ID         string   `json:"id"`
 	Label      string   `json:"label"`
@@ -526,6 +527,8 @@ func (s *Store) TaskTypes(ctx context.Context, courses []int64, limit int, full 
 	// combined shares average over.
 	both := []int64{}
 	sums := map[string]*[2]float64{}
+	// averaged are the types of a course of both.
+	averaged := map[string]bool{}
 	for _, c := range ids {
 		ct, tallies := courseTypes(c, rows)
 		shares := ct.Sheets > 0 && ct.Exams > 0
@@ -557,6 +560,7 @@ func (s *Store) TaskTypes(ctx context.Context, courses []int64, limit int, full 
 			if shares {
 				sums[t.tt.ID][0] += t.share[0]
 				sums[t.tt.ID][1] += t.share[1]
+				averaged[t.tt.ID] = true
 			}
 		}
 		slices.SortFunc(tallies, func(a, b *typeTally) int {
@@ -590,7 +594,7 @@ func (s *Store) TaskTypes(ctx context.Context, courses []int64, limit int, full 
 	}
 	all := make([]*CombinedType, 0, len(comb))
 	for id, cb := range comb {
-		if len(both) > 0 {
+		if averaged[id] {
 			sheet, exam := round2(sums[id][0]/float64(len(both))), round2(sums[id][1]/float64(len(both)))
 			cb.SheetShare, cb.ExamShare = &sheet, &exam
 		}
