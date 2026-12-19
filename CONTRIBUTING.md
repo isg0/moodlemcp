@@ -1,6 +1,6 @@
 # Contributing
 
-Thank you for helping. moodlemcp is a work in progress, so please open an
+Thank you for helping. Please open an
 [issue](https://github.com/isg0/moodlemcp/issues) to discuss a larger
 change before you build it.
 

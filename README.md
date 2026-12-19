@@ -8,8 +8,8 @@ files as text, plus a search across your courses. It reads live, saves
 files only into a folder you approve, and writes to Moodle only when you
 turn writes on.
 
-> **Work in progress.** Open source under the Apache License 2.0.
-> Interfaces and tool names may still change before 1.0.
+> Open source under the Apache License 2.0. Versions follow Semantic
+> Versioning: tool names and settings change only in a major version.
 
 moodlemcp runs on your own computer, as a Claude Code plugin or as a
 standalone binary for any MCP client (stdio by default, Streamable HTTP on
@@ -130,11 +130,12 @@ Leave both token settings empty to use the token that `moodlemcp login` or
 
 The server shows up in `/mcp` as `plugin:moodlemcp:moodle`.
 
-The plugin needs no Go once a version is released: its launcher downloads
-the release binary from
+The plugin needs no Go: its launcher downloads the release binary of the
+plugin's version from
 [GitHub Releases](https://github.com/isg0/moodlemcp/releases) and checks it
-against the release's `SHA256SUMS`. No version is released yet, so for now
-it builds from source with your Go toolchain (Go 1.27.4 or later). On
+against the release's `SHA256SUMS` (and its signature, where minisign 2 is
+installed). Only a version without a release, such as a pre-release,
+builds from source with your Go toolchain (Go 1.27.4 or later). On
 Windows the plugin needs `sh` from Git for Windows, or use
 `scripts/launch.ps1`. The full order, the download settings for forks and
 GitHub Enterprise, and signed releases: [docs/plugin.md](docs/plugin.md).

@@ -33,8 +33,8 @@ the first of:
    once per version. `MOODLEMCP_VERSION=source` skips the download and
    always takes this path.
 
-No version is released yet. Until then the download fails, and the
-launcher says so on stderr and builds from source.
+A version without a release (a pre-release, or no network) makes the
+download fail; the launcher says so on stderr and builds from source.
 
 ## Download settings
 
