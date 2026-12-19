@@ -418,6 +418,16 @@ func TestPublishCheck(t *testing.T) {
 	}
 	reset()
 	check("a good dist/", "")
+	// The Alpine image's sha256sum is BusyBox's, which knows only short
+	// options: a stand-in that refuses anything else.
+	if real, err := exec.LookPath("sha256sum"); err == nil {
+		fake := t.TempDir()
+		writeExec(t, filepath.Join(fake, "sha256sum"), "#!/bin/sh\nfor a; do case $a in --*) echo \"unrecognized option: $a\" >&2; exit 1 ;; esac; done\nexec "+real+" \"$@\"\n")
+		env := append(scriptEnv(), "PATH="+fake+string(os.PathListSeparator)+os.Getenv("PATH"))
+		if out, errs, err := runScript(t, root, "publish-check.sh", env, "1.0.1"); err != nil || !strings.Contains(out, "2 files") {
+			t.Errorf("BusyBox sha256sum: %v %s %s", err, out, errs)
+		}
+	}
 	if os.Geteuid() > 0 { // root reads any file
 		write("SHA256SUMS.minisig", "trusted comment: moodlemcp 1.0.1 SHA256SUMS\n", 0o200)
 		check("an unreadable signature", "not readable")

@@ -35,9 +35,9 @@ done
 [ "$n" -gt 0 ] || fail "dist/ holds no release files"
 [ "$(grep -c . dist/SHA256SUMS)" -eq "$n" ] || fail "SHA256SUMS lists files that are not in dist/"
 if command -v sha256sum >/dev/null 2>&1; then
-	(cd dist && sha256sum -c --quiet SHA256SUMS) || fail "a file does not match SHA256SUMS"
+	(cd dist && sha256sum -c SHA256SUMS >/dev/null) || fail "a file does not match SHA256SUMS"
 else
-	(cd dist && shasum -a 256 -c --quiet SHA256SUMS) || fail "a file does not match SHA256SUMS"
+	(cd dist && shasum -a 256 -c SHA256SUMS >/dev/null) || fail "a file does not match SHA256SUMS"
 fi
 grep -qx "trusted comment: moodlemcp $version SHA256SUMS" dist/SHA256SUMS.minisig ||
 	fail "SHA256SUMS.minisig is not the signature of release $version"
