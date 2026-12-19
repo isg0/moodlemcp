@@ -73,7 +73,17 @@ if it is open to others, you paste the link instead.
 
 Other details:
 
-- If the program moves, the next `login --browser` registers it again.
+- One handler serves every moodlemcp on the computer: any moodlemcp's
+  `handle-url` hands the link to whichever login waits, the Claude Code
+  plugin's `moodle_login` or `moodlemcp login --browser` in a terminal.
+  So a handler another moodlemcp registered stays as long as its program
+  is there; with the plugin and an installed binary, both sign in either
+  way.
+- If that program is gone (moved, or an older plugin version removed),
+  the next `login --browser` or `moodle_login` registers its own.
+- When the handler cannot be written (a read-only applications
+  directory), the login says so and you paste the link; `moodle_login`
+  names the reason and the terminal command.
 - `moodlemcp login --unregister` removes the handler.
 - A `moodlemcp-url.desktop` that moodlemcp did not write is left as it is,
   and the login asks you to paste the link.

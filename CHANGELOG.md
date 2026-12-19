@@ -4,6 +4,24 @@ All notable changes to moodlemcp are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [1.0.4] - 2026-12-19
+
+### Fixed
+
+- With the Claude Code plugin and an installed binary, signing in works
+  both ways: a `moodlemcp://` link handler another moodlemcp registered
+  stays as long as its program is there, since any moodlemcp hands the
+  link to whichever login waits. Before, each binary rewrote the handler
+  for itself, and `moodle_login` gave up where it could not.
+- `moodle_login` says why the link cannot come back (for example a
+  read-only applications directory) instead of blaming macOS, and a
+  handler that cannot be written is named as such instead of "no
+  applications directory".
+
+### Added
+
+- The README names the plugin's own binary as a manual sign-in fallback.
+
 ## [1.0.3] - 2026-12-19
 
 ### Added

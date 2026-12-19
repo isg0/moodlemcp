@@ -163,11 +163,17 @@ func (si *signIn) start(ctx context.Context) (*tools.Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	ln := listenForClick(ctx, si.desk, slogWriter{log: si.log}, ansi{})
+	said := slogWriter{log: si.log, kept: &strings.Builder{}}
+	ln := listenForClick(ctx, si.desk, said, ansi{})
 	if ln == nil {
+		why := strings.TrimSpace(said.kept.String())
+		if why == "" {
+			why = "this system has no moodlemcp:// link handler (macOS, or no graphical session)."
+		}
 		return &tools.Result{Value: signInAnswer{Status: "use_terminal", Site: host,
-			Message: "The link from Moodle's page cannot come back to this server here (no moodlemcp:// link handler, as on macOS): " +
-				"ask the user to run the command in their own terminal, sign in in the browser and paste the link there; then call any tool again.",
+			Message: "The link from Moodle's page cannot come back to this server: " + why + " " +
+				"Ask the user to run the command in their own terminal (with the plugin, its binary is under ~/.claude/plugins/data/moodlemcp-moodlemcp/bin/), " +
+				"sign in in the browser and let the link come back or paste it there; then call any tool again.",
 			Command: "moodlemcp login --browser --site " + si.sess.site.String()}}, nil
 	}
 	addr := browserLoginURL(si.sess.site, passport)
@@ -220,12 +226,16 @@ func (si *signIn) await(ln net.Listener, check func(string) (string, error), t t
 }
 
 // slogWriter writes what listenForClick says into the log (stdout is the
-// MCP channel).
-type slogWriter struct{ log *slog.Logger }
+// MCP channel) and keeps it for the answer.
+type slogWriter struct {
+	log  *slog.Logger
+	kept *strings.Builder
+}
 
 func (w slogWriter) Write(p []byte) (int, error) {
 	if s := strings.TrimSpace(string(p)); s != "" {
 		w.log.Info("moodle_login: " + s)
+		w.kept.WriteString(s + " ")
 	}
 	return len(p), nil
 }

@@ -148,8 +148,14 @@ func TestMoodleLoginWithoutALinkHandler(t *testing.T) {
 	f := testmoodle.New(t)
 	s := startServer(t, []string{"--allow-private-site"}, map[string]string{"MOODLE_URL": f.URL(), "PATH": t.TempDir()})
 	out := s.call(toolLogin)
-	if !strings.Contains(out, `"status":"use_terminal"`) || !strings.Contains(out, "moodlemcp login --browser --site "+f.URL()) || strings.Contains(out, "passport=") {
+	if !strings.Contains(out, `"status":"use_terminal"`) || !strings.Contains(out, "moodlemcp login --browser --site "+f.URL()) || strings.Contains(out, "passport=") ||
+		!strings.Contains(out, "no moodlemcp:// link handler") {
 		t.Errorf("moodle_login without a link handler: %s", out)
+	}
+	// With a display but no xdg-mime, the answer says why.
+	s = startServer(t, []string{"--allow-private-site"}, map[string]string{"MOODLE_URL": f.URL(), "PATH": t.TempDir(), "DISPLAY": ":0"})
+	if out := s.call(toolLogin); !strings.Contains(out, `"status":"use_terminal"`) || !strings.Contains(out, "xdg-mime (xdg-utils) not found") {
+		t.Errorf("moodle_login without xdg-mime: %s", out)
 	}
 }
 

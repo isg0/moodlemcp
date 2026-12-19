@@ -48,6 +48,7 @@ var (
 	errLinkNoXdgMime   = errors.New("xdg-mime (xdg-utils) not found")
 	errLinkNoReg       = errors.New("reg.exe not found")
 	errLinkNoDir       = errors.New("no applications directory (XDG_DATA_HOME or HOME)")
+	errLinkReadOnly    = errors.New("cannot write the link handler into the applications directory (read-only, or not yours)")
 	errLinkNoBinary    = errors.New("the path of this program cannot be used in a link handler")
 	errLinkFailed      = errors.New("the desktop refused the link handler")
 	errLinkForeign     = errors.New("the moodlemcp:// link handler was not written by moodlemcp: left as it is")
@@ -120,25 +121,28 @@ func (d desktop) ensureLinkHandler(ctx context.Context) (bool, error) {
 	file := filepath.Join(dir, desktopFileName)
 	cur, err := os.ReadFile(file) //nolint:gosec // the user's own applications directory
 	switch {
-	case err == nil && string(cur) == entry:
+	case err == nil && (string(cur) == entry || ourDesktopFile(cur) && runnable(desktopExec(cur))):
+		// This binary's handler, or another moodlemcp's whose program is
+		// still there (the plugin's and an installed binary share one):
+		// any moodlemcp's handle-url hands the link to whichever login
+		// waits, so it stays, and only the default is set again.
 		if queryDefault(ctx, mime) == desktopFileName {
 			return false, nil
 		}
-		// The file is ours already: only the default is set again.
 		return d.setDefault(ctx, mime, false)
-	case err == nil && !ourDesktopFile(cur), err != nil && !os.IsNotExist(err):
+	case err == nil && !ourDesktopFile(cur), os.IsPermission(err):
 		return false, errLinkForeign
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return false, errLinkNoDir
+		return false, errLinkReadOnly
 	}
 	tmp := file + ".new"
 	if err := os.WriteFile(tmp, []byte(entry), 0o600); err != nil {
-		return false, errLinkNoDir
+		return false, errLinkReadOnly
 	}
 	if err := os.Rename(tmp, file); err != nil {
 		_ = os.Remove(tmp)
-		return false, errLinkNoDir
+		return false, errLinkReadOnly
 	}
 	return d.setDefault(ctx, mime, true)
 }
@@ -172,6 +176,59 @@ func ourDesktopFile(b []byte) bool {
 	return strings.Contains(string(b), " handle-url %u\n") && strings.Contains(string(b), "MimeType="+linkMime+";\n")
 }
 
+// desktopExec is the program of a desktop file desktopEntry wrote, with
+// its quoting undone; "" when the Exec line is not of that form.
+func desktopExec(b []byte) string {
+	for line := range strings.SplitSeq(string(b), "\n") {
+		v, ok := strings.CutPrefix(line, "Exec=")
+		if !ok {
+			continue
+		}
+		v, ok = strings.CutSuffix(v, " handle-url %u")
+		if !ok {
+			return ""
+		}
+		v = strings.ReplaceAll(strings.ReplaceAll(v, "%%", "%"), `\\`, `\`)
+		if q, ok := strings.CutPrefix(v, `"`); ok {
+			q, ok = strings.CutSuffix(q, `"`)
+			if !ok {
+				return ""
+			}
+			var b strings.Builder
+			esc := false
+			for _, r := range q {
+				if r == '\\' && !esc {
+					esc = true
+					continue
+				}
+				esc = false
+				b.WriteRune(r)
+			}
+			v = b.String()
+		}
+		return v
+	}
+	return ""
+}
+
+// runnable tells whether path is an absolute path of an executable file.
+func runnable(path string) bool {
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	st, err := os.Stat(path)
+	return err == nil && st.Mode().IsRegular() && st.Mode().Perm()&0o111 != 0
+}
+
+// runnableWin tells whether a Windows path names an existing file.
+func runnableWin(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && st.Mode().IsRegular()
+}
+
+// regCommandRE takes the program out of a command regCommand wrote.
+var regCommandRE = regexp.MustCompile(`"([^"]+)" handle-url "%1"`)
+
 // regCommand is the command the registry runs for a link.
 func (d desktop) regCommand() (string, error) {
 	if d.exe == "" || strings.ContainsAny(d.exe, "\"\r\n\x00") {
@@ -190,9 +247,12 @@ func (d desktop) ensureRegistry(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if r, err := runTool(ctx, reg, "query", regKey+`\shell\open\command`, "/ve"); err == nil && r.code == 0 &&
-		strings.Contains(string(r.out), command) {
-		return false, nil
+	if r, err := runTool(ctx, reg, "query", regKey+`\shell\open\command`, "/ve"); err == nil && r.code == 0 {
+		// This binary's command, or another moodlemcp's whose program is
+		// still there: it stays (see ensureLinkHandler).
+		if m := regCommandRE.FindSubmatch(r.out); strings.Contains(string(r.out), command) || m != nil && runnableWin(string(m[1])) {
+			return false, nil
+		}
 	}
 	for _, args := range [][]string{
 		{"add", regKey, "/ve", "/d", "URL:" + browserScheme, "/f"},
