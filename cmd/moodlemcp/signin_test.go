@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -171,7 +172,7 @@ func TestSignInWithoutALinkEnds(t *testing.T) {
 	ln, _ := clickListener(t)
 	site, _ := url.Parse("https://moodle.example.org")
 	var logs bytes.Buffer
-	si := &signIn{ctx: t.Context(), wait: 50 * time.Millisecond, log: slog.New(slog.NewTextHandler(&logs, nil)), sess: &hostSession{site: site}}
+	si := &signIn{ctx: t.Context(), wait: 50 * time.Millisecond, log: slog.New(slog.NewTextHandler(&logs, nil)), sess: &hostSession{site: site}, cfg: &config{}}
 	si.waiting = true
 	si.await(ln, clickCheck, &config{}, site, target{file: filepath.Join(t.TempDir(), "token")})
 	res, err := si.handle(t.Context(), nil, nil, tools.Request{})
@@ -237,6 +238,10 @@ func TestMoodleLoginTakesTheSite(t *testing.T) {
 	m := regexp.MustCompile(`launch\.php\?[^"]*passport=([0-9a-f]+)`).FindStringSubmatch(out)
 	if m == nil || !strings.Contains(out, `"status":"waiting"`) {
 		t.Fatalf("moodle_login with the site: %s", out)
+	}
+	// The agent named the site: nothing is saved before the sign-in.
+	if _, err := os.Stat(filepath.Join(dir, "moodlemcp", "config.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the site was saved before the sign-in: %v", err)
 	}
 	if code, hout, herrs := runCmd(t, []string{"handle-url", appLink("moodlemcp", f.URL(), m[1], browserToken, "")}, e, ""); code != 0 {
 		t.Fatalf("handle-url: %d %s %s", code, hout, herrs)

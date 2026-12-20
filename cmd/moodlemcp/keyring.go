@@ -32,12 +32,14 @@ import (
 //     stock command without compiling code at run time. Use the token file
 //     (moodlemcp token set --store file) or MOODLE_TOKEN there.
 //
-// An entry belongs to one site: its attributes are service "moodlemcp" and
-// the site's base URL. The token never passes through a program's
+// An entry belongs to one site and one account: its attributes are the
+// service, "moodlemcp" or "moodlemcp/<account>" (svc), and the site's base
+// URL. The token never passes through a program's
 // arguments; the tool runs with this process's environment minus the
 // variables that hold tokens.
 
-// keyringService is the service attribute of every entry.
+// keyringService is the service attribute of the default account's
+// entries; a named account's add "/<name>" (svc).
 const keyringService = "moodlemcp"
 
 // keyringTimeout bounds one call of the keyring tool in a command the
@@ -85,6 +87,19 @@ const (
 type keyring struct {
 	kind keyringKind
 	tool string // absolute path of the tool
+	// account is the login the entries belong to ("" the default one):
+	// a named account's entries have a service of their own (svc).
+	account string
+}
+
+// svc is the service attribute of the keyring's entries: keyringService
+// for the default account, keyringService/<name> for a named one. A
+// lookup by service and site so never finds another account's token.
+func (k *keyring) svc() string {
+	if k.account == "" {
+		return keyringService
+	}
+	return keyringService + "/" + k.account
 }
 
 // Fixed errors of the keyring.
@@ -225,12 +240,12 @@ func (k *keyring) get(ctx context.Context, site string) (string, bool, error) {
 	var r ran
 	var err error
 	if k.kind == macSecurity {
-		r, err = k.run(ctx, "", "find-generic-password", "-s", keyringService, "-a", site, "-w")
+		r, err = k.run(ctx, "", "find-generic-password", "-s", k.svc(), "-a", site, "-w")
 		if err == nil && r.code == macNotFound {
 			return "", false, nil
 		}
 	} else {
-		r, err = k.run(ctx, "", "lookup", "service", keyringService, "site", site)
+		r, err = k.run(ctx, "", "lookup", "service", k.svc(), "site", site)
 		// secret-tool lookup exits 1 and prints nothing when no entry
 		// matches. A keyring it cannot read (locked, no service) exits 1
 		// too, but with a message on stderr: that is not "no entry". A
@@ -257,6 +272,14 @@ func (k *keyring) get(ctx context.Context, site string) (string, bool, error) {
 	return tok, true, nil
 }
 
+// labelNote names a named account in the entry's label.
+func (k *keyring) labelNote() string {
+	if k.account == "" {
+		return ""
+	}
+	return " (account " + k.account + ")"
+}
+
 // reMacToken is what "security -i" takes as one word without quoting.
 var reMacToken = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
@@ -270,10 +293,10 @@ func (k *keyring) set(ctx context.Context, site, tok string) error {
 		}
 		// security -i reads commands from stdin, one per line, words split
 		// at spaces: the token never reaches the argument list.
-		cmd := "add-generic-password -U -s " + keyringService + " -a " + site + " -w " + tok + "\n"
+		cmd := "add-generic-password -U -s " + k.svc() + " -a " + site + " -w " + tok + "\n"
 		r, err = k.run(ctx, cmd, "-i")
 	} else {
-		r, err = k.run(ctx, tok, "store", "--label=moodlemcp: Moodle token for "+site, "service", keyringService, "site", site)
+		r, err = k.run(ctx, tok, "store", "--label=moodlemcp: Moodle token for "+site+k.labelNote(), "service", k.svc(), "site", site)
 	}
 	if err != nil {
 		return err
@@ -296,9 +319,9 @@ func (k *keyring) del(ctx context.Context, site string) (bool, error) {
 	var r ran
 	var err error
 	if k.kind == macSecurity {
-		r, err = k.run(ctx, "", "delete-generic-password", "-s", keyringService, "-a", site)
+		r, err = k.run(ctx, "", "delete-generic-password", "-s", k.svc(), "-a", site)
 	} else {
-		r, err = k.run(ctx, "", "clear", "service", keyringService, "site", site)
+		r, err = k.run(ctx, "", "clear", "service", k.svc(), "site", site)
 	}
 	if err != nil {
 		return true, err

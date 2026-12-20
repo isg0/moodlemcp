@@ -1,6 +1,6 @@
 {
   "name": "moodlemcp",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "Live access to your own Moodle through the Moodle web service; read-only unless you allow writes. Sign in by asking \"log me in to Moodle\".",
   "mcpServers": {
     "moodle": {
@@ -10,7 +10,8 @@
       "env": {
         "MOODLE_URL": "${MOODLE_URL}",
         "MOODLE_TOKEN": "${MOODLE_TOKEN}",
-        "MOODLEMCP_DATA_DIR": "${MOODLEMCP_DATA_DIR}"
+        "MOODLEMCP_DATA_DIR": "${MOODLEMCP_DATA_DIR}",
+        "MOODLEMCP_ACCOUNT": "${MOODLEMCP_ACCOUNT}"
       }
     }
   },
@@ -30,6 +31,11 @@
       "name": "Data folder (optional)",
       "description": "An existing folder for downloads and the course graph. Leave empty to skip.",
       "envVar": "MOODLEMCP_DATA_DIR"
+    },
+    {
+      "name": "Account (optional)",
+      "description": "Leave empty with one Moodle login. A name such as tutor keeps this login apart from another moodlemcp server's.",
+      "envVar": "MOODLEMCP_ACCOUNT"
     }
   ]
 }

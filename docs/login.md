@@ -156,17 +156,122 @@ The keyring tools:
 moodlemcp takes macOS's `security` from `/usr/bin` only, and `secret-tool`
 from `/usr/bin` first, then from the `PATH`.
 
-## The site is saved too
+## The site and the data folder are saved too
 
-When the config file (`config.json` in the `moodlemcp` folder of your user
-config directory, or the one `--config` names) has no `"site"` yet,
-`login` and `token set` add it, making the file (mode 600) if there is
-none. Later runs, the Claude Code plugin with its site setting left empty
-among them, then find the site and the token stored for it without
-`--site` or `MOODLE_URL`. They add only `"site"` and keep every other key
-and the file's layout. A file that names a site already is left alone,
-also when you log in to another site; that site then needs `--site` or
-`MOODLE_URL` on each run, or its own `--config`.
+moodlemcp writes the site and the data folder into its config file
+(`config.json` in the `moodlemcp` folder of your user config directory,
+or the one `--config` names), so that a later run whose settings arrive
+empty still has them. That happens with a plugin left without settings,
+in Codex and Copilot, which have none, or where a client drops them.
+
+- `login` and `token set` save the site they stored the token for.
+- `moodle_login` saves the site once you signed in there, also one the
+  call names.
+  Such a site comes from the agent, and text in Moodle content could
+  steer that, so it is never saved before.
+- The server, serving over stdio, saves the site and the data folder it
+  started with. No sign-in is needed for that.
+
+A finished sign-in proves the site. Without one (the server's start,
+`token set`) a site is saved only once it answered like a Moodle:
+moodlemcp asks it for Moodle's public app configuration (`tool_mobile_get_public_config`,
+no token needed), and the answer must name the same host as its own
+address. A Moodle that turned the app off still counts. A typing error
+or a site that cannot be reached is not saved; `token set` then says "the
+site is not saved (the address did not answer like a Moodle site)". At
+the start the server asks in the background, so a slow site never holds
+up the start.
+
+A config file with a `"tokenFile"` keeps the site that token is for:
+another site is saved only when the token file names it (its `site`
+line), so one site's token never goes to another.
+
+The data folder is saved as an absolute path once it passed its check.
+When a saved folder is gone later, such as on a drive that is not
+mounted, the server warns and starts without it.
+
+A key the file lacks is added; a key that holds another value is
+replaced, so the file always holds the value set last. The file is made
+(mode 600) if there is none, and every other key and the file's layout
+stay as they are. Settings still come first: `--site`, `MOODLE_URL` or the
+plugin's setting win over the file, which only fills in when they are
+empty. One-off commands (`check`, `download`, `graph`) save nothing.
+
+## Several logins: other sites and other accounts
+
+One moodlemcp server serves one Moodle login. For more, run one server
+per login and give each further login an account name, such as `tutor`
+or `fu`. The account is a label of moodlemcp's, not a Moodle setting: the
+Moodle user is whoever signs in. Set it with `--account NAME`,
+`MOODLEMCP_ACCOUNT` or the plugin's Account setting; a name has lowercase
+letters, digits, `-` and `_`, at most 32, and is not a device name Windows
+reserves (`con`, `nul`, `com1` …).
+
+An account keeps everything that belongs to a login apart:
+
+| | Default login | Account `tutor` |
+| --- | --- | --- |
+| Config file (site, data folder, other settings) | `~/.config/moodlemcp/config.json` | `~/.config/moodlemcp/accounts/tutor/config.json` |
+| Default token file | `~/.config/moodlemcp/token` | `~/.config/moodlemcp/accounts/tutor/token` |
+| Keyring entries | service `moodlemcp` | service `moodlemcp/tutor` |
+
+(On macOS and Windows the folder is under the user config directory
+there.) The default login is the one without an account, so existing
+logins keep working unchanged.
+
+### A second account on the same Moodle
+
+For example, your student account in the plugin and a tutor account next
+to it:
+
+1. Get the moodlemcp binary ([README](../README.md#other-mcp-clients)).
+   The plugin's own binary changes its path with each version, so take a
+   downloaded one.
+2. Add a second server with your client's own command. Give it its own
+   name (two servers named `moodle` hide each other) and the account:
+
+   ```sh
+   claude mcp add moodle-tutor --scope user --env MOODLE_URL=https://moodle.example.org --env MOODLEMCP_ACCOUNT=tutor -- /path/to/moodlemcp
+   codex mcp add moodle-tutor --env MOODLE_URL=https://moodle.example.org --env MOODLEMCP_ACCOUNT=tutor -- /path/to/moodlemcp
+   copilot mcp add moodle-tutor --env MOODLE_URL=https://moodle.example.org --env MOODLEMCP_ACCOUNT=tutor -- /path/to/moodlemcp
+   gemini mcp add -s user -e MOODLE_URL=https://moodle.example.org -e MOODLEMCP_ACCOUNT=tutor moodle-tutor /path/to/moodlemcp
+   ```
+
+   Add `--env MOODLEMCP_DATA_DIR=…` (Gemini: `-e`) for a data folder of
+   its own; the account's config file keeps it after the first start.
+3. Restart the agent and ask "log me in to Moodle with the tutor
+   account". The agent calls the tutor server's `moodle_login`, which
+   signs in that account; sign in on Moodle's page as the tutor user. In
+   a terminal: `moodlemcp login --browser --account tutor --site
+   https://moodle.example.org`.
+
+### Another Moodle site
+
+The same steps with the other site's address and an account name for it,
+such as `--account fu` and `MOODLE_URL=https://moodle.other.example`.
+Tokens of different sites never mix even without an account, but the
+config file would be shared: each server would save its own site and
+data folder into it, and a start with empty settings would take
+whichever was saved last. With an account each site has its own.
+
+### What the agent sees
+
+Each server's tools come under the name you gave it (`moodle`,
+`moodle-tutor`). A server with an account tells the agent so when it
+connects, and `moodle_login` names the account in its answer
+(`"account": "tutor"`), so the agent can tell the logins apart and ask
+which one you mean.
+
+### Limits
+
+- One browser sign-in at a time: the link from Moodle's page comes back
+  through one link handler, so a second `moodle_login` started while the
+  first is waiting answers that another login is waiting. Finish one,
+  then start the other.
+- The Claude Code plugin is one server. Its Account setting moves that
+  one server to another account; for a second login next to it, add a
+  server as above.
+- `--config` names a config file directly and wins over the account's.
 
 ## Finding the site
 
@@ -209,7 +314,8 @@ settings), the server starts all the same: `moodle_login` answers
 `needs_site`, and the agent asks for your Moodle's address and passes it
 as `site` ("log me in to Moodle at https://moodle.example.org"). The site
 is saved in the config file once the sign-in worked. A server that has a
-site refuses another one; change the setting for that.
+site refuses another one; change the setting for that, or run a second
+server ([Several logins](#several-logins-other-sites-and-other-accounts)).
 
 It never asks for your password, the token or the link in the chat: the
 link holds the token. The site's address is no secret. Where the link cannot come back by itself (macOS,

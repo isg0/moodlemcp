@@ -42,12 +42,24 @@ const (
 // errNoToken is the error when no source holds a token.
 var errNoToken = errors.New("no Moodle token: run \"moodlemcp login\" or \"moodlemcp token set\", or set MOODLE_TOKEN, or MOODLE_TOKEN_FILE / --token-file / \"tokenFile\" to a file that holds it")
 
-// defaultTokenPath is os.UserConfigDir()/moodlemcp/token, or "".
+// defaultTokenPath is the default account's token file,
+// os.UserConfigDir()/moodlemcp/token, or "".
 func defaultTokenPath() string {
-	if p := defaultConfigPath(); p != "" {
-		return filepath.Join(filepath.Dir(p), "token")
+	return tokenPathFor("")
+}
+
+// tokenPathFor is an account's default token file: token in accountDir,
+// or "".
+func tokenPathFor(account string) string {
+	if dir := accountDir(account); dir != "" {
+		return filepath.Join(dir, "token")
 	}
 	return ""
+}
+
+// defaultTokenPath is the default token file of this run's account.
+func (c *config) defaultTokenPath() string {
+	return tokenPathFor(c.account)
 }
 
 // siteKey is the site's normalized base URL, the keyring entry's key and
@@ -119,6 +131,9 @@ func (c *config) keyring() (*keyring, error) {
 	if err == nil && kr.kind == secretTool && !c.sessionBus() {
 		return nil, errKeyringNoSession
 	}
+	if kr != nil {
+		kr.account = c.account
+	}
 	return kr, err
 }
 
@@ -136,7 +151,17 @@ func (c *config) sessionBus() bool {
 }
 
 // tokenWithSource resolves the token and names its source (see above).
+// For a named account a missing token's error adds the flag its commands
+// need: without it they would store the token for the default login.
 func (c *config) tokenWithSource(ctx context.Context) (string, string, error) {
+	t, src, err := c.findToken(ctx)
+	if errors.Is(err, errNoToken) && c.account != "" {
+		err = fmt.Errorf("%w; add%s to these commands", err, accountFlag(c.account))
+	}
+	return t, src, err
+}
+
+func (c *config) findToken(ctx context.Context) (string, string, error) {
 	if c.tokenValue != "" {
 		t, err := checkToken(c.tokenValue)
 		if err != nil {
@@ -175,8 +200,8 @@ func (c *config) tokenWithSource(ctx context.Context) (string, string, error) {
 		}
 	}
 	var skipped error
-	if p := defaultTokenPath(); p != "" {
-		if _, err := os.Stat(p); !absent(err) {
+	if p := c.defaultTokenPath(); p != "" {
+		if _, err := os.Stat(p); !absent(err) { //nolint:gosec // the account's default token file; checkAccount allows no path characters
 			t, err := c.defaultFileToken(p)
 			switch {
 			case errors.Is(err, errDefaultFileSkipped):

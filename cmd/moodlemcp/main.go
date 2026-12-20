@@ -211,6 +211,7 @@ Environment (flags win over the environment, the environment over the config fil
   MOODLEMCP_TOOLS        offer only these tools or groups, comma-separated (plugin: the Tools setting)
   MOODLEMCP_DENY_TOOLS   never offer these tools or groups; adds to --deny-tools and denyTools (plugin: the Denied tools setting)
   MOODLEMCP_DATA_DIR     the folder moodlemcp writes to without asking (moodle_download, the course graph; stdio only)
+  MOODLEMCP_ACCOUNT      a name for a further login, such as tutor, with its own config file, token file and keyring entries (plugin: the Account setting)
 
 Config file: %s
   JSON with the keys site, tokenFile, allowWrite, courses, http, allowRemote,
@@ -229,11 +230,62 @@ func configPathText() string {
 
 // defaultConfigPath is os.UserConfigDir()/moodlemcp/config.json, or "".
 func defaultConfigPath() string {
+	return configPathFor("")
+}
+
+// configPathFor is the config file of an account: config.json in
+// accountDir, or "".
+func configPathFor(account string) string {
+	if dir := accountDir(account); dir != "" {
+		return filepath.Join(dir, "config.json")
+	}
+	return ""
+}
+
+// accountDir is the folder of an account's config file and default token
+// file: os.UserConfigDir()/moodlemcp for the default account,
+// os.UserConfigDir()/moodlemcp/accounts/<name> for a named one; "" when
+// there is no user config directory.
+func accountDir(account string) string {
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(dir, "moodlemcp", "config.json")
+	if account == "" {
+		return filepath.Join(dir, "moodlemcp")
+	}
+	return filepath.Join(dir, "moodlemcp", "accounts", account)
+}
+
+// accountRE is an account name: a lowercase letter or digit, then up to
+// 31 lowercase letters, digits, - or _. It becomes a folder name and part
+// of the keyring's service name, so nothing else is allowed; lowercase
+// only, so that two names never share a folder on a file system that
+// ignores case (macOS, Windows).
+var accountRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+
+// windowsNames are the device names Windows reserves as file names.
+var windowsNames = regexp.MustCompile(`^(con|prn|aux|nul|com[0-9]|lpt[0-9])$`)
+
+// accountName is the account for messages: its name, or "default".
+func (c *config) accountName() string {
+	if c.account == "" {
+		return "default"
+	}
+	return c.account
+}
+
+// checkAccount checks an account name ("" is the default account).
+func checkAccount(name string) error {
+	switch {
+	case name == "":
+		return nil
+	case !accountRE.MatchString(name):
+		return fmt.Errorf("the account name %q may hold only lowercase letters, digits, - and _ (at most 32, starting with a letter or digit)", name)
+	case windowsNames.MatchString(name):
+		return fmt.Errorf("the account name %q is a name Windows reserves for a device: pick another", name)
+	}
+	return nil
 }
 
 type app struct {
@@ -245,6 +297,10 @@ type app struct {
 	mc   *moodle.Client
 	// tokenSource names where the token came from (never the token).
 	tokenSource string
+	// dataDir is the data folder in use as an absolute path ("" none).
+	dataDir string
+	// bg is the background work of rememberStart.
+	bg sync.WaitGroup
 }
 
 func newApp(ctx context.Context, cfg *config, log *slog.Logger) (*app, error) {
@@ -279,9 +335,10 @@ func newApp(ctx context.Context, cfg *config, log *slog.Logger) (*app, error) {
 	nopts.Timeout, nopts.MaxBytes = 20*time.Second, 10<<20
 	opts := tools.Options{Log: log, MaxOutputBytes: cfg.MaxOutput}
 	if cfg.signIn {
-		opts.NoTokenHint = noTokenHint
+		opts.NoTokenHint = noTokenHintFor(cfg.account)
 	}
 	mc := moodle.New(netguard.New(nopts))
+	dataDir := ""
 	if cfg.DataDir != "" && cfg.HTTP != "" {
 		// The folder is the local user's: an HTTP client never gets it.
 		log.WarnContext(ctx, "the data folder is not used in HTTP mode: moodle_download and the graph tools are offered over stdio only")
@@ -293,10 +350,18 @@ func newApp(ctx context.Context, cfg *config, log *slog.Logger) (*app, error) {
 		opts.FolderApproval, opts.DownloadTimeout = true, cfg.downloadTimeout
 		if cfg.DataDir != "" {
 			dir, err := dataFolder(cfg.DataDir)
-			if err != nil {
+			switch {
+			case err == nil:
+				dataDir = dir
+				opts.DataDir, opts.DownloadFolder = dir, cfg.downloadFolder
+			case cfg.signIn && cfg.dataDirFromFile:
+				// An earlier start may have saved the folder
+				// (rememberStart): one that is gone since, such as on a
+				// drive that is not mounted, does not stop the server.
+				log.WarnContext(ctx, "starting without the config file's data folder", "why", err.Error())
+			default:
 				return nil, err
 			}
-			opts.DataDir, opts.DownloadFolder = dir, cfg.downloadFolder
 		}
 		// Downloads to disk stream through a client of their own: more
 		// time and a size cap above the largest file.
@@ -324,15 +389,81 @@ func newApp(ctx context.Context, cfg *config, log *slog.Logger) (*app, error) {
 		static.Limit = tools.NewLimiter(cfg.RatePerMinute, time.Minute)
 	}
 	pol := &filteredPolicy{StaticPolicy: static, filter: cfg.Tools}
-	return &app{cfg: cfg, log: log, reg: reg, mc: mc, pol: pol, tokenSource: source, sess: sess}, nil
+	return &app{cfg: cfg, log: log, reg: reg, mc: mc, pol: pol, tokenSource: source, sess: sess, dataDir: dataDir}, nil
+}
+
+// rememberStart saves the data folder and the site the server started
+// with in the account's config file (rememberSettings), so that a later
+// start whose settings arrive empty still has them. Both passed their
+// checks in newApp. The data folder is saved at once; the site only once
+// it answered like a Moodle (isMoodle), in the background, so a slow or
+// unreachable site never holds up the start. a.bg waits for it. What the
+// config file gave is not written back: the folder is saved as an
+// absolute path, since the next start may run in another directory, and
+// that must not rewrite the user's own "~/Uni".
+func (a *app) rememberStart(ctx context.Context) {
+	if !a.cfg.dataDirFromFile {
+		a.remember(ctx, setting{"dataDir", a.dataDir})
+	}
+	site := a.sess.Site()
+	if site == nil || a.cfg.siteSaved() {
+		return
+	}
+	if !a.cfg.siteFitsTokenFile() {
+		a.log.InfoContext(ctx, "the site is not saved in the config file", "why", errSiteOtherToken.Error())
+		return
+	}
+	// A copy: a sign-in may set the site in a.cfg meanwhile.
+	cfg := *a.cfg
+	a.bg.Go(func() {
+		if isMoodle(ctx, &cfg, site) {
+			a.remember(ctx, setting{"site", cfg.Site})
+		}
+	})
+}
+
+// rememberGrace is how long the end of a stdio run waits for the site's
+// answer (rememberStart): enough for a run that ends at once to save its
+// site, short enough that a client never waits for a site that hangs.
+const rememberGrace = 2 * time.Second
+
+// remember saves settings in the config file and logs what it saved.
+func (a *app) remember(ctx context.Context, ss ...setting) {
+	saved, err := rememberSettings(a.cfg.cfgPath, ss...)
+	switch {
+	case err != nil:
+		a.log.WarnContext(ctx, "the settings are not saved in the config file", "err", err.Error())
+	case len(saved) > 0:
+		a.log.InfoContext(ctx, "saved settings in the config file for starts whose settings arrive empty", "keys", strings.Join(saved, ","), "file", a.cfg.cfgPath)
+	}
 }
 
 func (a *app) options() mcpserver.Options {
-	return mcpserver.Options{Name: "moodlemcp", Version: version, Log: a.log}
+	return mcpserver.Options{Name: "moodlemcp", Version: version, Log: a.log, Instructions: instructionsFor(a.cfg.account)}
+}
+
+// instructionsFor are the server instructions of an account: the default
+// ones, and for a named account a note that tells this server apart from
+// the user's other moodlemcp servers ("" keeps the default).
+func instructionsFor(account string) string {
+	if account == "" {
+		return ""
+	}
+	return mcpserver.DefaultInstructions + " This server signs in as the user's Moodle account \"" + account +
+		"\"; another moodlemcp server may serve another account, even on the same Moodle. Use the server of the account the user means, " +
+		"and ask when that is unclear."
 }
 
 func (a *app) serveStdio(ctx context.Context, stdin io.Reader, stdout io.Writer) int {
-	a.log.InfoContext(ctx, "serving MCP over stdio", "site", a.sess.ID(), "write", a.cfg.AllowWrite)
+	a.log.InfoContext(ctx, "serving MCP over stdio", "site", a.sess.ID(), "account", a.cfg.accountName(), "write", a.cfg.AllowWrite)
+	bg, cancel := context.WithCancel(ctx)
+	a.rememberStart(bg)
+	defer func() {
+		grace := time.AfterFunc(rememberGrace, cancel)
+		a.bg.Wait()
+		grace.Stop()
+		cancel()
+	}()
 	srv := mcpserver.NewServerContext(ctx, a.reg, a.sess, a.pol, a.options())
 	err := srv.Run(ctx, &stdioTransport{in: stdin, out: stdout})
 	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, io.EOF) {
@@ -373,7 +504,7 @@ func (a *app) serveHTTP(ctx context.Context, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, "moodlemcp: cannot listen on", a.cfg.HTTP)
 		return 1
 	}
-	a.log.InfoContext(ctx, "serving MCP over HTTP", "url", "http://"+ln.Addr().String()+"/mcp", "site", a.sess.ID(), "write", a.cfg.AllowWrite)
+	a.log.InfoContext(ctx, "serving MCP over HTTP", "url", "http://"+ln.Addr().String()+"/mcp", "site", a.sess.ID(), "account", a.cfg.accountName(), "write", a.cfg.AllowWrite)
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
 	select {
@@ -576,10 +707,17 @@ type config struct {
 	// force: token set and login may replace a token file of another
 	// site (--force).
 	force bool
-	// cfgPath is the config file this run reads (it may not exist yet);
-	// siteInFile: that file names the site.
-	cfgPath    string
-	siteInFile bool
+	// cfgPath is the config file this run reads (it may not exist yet).
+	cfgPath string
+	// fileSite and fileTokenFile are "site" and "tokenFile" as the config
+	// file has them; dataDirFromFile: DataDir is the file's, no setting's.
+	fileSite, fileTokenFile string
+	dataDirFromFile         bool
+	// account names the login this run uses when there are several
+	// (--account, MOODLEMCP_ACCOUNT; "" is the default one): it picks the
+	// config file, the default token file and the keyring entries
+	// (accountDir).
+	account string
 	// signIn: serving over stdio, where a missing token does not stop the
 	// start and moodle_login is offered; desk is its browser and link
 	// handler.
@@ -710,6 +848,7 @@ const (
 	pluginToken      = "(plugin: the Moodle token setting)"      //nolint:gosec // a setting's name, not a credential
 	pluginTokenFile  = "(plugin: the Moodle token file setting)" //nolint:gosec // a setting's name, not a credential
 	pluginAllowWrite = "(plugin: the Allow writes setting)"
+	pluginAccount    = "(plugin: the Account setting)"
 )
 
 // parseError is a command-line error; run adds a pointer to the help.
@@ -767,12 +906,12 @@ func checkCourses(ids []int64) error {
 
 // flagValues are the command-line flags.
 type flagValues struct {
-	site, tokenFile, httpAddr, cfgPath, logLevel, dataDir *string
-	allowWrite, private, remote                           *bool
-	rate, maxOutput                                       *int
-	courses                                               courseList
-	hosts                                                 hostList
-	tools, denyTools                                      toolList
+	site, tokenFile, httpAddr, cfgPath, logLevel, dataDir, account *string
+	allowWrite, private, remote                                    *bool
+	rate, maxOutput                                                *int
+	courses                                                        courseList
+	hosts                                                          hostList
+	tools, denyTools                                               toolList
 }
 
 func defineFlags(fs *flag.FlagSet) *flagValues {
@@ -785,7 +924,9 @@ func defineFlags(fs *flag.FlagSet) *flagValues {
 		private:    fs.Bool("allow-private-site", false, "allow a Moodle on plain http or a private address (a local test site only)"),
 		remote:     fs.Bool("allow-remote", false, "let --http listen on an address other computers can reach (config allowRemote)"),
 		cfgPath:    fs.String("config", "", "config file (default: "+configPathText()+")"),
-		logLevel:   fs.String("log-level", "", "debug, info, warn or error (stderr; default info)"),
+		account: fs.String("account", "", "a name for a further login, such as tutor: its config file, token file and keyring entries are its own "+
+			"(env MOODLEMCP_ACCOUNT; default: the one login)"),
+		logLevel: fs.String("log-level", "", "debug, info, warn or error (stderr; default info)"),
 		dataDir: fs.String("data-dir", "", "the folder moodlemcp writes to without asking: moodle_download saves course files into its downloads folder "+
 			"(env MOODLEMCP_DATA_DIR, config dataDir; stdio only, off by default)"),
 		maxOutput: fs.Int("max-output", 0, fmt.Sprintf("most bytes of one tool answer, at least %d (default %d); longer lists are cut and marked truncated",
@@ -801,6 +942,19 @@ func defineFlags(fs *flag.FlagSet) *flagValues {
 // loadConfig reads flags, then the environment, then the config file.
 func loadConfig(ctx context.Context, args []string, getenv env, _ io.Writer) (*config, error) {
 	return loadConfigWith(ctx, args, getenv, nil)
+}
+
+// filled is e with a value that is its own unfilled placeholder, such as
+// "${MOODLE_URL}" for MOODLE_URL, read as empty: a client may pass an
+// extension's setting on like that when the user left it out.
+func (e env) filled() env {
+	return func(k string) string {
+		v := e(k)
+		if v == "${"+k+"}" {
+			return ""
+		}
+		return v
+	}
 }
 
 // loadConfigWith is loadConfig with a command's own further flags (extra
@@ -827,17 +981,24 @@ func loadConfigWith(ctx context.Context, args []string, getenv env, extra func(*
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
 
-	c := &config{}
+	getenv = getenv.filled()
+	c := &config{plugin: getenv("CLAUDE_PLUGIN_ROOT") != ""}
+	c.account = strings.TrimSpace(getenv("MOODLEMCP_ACCOUNT"))
+	if set["account"] {
+		c.account = strings.TrimSpace(*v.account)
+	}
+	if err := checkAccount(c.account); err != nil {
+		return nil, withHint(err, c.hint(!set["account"], pluginAccount))
+	}
 	path, explicit := *cfgPath, *cfgPath != ""
 	if !explicit {
-		path = defaultConfigPath()
+		path = configPathFor(c.account)
 	}
 	c.cfgPath = path
 	if path != "" {
 		err := readConfigFile(path, c)
 		switch {
 		case err == nil:
-			c.siteInFile = strings.TrimSpace(c.Site) != ""
 		case absent(err) && explicit:
 			return nil, fmt.Errorf("the config file %s does not exist (--config)", path)
 		case absent(err):
@@ -847,8 +1008,8 @@ func loadConfigWith(ctx context.Context, args []string, getenv env, extra func(*
 			return nil, err
 		}
 	}
+	c.fileSite, c.fileTokenFile, c.dataDirFromFile = c.Site, c.TokenFile, c.DataDir != ""
 	// The environment overrides the file; flags override both.
-	c.plugin = getenv("CLAUDE_PLUGIN_ROOT") != ""
 	c.searchPath = getenv("PATH")
 	c.busAddr, c.runtimeDir = getenv("DBUS_SESSION_BUS_ADDRESS"), getenv("XDG_RUNTIME_DIR")
 	if c.TokenFile != "" {
@@ -877,10 +1038,10 @@ func loadConfigWith(ctx context.Context, args []string, getenv env, extra func(*
 	}
 	c.HTTPToken = strings.TrimSpace(getenv("MOODLEMCP_HTTP_TOKEN"))
 	if v := strings.TrimSpace(getenv("MOODLEMCP_DATA_DIR")); v != "" {
-		c.DataDir = v
+		c.DataDir, c.dataDirFromFile = v, false
 	}
 	if set["data-dir"] {
-		c.DataDir = *v.dataDir
+		c.DataDir, c.dataDirFromFile = *v.dataDir, false
 	}
 	if set["site"] {
 		c.Site, c.siteFromEnv = *site, false

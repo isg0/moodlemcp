@@ -4,6 +4,39 @@ All notable changes to moodlemcp are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [1.0.6] - 2026-12-20
+
+### Added
+
+- Several logins side by side: `--account NAME`, `MOODLEMCP_ACCOUNT` or
+  the plugin's Account setting (lowercase letters, digits, `-` and `_`)
+  gives a login its own config file, default
+  token file and keyring entries (service `moodlemcp/NAME`), for a second
+  account on the same Moodle or another Moodle. `moodle_login` signs in
+  the server's own account, and the server instructions and the
+  `moodle_login` answers name it so the agent can tell the servers apart.
+  The login guide explains the setup with each client's own add command.
+
+### Changed
+
+- The server, serving over stdio, saves the site and the data folder (as
+  an absolute path) it started with in the account's config file, without
+  a sign-in. A site is saved only once it answered like a Moodle (its
+  public app configuration came back and names the same host), so a
+  typing error is never saved; the start asks in the background. A site
+  the agent passes to `moodle_login` is saved only after the sign-in
+  worked, since text in Moodle content could steer the agent. A saved
+  value that differs is replaced, so the file holds the value set last;
+  settings still come first. A start whose settings arrive empty keeps
+  working.
+- A config file with a `tokenFile` keeps its site unless the token file
+  names the new one, so a token never goes to another site.
+- A data folder from the config file that is gone no longer stops the
+  server: it warns and starts without the folder.
+- `login` and `token set` replace a different site in the config file
+  instead of keeping the first one; `token set` saves it only when it
+  answered like a Moodle.
+
 ## [1.0.5] - 2026-12-19
 
 ### Added

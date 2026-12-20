@@ -1,7 +1,7 @@
 {
   "name": "moodlemcp",
   "displayName": "Moodle (moodlemcp)",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "Live access to your own Moodle through the Moodle web service, read-only by default: courses, contents and course files, search, assignments, grades, calendar, forums, notifications and more, plus study prompts.",
   "author": { "name": "Alexander Butenschön" },
   "repository": "https://github.com/isg0/moodlemcp",
@@ -31,6 +31,12 @@
       "type": "directory",
       "title": "Data folder",
       "description": "An existing folder moodlemcp may write to without asking: moodle_download saves course files there, and the course graph (moodle_graph_*) lives there. Leave empty to use \"dataDir\" from moodlemcp's config file; without either, downloads ask for a folder each time and the graph tools are off.",
+      "default": ""
+    },
+    "account": {
+      "type": "string",
+      "title": "Account (optional)",
+      "description": "Leave empty with one Moodle login. A name such as tutor gives this login its own config file, token file and keyring entries, for a second account next to another moodlemcp server (docs/login.md, Several logins).",
       "default": ""
     },
     "allow_write": {

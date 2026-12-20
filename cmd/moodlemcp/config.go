@@ -13,7 +13,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -221,62 +223,133 @@ type nopWriteCloser struct{ io.Writer }
 
 func (nopWriteCloser) Close() error { return nil }
 
-// rememberSite adds "site" to the config file at path when the file has
-// no site yet, making the file (mode 600, its folder 700) when there is
-// none, so that a run without a site setting (the plugin with its fields
-// left empty) finds the site a token was stored for. Every other key and
-// the file's layout stay as they are; a file that is not a JSON object,
-// or that has a "site" key already, is left alone. It reports whether it
-// wrote.
+// rememberMu serializes rememberSettings within the process.
+var rememberMu sync.Mutex
+
+// setting is one config file key and the value to remember for it.
+type setting struct{ key, value string }
+
+// rememberSite saves the site in the config file at path (rememberSettings).
 func rememberSite(path, site string) (bool, error) {
-	site = strings.TrimSpace(site)
-	if path == "" || site == "" {
-		return false, nil
+	saved, err := rememberSettings(path, setting{"site", site})
+	return len(saved) > 0, err
+}
+
+// rememberSettings saves settings in the config file at path, so that a
+// later run whose settings arrive empty (a plugin without settings, a
+// client that drops them) finds them: a key the file lacks is added, a
+// key with another text value is replaced, so the file holds the value
+// set last. An empty value is skipped. The file is made (mode 600, its
+// folder 700) when there is none; every other key and the file's layout
+// stay as they are. A file that is not a JSON object, or whose key holds
+// something other than a text, is left alone. It returns the keys it
+// wrote.
+func rememberSettings(path string, settings ...setting) ([]string, error) {
+	if path == "" {
+		return nil, nil
 	}
+	// The server's background save and moodle_login's may meet: one at a
+	// time, so neither writes over the other's key.
+	rememberMu.Lock()
+	defer rememberMu.Unlock()
 	fail := fmt.Errorf("cannot write the config file %s", path)
 	mode := os.FileMode(0o600)
-	text := "{\n  \"site\": " + jsonText(site) + "\n}\n"
+	raw := []byte("{}\n")
 	st, err := os.Lstat(path) //nolint:gosec // the user's own config path
 	switch {
 	case err == nil && !st.Mode().IsRegular():
-		return false, fmt.Errorf("the config file %s is not a regular file", path)
+		return nil, fmt.Errorf("the config file %s is not a regular file", path)
 	case err == nil:
-		raw, err := os.ReadFile(path) //nolint:gosec // the user's own config path
-		if err != nil {
-			return false, fail
-		}
-		var keys map[string]json.RawMessage
-		if json.Unmarshal(raw, &keys) != nil || keys == nil {
-			return false, nil
-		}
-		for k := range keys {
-			if strings.EqualFold(k, "site") {
-				return false, nil
-			}
-		}
-		if len(keys) > 0 {
-			at := bytes.IndexByte(raw, '{') + 1
-			text = string(raw[:at]) + "\n  \"site\": " + jsonText(site) + "," + string(raw[at:])
+		if raw, err = os.ReadFile(path); err != nil { //nolint:gosec // the user's own config path
+			return nil, fail
 		}
 		mode = st.Mode().Perm()
 	case !absent(err):
-		return false, fail
+		return nil, fail
+	}
+	var saved []string
+	for _, s := range settings {
+		v := strings.TrimSpace(s.value)
+		if v == "" {
+			continue
+		}
+		next, ok := setKey(raw, s.key, v)
+		if !ok {
+			return nil, nil
+		}
+		if !bytes.Equal(next, raw) {
+			raw = next
+			saved = append(saved, s.key)
+		}
+	}
+	if len(saved) == 0 {
+		return nil, nil
 	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil { //nolint:gosec // the user's own config folder
-		return false, fail
+		return nil, fail
 	}
 	f, err := os.CreateTemp(dir, ".config-*")
 	if err != nil {
-		return false, fail
+		return nil, fail
 	}
-	_, werr := f.WriteString(text)
+	_, werr := f.Write(raw)
 	// The new file takes the old one's place only when it is whole.
 	if errors.Join(werr, f.Chmod(mode), f.Sync(), f.Close()) != nil || os.Rename(f.Name(), path) != nil { //nolint:gosec // the user's own config path
 		_ = os.Remove(f.Name()) //nolint:gosec // the temp file this call made
-		return false, fail
+		return nil, fail
 	}
-	return true, nil
+	return saved, nil
+}
+
+// setKey sets the top-level key (matched without case) of the JSON object
+// raw to the text v: the value's bytes are replaced in place, or the key
+// is added first. ok is false when raw is not a JSON object or the key
+// holds something other than a text; raw comes back unchanged when it
+// holds v already.
+func setKey(raw []byte, key, v string) ([]byte, bool) {
+	if !json.Valid(raw) {
+		return nil, false
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return nil, false
+	}
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return nil, false
+		}
+		var val json.RawMessage
+		if err := dec.Decode(&val); err != nil {
+			return nil, false
+		}
+		k, _ := t.(string)
+		if !strings.EqualFold(k, key) {
+			continue
+		}
+		var cur string
+		if json.Unmarshal(val, &cur) != nil {
+			return nil, false
+		}
+		if cur == v {
+			return raw, true
+		}
+		end := int(dec.InputOffset())
+		start := end - len(val)
+		return slices.Concat(raw[:start], []byte(jsonText(v)), raw[end:]), true
+	}
+	if _, err := dec.Token(); err != nil {
+		return nil, false
+	}
+	at := bytes.IndexByte(raw, '{') + 1
+	entry := "\n  " + jsonText(key) + ": " + jsonText(v)
+	if bytes.TrimSpace(raw[at:])[0] != '}' {
+		entry += ","
+	} else {
+		entry += "\n"
+	}
+	return slices.Concat(raw[:at], []byte(entry), raw[at:]), true
 }
 
 // jsonText is s as a JSON string.

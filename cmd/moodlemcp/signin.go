@@ -37,6 +37,13 @@ const toolLogin = "moodle_login"
 // noTokenHint is added to the error of a tool called before a sign-in.
 const noTokenHint = "sign in with moodle_login, which opens Moodle's sign-in page in the browser and takes the Moodle's address when none is set (or run \"moodlemcp login --browser --site URL\" in a terminal)" //nolint:gosec // an instruction to the user, no credential
 
+// noTokenHintFor is noTokenHint for an account: a named one's command
+// carries --account, so that a sign-in there never replaces the default
+// login's token.
+func noTokenHintFor(account string) string {
+	return strings.Replace(noTokenHint, "--site URL", "--site URL"+accountFlag(account), 1)
+}
+
 // hostSession is the binary's session: the site, the token and where it
 // came from (tools.TokenSourceSession; moodle_list_functions shows the
 // source, never the token). moodle_login sets a new token while the
@@ -127,6 +134,9 @@ type signInAnswer struct {
 	BrowserOpened bool   `json:"browserOpened,omitempty"`
 	Message       string `json:"message"`
 	Command       string `json:"command,omitempty"`
+	// Account is the named account this server signs in (none: the
+	// default one).
+	Account string `json:"account,omitempty"`
 }
 
 // loginTool is moodle_login for the registry.
@@ -152,7 +162,27 @@ func (si *signIn) loginTool() *tools.Tool {
 	}
 }
 
-func (si *signIn) handle(ctx context.Context, _ tools.Session, _ tools.Policy, r tools.Request) (*tools.Result, error) {
+// handle answers moodle_login (answer), naming a named account in the
+// answer.
+func (si *signIn) handle(ctx context.Context, s tools.Session, p tools.Policy, r tools.Request) (*tools.Result, error) {
+	res, err := si.answer(ctx, s, p, r)
+	if a, ok := resultAnswer(res); ok && si.cfg.account != "" {
+		a.Account = si.cfg.account
+		res.Value = a
+	}
+	return res, err
+}
+
+// resultAnswer is the signInAnswer a result holds.
+func resultAnswer(res *tools.Result) (signInAnswer, bool) {
+	if res == nil {
+		return signInAnswer{}, false
+	}
+	a, ok := res.Value.(signInAnswer)
+	return a, ok
+}
+
+func (si *signIn) answer(ctx context.Context, _ tools.Session, _ tools.Policy, r tools.Request) (*tools.Result, error) {
 	var args struct {
 		Site string `json:"site"`
 	}
@@ -225,6 +255,9 @@ func (si *signIn) start(ctx context.Context, site *url.URL) (*tools.Result, erro
 	if errors.Is(err, errNoApp) {
 		return nil, err
 	}
+	// A site the call named came from the agent, which text in Moodle
+	// content may steer: it is saved only once the user signed in there
+	// (await, through save), never before.
 	passport, err := newPassport()
 	if err != nil {
 		return nil, err
@@ -240,7 +273,7 @@ func (si *signIn) start(ctx context.Context, site *url.URL) (*tools.Result, erro
 			Message: "The link from Moodle's page cannot come back to this server: " + why + " " +
 				"Ask the user to run the command in their own terminal (with a plugin, its binary is in the plugin's data folder, such as ~/.claude/plugins/data/moodlemcp-moodlemcp/bin/), " +
 				"sign in in the browser and let the link come back or paste it there; then call any tool again.",
-			Command: "moodlemcp login --browser --site " + site.String()}}, nil
+			Command: "moodlemcp login --browser --site " + site.String() + accountFlag(si.cfg.account)}}, nil
 	}
 	addr := browserLoginURL(site, passport)
 	opened := si.desk.openURL(ctx, addr) == nil
@@ -273,7 +306,7 @@ func (si *signIn) await(ln net.Listener, check func(string) (string, error), cfg
 	_ = ln.Close()
 	var out bytes.Buffer
 	if err == nil {
-		err = save(si.ctx, cfg, t, tok, &out)
+		err = save(si.ctx, cfg, t, tok, true, &out)
 	}
 	si.mu.Lock()
 	defer si.mu.Unlock()
@@ -290,6 +323,15 @@ func (si *signIn) await(ln net.Listener, check func(string) (string, error), cfg
 	si.sess.signedIn(site, tok, t.source(cfg))
 	si.ended = "Signed in to " + site.Host + "; every tool works now. " + strings.Join(strings.Fields(out.String()), " ")
 	si.log.InfoContext(si.ctx, "moodle_login: signed in", "site", site.Host, "store", t.String())
+}
+
+// accountFlag is the --account flag of a named account for a command the
+// user runs ("" for the default account).
+func accountFlag(account string) string {
+	if account == "" {
+		return ""
+	}
+	return " --account " + account
 }
 
 // slogWriter writes what listenForClick says into the log (stdout is the

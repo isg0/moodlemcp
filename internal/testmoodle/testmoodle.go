@@ -339,9 +339,27 @@ func writeJSON(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// servePublicConfig answers tool_mobile_get_public_config without a
+// token, as every Moodle does before a login: the app is on.
+func (f *Fake) servePublicConfig(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost || r.URL.Query().Get("info") != "tool_mobile_get_public_config" {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	root := f.URL()
+	writeJSON(w, []map[string]any{{"error": false, "data": map[string]any{
+		"wwwroot": root, "httpswwwroot": root, "sitename": "Fake Moodle", "typeoflogin": 1,
+		"enablewebservices": 1, "enablemobilewebservice": 1, "launchurl": root + "/admin/tool/mobile/launch.php",
+	}}})
+}
+
 func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, FileScript+"/") {
 		f.serveFile(w, r)
+		return
+	}
+	if r.URL.Path == "/lib/ajax/service-nologin.php" {
+		f.servePublicConfig(w, r)
 		return
 	}
 	if r.URL.Path != "/webservice/rest/server.php" {

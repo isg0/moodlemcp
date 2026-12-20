@@ -66,7 +66,7 @@ func (c *config) detectSite(ctx context.Context) (string, string, error) {
 			sites = append(sites, key)
 		}
 	}
-	if p := defaultTokenPath(); p != "" {
+	if p := c.defaultTokenPath(); p != "" {
 		if _, err := os.Stat(p); err == nil {
 			if _, site, err := readTokenFile(p); err == nil && site != "" {
 				add(site, "the token file "+p)
@@ -101,7 +101,7 @@ var errKeyringMany = errors.New("no Moodle site is set, and the keyring holds to
 // ("attribute.site = <url>", libsecret's tool/secret-tool.c): only those
 // lines are read. Without --unlock it never asks to unlock the keyring.
 func (k *keyring) sites(ctx context.Context) ([]string, error) {
-	r, err := k.run(ctx, "", "search", "--all", "service", keyringService)
+	r, err := k.run(ctx, "", "search", "--all", "service", k.svc())
 	clear(r.out)
 	if err != nil {
 		return nil, err

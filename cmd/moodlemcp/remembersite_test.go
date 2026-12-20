@@ -42,19 +42,31 @@ func TestTokenSetRemembersTheSite(t *testing.T) {
 	if tok, err := c.token(); err != nil || tok != testmoodle.Token {
 		t.Errorf("token of a run without a site setting: %v", err)
 	}
-	// The file names the site now: a second token set leaves it alone,
-	// also for another site given in the environment.
-	e["MOODLE_URL"] = "https://other.example.org"
+	// The same site again: the file stays as it is.
+	code, out, _ = runCmd(t, []string{"token", "set", "--store", "file", "--allow-private-site"}, e, testmoodle.Token)
+	if after, _ := os.ReadFile(cfg); code != 0 || strings.Contains(out, "Saved the site") || string(after) != string(raw) { //nolint:gosec // test: a path in the test's own temp dir
+		t.Errorf("the same site: %d %s %q", code, out, after)
+	}
+	// An address that does not answer like a Moodle is never saved.
+	e["MOODLE_URL"] = "https://other.example.invalid"
 	code, out, _ = runCmd(t, []string{"token", "set", "--store", "file", "--force"}, e, testmoodle.Token)
+	if after, _ := os.ReadFile(cfg); code != 0 || !strings.Contains(out, "the site is not saved (the address did not answer like a Moodle site)") || string(after) != string(raw) { //nolint:gosec // test: a path in the test's own temp dir
+		t.Errorf("not a Moodle: %d %s %q", code, out, after)
+	}
+	// Another Moodle: the file holds the site set last.
+	other := testmoodle.New(t)
+	e["MOODLE_URL"] = other.URL()
+	code, out, _ = runCmd(t, []string{"token", "set", "--store", "file", "--force", "--allow-private-site"}, e, testmoodle.Token)
 	after, _ := os.ReadFile(cfg) //nolint:gosec // test: a path in the test's own temp dir
-	if code != 0 || strings.Contains(out, "Saved the site") || string(after) != string(raw) {
-		t.Errorf("a file that names a site: %d %s %q", code, out, after)
+	if code != 0 || !strings.Contains(out, "Saved the site") || string(after) != "{\n  \"site\": \""+other.URL()+"\"\n}\n" {
+		t.Errorf("another Moodle: %d %s %q", code, out, after)
 	}
 }
 
-// rememberSite adds the site to a config file without it and keeps the
-// rest of the file, its layout and its mode; it leaves a file alone that
-// names a site in any spelling or is not a JSON object.
+// rememberSite adds the site to a config file without it, replaces
+// another site in place (the key in any spelling), and keeps the rest of
+// the file, its layout and its mode; it leaves a file alone that is not a
+// JSON object or holds no text under the key.
 //
 //nolint:paralleltest // isolate sets environment variables (t.Setenv)
 func TestRememberSite(t *testing.T) {
@@ -97,10 +109,20 @@ func TestRememberSite(t *testing.T) {
 	}
 
 	write(p, "{}", 0o600)
-	if ok, err := rememberSite(p, site); !ok || err != nil || read() != "{\n  \"site\": \""+site+"\"\n}\n" {
+	if ok, err := rememberSite(p, site); !ok || err != nil || read() != "{\n  \"site\": \""+site+"\"\n}" {
 		t.Errorf("an empty object: %v %v %q", ok, err, read())
 	}
-	for _, s := range []string{"{\"Site\": \"https://a.example.org\"}", "{\"site\": \"\"}", "[]", "null", "not json"} {
+	for in, want := range map[string]string{
+		"{\"Site\": \"https://a.example.org\"}":       "{\"Site\": \"" + site + "\"}",
+		"{\"site\": \"\"}":                            "{\"site\": \"" + site + "\"}",
+		"{\"a\": 1, \"site\" : \"x\" ,\n \"b\": [2]}": "{\"a\": 1, \"site\" : \"" + site + "\" ,\n \"b\": [2]}",
+	} {
+		write(p, in, 0o600)
+		if ok, err := rememberSite(p, site); !ok || err != nil || read() != want {
+			t.Errorf("%s: %v %v %q", in, ok, err, read())
+		}
+	}
+	for _, s := range []string{"{\"site\": \"" + site + "\"}", "{\"site\": 7}", "{\"site\": \"x\"", "[]", "null", "not json"} {
 		write(p, s, 0o600)
 		if ok, err := rememberSite(p, site); ok || err != nil || read() != s {
 			t.Errorf("%s: %v %v %q", s, ok, err, read())
@@ -139,5 +161,43 @@ func TestTokenSetSiteNotSaved(t *testing.T) {
 	code, out, errs := runCmd(t, []string{"token", "set", "--store", "file"}, e, testmoodle.Token)
 	if _, err := os.Stat(tok); code != 0 || err != nil || !strings.Contains(out, "Note: the site is not saved") || !strings.Contains(out, "plugin's site setting") {
 		t.Errorf("token set without a writable config folder: %d %q %q (token file: %v)", code, out, errs, err)
+	}
+}
+
+// rememberSettings writes several keys at once, only those that change,
+// and finds a key at the top level only.
+//
+//nolint:paralleltest // isolate sets environment variables (t.Setenv)
+func TestRememberSettings(t *testing.T) {
+	isolate(t)
+	p := filepath.Join(t.TempDir(), "sub", "config.json")
+	saved, err := rememberSettings(p, setting{"site", "https://a.example.org"}, setting{"dataDir", "~/data"}, setting{"tools", " "})
+	if err != nil || strings.Join(saved, ",") != "site,dataDir" {
+		t.Fatalf("a new file: %v %v", saved, err)
+	}
+	raw, _ := os.ReadFile(p) //nolint:gosec // test: a path in the test's own temp dir
+	if want := "{\n  \"dataDir\": \"~/data\",\n  \"site\": \"https://a.example.org\"\n}\n"; string(raw) != want {
+		t.Errorf("a new file: %q, want %q", raw, want)
+	}
+	saved, err = rememberSettings(p, setting{"site", "https://a.example.org"}, setting{"dataDir", "/other"})
+	if err != nil || strings.Join(saved, ",") != "dataDir" {
+		t.Errorf("one changed key: %v %v", saved, err)
+	}
+	if saved, err = rememberSettings(p, setting{"site", "https://a.example.org"}, setting{"dataDir", "/other"}); err != nil || saved != nil {
+		t.Errorf("nothing changed: %v %v", saved, err)
+	}
+	var c config
+	if err := readConfigFile(p, &c); err != nil || c.Site != "https://a.example.org" || c.DataDir != "/other" {
+		t.Errorf("the file: %v %+v", err, c)
+	}
+	// A "site" inside another value is not the top-level key.
+	if err := os.WriteFile(p, []byte(`{"x": {"site": "n"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err = rememberSettings(p, setting{"site", "https://a.example.org"}); err != nil || len(saved) != 1 {
+		t.Errorf("a nested key: %v %v", saved, err)
+	}
+	if raw, _ = os.ReadFile(p); string(raw) != "{\n  \"site\": \"https://a.example.org\","+`"x": {"site": "n"}}` { //nolint:gosec // test: a path in the test's own temp dir
+		t.Errorf("a nested key: %q", raw)
 	}
 }

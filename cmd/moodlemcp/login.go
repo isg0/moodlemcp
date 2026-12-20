@@ -123,7 +123,7 @@ func parseLoginSite(cfg *config) (*url.URL, error) {
 
 // saveLogin stores a login's token in t and names the next step.
 func saveLogin(ctx context.Context, cfg *config, t target, tok string, stdout io.Writer) error {
-	if err := save(ctx, cfg, t, tok, stdout); err != nil {
+	if err := save(ctx, cfg, t, tok, true, stdout); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintln(stdout, "Run \"moodlemcp check\" to see the site and the functions the token may call.")

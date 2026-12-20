@@ -51,11 +51,11 @@ binary for your system and checks it):
 
    **Manual fallback.** When `moodle_login` cannot sign in (it answers
    `use_terminal` and says why), run the plugin's own binary in a
-   terminal; `release-1.0.4` is the plugin's version, and on macOS the file
+   terminal; `release-1.0.6` is the plugin's version, and on macOS the file
    is `moodlemcp-darwin-arm64` or `moodlemcp-darwin-amd64`:
 
    ```sh
-   ~/.claude/plugins/data/moodlemcp-moodlemcp/bin/release-1.0.4/moodlemcp-linux-amd64 login --browser --site https://moodle.example.de
+   ~/.claude/plugins/data/moodlemcp-moodlemcp/bin/release-1.0.6/moodlemcp-linux-amd64 login --browser --site https://moodle.example.de
    ```
 
    It stores the token where the plugin finds it; the plugin's tools work
@@ -165,7 +165,8 @@ When you enable the plugin, Claude Code asks for:
 | Moodle site URL | The base address of your Moodle, such as `https://moodle.example.org`. Leave empty if `moodlemcp login` or `moodlemcp token set` saved it, or the config file names it |
 | Moodle token file | Optional. A file holding your token, readable only by you (`chmod 600`). Most people leave it empty and sign in with `moodle_login` |
 | Moodle token | Optional, only if you copy your key from Moodle's **Security keys** page; Claude Code keeps it in its credential store. Leave empty to sign in with `moodle_login` (sites with single sign-on often have no such page) |
-| Data folder | An existing folder moodlemcp may write to: downloads go there and the course graph lives there. Leave empty to use `dataDir` from the config file; without either, downloads ask for a folder and the graph tools are off |
+| Data folder | An existing folder moodlemcp may write to: downloads go there and the course graph lives there. Leave empty to use `dataDir` from the config file, where moodlemcp keeps the folder it last started with; without either, downloads ask for a folder and the graph tools are off |
+| Account | Leave empty with one Moodle login. A name such as `tutor` gives this login its own config and token, for a second login next to another server ([Several logins](docs/login.md#several-logins-other-sites-and-other-accounts)) |
 | Allow writes | Off by default. See [Security model](#security-model) |
 | Tools | Offer only these tools: tool names or the groups `read`, `discovery`, `teach`, `write`, comma-separated. Empty: every tool |
 | Denied tools | Never offer these tools or groups. Wins over Tools. Empty: none |
@@ -301,13 +302,14 @@ the first one that sets a value wins.
 
 | Flag | Environment | Config file key | Meaning |
 | --- | --- | --- | --- |
-| `--site` | `MOODLE_URL` | `site` | Moodle base URL (required; `login` and `token set` save it in the config file when it names none). `https://` only; a bare host gets it. The address of a Moodle page (`/my`, `/login/index.php`, `/course/view.php?id=5`, `/index.php`) is cut back to the base address |
+| `--site` | `MOODLE_URL` | `site` | Moodle base URL (required; the server and the sign-ins save it in the config file, [Signing in](docs/login.md#the-site-and-the-data-folder-are-saved-too)). `https://` only; a bare host gets it. The address of a Moodle page (`/my`, `/login/index.php`, `/course/view.php?id=5`, `/index.php`) is cut back to the base address |
 | `--token-file` | `MOODLE_TOKEN_FILE` | `tokenFile` | File with the token; refused if group or others can read it or another user owns it (Unix) |
 | | `MOODLE_TOKEN` | | The token itself (wins over a token file from the environment or config file; `--token-file` wins over it) |
 | `--allow-write` | `MOODLEMCP_ALLOW_WRITE` | `allowWrite` | Offer the write tools (default off). The variable takes `true`, `false`, `1` or `0`; anything else is an error |
 | `--tools moodle_due,discovery` | `MOODLEMCP_TOOLS` | `tools` | Offer only these tools: tool names or the groups `read`, `discovery`, `teach`, `write`, `local`, `graph` (comma-separated or repeated; `moodlemcp tools` lists them). An unknown tool or group name is an error. It never turns writes on |
 | `--deny-tools teach` | `MOODLEMCP_DENY_TOOLS` | `denyTools` | Never offer these tools or groups; wins over `--tools`. Unlike the other settings, the three add up: a tool any of them denies stays denied |
-| `--data-dir ~/Uni` | `MOODLEMCP_DATA_DIR` | `dataDir` | The folder moodlemcp writes to without asking, which must exist. Off by default. See below |
+| `--data-dir ~/Uni` | `MOODLEMCP_DATA_DIR` | `dataDir` | The folder moodlemcp writes to without asking, which must exist. Off by default; the server saves it in the config file. See below |
+| `--account tutor` | `MOODLEMCP_ACCOUNT` | | A name for a further login, with its own config file, token file and keyring entries ([Several logins](docs/login.md#several-logins-other-sites-and-other-accounts)). Empty: the one default login |
 | `--courses 12,13` | | `courses` | Only these course ids; turns the generic read call off. Positive whole numbers; a set but empty list (`--courses ""`, `"courses": []`) is an error, not "every course" |
 | `--rate` | | `ratePerMinute` | Most tool calls per minute, at least 1 (default 60) |
 | `--http 127.0.0.1:8765` | | `http` | Serve Streamable HTTP instead of stdio |
@@ -358,7 +360,9 @@ key moodlemcp does not know.
 Codex, GitHub Copilot CLI and Gemini CLI can install moodlemcp as a plugin
 instead, which fetches the binary itself
 ([docs/plugin.md](docs/plugin.md#other-agents)). Otherwise each client
-adds moodlemcp with its own command. Replace the address and
+adds moodlemcp with its own command. For a second account or another
+Moodle next to the first, see
+[Several logins](docs/login.md#several-logins-other-sites-and-other-accounts). Replace the address and
 `/path/to/moodlemcp` (on Windows the `.exe` path) with yours:
 
 ```sh
@@ -732,7 +736,7 @@ moodlemcp does not use MCP sampling
 ```sh
 scripts/check.sh          # all checks: fmt, lint, tests, script linters, vulnerabilities, secrets, licenses, release age
 scripts/check.sh doctor   # which programs the steps need, and which are missing
-scripts/release.sh v1.0.5 # all release binaries into dist/
+scripts/release.sh v1.0.6 # all release binaries into dist/
 ```
 
 `scripts/check.sh` formats (shell syntax too), lints, runs the tests with

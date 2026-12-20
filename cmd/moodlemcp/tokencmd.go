@@ -162,7 +162,7 @@ func targets(ctx context.Context, c *config, store string, forDelete bool) ([]ta
 	}
 	krT := target{kr: kr, site: site}
 	// The default token file, bound to the site; "" when there is none.
-	def := target{file: defaultTokenPath(), bind: site}
+	def := target{file: c.defaultTokenPath(), bind: site}
 	if site == "" {
 		def.file = ""
 	}
@@ -206,7 +206,7 @@ func targets(ctx context.Context, c *config, store string, forDelete bool) ([]ta
 			}
 			return keep(t)
 		}
-		if defaultTokenPath() == "" {
+		if c.defaultTokenPath() == "" {
 			return nil, "", errors.New("no user config directory for the default token file: pass --token-file")
 		}
 		if def.file == "" {
@@ -286,12 +286,13 @@ func tokenSet(ctx context.Context, cfg *config, store string, stdin io.Reader, s
 	if err != nil {
 		return err
 	}
-	return save(ctx, cfg, ts[0], tok, stdout)
+	return save(ctx, cfg, ts[0], tok, false, stdout)
 }
 
 // save stores a token in t and says where; a note follows when another
-// source comes first.
-func save(ctx context.Context, cfg *config, t target, tok string, stdout io.Writer) error {
+// source comes first. signedIn: the token came from a sign-in at the site
+// (rememberTokenSite).
+func save(ctx context.Context, cfg *config, t target, tok string, signedIn bool, stdout io.Writer) error {
 	if t.kr != nil {
 		if err := t.kr.set(ctx, t.site, tok); err != nil {
 			return err
@@ -300,13 +301,11 @@ func save(ctx context.Context, cfg *config, t target, tok string, stdout io.Writ
 		return err
 	}
 	_, _ = fmt.Fprintf(stdout, "Saved the token in %s.\n", t)
-	if !cfg.siteInFile {
-		switch wrote, err := rememberSite(cfg.cfgPath, cfg.Site); {
-		case err != nil:
-			_, _ = fmt.Fprintf(stdout, "Note: the site is not saved (%v): name it with --site, MOODLE_URL or the plugin's site setting.\n", err)
-		case wrote:
-			_, _ = fmt.Fprintf(stdout, "Saved the site in %s, so moodlemcp and the plugin need no site setting.\n", cfg.cfgPath)
-		}
+	switch wrote, err := rememberTokenSite(ctx, cfg, signedIn); {
+	case err != nil:
+		_, _ = fmt.Fprintf(stdout, "Note: the site is not saved (%v): name it with --site, MOODLE_URL or the plugin's site setting.\n", err)
+	case wrote:
+		_, _ = fmt.Fprintf(stdout, "Saved the site in %s, so moodlemcp and the plugin need no site setting.\n", cfg.cfgPath)
 	}
 	if _, used, err := cfg.tokenWithSource(ctx); err == nil && used != t.source(cfg) {
 		_, _ = fmt.Fprintf(stdout, "Note: %s is set and comes first; moodlemcp uses that token until you remove it.\n", used)
@@ -417,9 +416,9 @@ func tokenStatus(ctx context.Context, cfg *config, stdout io.Writer) error {
 			w(srcKeyring, kr.String()+": no token for "+site)
 		}
 	}
-	if p := defaultTokenPath(); p != "" {
+	if p := cfg.defaultTokenPath(); p != "" {
 		state := p + ": none"
-		if _, err := os.Stat(p); !absent(err) {
+		if _, err := os.Stat(p); !absent(err) { //nolint:gosec // the account's default token file; checkAccount allows no path characters
 			if _, err := cfg.defaultFileToken(p); err != nil {
 				state = err.Error()
 			} else {

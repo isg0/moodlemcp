@@ -10,7 +10,8 @@
         "MOODLEMCP_DATA_DIR": "${user_config.data_dir}",
         "MOODLEMCP_ALLOW_WRITE": "${user_config.allow_write}",
         "MOODLEMCP_TOOLS": "${user_config.tools}",
-        "MOODLEMCP_DENY_TOOLS": "${user_config.deny_tools}"
+        "MOODLEMCP_DENY_TOOLS": "${user_config.deny_tools}",
+        "MOODLEMCP_ACCOUNT": "${user_config.account}"
       }
     }
   }
