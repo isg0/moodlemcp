@@ -4,7 +4,7 @@ All notable changes to moodlemcp are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions
 follow [Semantic Versioning](https://semver.org/).
 
-## [1.0.6] - 2026-12-20
+## [1.0.6] - 2026-12-27
 
 ### Added
 
@@ -36,6 +36,13 @@ follow [Semantic Versioning](https://semver.org/).
 - `login` and `token set` replace a different site in the config file
   instead of keeping the first one; `token set` saves it only when it
   answered like a Moodle.
+
+### Fixed
+
+- `moodle_login` on a site that turned the Moodle app off, or over a
+  token file of another site, answered "Moodle could not be reached; try
+  again later". It now answers `failed` with the real reason, so the
+  agent does not ask the user to retry what cannot work.
 
 ## [1.0.5] - 2026-12-19
 

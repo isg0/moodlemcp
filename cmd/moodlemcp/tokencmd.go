@@ -144,6 +144,14 @@ func (t target) source(c *config) string {
 	return srcDefaultFile
 }
 
+// otherSiteError: the token file holds another site's token, and set,
+// login and moodle_login do not replace it without --force.
+type otherSiteError struct{ file string }
+
+func (e *otherSiteError) Error() string {
+	return "the token file " + e.file + " holds the token of another Moodle site; pass --force to replace it, or keep this site's token in a file of its own with --token-file"
+}
+
 // targets resolves --store: keyring, file, all (delete only) or "".
 // set and login never replace a token file of another site without
 // --force (keep).
@@ -188,7 +196,7 @@ func targets(ctx context.Context, c *config, store string, forDelete bool) ([]ta
 	// without a word.
 	keep := func(t target) ([]target, string, error) {
 		if !c.force && otherSite(c, t.file) {
-			return nil, "", fmt.Errorf("%s holds the token of another Moodle site; pass --force to replace it, or keep this site's token in a file of its own with --token-file", t)
+			return nil, "", &otherSiteError{file: t.file}
 		}
 		return []target{t}, "", nil
 	}

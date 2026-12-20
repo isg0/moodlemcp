@@ -45,10 +45,10 @@ func TestMoodleLoginBadArguments(t *testing.T) {
 	}
 }
 
-// On a site that turned the Moodle app off, moodle_login fails at once:
-// it opens no sign-in page that could never come back. (The answer's text
-// is the generic "could not be reached", since the handler's error is not
-// a public one; the check here is that nothing is opened.)
+// On a site that turned the Moodle app off, moodle_login fails at once
+// and says why: it opens no sign-in page that could never come back, and
+// the answer is not "could not be reached", which would send the agent to
+// try again when only the site's administrators can change it.
 //
 //nolint:paralleltest // isolate sets environment variables (t.Setenv)
 func TestMoodleLoginSiteWithoutTheApp(t *testing.T) {
@@ -56,14 +56,17 @@ func TestMoodleLoginSiteWithoutTheApp(t *testing.T) {
 	srv := configSite(t, map[string]any{"enablewebservices": 0}, "")
 	s := startServer(t, []string{"--allow-private-site"}, map[string]string{"MOODLE_URL": srv.URL, "PATH": t.TempDir()})
 	out := s.call(toolLogin)
-	if !strings.Contains(out, `"isError":true`) || strings.Contains(out, "passport=") || strings.Contains(out, `"status":"waiting"`) {
+	if !strings.Contains(out, `"status":"failed"`) || !strings.Contains(out, "does not let the Moodle app in") ||
+		strings.Contains(out, "could not be reached") || strings.Contains(out, "passport=") {
 		t.Errorf("moodle_login, app off: %s", out)
 	}
 }
 
 // moodle_login over a keyring that cannot be read and a default token file
 // of another site refuses before it opens the page: the sign-in would
-// otherwise overwrite that site's token.
+// otherwise overwrite that site's token. The answer names the file and a
+// way out, not the generic "could not be reached", and offers no CLI
+// --force that would drop the other site's token.
 //
 //nolint:paralleltest // isolate sets environment variables (t.Setenv)
 func TestMoodleLoginKeepsAnotherSitesTokenFile(t *testing.T) {
@@ -76,7 +79,8 @@ func TestMoodleLoginKeepsAnotherSitesTokenFile(t *testing.T) {
 	e := sessionEnv(f.URL(), writeStandIn(t, "secret-tool", lockedSecretTool))
 	s := startServer(t, []string{"--allow-private-site"}, e)
 	out := s.call(toolLogin)
-	if !strings.Contains(out, `"isError":true`) || strings.Contains(out, "passport=") || strings.Contains(out, `"status":"waiting"`) {
+	if !strings.Contains(out, `"status":"failed"`) || !strings.Contains(out, def) || !strings.Contains(out, "account of its own") ||
+		strings.Contains(out, "could not be reached") || strings.Contains(out, "--force") || strings.Contains(out, "passport=") {
 		t.Errorf("moodle_login over another site's file: %s", out)
 	}
 	if raw, _ := os.ReadFile(def); !strings.HasPrefix(string(raw), "other-site-token-0123456789\n") { //nolint:gosec // the test's own temp dir

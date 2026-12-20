@@ -247,13 +247,22 @@ func (si *signIn) start(ctx context.Context, site *url.URL) (*tools.Result, erro
 	cfg := *si.cfg
 	cfg.Site = site.String()
 	host := site.Host
+	// The two refusals below name their cause: as a tool error the text
+	// would be the generic "could not be reached", and the agent would
+	// tell the user to try again when nothing will change.
 	ts, _, err := targets(ctx, &cfg, "", false)
+	if other := (*otherSiteError)(nil); errors.As(err, &other) {
+		return &tools.Result{Value: signInAnswer{Status: "failed", Site: host,
+			Message: "No sign-in page was opened: the keyring cannot be used, and the token file " + other.file + " holds the token of another Moodle site, which signing in would replace. " +
+				"Ask the user to keep this site in an account of its own (the Account setting, MOODLEMCP_ACCOUNT or --account) or to sign in from their terminal with moodlemcp login --browser" + accountFlag(si.cfg.account) + "."}}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
 	pc, err := fetchPublicConfig(ctx, &cfg, site)
 	if errors.Is(err, errNoApp) {
-		return nil, err
+		return &tools.Result{Value: signInAnswer{Status: "failed", Site: host,
+			Message: "No sign-in page was opened: " + err.Error() + "."}}, nil
 	}
 	// A site the call named came from the agent, which text in Moodle
 	// content may steer: it is saved only once the user signed in there
