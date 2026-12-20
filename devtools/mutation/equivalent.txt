@@ -7,6 +7,13 @@
 # hash is of the line's text without its line ending, so an entry holds
 # only while that line is unchanged. The reason is a claim for review,
 # like a nolint comment: say why every input gives the same result.
+#
+# A mutant may be listed too, although a test tells it from the code, when
+# gremlins never runs it: it calls constants NOT COVERED, and some case
+# clauses and function literals. The reason then names the test that fails
+# with the mutant put in by hand.
+# The same goes for a check only another system evaluates: the reason then
+# names the test that tells it there.
 
 admission/tasks.go CONDITIONALS_BOUNDARY 14 0a6171b21f877b33a83945b3b4652bbbbde1555d6651605b03ddffd766ec46b2 x+eps >= y and > (or < and <=) differ only at a gap of exactly 1e-9; points have at most 5 decimals (judgment call)
 admission/tasks.go CONDITIONALS_BOUNDARY 21 ba497d5cfafbe11a2da889973b49879aa9f81a6fa8773d03ecf0d84624259dd9 x+eps >= y and > (or < and <=) differ only at a gap of exactly 1e-9; points have at most 5 decimals (judgment call)
@@ -35,3 +42,487 @@ moodle/identity.go CONDITIONALS_BOUNDARY 44 27277f81ca6ca6ee010734f7835f2d4e7997
 moodle/search.go CONDITIONALS_BOUNDARY 60 8b090fe2470d89e58a76bb3d00a65f7342b11e44a3dc95032bc080e29ebecce9 an equal creation time sets the same value
 netguard/netguard.go CONDITIONALS_BOUNDARY 19 42794df3866edd04bdef504acf5e202370235a9ae20c33a8e0a46ab416c2c414 at len(p) == left+1, p[:left+1] is p
 templates/names.go CONDITIONALS_BOUNDARY 31 6d76070647ead02d89eda57d33d725704c48b8344c99d99e83cb9a5c70b76bc7 one-letter commands are already allowed by \\[A-Za-z]: the pattern matches the same set
+cmd/moodlemcp/keyring.go ARITHMETIC_BASE 32 16000acf0524657c19cf0e55f79e20e3780cd742096b82cd9248940a02b90c46 kinds are only set by name and compared with macSecurity; iota-1 keeps the two values distinct
+cmd/moodlemcp/keyring.go ARITHMETIC_BASE 20 5f4b18c01c9c28cfd8b70412371711e4f58955cc9ef3b5a8a82e4d7938f1a2f7 every caller reads code only when err is nil, and this return carries an error
+cmd/moodlemcp/keyring.go INVERT_NEGATIVES 20 5f4b18c01c9c28cfd8b70412371711e4f58955cc9ef3b5a8a82e4d7938f1a2f7 every caller reads code only when err is nil, and this return carries an error
+cmd/moodlemcp/keyring.go ARITHMETIC_BASE 20 e84bca6a1cdb4ef19af8aa086b190988235dbdba51574d8895acdb8f2afb2042 every caller reads code only when err is nil, and this return carries an error
+cmd/moodlemcp/keyring.go INVERT_NEGATIVES 20 e84bca6a1cdb4ef19af8aa086b190988235dbdba51574d8895acdb8f2afb2042 every caller reads code only when err is nil, and this return carries an error
+cmd/moodlemcp/keyring.go ARITHMETIC_BASE 20 8453b9cb1915a2686e7fbac2a2e029085824fb5425dd518207a86aa599500607 every caller reads code only when err is nil, and this return carries an error
+cmd/moodlemcp/keyring.go INVERT_NEGATIVES 20 8453b9cb1915a2686e7fbac2a2e029085824fb5425dd518207a86aa599500607 every caller reads code only when err is nil, and this return carries an error
+cmd/moodlemcp/keyring.go CONDITIONALS_BOUNDARY 51 b94ac1bd5f329411d6a8176f65d41a8cca2154b33f6569888a3d5d0ab74d17dc the buffer never holds more than the cap plus one, so room is never negative, and with room 0 the write keeps nothing either way
+cmd/moodlemcp/linkhandler.go ARITHMETIC_BASE 20 2b9aa0a1e52c0bd91f7de491d99ecd500ff93f92e6a018893a7cefd2076eda40 every caller reads code only when err is nil, and this return carries an error
+moodle/identity.go CONDITIONALS_BOUNDARY 12 20920b414b73b09c82d7a2cb77c3e5c49f447e8d028d30987e5f5f76db318fa5 encoding/json calls UnmarshalJSON only with a whole JSON value, never an empty one
+moodle/identity.go CONDITIONALS_BOUNDARY 13 6dd5f5f191fa265645d3a55f624306e6f51faee1539cf5a4508eca81e35f02d1 request parameters are built with Set and Add, so a present key never holds an empty slice
+moodle/search.go CONDITIONALS_BOUNDARY 14 02ef9790031e54147737da306a9e8b56c0044c63e14b1d3976a0cf499c69bee3 differs only for an assignment with cmid 0, which Moodle never sends; its intro would then carry its own time (judgment call)
+cmd/moodlemcp/keyring.go CONDITIONALS_BOUNDARY 56 c0107ce88e2f4a11148dcf9ce9a8e2d8072c14a70b8fcfe1292207f250d66dce stderr is read only for exit code 1, which only the ExitError branch sets; this success branch has code 0
+cmd/moodlemcp/keyring.go CONDITIONALS_NEGATION 56 c0107ce88e2f4a11148dcf9ce9a8e2d8072c14a70b8fcfe1292207f250d66dce stderr is read only for exit code 1, which only the ExitError branch sets; this success branch has code 0
+cmd/moodlemcp/main.go CONDITIONALS_BOUNDARY 23 c650e8f7864fcaa0bd6c33e878ca25f7369109de9740d575d1babd3cbde88b3a loadConfig turns a rate of 0 into 60 and refuses one below 1, so the rate is never 0 here
+doctext/doc.go ARITHMETIC_BASE 25 a48ec70bf0e753e622759b1cc2eace7cac8b5fb7855922e05863fc2def6dd5ce addOne's line unit for UnitLine is overwritten: source docs take b.src, the rest are renumbered i+1 in trimBlank (finish), and dropRepeats/trimBlank skip unit checks for UnitLine before that (judgment call: a pipeline invariant)
+doctext/doc.go CONDITIONALS_BOUNDARY 7 788fe2cd74c19fbcfd1d63a3dbd913493fabe0f5adeb11b59dd1d65c37887976 cells(0) never happens: every caller charges len(text)+slotCost*k with k>=1 (ods/xlsx col is always >= len(row)+1) or a sum of such costs
+doctext/doc.go CONDITIONALS_BOUNDARY 24 4b00baa41094c4815379ef39bce3c0918fbb7740322997e751fbfc8c111cb217 len(map) >= 0 is always true and indexing a nil map returns false, the same as the short circuit
+doctext/doc.go ARITHMETIC_BASE 24 ea7ff883661cb1905576546d749cd286f90af180a135b97178d20987a4927586 loop starts at len(units)+1: at[u+1] does not exist for u >= len(units) (line units are 1..len(units)), so the extra iterations only `continue`
+doctext/doc.go INVERT_NEGATIVES 24 ea7ff883661cb1905576546d749cd286f90af180a135b97178d20987a4927586 same position and effect as the ARITHMETIC_BASE mutant above
+doctext/doc.go CONDITIONALS_BOUNDARY 12 5dfa19697f7eec788d5239c9923257be690683128c05f44766ff1a1e97aa3c45 a string of exactly maxLineRunes bytes has <= maxLineRunes runes, so the loop returns []string{s} too
+doctext/doc.go ARITHMETIC_BASE 31 1d1c704e46ac5371a26e1ecb22d27047e411251c8048a8f9a150ce91c23d546b only the capacity of the slice changes
+doctext/formats.go CONDITIONALS_BOUNDARY 18 f95748eb9ff18731245d32469604ad527ec6a326e0ee0984cc67ad6568ab5c29 a leading space in cur is removed by strings.Fields before b.add
+doctext/formats.go CONDITIONALS_BOUNDARY 13 a0ed5f2502e31a8a8ac85028e8a5a0c63ba9081e9f1a289f3b3a822b6d46c42c text at depth 0 is dropped by cur.Reset at the next title/desc/text start, and cur is read only when depth returns to 0; encoding/xml (Strict=false) pairs each end with its start, so depth never goes below 0
+doctext/media.go CONDITIONALS_BOUNDARY 12 2a9af9dec437274e1380e4ae3c37c5c28a6b0a18280b0668b6d449560cb3b5c4 a 2-byte input fails both ways: the loop needs i+4 <= len and the function returns false after it
+doctext/media.go CONDITIONALS_BOUNDARY 18 b158c19be2e9a6bc38df280e4be3de8300dbb533dae26548db12a379d120b550 with exactly 4 bytes left no SOF can be found (needs n >= 8, so >= 10 bytes), so every path still returns false
+doctext/media.go CONDITIONALS_BOUNDARY 16 025c6482c143537e77531ab06bca6546e81325e71d1e8ee6cacb9052964366c7 a 6-byte seg fails the next check anyway (len(seg) < 6+3*k with k >= 1)
+doctext/media.go ARITHMETIC_BASE 58 fb27a6adbbd2c1139cb025f45234aa5c241b3904d5dfaf754a679757f2e686c2 second argument of max: when downscaling sh >= dh, so (y+1)*sh/dh >= y*sh/dh+1 always wins
+doctext/media.go ARITHMETIC_BASE 64 fb27a6adbbd2c1139cb025f45234aa5c241b3904d5dfaf754a679757f2e686c2 same: the second argument of max never wins
+doctext/media.go ARITHMETIC_BASE 59 a1a12ec6a0832cb90135ae48f02dccad1be25480b2983b099fcb2a64d0dd1bfd same, for x (sw >= dw)
+doctext/media.go ARITHMETIC_BASE 65 a1a12ec6a0832cb90135ae48f02dccad1be25480b2983b099fcb2a64d0dd1bfd same, for x
+doctext/pdfcrypt.go CONDITIONALS_BOUNDARY 55 f643a3e3099506f130c62ce01570b27c2ec887c58e78f8cbce86fad4624e23c5 Length 40 gives length 40 whether it is taken or the default 40 stays
+doctext/pdflex.go INCREMENT_DECREMENT 8 3263363013011103ffc667833a7a2550fc9cb1fd4219b9339bb4ec6dff68b68d dead code: after skip() the byte is neither space nor '%', and every other delimiter is handled by the switch above, so regular() never returns empty here
+doctext/rtf.go INCREMENT_DECREMENT 31 f1dea54ed5bb263fd728dda8989d25c6edb811b6e0d390c2388c42c415dfceeb n-- reaches the multiples of 8192 (0, -8192, ...) at the same cadence as n++
+doctext/svgsource.go INCREMENT_DECREMENT 17 d9047b3e8026dbc1db1af48372924eac425c07f239a0b2b72729054e067b6add same cadence as n++ for n%8192 == 0
+doctext/svgsource.go INCREMENT_DECREMENT 9 396bca2c76a1a6ff9949567f5d4125a2b1a90d9a5934f65a5d9ac53bad5994b9 elems is only compared with 0 (lines 49 and 98); -k != 0 just as k != 0
+doctext/text.go INCREMENT_DECREMENT 24 d9ef1c5ebae0ca4bb23a9d27fa76df3d86bcd43f6a988149a4b7800013ae0795 same cadence as n++ for n%4096 == 0
+doctext/text.go CONDITIONALS_BOUNDARY 11 662d8737f1e3e4d0f75d74fd338c19e401c9d2a29ac378cc2b828bcb07677121 s starts with "<!--", so "-->" is found at index >= 2, never 0
+doctext/text.go CONDITIONALS_BOUNDARY 10 576063a39fcf1e408427b2bb257181df24e1d7112215de8f5155582ea07a58d6 s starts with '<', so '>' is found at index >= 1, never 0
+doctext/text.go CONDITIONALS_BOUNDARY 47 feede462ee67a68ccb4e46bff583c09141be927c5978bab15a9e556922a5f65a i == 0 only when the tag starts with white space: "" and " p..." both miss every lookup (skipTags, blockTags, td/th)
+doctext/zip.go INCREMENT_DECREMENT 17 d9047b3e8026dbc1db1af48372924eac425c07f239a0b2b72729054e067b6add same cadence as n++ for n%8192 == 0
+doctext/zip.go INCREMENT_DECREMENT 11 6cc75f5f7ba21bc7811fd8f9ff1b070be3860a394d786ab48dbcdcb6b3aa156c tb.rows is only compared with 0 and reset to 0; -1 != 0 just as 1 != 0
+doctext/zip.go CONDITIONALS_BOUNDARY 43 872b5ceca7c4ee87b09edc40c22b0d4cc64096829509d59f5fcf21634eb6449e when c == col, col = c changes nothing
+doctext/zip.go CONDITIONALS_BOUNDARY 15 8d756b3cf75a2efcadddc08e3da5db3ebf4c9f70a3fbdb6bd8005b9f5642cc09 ODF text at depth 0 is dropped by cur.Reset at the next h/p start, and paragraph() reads cur only when depth goes back to 0; depth never goes below 0 (see formats.go:328)
+doctext/zip.go CONDITIONALS_BOUNDARY 21 145b238317e0ddf4d8be0a990c55b811471f3c9e6b0ab7b204db6245b20eb725 n == 1 returns 1 both ways (min(1, maxRepeat))
+doctext/zip.go CONDITIONALS_BOUNDARY 15 86a0aa1ec29a1a985efb58793257a9c6941fc211c0e57f5b8f091d10ea1bc9d5 the leading space is removed by collapseSpace (prevSpace starts true, so Fields/Join runs), and cur is read only there (line 1068)
+doctext/fontprog.go CONDITIONALS_BOUNDARY 17 d7da1b084cf23e7957de47f8b817645288d342f5746c71ae28c6bc69dec21e22 n == len(data) sets n = len(data): same value either way.
+doctext/fontprog.go CONDITIONALS_BOUNDARY 55 99e1fda6251ccea5b478babb56457cf9ebd60cd262b6ff844d33f90c023fbc5b j == 0 is impossible: text starts with "/Encoding", so "readonly def" cannot sit at index 0.
+doctext/fontprog.go CONDITIONALS_BOUNDARY 9 3e54096ec0de2e75613f787b55bd2dfb782b191b0584c97789baeb34ba1038b9 off == 0 only reaches here via data[2] == 0 (other callers pass offsets >= 2 or > 0); then count = 0x01xx != 0 and size = data[2] = 0, so the original fails at size < 1 too.
+doctext/fontprog.go CONDITIONALS_BOUNDARY 11 b183985d95fea6c67487464d1f2f28606fa60398ced8fd73395c24aae7d638ff off+3 == len with count != 0: the original then fails at start+(count+1)*size > len (start == len, size >= 1).
+doctext/fontprog.go CONDITIONALS_BOUNDARY 15 4cfbc0738fd9ee0c615b142ea14ce63f7a361fb3ca7096706d5c318749bbf6f0 a 4-byte CFF can never parse: for each data[2] in 0..3 the names INDEX fails (count != 0 with size 0, or offsets past the end, or off+2 > 4).
+doctext/fontprog.go CONDITIONALS_BOUNDARY 15 9953ac9289d30e635df924bca449b2401cb582a29856adf0aacd934d97e95662 12 bytes means n == 0 tables (else 12+16n > 12); empty sfnt gives postNames(nil) == nil, so sfntNames returns nil either way.
+doctext/fontprog.go CONDITIONALS_BOUNDARY 51 7a8bf65926f9a19c0cb324b820e0eafdcbe23ba827e3ce2f7e6fbf51711a38f5 a 65,536th custom name can never be referenced: indices are uint16, so i-258 <= 65,277 < 65,535.
+doctext/fontprog.go CONDITIONALS_BOUNDARY 12 aaf414d6adf21c5316a6a4dc78c7953a31d23187911adf4c5a8d93351585a5d6 a 6-byte subtable returns 0 in every format (format 0: 6+c < 6 false; 4: len < 14; 6: len < 10).
+doctext/fontprog.go CONDITIONALS_BOUNDARY 26 2af4ac961260818285918c14ca539f2d8e3bb08e430730767958c41edb56f221 a 14-byte format 4 table fails the next check anyway (ranges+2*segs >= 16 > 14).
+doctext/fontprog.go CONDITIONALS_BOUNDARY 12 5f6136bd2b68155d4a8158967c5cca9baf344243075c0b4bd50055dd6ac77606 a 4-byte cmap has no room for a record (4+8 > 4): empty map either way.
+doctext/pdffont.go CONDITIONALS_NEGATION 40 7b1de4b2c42c033e96042e007a04f274d0a0f623d53f156b38c72ba28dfd3aef the branch only sets codeLen = 2, which the Type0 branch already set on line 76: no-op either way.
+doctext/pdffont.go CONDITIONALS_NEGATION 53 7b1de4b2c42c033e96042e007a04f274d0a0f623d53f156b38c72ba28dfd3aef same no-op branch (codeLen is already 2).
+doctext/pdffont.go CONDITIONALS_NEGATION 76 7b1de4b2c42c033e96042e007a04f274d0a0f623d53f156b38c72ba28dfd3aef same no-op branch (codeLen is already 2).
+doctext/pdffont.go CONDITIONALS_BOUNDARY 22 f2e5ae4b294e6fe40acb854eea2468af6507d57ba5bd1a7820a39d4698678351 c == 0x7f returns '-' in an earlier case; it never reaches c < 0x7f.
+doctext/pdffont.go CONDITIONALS_BOUNDARY 16 63b94c79ed1e54d479fadc1776342ca82aadbdd9b8ce47c7c038d0fcd582a9a5 with len(ops) == 3, ops[len-3:] is ops itself.
+doctext/pdffont.go ARITHMETIC_BASE 31 1d1c704e46ac5371a26e1ecb22d27047e411251c8048a8f9a150ce91c23d546b only the capacity of a slice that append grows anyway.
+doctext/pdffont.go CONDITIONALS_BOUNDARY 13 c595552ce2e592230b1badc10de1f994110280c8bd36d82419d7e7c9e10829e1 U+F000 gives b = 0; no symbol table has key 0 and 0 > ' ' is false, so symbol returns 0, same as the mutant's default branch.
+doctext/pdffont.go CONDITIONALS_BOUNDARY 40 810aea903201e9641062ca6b0ceb6aaf23c621b7279f1d9d8eb9a10daccfa369 letter widths are never 0: the font's own come from byText (widths > 0) and every family table value is positive.
+doctext/glyphnames.go CONDITIONALS_BOUNDARY 36 ae7ef127287838062ed7e720ddba9c16c1f4fc576a8beab2dadf2566e9e05cb3 no glyph name in the glyphs table maps to U+0080.
+doctext/outline.go CONDITIONALS_BOUNDARY 64 793aeb413d1baa697f0aada95073ee3c3eea00dbba192a53d77b7f11bc7b2efd `acc > 0` -> `>= 0`: for k > start acc always holds at least the previous line's rune count + 1 (reset to 0 only at a cut, then incremented at once), so acc is never 0 there.
+doctext/outline.go CONDITIONALS_BOUNDARY 15 a1e2162a3834c614a3fdc8a10cbb0ea3298575b69d6137a7c2cca76114698129 `l.unit > m.unit` -> `>=`: the branch runs only when no line has unit m.unit (first[m.unit] missing), so equality cannot occur.
+doctext/outline.go CONDITIONALS_BOUNDARY 14 e4cae803bf38843bc74e3cc4f55cc433679ca7dc4eb36d94020e5b1787d47928 `s.line > h.line` -> `>=`: h is the first line of a unit without any heading (has[u] false), so no heading s sits on h.line.
+doctext/outline.go CONDITIONALS_BOUNDARY 14 2c87cd8adbe4301f0c2ef41fa8355bff683b82cb84c28cd8d5581dd60d566cc3 `h.line > e.line` -> `>=`: exercises on a line that already has a heading are skipped (at[e.line]), so h.line == e.line never reaches the loop.
+doctext/outline.go CONDITIONALS_BOUNDARY 54 a1c2ca23e8b61382b339a6a31fe001f50e3957c320c936fcd872325c45a50ade `len(app) > 0` -> `>= 0`: with no appendices the branch appends nothing and stable-sorts hs, which strongHeadings/plainNumbered already return in line order.
+doctext/outline.go ARITHMETIC_BASE 68 3fa16e22e48c9366786596d0c5fe3eb434ac751b5564ea26b6f4fcd1c10d6ace comparator `a.line - b.line` -> `+`: the order only matters to outline(), which re-sorts by line and level (line 92); contentsHeadings does not depend on the order; no two numbered/appendix headings share a line. (judgment call: a pipeline invariant)
+doctext/outline.go INVERT_NEGATIVES 68 3fa16e22e48c9366786596d0c5fe3eb434ac751b5564ea26b6f4fcd1c10d6ace same comparator, same reason. (judgment call: a pipeline invariant)
+doctext/outline.go CONDITIONALS_BOUNDARY 36 5285b03336a5d657e0835078dd9626c5ba58773755ceb0b0c5292d7811b41a3c `best > 1` -> `>= 1`: at best == 1 the mutant may move off to a 1-vote offset, but best stays 1, so either the function returns at best < 2 or a later n > 1 overwrites off; result unchanged.
+doctext/outline.go CONDITIONALS_BOUNDARY 45 5285b03336a5d657e0835078dd9626c5ba58773755ceb0b0c5292d7811b41a3c `o < off` -> `<=`: when this is reached best > 1, so off is a different map key than o; equality impossible.
+doctext/outline.go CONDITIONALS_BOUNDARY 61 a4d21e4cdb11d3cff4b429f003af17ef249533e46790b8aa877417ae2f91fbcc `i > after` -> `>=`: after is len(lines) or the line of a numbered level-1 heading, which starts with a digit and cannot match reLetterHead.
+doctext/outline.go CONDITIONALS_BOUNDARY 16 a7dcad29d85d69d10747a14df93785957c91640e5c02bd31dcfaa1381ea89c09 `hs[0].line > 0` -> `>= 0`: at line 0 textRunes of no lines is 0 < 40, so the condition stays false.
+doctext/outline.go CONDITIONALS_BOUNDARY 28 7e3cd0032f3678e7af92a3e7f78e1afc66270705ed991e89c4e9c8aa2c4578bf `i > 0` -> `>= 0`: sentenceEnd returns -1 or i+1 with i > 20, never 0.
+doctext/outline.go CONDITIONALS_BOUNDARY 42 cdceee87cec5d57c73de511406ad0300b10c98ee9c7703b1258eb54ff4d471fe `sel.From > 0` -> `>= 0`: at From == 0 the right side `s.To < 0` is false (units are >= 0).
+doctext/outline.go ARITHMETIC_BASE 27 86da9fd55f49da373b3f7024fdb9c7318da959392551fdec686d680a026f0cb1 `maxLevel-1` -> `+1`: the two extra passes (lv = max+1, max) keep all entries, which exceed limit, so they never return.
+doctext/outline.go INVERT_NEGATIVES 27 86da9fd55f49da373b3f7024fdb9c7318da959392551fdec686d680a026f0cb1 same expression, same reason.
+doctext/outline.go CONDITIONALS_BOUNDARY 42 4004a5c89ee8e73b94a9210479e35813280df7747749a880e0891702b12983a8 `kept[i+1].start < own` -> `<=`: at equality own is assigned the value it already has.
+doctext/outline.go CONDITIONALS_BOUNDARY 50 36928d1432f8a02d9c176bd8611da5f0ba6de427a5df32781a6f04d68e1ad569 `at <= len(form[i])` -> `<`: queries are Fields-joined and non-empty, so a match cannot start at len(form[i]) (that byte is the joining space, or the end of the text). (judgment call: a pipeline invariant)
+doctext/outline.go CONDITIONALS_BOUNDARY 34 da58708616cd6c6fbfac3ec7eef894b630caa9ee32d7f608313ce86e1b870394 `at < first` -> `<=`: at equality first is set to the same value.
+doctext/outline.go ARITHMETIC_BASE 13 c3be66e3562aaedf127450623fe11453d4053e94a0579454e4e978b3b359f2f7 `return -1, -1` line part changed: the only caller (words) reads the line only when at >= 0.
+doctext/outline.go INVERT_NEGATIVES 13 c3be66e3562aaedf127450623fe11453d4053e94a0579454e4e978b3b359f2f7 same, same reason.
+doctext/outline.go CONDITIONALS_BOUNDARY 13 dcbaabd2578e6dee59f6da157fff45d10bcb0e96c1d17dfb3b91b49e325f0785 `len(rs) <= 160` -> `<`: at exactly 160 runes the window is rs[0:160] with no ellipsis, the same string.
+doctext/outline.go CONDITIONALS_BOUNDARY 44 b2f86ce87217e97211b7d34e91718ef3de127e8e4e466b7d93543a3a5c704019 `f > 0` -> `>= 0`: snippet runs only for a hit; an empty folded line cannot hold a non-empty query (plain or transliterated), so f == 0 never reaches the division.
+doctext/outline.go CONDITIONALS_BOUNDARY 54 b2f86ce87217e97211b7d34e91718ef3de127e8e4e466b7d93543a3a5c704019 `at >= 0` -> `> 0`: at == 0 gives pos 0 both ways.
+doctext/outline.go CONDITIONALS_BOUNDARY 7 a8bb71551de6a2740d9335fdbbf69ce1df3fa3f115413ad9632b2756028e9132 `u >= 1` -> `> 1`: overlayFrom is set only on a holder page, which is >= 2 (doc.go:659-662), so unit 1 never has overlayFrom > 0.
+doctext/outline.go CONDITIONALS_BOUNDARY 19 f84926bd483ed0937f9a6d30bf44d9189e5c5b79bd865f3d7f0b242794101e99 `to <= len(d.units)` -> `<`: overlay points to a later page, so the last page's overlay is always 0.
+doctext/outline.go CONDITIONALS_BOUNDARY 34 95128f0399c712193361e4fab9cd4618b00a0a2ac8eee84b6c28f2ae60a98445 `len(g.formulas) > 0` -> `>= 0`: with no formulas the clone-and-replace loop finds nothing; output identical.
+doctext/pdfdoc.go ARITHMETIC_BASE 19 559c37ec6b9a05f3ac038063ccf68a0eff1adcd30d0a36656b0b7f862cd9ce98 initial `at = -1` changed: at keeps its start value only if no line has height > 0 within 100 runes; then best = 0 and the function returns "" by `body <= 0` or `0 < body*titleScale`.
+doctext/pdfdoc.go INVERT_NEGATIVES 19 559c37ec6b9a05f3ac038063ccf68a0eff1adcd30d0a36656b0b7f862cd9ce98 same, same reason.
+doctext/pdfdoc.go CONDITIONALS_BOUNDARY 33 dfc9d72f853f432457219581be834aac87d51acf586e649c57a1d271fc54c230 `h < body` -> `<=`: h is a map key and body is the previously chosen different key (or 0 with most = -1, where n > most wins first); h == body does not occur with n == most.
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 12 4d7007252e82e8b44602e33c4b47fa525deadff66cd78b34e1db8f430f28a848 reached only when |d| > barTie*h >= 0, so d != 0 and `d < 0` equals `d <= 0`
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 22 75670f950d6f70e052bd6b52727cded31c25a6754a0e8467f63b39ddd72182bc with above empty hA = 0, so `bw <= barFracLen*hA` is false (bw >= barMinLen*l.h > 0 after line 337); fracA stays false
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 22 f4eef137fe3de40e546d0860b5dff0c296832261336ab7bf66fd7d0267f21afd same: below empty gives hB = 0 and `bw <= barFracLen*hB` false
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 22 13eec7cd6cfd053df93c1c7e2489600dca120ecbee1631462e7d0d455d75b427 same: hB = 0 makes `bw <= barOverLen*hB` false
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 67 e29a4d1db99e883c2d7e41a1a34be99eead6a9cf7aa664a5545b32eca2eb02e3 e == len(t) with an unclosed "{" in t[s:e] needs a line without its closing brace; lines from a PDF are closed at line end (newline calls closeTo(0)) and bar edits drop no lone "}", so e < len(t) whenever the count test holds (a hand-built pageText could reach it, and the mutant would then panic on t[e])
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 9 a77264d12d082e4fb7dd126a86b1215dadabbf96192e32f735932db105485051 lines and ys are appended together (pdftext newline) and trimmed together (dropEmptyLines), so la < len(lines) == len(ys) and la == len(ys) never happens
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 20 e402cdf9036657f4b6e06496f0162e9c839fbf014efd95e63be5cd115c607ad5 at == s would need the radical run and the overlined text to start at the same byte offset of one line; they are different non-empty runs found by locate/findRuns, so they cannot
+doctext/pdfbars.go CONDITIONALS_BOUNDARY 11 ab11db39be1f9b7a7fd4357effa8aa7ea9d65917d20b803f184b3825d8b97fff start == len(s) gives t == "" and returns at the empty-text check two lines down
+doctext/pdfbars.go CONDITIONALS_BOUNDARY 19 2aa95fa40119b28587cba4b445cff98c17d0fe18ecb1d8cd51b7c5c110aceb5a the only caller (splitUnder, pdfbarplace.go:675) asks only for x0+slack < x < x1-slack, so x1 > x0 and x1 == x0 never reaches here
+doctext/pdfbars.go ARITHMETIC_BASE 53 489cdf7f19c67cf7519aa94174e89556797ecef555cf48ab7093c2728365463b paint has already returned unless the ctm is axis-aligned, so c0*c3 or c1*c2 is zero (or ≤1e-12 relative), and |a-b| == |a+b|
+doctext/pdfbars.go INVERT_NEGATIVES 53 489cdf7f19c67cf7519aa94174e89556797ecef555cf48ab7093c2728365463b same as the ARITHMETIC_BASE mutant at this column
+doctext/pdfbars.go ARITHMETIC_BASE 32 eeb811bf5badfd1cffec532906149877f7c3183d6edd5d30edf9bda8ab97f635 the start value of e only matters if no run is found, and then line < 0 returns; run texts are never empty, so max(e, a+len) ≥ 1 replaces either start
+doctext/pdfbars.go INVERT_NEGATIVES 32 eeb811bf5badfd1cffec532906149877f7c3183d6edd5d30edf9bda8ab97f635 same as the ARITHMETIC_BASE mutant at this column
+doctext/pdfbars.go CONDITIONALS_BOUNDARY 22 6f55055ea5c373aeadd766ee0338743c8a00748842f668593d68e089fb1a3039 i == len(lines) == len(ys), so the next clause i < len(ys) is false anyway
+doctext/pdfbars.go CONDITIONALS_BOUNDARY 42 6f55055ea5c373aeadd766ee0338743c8a00748842f668593d68e089fb1a3039 i == len(ys) == len(lines) already fails i < len(lines) one clause earlier
+doctext/pdfbars.go CONDITIONALS_BOUNDARY 8 e684edf773b7428ffbc4d3542df61e9cf372a9e1a233315b8d0e45456bc14aa0 i < len(lines) == len(heights), so i == len(heights) never happens
+doctext/pdfbars.go CONDITIONALS_BOUNDARY 30 e684edf773b7428ffbc4d3542df61e9cf372a9e1a233315b8d0e45456bc14aa0 i < len(lines) == len(ys)
+doctext/pdfbars.go CONDITIONALS_BOUNDARY 47 e684edf773b7428ffbc4d3542df61e9cf372a9e1a233315b8d0e45456bc14aa0 i < len(lines) == len(bolds)
+doctext/pdfbars.go CONDITIONALS_BOUNDARY 45 759e7de1b762ce4ea88182022b30ffdff10e5f22d06f3b75b4cd23628d4050bd run lines are -1 or < len(lines) == len(to), so r.line == len(to) never happens
+doctext/pdfbars.go CONDITIONALS_BOUNDARY 43 f5556ca21fdcd730a7673a90abea710eee710860dae279c23ed8f0546a65be3c to[0] is always 0 (b.Len() is 0 at k == 0), so remapping at == 0 or leaving it as is gives the same result
+doctext/pdf.go INCREMENT_DECREMENT 25 358aa70ea44d376228bba67ce0b225bfa5e8bcf9724a313f8d21b172cc4eca24 n%1024 == 0 holds at -1024k just as at 1024k (Go's % keeps the sign), so the context is checked at the same steps
+doctext/pdf.go ARITHMETIC_BASE 16 492e93d7ad82eb2eac34d59ec3034a84532723597199c5c0e075fa6961b6e129 l.pos ≥ pos+t+len("trailer") > pos+t+1 > pos-t+1, so max picks l.pos either way
+doctext/pdf.go ARITHMETIC_BASE 18 492e93d7ad82eb2eac34d59ec3034a84532723597199c5c0e075fa6961b6e129 l.pos ≥ pos+t+7 > pos+t-1, so max picks l.pos either way
+doctext/pdf.go INCREMENT_DECREMENT 17 d9047b3e8026dbc1db1af48372924eac425c07f239a0b2b72729054e067b6add same as 45:25: the context is checked at the same steps
+doctext/pdf.go ARITHMETIC_BASE 24 7d6ae060cc7d94c1ffd9b60625019eea3c009eb4a4af2b6e130b37378243c312 an "endobj" starting in [at-3, at+3) would have to overlap "N G obj", and objHeader has already required a space at at-1 (so it cannot be "end|obj"); the cached e.at is before at or the same later one
+doctext/pdf.go CONDITIONALS_BOUNDARY 10 6cfc7b18a95960d65a93439c9cc9a9f05a54001ccbe5aa3b2f32e92118853fa8 end ≥ at+3 ≥ 3, never 0
+doctext/pdf.go CONDITIONALS_BOUNDARY 11 662d8737f1e3e4d0f75d74fd338c19e401c9d2a29ac378cc2b828bcb07677121 end is -1 or ≥ 3, never 0
+doctext/pdf.go CONDITIONALS_BOUNDARY 20 4ad470f559c642d155599cd7f26a8069af5c8208c72fd099591223e43376129f at e.at == from a new search from `from` finds the same "endobj" at index 0
+doctext/pdf.go CONDITIONALS_BOUNDARY 7 afeeb0c1ae22687e500f015999c67aeda1d71684ed006a2bec016df0624d92c3 i == 0 would need "endobj" at from == at+3, but line 74 skips any "obj" not followed by a space or delimiter
+doctext/pdf.go CONDITIONALS_BOUNDARY 9 a1f6a64e16e59b4506eec7228d737157cdcae6c679a6de487cf75d2b1fe7c913 stopping at p == 0 on a space leaves zero digits (data[0] is a space, not a digit), and that returns false just like p == -1
+doctext/pdf.go ARITHMETIC_BASE 9 8b8d0a992f3fb644c022ab4ee60aa08a5a1447e9fba48cc61a677c854e55b163 zero digits then get through as an empty slice, but number("") returns kind 0, so ok is false either way
+doctext/pdf.go INVERT_NEGATIVES 9 8b8d0a992f3fb644c022ab4ee60aa08a5a1447e9fba48cc61a677c854e55b163 same as the ARITHMETIC_BASE mutant at this column
+doctext/pdf.go ARITHMETIC_BASE 12 8b8d0a992f3fb644c022ab4ee60aa08a5a1447e9fba48cc61a677c854e55b163 end-(p-1) is never 0; zero digits still return false through number("") kind 0
+doctext/pdf.go CONDITIONALS_BOUNDARY 7 2fa87e751d76e83a66aaccb9714d35df621780979c156789b2d052a00848c267 p == 0: the original's digits() steps over data[0] (a space) and finds no digits, so false either way
+doctext/pdf.go CONDITIONALS_BOUNDARY 14 a3f59e65957436b5eb06cfd0ffb4dc4f2dc344741553db047e865b6fa36fe09e p == 0 with a space there: the num digits() finds no digits and returns false either way
+doctext/pdf.go CONDITIONALS_BOUNDARY 43 866d28190a4d981b452f96d5723679cbb0c515edad559a471891339e5baa4d6a with /Length 0 the fallback reads up to "endstream", trimmed of CR/LF; it differs only by whitespace other than CR/LF (a content stream of spaces has no ops; every filter fails on both) (judgment call)
+doctext/pdf.go CONDITIONALS_BOUNDARY 64 866d28190a4d981b452f96d5723679cbb0c515edad559a471891339e5baa4d6a with pos+n == len(data) there is no room for "endstream", so the fast path falls through to the same Index search (judgment call: a pipeline invariant)
+doctext/pdf.go CONDITIONALS_BOUNDARY 10 2a171ca0d80cc6a3d89672feea9ab1b1fb8ec77b221b12de2faaeeda67b39d3f only the buffer's capacity changes; the bytes are the same
+doctext/pdf.go CONDITIONALS_BOUNDARY 14 c8e1c0d89c71fd70b1b3c1abbaa288b56571ad4f953beee14995b27df6fb8d36 with limit 0 every room(n>0) has already failed need > limit; only the capacity changes
+doctext/pdf.go CONDITIONALS_BOUNDARY 7 4d31f7caf092bdf8b4f804e49ad00de7fde9010e50ce26a3b4b197f49f9d70eb n == 1 adds a85group(...)[:0], an empty slice, and room(0) always holds
+doctext/pdf.go CONDITIONALS_BOUNDARY 10 202a1c041f8d1d2c4d6918aee57445dfd8f2bdbe8049d19a1413ac9bde441e81 n == 128 is caught by the case before it
+doctext/pdf.go CONDITIONALS_BOUNDARY 39 e38c081cad0084e146d7282e6cdbb2a3e8c52da4121837ee66b49d577e8d455c i+row ≤ len(data) with row ≥ 1 already means i < len(data)
+doctext/pdf.go CONDITIONALS_BOUNDARY 10 8f34bd253dea7222b61cf747caed744d46ea0e37114e5d07fd81f190c7345c09 pa == pb ≤ pc means |b-c| == |a-c| with b-c == ±(a-c): either a == b (same result) or a+b == 2c, so pc == 0 and pa ≤ pc needs pa == 0, which again means a == b == c
+doctext/pdf.go CONDITIONALS_BOUNDARY 7 3815bc08b01ea1f5e33398eab8a51b7f89294aebcbdd781b7818e7525820ab36 abs(0): -0 == 0
+doctext/pdfpages.go ARITHMETIC_BASE 34 763f18fb16a967119a93544cbc51ddf0349c2cda4f9c33dcdde1d5814d8064f5 the lexer stops nesting at maxDepth (pdflex.go:78), so conv's depth never passes 64 and the depth > maxDepth check never fires, with depth+1 or depth-1
+doctext/pdfpages.go ARITHMETIC_BASE 35 7d8cd4e7f1811c2158350824885d15139a67798534562850df7198181cde1960 same as 368:34, for arrays
+doctext/pdfpages.go INCREMENT_DECREMENT 39 5a3f69ea6dac736760129f4f65d09445779680ba30525210bce503c228a6c08d done%1024 == 0 at -1024k too: the context is checked at the same steps
+doctext/pdfpages.go CONDITIONALS_BOUNDARY 10 bb395aae9d9eb0217364a9d24dbe32d0d4c713affd5805334ca5debd00f258e9 object numbers are dense, 1..len(objs) (catalog, pages, then w.next++ for each copied object; unsafe ones get no object), so o.n == len(offs) == len(objs)+1 never happens
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 8 58fb2aa789e46ffe68028604f7e48c77e3a49c12124851ae4f82f4f5c38cbb89 closeBrace(t, 1) starts at k=1 and returns only a '}' index ≥2 or -1, so k==0 is impossible (`k<=0` ≡ `k<0`).
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 15 bf8e2f64704ca893f3fec709a5fdf32e612fa8efc7b23302eaac728faa67ec58 at==from gives m = TrimSpace("") = "", which is not "^{"/"_{", so the original returns on the next line too.
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 33 0771fffbecfab5bb5a38570d4ae40b973f5b829e57c53bda42642d85b79b2cdf m=="^{"/"_{" puts a '{' in t[:at] at index ≥1, so open ≥1 and a found k > open ≥1; k==0 is impossible.
+doctext/pdflimits.go ARITHMETIC_BASE 20 055f55f0d284137115029e79b26a39c09cbc2ffac36e97b8a33674acb927a120 initial home -1→1 is always overwritten: the hang path assigns l.home on both branches (376–380), the other path at 393.
+doctext/pdflimits.go INVERT_NEGATIVES 20 055f55f0d284137115029e79b26a39c09cbc2ffac36e97b8a33674acb927a120 same as above.
+doctext/pdflimits.go ARITHMETIC_BASE 55 9d184c72aee0c5828c02a0aa8fcb9f5bd81248ae977cf056e8e3849036f3b408 centers (x0+x1)*2 instead of /2 scale every center by the same exact factor 4 (a power of two, exact in floats); the `<` comparisons in nearerOther stay the same.
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 9 4b5b41b4b9314c9da9bb24a67bfc088cb7856a04beb948ba6adef5d8a3c01a2f bh==0 only at level 0 with lineH 0, which never holds at place() (startLine always sets fontHeight()>0); and even then line 184 continues (h > scriptSize*0 with l==0); level heights come from push(h>0).
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 67 b6a7f7ec492085b670716364ef358e517649179e665bb32cb7f8cc3622c5476e rel==0 makes scriptBand false (up=0 < bh*least, bh>0), so the `|| !scriptBand` continues either way.
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 38 74a63ec431df6ab4acb1914a9097e347d3b3e5f49abcb4a057b052ce74a9690e reached only past scriptBand, which needs |rel| >= bh*least > 0; rel==0 impossible.
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 14 62387b053c71852b36f962396e059f21e2c1beaed3a91d69c4182988901d1e46 same: rel==0 cannot pass scriptBand.
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 32 e33b01bb069ea92d74e254599cfaeaa7394a0178dca0dbf84ad0cf1f3cbdd134 rel==0 gives up=0 and the first conjunct `up >= bh*least` is false (bh>0 at the only caller).
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 65 e33b01bb069ea92d74e254599cfaeaa7394a0178dca0dbf84ad0cf1f3cbdd134 same as 218:32.
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 16 900af7688f1935aeaf169ef352d02d2f7a051bc91a67155e0db752b66d3b1f54 bh==0 needs lineH==0 at place(); newline() zeroes it only right before startLine (or at the page end); levels have h>0.
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 19 63cbd1b7bf7361cf61d3bd71ceb351b1bbc7f9dd8089c811876e1198efe7c574 with no levels closeTo(0) does nothing: hangBase.level>0 cannot outlive its levels (every closeTo/startLine that drops them clears or resets hangBase).
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 13 6c59371eabf57f52b7c3a858521b4115f0157ff84e8acbf356b1e3daabff560d runs are non-empty, start at a non-space glyph byte, and are added after push wrote "^{"; no run starts exactly at lv.sibling. (judgment call: a pipeline invariant)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 35 6c59371eabf57f52b7c3a858521b4115f0157ff84e8acbf356b1e3daabff560d no run starts exactly at lv.open (the "_{" bytes; the sub's run starts at open+2). (judgment call: a pipeline invariant)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 13 2977008b12f4bf308e6f476b304f3138b52754b920451836e26e174314aab82c same as 407:35. (judgment call: a pipeline invariant)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 32 2977008b12f4bf308e6f476b304f3138b52754b920451836e26e174314aab82c end is the end of the trimmed line; a run starting there would start on a trailing space or past the text. (judgment call: a pipeline invariant)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 28 2e25b1e674058d1e5648ffe0d0ec15c5e540e8943f56bf3bb4ea1d1baea505f0 s is the line before the rewrite and every run of it lies inside s (non-empty), so r.at==len(s) is impossible.
+doctext/pdfmetrics.go CONDITIONALS_BOUNDARY 19 971a4bb6344a0d3f181f6203cf9ce888a0348fec8cda2158dd7e5c536ad8e93c no caller asks for ' ': guessLigatures skips r <= ' ', lowerStandIns gets lower-case letters, closestLigature asks for ligature letters. (A direct unit test of width(' ') would still pin it.)
+doctext/pdfmetrics.go CONDITIONALS_BOUNDARY 8 4b5dae701e1c6649371292587908502592bf5703e95b54d07480a96d554ac8ab parseMetrics runs only on the four built-in tables of exactly 95 fields, so i never reaches 95.
+doctext/pdftext.go CONDITIONALS_BOUNDARY 7 afeeb0c1ae22687e500f015999c67aeda1d71684ed006a2bec016df0624d92c3 i==0 would need "ID" right after the "BI" keyword, but the lexer ends a keyword at a non-regular byte and 'I' is regular ("BIID" lexes as one keyword).
+doctext/pdftext.go CONDITIONALS_BOUNDARY 8 aaed6c158ba8ae43d244368b15fc3121afab0ce2c90de83ef3671da58d80786c at p==len(l.b) bytes.Index of an empty slice is -1 and sets pos=len, the same as leaving the loop.
+doctext/fontprog.go CONDITIONALS_BOUNDARY 13 32af6d2d47be045ae938c9020bed0bd5d7fc75f440e115c75930f18d39ed3d83 with len(t) == 10 the original goes on, but 10+2*(c-first)+2 <= 10 is false, so it also returns 0 (added during the merge)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 35 97cc546282e4ba7fd369c38787a503f1858b49cb53ebe5f383b8468ef6e1acc7 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 65 97cc546282e4ba7fd369c38787a503f1858b49cb53ebe5f383b8468ef6e1acc7 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 14 4c42f53ecec3406608f2533ff6faea2b978f8fa37d10f125330b8ec17f9c999e float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 35 4c42f53ecec3406608f2533ff6faea2b978f8fa37d10f125330b8ec17f9c999e float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 55 4c42f53ecec3406608f2533ff6faea2b978f8fa37d10f125330b8ec17f9c999e float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 75 4c42f53ecec3406608f2533ff6faea2b978f8fa37d10f125330b8ec17f9c999e float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 49 74a34df342420fa7d762bc57e0bd773e70dbc5cde7c9603a4dd7af8c49c5ab6f float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 54 d580a77bba6275c6dfe897d9f01c4e0086c71c8651b0e496541b7d67452b1838 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 21 2c2b0c10887f6ef15a67e992e9ca59a28ed5ca9fec8adbf19d04c1bad74af2c4 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 50 f45593133fc32bd7735249107e432e635329bec43488aa0335aea810936c54ce float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 10 b783171e8c5ea246f37664dd3a05480a20ec62b330783f726b42b404449e2ff1 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 20 b783171e8c5ea246f37664dd3a05480a20ec62b330783f726b42b404449e2ff1 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 10 73b57f623134d8cd25ab0b8509677a3c4eb730d714d85490d52666922e3891e7 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 16 27d4bd78d74fa6fe9f87e19953b727cf2640889f3108220e76e973c5495005ab float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 17 966f89a6833e2c82e1432f91e86e242e0a5876e28fc4d4aea3c7ed0fa086ff89 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 10 0032cb55e9b61ad11b42b8b510f6d3a7181f2ba67bd0614eeddec10a9bc0c12f float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 28 3c51348292ae6a00fb9232efe300a4ac5650c02dbcbf5c1e3e6c3f8f8d9cca10 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 49 3c51348292ae6a00fb9232efe300a4ac5650c02dbcbf5c1e3e6c3f8f8d9cca10 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 34 75670f950d6f70e052bd6b52727cded31c25a6754a0e8467f63b39ddd72182bc float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 57 75670f950d6f70e052bd6b52727cded31c25a6754a0e8467f63b39ddd72182bc float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 34 f4eef137fe3de40e546d0860b5dff0c296832261336ab7bf66fd7d0267f21afd float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 57 f4eef137fe3de40e546d0860b5dff0c296832261336ab7bf66fd7d0267f21afd float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 34 13eec7cd6cfd053df93c1c7e2489600dca120ecbee1631462e7d0d455d75b427 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 57 13eec7cd6cfd053df93c1c7e2489600dca120ecbee1631462e7d0d455d75b427 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 32 a8d811d81958e4d643efb73669c1bc3349d5e85034c1958860ca1af2d98a6f73 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 34 448191522ec9319788dd4805d550e96d59b036b9c4f8d17c205459a7d3cea30b float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 67 0acd142e7779296c02543559d1a492993e27dfe811055acc7e2f1a365bfb708e float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 124 0acd142e7779296c02543559d1a492993e27dfe811055acc7e2f1a365bfb708e float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 33 51557b8daac8a160e1c0322112f88ce34fa1ee9c52a21f7d5c733d544554972b float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 9 265b19e36daa130621fd8547afa005c286feea115772b680895288b926946bdf float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 34 265b19e36daa130621fd8547afa005c286feea115772b680895288b926946bdf float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 63 265b19e36daa130621fd8547afa005c286feea115772b680895288b926946bdf float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 35 56c912b8610083a8b1e3c775fe2cbff6f064ca576b36787ba638f119304621e4 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 13 b5c69e8169363e4dfadd74f5e5d80343cbcbcd7aa23b1fdac8a9933b2311ec2b float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 25 b5c69e8169363e4dfadd74f5e5d80343cbcbcd7aa23b1fdac8a9933b2311ec2b float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 47 b5c69e8169363e4dfadd74f5e5d80343cbcbcd7aa23b1fdac8a9933b2311ec2b float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 40 c420b163edb4d1a4ab3d669838a5b2bd16b4e6f741d992867d74cc8c06d6e053 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 38 b995d849f94e1dc668b6a7ea45d5312a6330c1f03e20fcee489c3e7ef0f09e81 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 56 9c348cf53d868666e8c52cf4ab1cffaf44de0863825a0954e0ee9dd4faca6f09 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 71 9c348cf53d868666e8c52cf4ab1cffaf44de0863825a0954e0ee9dd4faca6f09 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 37 b0fe3ecdc9ab82b3fc5464fba63e354b7055f77dfb75135194e4013bb230e757 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 24 590dcb23a1a873206957fcf563055577a9d690373d368acf0132f9579bccdc96 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 46 590dcb23a1a873206957fcf563055577a9d690373d368acf0132f9579bccdc96 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 27 370e366f9bbb08d1e50a58818c2aea34c688497399d4673292246fbf0476c3ac float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 75 370e366f9bbb08d1e50a58818c2aea34c688497399d4673292246fbf0476c3ac float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 12 b6323842ecfb84cf08aaf0763f408a7923fe560607214b5de70aebff801f3b7b float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 32 b6323842ecfb84cf08aaf0763f408a7923fe560607214b5de70aebff801f3b7b float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 23 b294baa84d31b0021071e99351392a6f0537b0a7ad73b1c9fa5afd9bd15b9ac9 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 82 b294baa84d31b0021071e99351392a6f0537b0a7ad73b1c9fa5afd9bd15b9ac9 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 50 417ed546b4feea5950b8e33c4095572d3176a27684b1fb3bdb0fca410c97b974 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 27 b5adc695bcccd2d2bf9d6f7cd5d5c092ae6a028aa974fb5b75019af5fcfa48f6 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 71 514c3753d3a708d8041ef591b314518e22981e47323003eefffe9fdf5bd1a5b1 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 97 514c3753d3a708d8041ef591b314518e22981e47323003eefffe9fdf5bd1a5b1 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 42 a2d7503271ce54e130256bff729636e9fea7e0eb2d7f80b2a871c74f407404a2 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 75 a2d7503271ce54e130256bff729636e9fea7e0eb2d7f80b2a871c74f407404a2 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 29 5c80e9896f7ede91180b8db6c75ab1c5e397c62f11b5a357a8e28011cd19f13c float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 53 5c80e9896f7ede91180b8db6c75ab1c5e397c62f11b5a357a8e28011cd19f13c float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 82 5c80e9896f7ede91180b8db6c75ab1c5e397c62f11b5a357a8e28011cd19f13c float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 9 1f317f705dfe8c81ba794245dfd208d1aa9f8983e6abda1036c48b5f623a82b2 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 27 1f317f705dfe8c81ba794245dfd208d1aa9f8983e6abda1036c48b5f623a82b2 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 69 587348baeb9b6bb9ea8cfadf2d5bc5d87d2882bc210c469e3d6d6a2a35620269 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 10 6284b5e2cfb26f30ced3cd580f8fb290c5cb61261fa087282404b5b2227a11e6 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 32 6284b5e2cfb26f30ced3cd580f8fb290c5cb61261fa087282404b5b2227a11e6 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 19 35e97bb825e06bb551dbe5a3156b3fffd6c0bee57d6c9b757bb22df4b8807ccc float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbars.go CONDITIONALS_BOUNDARY 51 b7e8f48ad8f4ba6d8566306f009669fa861c912c39def95025fd90025d628ea1 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbars.go CONDITIONALS_BOUNDARY 52 791a01bae79b489601954f2b04fd6a7522447a6af7d3493bef5f30b5446fc27f float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbars.go CONDITIONALS_BOUNDARY 48 007974c3f4b5660bcb1be5829a119246c8916d2978899bf11738a0222e4b1851 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbars.go CONDITIONALS_BOUNDARY 79 007974c3f4b5660bcb1be5829a119246c8916d2978899bf11738a0222e4b1851 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbars.go CONDITIONALS_BOUNDARY 22 c76c1d256c9669fd11bae4ac7cd09a7ff5784d835dbc87536462e37aafdcace8 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbars.go CONDITIONALS_BOUNDARY 60 c76c1d256c9669fd11bae4ac7cd09a7ff5784d835dbc87536462e37aafdcace8 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbars.go CONDITIONALS_BOUNDARY 29 a08f1a7e785dba744d5549d02e5fe6d86ebf52360cdc70dd5d5399a70fafae3e float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbars.go CONDITIONALS_BOUNDARY 78 a08f1a7e785dba744d5549d02e5fe6d86ebf52360cdc70dd5d5399a70fafae3e float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbars.go CONDITIONALS_BOUNDARY 22 187cb8a7aac10fbe7094e6b94dd70a297e792cd4e63292bbca80fa4a82d2f296 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbars.go CONDITIONALS_BOUNDARY 71 187cb8a7aac10fbe7094e6b94dd70a297e792cd4e63292bbca80fa4a82d2f296 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbars.go CONDITIONALS_BOUNDARY 28 abc7508342e414e10ad3b430e71b1ecdbee19317b54089642718e21691e92983 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbars.go CONDITIONALS_BOUNDARY 47 abc7508342e414e10ad3b430e71b1ecdbee19317b54089642718e21691e92983 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbars.go CONDITIONALS_BOUNDARY 9 81792265ba28bf92ef64d642e57434db3e4dd5f082e113b375a2674ecc3b422b float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbars.go CONDITIONALS_BOUNDARY 26 81792265ba28bf92ef64d642e57434db3e4dd5f082e113b375a2674ecc3b422b float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbars.go CONDITIONALS_BOUNDARY 82 6f55055ea5c373aeadd766ee0338743c8a00748842f668593d68e089fb1a3039 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfdoc.go CONDITIONALS_BOUNDARY 33 cc506d70f9034e86ef818c8a2a2b49ddccf612d23395916545eedb508d404382 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfdoc.go CONDITIONALS_BOUNDARY 35 388b253cfd6d37b64eec0176e72eb9bc497ccdaabcb754a7f4817db018b16d4e float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfdoc.go CONDITIONALS_BOUNDARY 10 c9ccc90c51f38daaa1925b2407b26b5e6b31d1f85cf383292b5056ea067d0e20 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfdoc.go CONDITIONALS_BOUNDARY 10 7cb3ddb07f96ed7a024065011a59c007e3bc0a6371a2d1d7eb66c248067ffaca float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdffont.go CONDITIONALS_BOUNDARY 53 a98282ab1b82f3d875edc3446dc0845f4c81126fcd4cdc9b913063b0d458efdc float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdffont.go CONDITIONALS_BOUNDARY 74 a98282ab1b82f3d875edc3446dc0845f4c81126fcd4cdc9b913063b0d458efdc float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdffont.go CONDITIONALS_BOUNDARY 52 6857a4b45aea178adce520863a12eef83ca8adc9e54c5179dab15485da12d7b1 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdffont.go CONDITIONALS_BOUNDARY 44 8e97d8c091e46363bfeed827501e8de1aefed7100f822dc54f1a0af2869f59de float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdffont.go CONDITIONALS_BOUNDARY 36 3f922c7e81d2af2221d36c63c428fcb66b979fead371abe3644fcff09c0823e9 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdffont.go CONDITIONALS_BOUNDARY 58 3f922c7e81d2af2221d36c63c428fcb66b979fead371abe3644fcff09c0823e9 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdffont.go CONDITIONALS_BOUNDARY 69 8f24ea8f1eebbe22c6d1f09e25038f8f4d68357b707a8c524bafa200fb4dc36e float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdffont.go CONDITIONALS_BOUNDARY 32 d2a16545521f086327a3249afcac562fb0baadf622b5f823bc8d8bbc5223cfb8 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 56 c90ed099662b960170e52ca7a3ef0a903791487d15b00ef2c483a3a9b3b4aa79 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 97 c90ed099662b960170e52ca7a3ef0a903791487d15b00ef2c483a3a9b3b4aa79 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 20 e3d7e9a4f2d01a2c88447639fd973d1d86f25c65ad4f0ba4a8ca8c02943b6094 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 33 e3d7e9a4f2d01a2c88447639fd973d1d86f25c65ad4f0ba4a8ca8c02943b6094 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 56 e3d7e9a4f2d01a2c88447639fd973d1d86f25c65ad4f0ba4a8ca8c02943b6094 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 69 e3d7e9a4f2d01a2c88447639fd973d1d86f25c65ad4f0ba4a8ca8c02943b6094 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 38 81dfba28583d697898cd591cb7b63d9c7144e11d5182d6ae730e5938d9a4a7ff float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 39 5c1dc8ef1064f4221cf8413f9698a9c4d9ba695718435463aa0f294dc56d6803 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 51 5c1dc8ef1064f4221cf8413f9698a9c4d9ba695718435463aa0f294dc56d6803 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 101 c12462e886cc23fb20cef49ce8c5e7c75bcb7819df3e4b8c9777d5b3fb649ece float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 54 8810e689ffe5e850034f201f6bdbb2b9b110c49ebb8525f632afb57757556c5a float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 77 8810e689ffe5e850034f201f6bdbb2b9b110c49ebb8525f632afb57757556c5a float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 89 8810e689ffe5e850034f201f6bdbb2b9b110c49ebb8525f632afb57757556c5a float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 47 cba8f2810000ad707b682b503bde839940584084b549d5c8419fe5d48c2b2ea3 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 68 cba8f2810000ad707b682b503bde839940584084b549d5c8419fe5d48c2b2ea3 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 88 cba8f2810000ad707b682b503bde839940584084b549d5c8419fe5d48c2b2ea3 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 53 3ce5a7db2dac90b72674895934f80d7a9979c86c41ca673a3be788d5c745082b float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 76 3ce5a7db2dac90b72674895934f80d7a9979c86c41ca673a3be788d5c745082b float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 98 3ce5a7db2dac90b72674895934f80d7a9979c86c41ca673a3be788d5c745082b float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 11 a717343432d1da04e06a5022c0131e40914e12d2250f75b95f6b352dc9f3b8da float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 24 a717343432d1da04e06a5022c0131e40914e12d2250f75b95f6b352dc9f3b8da float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 66 a717343432d1da04e06a5022c0131e40914e12d2250f75b95f6b352dc9f3b8da float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 32 bed1a2d0706e6cbe2bb4f36072a0cb479a16f591591fa22ce9135bd9275ee64a float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 61 bed1a2d0706e6cbe2bb4f36072a0cb479a16f591591fa22ce9135bd9275ee64a float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 41 21e46e989d22fd384550926a03743f4e4ca1f2187d1eb6c2f5501b35b80975ee float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 72 67b51df9e2e23bf53fa5153bcb8a5baf43bfdbc4e2c41ce2dd2e353707da26bd float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 97 67b51df9e2e23bf53fa5153bcb8a5baf43bfdbc4e2c41ce2dd2e353707da26bd float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 120 67b51df9e2e23bf53fa5153bcb8a5baf43bfdbc4e2c41ce2dd2e353707da26bd float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 12 0fa97422f5054c243857b1955e53afacae231b397cf3482d9d67b934c905535c float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 35 0fa97422f5054c243857b1955e53afacae231b397cf3482d9d67b934c905535c float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 43 8998e6a3f4e642bbdd25bfb18074ce428f7da07c187163808895a5ea591caef8 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 22 f1122d27a0148cb2c87cbcda17b21f907cfa3246d1c5475a549cceeb73ddea70 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 48 f1122d27a0148cb2c87cbcda17b21f907cfa3246d1c5475a549cceeb73ddea70 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 72 f1122d27a0148cb2c87cbcda17b21f907cfa3246d1c5475a549cceeb73ddea70 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 29 0c5a993ed68c33464a10b140c0dab3b17f7d2776fd6ac9fb43c67e4e47e7280c float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 78 b69d7f219af403d004f3532f2d16932b2cf5283e6f3f6bb9b715b4aecf313fcc float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdflimits.go CONDITIONALS_BOUNDARY 33 f4a0a19f966af9e18851750354dcde532f784bafe92284ff29b7a9a1f5e42fad float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 21 8de598f58c72fa348a5fa83a109eba137617d8a796ff3851a1b8414741705842 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 39 8de598f58c72fa348a5fa83a109eba137617d8a796ff3851a1b8414741705842 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 29 1458b66c1ab3fbfe96723ef13654de834f717d12e4f60e2c11fbe6a7d5b46558 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 34 7f21a38b3ac81377f60cc0709ca7a8e48dac073ae49943f264c52cfa67bd0e49 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 8 b6a7f7ec492085b670716364ef358e517649179e665bb32cb7f8cc3622c5476e float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 40 b6a7f7ec492085b670716364ef358e517649179e665bb32cb7f8cc3622c5476e float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 19 c2524c1b6cca70d422b594ef0b92164629d41d610aff05fba3b60cad4b47c9f1 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 55 c2524c1b6cca70d422b594ef0b92164629d41d610aff05fba3b60cad4b47c9f1 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 12 0338cba0e44b03f5d503fe34b1ae8e6bd1a2a596da7e0f3372f1df856e1e02a3 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 29 0338cba0e44b03f5d503fe34b1ae8e6bd1a2a596da7e0f3372f1df856e1e02a3 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 7 142fde12c68b5e9c1b11beeb3338fdf5daa0e1751e5062a1d80de7775b692f55 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 12 e33b01bb069ea92d74e254599cfaeaa7394a0178dca0dbf84ad0cf1f3cbdd134 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 42 e33b01bb069ea92d74e254599cfaeaa7394a0178dca0dbf84ad0cf1f3cbdd134 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 75 e33b01bb069ea92d74e254599cfaeaa7394a0178dca0dbf84ad0cf1f3cbdd134 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 26 900af7688f1935aeaf169ef352d02d2f7a051bc91a67155e0db752b66d3b1f54 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 56 900af7688f1935aeaf169ef352d02d2f7a051bc91a67155e0db752b66d3b1f54 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 82 900af7688f1935aeaf169ef352d02d2f7a051bc91a67155e0db752b66d3b1f54 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 102 900af7688f1935aeaf169ef352d02d2f7a051bc91a67155e0db752b66d3b1f54 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 35 ed5a056cfaf4e37a90741b6efc19e42ec5b38257a5efd8a7743e2d21816b3dab float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 30 d565d95875eaf00133fe43aa0d3e04b9ed3aae8fcc8a11ed8989bff901726261 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 7 a63fc8c5b25cf88ef53604754c98773ea4dc80c23199b444dad50e1e30988b3e float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 30 a63fc8c5b25cf88ef53604754c98773ea4dc80c23199b444dad50e1e30988b3e float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 16 a2e1c162e2d1592b0b16425fe468dad02eabfb9fc54ddb4e4d2e4f42099be75f float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 39 cd137dee6c8b066d2e20b1d54e221bafb1d8562fa282ef5800ca5ef9aa3692ea float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 11 4b0f5f6183262e8b16c441a46eb79ccc06afd64aa27a82ebb9edd032f0def155 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 33 4b0f5f6183262e8b16c441a46eb79ccc06afd64aa27a82ebb9edd032f0def155 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 17 04e30528e0c1cddcbf8ba939b4f4c4b3fa33715095973c176080263564b80ea6 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 44 04e30528e0c1cddcbf8ba939b4f4c4b3fa33715095973c176080263564b80ea6 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 64 04e30528e0c1cddcbf8ba939b4f4c4b3fa33715095973c176080263564b80ea6 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 18 c688cd643149f2188b8d41e460e0591cc3cdc3bdbf4ab4717c295d0e4e4ce7be float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 40 63cbd1b7bf7361cf61d3bd71ceb351b1bbc7f9dd8089c811876e1198efe7c574 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 65 63cbd1b7bf7361cf61d3bd71ceb351b1bbc7f9dd8089c811876e1198efe7c574 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 14 acb4618712bad68380149c207fb99579fb7fc4f3dadea18d5be582d1c58ae0c7 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/doc.go CONDITIONALS_BOUNDARY 20 5f071c4213b8e7fad8bce6bbe97b6588fd0adaed9d94d59ca4f04b1a9724c1d4 winAnsi has no entry at 0xa0, so c == 0xa0 falls through to the Latin-1 rune either way
+tools/search.go CONDITIONALS_BOUNDARY 8 88370ad9bb885b1f0dd39ca2dfd6f0bb0fba35752ed3e1e98f0b13bc3f7b860b at i == 0 no rune is left before it: the decoder gives U+FFFD, no word rune, and the loop ends
+tools/search.go CONDITIONALS_BOUNDARY 34 feb4f9cdca741835f37e2e448079662d4ea91afb3f916abb884b8bd363ca592d at == first sets first to the value it has
+tools/search.go CONDITIONALS_BOUNDARY 20 251e7398c8b745301905536cc999fee0e3cb9561f83f17abaff0970abd094b5f with one matched word the bonus added is 0
+tools/search.go CONDITIONALS_BOUNDARY 75 f5c519a7c7e2c34b9a47833ecb634c4595d0a3cf5422677de33e9940625c83db a space at the very start of the snippet is dropped by strings.Fields below either way
+tools/search.go CONDITIONALS_BOUNDARY 77 bfe813c3079d8663377b2df20b7b805e8a6ce28808afcf93143a1ba95ed8f0d1 at is where a term starts, and a term never starts with a space, so sp is never 0
+tools/search.go CONDITIONALS_BOUNDARY 17 5d666c6809b2510f9b71c3d46ab3607df5b4a3a9df7228c03f7978f16fa2db05 at len == maxSearchForums nothing is omitted and the slice is the whole list
+tools/search.go CONDITIONALS_BOUNDARY 63 690f5d5a9d2e638cb7588d8600735241778ea196a2718ca4dd08c2f02de52fbd sections count from 1 and units are never 0 (lines, pages, slides and sheets count from 1), so the key {0, 0} is never seen
+tools/search.go CONDITIONALS_BOUNDARY 12 d4e52953de607ae0cb39ad1b6a76d578d58540ce4cb9293ef23ba7f22fda3dcc at total == len(found) the second Find gives the same places again
+graph/graph.go CONDITIONALS_BOUNDARY 31 4b7c9f3fcb1f38b901d7311b601cfecd06258a6be67cfdf81fc6ff1ed34bd48a at exactly n runes only spaces around s could differ, and every caller passes stored labels or trimmed text (judgment call)
+netguard/netguard.go ARITHMETIC_BASE 27 6731899f0fb803f4b4ea5881b25b79515fd66b8c66db74c2a6281ef5d5d67cc9 a constant, caught by TestZeroOptionsTimeOutAfter15Seconds
+netguard/netguard.go ARITHMETIC_BASE 27 6664fed98035478c320956e723ed79572b4b1504ee1c9f6b14425fd154038d0f a constant, caught by TestDialGivesIPv6AHeadStart
+moodle/multilang.go CONDITIONALS_BOUNDARY 39 770d9bb3a518848ee2fd4d5fbd0502614ea090b42388d408af695ad5e39281e0 two blocks never start at the same place: each kind of markup begins with other characters
+moodle/redact.go CONDITIONALS_BOUNDARY 12 e5bc87f6f1c816fd7d527e59e863100659753edc9b063ff1c5076d96e9c018ce at len(s) == n the rune count is at most n too, so s is returned either way
+moodle/redact.go CONDITIONALS_BOUNDARY 46 e5bc87f6f1c816fd7d527e59e863100659753edc9b063ff1c5076d96e9c018ce at n runes the loop never reaches n and returns s
+moodle/session.go ARITHMETIC_BASE 52 eb84e4b08c9d74b78cb22e77f2e3f84d98735b2f5111e7e43f8de5761ef52474 only the starting capacity of the slice changes
+moodle/session.go ARITHMETIC_BASE 65 eb84e4b08c9d74b78cb22e77f2e3f84d98735b2f5111e7e43f8de5761ef52474 only the starting capacity of the slice changes
+moodle/session.go CONDITIONALS_BOUNDARY 11 3147abe4fbb3d50ea4ad1cf5e8321bba758b882d50276264156ca99f560d2f22 with done 0 verify gets no positions: at most it turns batching off, which the branch for done 0 does too
+moodle/session.go CONDITIONALS_BOUNDARY 65 137f14a856b9dc97e45c443d4ef9d96532a20aec74d778aed276775c8e697e67 before the split a batch holds at least two requests: a single one is never batched, and batchSize and maxHeavy leave room for more
+moodle/session.go CONDITIONALS_BOUNDARY 29 7094f19706e7999174923fc9bfaac67e4a9b3a522bdbfe88819127c5d42fb8cb n is 0 only for the first request, which always fits: a limit from a split leaves two places when any request is risky, else one
+moodle/session.go CONDITIONALS_BOUNDARY 62 523bf914f3ace16acb29d5249414930a7396818c60e81503d39295880d7e69dc at len(resp) == openCanaries no request was answered, and untrusted is read only when one was
+moodle/session.go CONDITIONALS_BOUNDARY 8 fe12e4ee295a612cba66f41236bc633c43c488cc7ae23cbc5af486f1947039e6 closedTo is a canary's place, len(sent) or -1, never the place of a request
+moodle/session.go ARITHMETIC_BASE 16 399ddd82151b476001a0e389e57418a699fa02dfedf442db51611e704ed140e9 no surrogate pair ends in 1 any more than in -1: DecodeRune gives U+FFFD for both
+moodle/session.go INVERT_NEGATIVES 16 399ddd82151b476001a0e389e57418a699fa02dfedf442db51611e704ed140e9 no surrogate pair ends in 1 any more than in -1: DecodeRune gives U+FFFD for both
+moodle/types.go CONDITIONALS_BOUNDARY 22 a99e9fc83760ce99bf0cd5d4cee9a5a3cbe785a6c4b0f6923b6764d8e6ed43c5 id 0 is returned as 0 either way
+moodle/types.go CONDITIONALS_BOUNDARY 9 fcab1bde1e3399d0be66f7d0c58a655675086985d229b4c10a14d46efb63174f differs only at exactly 1e11, 1973 in milliseconds or the year 5138 in seconds; no recording has such a date (judgment call)
+
+cmd/moodlemcp/handoff.go ARITHMETIC_BASE 27 34fc2fe96e4e936c99bbcd5b7f2a7af0b4a904efbd4f337e95aee408f4d3fd21 a constant, caught by TestLoginTimeLimits
+cmd/moodlemcp/linkhandler.go ARITHMETIC_BASE 24 c561c94f0b28c439d304489df6f5b2d307ab2ab93f9ff7e2ec08c2c9e8c6c05c a constant, caught by TestLoginTimeLimits
+cmd/moodlemcp/login.go ARITHMETIC_BASE 25 5919388472b3485aa819367de29b5f4f9e063ad3e8a923d6fd4c86b7f11585ae a constant, caught by TestLoginTimeLimits
+cmd/moodlemcp/loginbrowser.go ARITHMETIC_BASE 29 6bee9af65f10a173f462d579cfac8d3a6d5ec2326fa8c3ccb3af7713faa9010e a constant, caught by TestLoginTimeLimits
+cmd/moodlemcp/keyring.go ARITHMETIC_BASE 27 9fae28757e73a67761b91ce098711573e81beeae6d09688ef10868e746ff7038 a constant, caught by TestKeyringTimeouts
+cmd/moodlemcp/keyring.go ARITHMETIC_BASE 32 e9f8606070ae2222cbddab0dedb8a6413b264b84e31f42ba2aaede0d19442403 a constant, caught by TestKeyringTimeouts
+cmd/moodlemcp/publicconfig.go ARITHMETIC_BASE 27 9c51534f8ba48772b4fd06e7eed846e2b4625765e28b206867ee0c03a7d702d3 a constant, caught by TestPublicConfigTimeout
+cmd/moodlemcp/ansi.go CONDITIONALS_NEGATION 56 e924591f51a66039efbf8eecdf67fc8e1b379db6b446e73e2d273c780f789d36 evaluated on Windows only, where TestANSIOnACharacterDevice tells it
+cmd/moodlemcp/main.go CONDITIONALS_NEGATION 49 5be96a4cd246dc4f8d6fb5abd01c8bfaee8f61a989cace1068e7585aabbe419d evaluated on Windows only, where TestStartWarnsOnlyWhereItApplies tells it
+
+tools/changes.go CONDITIONALS_BOUNDARY 101 bd5f500d51201831af89db822797ecbbd7b9f7e207febeaf2faca89c70114180 a function literal, caught by TestWhatsNewCapsForumReads
+tools/changes.go CONDITIONALS_NEGATION 101 bd5f500d51201831af89db822797ecbbd7b9f7e207febeaf2faca89c70114180 a function literal, caught by TestWhatsNewCapsForumReads
+tools/confirm.go CONDITIONALS_BOUNDARY 23 c46cd8cb15942a085a0033edd5377601e10aad67693b1e25175a1bef021e7202 a state moodlemcp signed is far shorter than 1000 characters, and any other fails the signature
+tools/discovery.go CONDITIONALS_NEGATION 17 5a38217d39db3a568d19c2b66e6333f71b074ed0486e5f369085310157d9032e dead check: every zone state has a name, the one its location prints
+tools/discovery.go CONDITIONALS_BOUNDARY 10 cd8b3c343f69f9a7aabdb4438f428a7f1de519cca0cdd56b09d563972d896a21 a case clause, caught by TestGenericCallClipsToTheOutputCap
+tools/discovery.go CONDITIONALS_NEGATION 10 cd8b3c343f69f9a7aabdb4438f428a7f1de519cca0cdd56b09d563972d896a21 a case clause, caught by TestClipJSONTextFits
+tools/discovery.go CONDITIONALS_NEGATION 22 cd8b3c343f69f9a7aabdb4438f428a7f1de519cca0cdd56b09d563972d896a21 a case clause, caught by TestClipJSONTextFits
+tools/discovery.go CONDITIONALS_NEGATION 37 cd8b3c343f69f9a7aabdb4438f428a7f1de519cca0cdd56b09d563972d896a21 a case clause, caught by TestClipJSONTextFits
+tools/discovery.go CONDITIONALS_NEGATION 52 cd8b3c343f69f9a7aabdb4438f428a7f1de519cca0cdd56b09d563972d896a21 a case clause, caught by TestClipJSONTextFits
+tools/download.go ARITHMETIC_BASE 33 62c3b80e7eed696e6e8249d7bdcda2fdceb2f1d4de22e5f9a19b819bd107aa43 a constant, caught by TestDownloadMarkdownOfSlides
+tools/download.go CONDITIONALS_BOUNDARY 15 db1788a1204b04ea6c916231abd88345586745730628d1d841962a0abaac7a3d joining the clean folder with nothing gives the folder
+tools/download.go CONDITIONALS_BOUNDARY 12 8a3df12c9395d663c5a384a4d4e57900e29cb0f6d003716e6edba47d60803aa2 with nothing fetched nothing is written, and a figure saved while the manifest held the file has its version already (judgment call)
+tools/download.go CONDITIONALS_BOUNDARY 16 9c366321a43d4f6e9f83b98a23d7975aa4076e3af1d9352b5ac9019d10087d76 with since 0 no file is older: a modified time is never below 0
+tools/download.go CONDITIONALS_BOUNDARY 8 1c0b3ea1a49a368c310c381420a45682fa2340dfbddc8b6ab21b05c8c79d9739 old and cur are built with the same number of parts, so i never reaches len(dir.old)
+tools/download.go CONDITIONALS_BOUNDARY 26 b938ab5263c79e068462573aa7d6695ee7f3d6d9ba8b29706085370c049dd539 every item lies in the folder of its course, so n is 1 or more
+tools/download.go CONDITIONALS_BOUNDARY 48 61882c3799c8b404658f40bd80a60b52137962494e6a23cbc38c6a0994211c70 a relative path never starts with a slash
+tools/due.go CONDITIONALS_BOUNDARY 42 21a917fca722383bc8bf98e3bec80e1b0cc165d05fbcc5a447af6ad6a9bf6b35 second 0 is before any window
+tools/due.go CONDITIONALS_BOUNDARY 37 15dd2fedb0206215126eac5702e61234be4144d155c9a024283076b758905bf0 a due date at the window's first second is taken by the case above
+tools/due.go ARITHMETIC_BASE 91 b7f7bce724bb2bb4052d0bda7a65b86ea3fce4f5a95c483de5313af8b06b5123 timelinePages is 2: times 1 and by 1 agree
+tools/due.go CONDITIONALS_BOUNDARY 9 ba1ccdcae7a9f9fd85ee6317694469a6bcbdf37fb9b4a89e20300460a45000f0 at sec == now the distance is 0 either way
+tools/due.go CONDITIONALS_BOUNDARY 91 845c298931bc6a343e73da6e9991d7531ad1fd262afbd251dca6eed5a8f5420f an extension of 0 gives no date and leaves the deadline as it is
+tools/figures.go CONDITIONALS_BOUNDARY 71 2595f9e2ec25df1fd5b3dee74f442e856bcf145b1a0750bae5b216b2ed2d53ae of two copies with the same time the map's order decides either way (judgment call)
+tools/figures.go CONDITIONALS_BOUNDARY 114 8898bb20c7b0cc88fe9ecfeae266cb36eb7c8418aa64ed770f38ee7f7178c154 the names are the map's keys, so r never equals rel
+tools/figures.go CONDITIONALS_BOUNDARY 28 9545876274cb9d8ca315f26504d94afc77287f34bf063c13363d0e5de8da2c7f PDFPageCount refuses a PDF without pages (ErrBroken), so n is never 0 without an error
+tools/figures.go CONDITIONALS_BOUNDARY 97 1761b2b1bce4caca4335d2c4841a5272dbcafc0a355118bc75058e37610d2433 text with a unit always has a From of 1 or more
+tools/forums.go CONDITIONALS_BOUNDARY 37 2aa6adf0e6c67a81d79665a35e6a411316af8ec847bf9ed69f12fcecb055f9dd perPage is at least 1, so n == perPage is never 0
+tools/forums.go CONDITIONALS_BOUNDARY 16 f6fc8c4b4755a03292707535ee7f0b37c2e3d90e2d66fbeddf5793f9822546ed the page holds at most perPage discussions, so the list is full only at the last one
+tools/forums.go ARITHMETIC_BASE 35 3b7edf8c5770330d1ed1330de6ccd84f8d0dddb3a9b0d5429220775b064ac19b a constant, caught by TestParticipantPages
+tools/forums.go ARITHMETIC_BASE 88 4bf4ef84c0ed3675357f9315ac2138b484598246fb0c23a0f57e93bfd3a85f48 joins strings: no other operator compiles
+tools/forums.go ARITHMETIC_BASE 97 4dc836bd383711d31013a7bfba70c28d579a55b6d86a2d5ad50e28a054c3d82d joins strings: no other operator compiles
+tools/markdown.go ARITHMETIC_BASE 23 6d7704fdd966dc6eb0f5addc920dae294b557e8a82bee58a0cfb82e3e39ff5af a constant, caught by TestExtractLocalBudgetAndBrokenFile
+tools/markdown.go CONDITIONALS_NEGATION 11 fee67dd166cddf7fa0c19b5e6b793d9654a678fd0627010fa0042e3a2c116adc a case clause, caught by TestDownloadMarkdownSkipsFilesOverTheReadLimit
+tools/notifications.go CONDITIONALS_BOUNDARY 50 05f6d9840ca82f857e05cb65c64e3c3d1b4f0a46e4700ef57f7f2d0709523d29 the budget is never used up: at most 50 notifications of 2000 characters are 100000 of 120000
+tools/notifications.go CONDITIONALS_BOUNDARY 27 3db624d963bc15621f0b3922c21205c2040d2d6a61c67add031e97b6c76b28b2 without a filter the page is one more than the limit, so a full one always sets Truncated
+tools/notifications.go CONDITIONALS_BOUNDARY 13 5134f26235e51d7d474b5f48ee53e08a521e4e584be9628afac223293ee85c1c differs only for a notification of second 0 (judgment call)
+tools/notifications.go CONDITIONALS_BOUNDARY 34 5134f26235e51d7d474b5f48ee53e08a521e4e584be9628afac223293ee85c1c an equal time sets the same value
+tools/notifications.go CONDITIONALS_BOUNDARY 15 3367562b1096bb19a8534462ae95afd2ff04e3dc937414488105dcbb2624df63 with since 0 oldest < since is false
+tools/notifications.go CONDITIONALS_BOUNDARY 29 3367562b1096bb19a8534462ae95afd2ff04e3dc937414488105dcbb2624df63 differs only for a notification of second 0 (judgment call)
+tools/readfile.go CONDITIONALS_BOUNDARY 19 a1e6c7dbcd7dfddb432570cd9fc5d056f76d7dcaa179a86aa5d59b058854acf5 moodle.FilePath refuses a path in context 0, so ctx is never 0
+tools/readfile.go CONDITIONALS_BOUNDARY 29 0a4243b33ffa877c822b6eacd2edf765a961a178f5a66c8fd51961241363e97f at 1024 the scaling multiplies and divides by 1024
+tools/readfile.go CONDITIONALS_BOUNDARY 16 d2b844ec29c582b9d838f80c6f7e85e09ce542509b597c75a56f34bc690b5f6a differs only for a scaled image of exactly MaxAttachmentBytes bytes (judgment call)
+tools/read.go CONDITIONALS_BOUNDARY 28 95a055c64fd484a335c5d7f1dd5b5c961548499fbe5cf4f049aec3248896e6d8 with a budget of 0 the text is cut to nothing either way
+tools/read.go CONDITIONALS_BOUNDARY 28 057dcd11c16fc9169c4651dffbbef846b5dd558b65a3a9ad12e4f86413153d26 a course module of id 0 is stored as 0, which reads like a missing one
+tools/registry.go ARITHMETIC_BASE 29 ff9e91fe5afdc5669e916e58946e7a85ea25ed96a0ec3a3b5d598f0f106321b8 a constant, caught by TestGradeSummaryWithoutPointsHasNoPercent
+tools/registry.go ARITHMETIC_BASE 29 27623c76ba826efe7748f5d00c1ffb717adbd7c5b56a11817470f9feaccf8f18 a constant, caught by TestWriteMayHaveBeenApplied
+tools/registry.go ARITHMETIC_BASE 25 774182cc0eabdc92bfb5e29fc2c8357e5286bd57dadfede1ea79dec11cfdd8ac the early cut only saves work: fitAnswer applies the cap to what is left (judgment call)
+tools/registry.go CONDITIONALS_BOUNDARY 38 774182cc0eabdc92bfb5e29fc2c8357e5286bd57dadfede1ea79dec11cfdd8ac at exactly pre bytes trimLists drops nothing
+tools/registry.go CONDITIONALS_NEGATION 38 774182cc0eabdc92bfb5e29fc2c8357e5286bd57dadfede1ea79dec11cfdd8ac the early cut only saves work: fitAnswer applies the cap to what is left (judgment call)
+tools/registry.go CONDITIONALS_BOUNDARY 26 7e5312aea477268c1bc3a51d6a858d6027aecf4977293fda378b80afd9000413 a sweep only frees memory: an old entry counts for nothing either way
+tools/registry.go CONDITIONALS_BOUNDARY 41 94f05492407e3fa839abc171050a4533485e16e1e7465d2848137289efbed72f an error text never starts with a colon
+tools/registry.go CONDITIONALS_BOUNDARY 51 94f05492407e3fa839abc171050a4533485e16e1e7465d2848137289efbed72f two rule words never stand at the same place: none starts with another
+tools/search.go CONDITIONALS_BOUNDARY 79 e66ac8c0084b318e4945ae67d7d16f1e6b2f1c3217bbed476b2f91f8925b5a60 a function literal, caught by TestSearchInsideFilesMatchesWordsAndPhrases
+tools/search.go CONDITIONALS_NEGATION 79 e66ac8c0084b318e4945ae67d7d16f1e6b2f1c3217bbed476b2f91f8925b5a60 a function literal, caught by TestSearchNewestFirst
+tools/search.go ARITHMETIC_BASE 24 b50dd8dbb8ca0cb0b6bb57d6f3f5d4e10d429e8d7379b37c43346ec0068ce227 a constant, caught by TestSearchMergesARepeatedLine
+tools/sectiondates.go CONDITIONALS_BOUNDARY 12 6bce8d92f9a3e088fd008302625e3f960cda76a17b2a4b1489ec239aeb6bb368 at 0 the decoder gives U+FFFD, which every before accepts
+tools/semester.go CONDITIONALS_BOUNDARY 18 3f34a49ff530abf4bf55d317712f84a8aef42a38cc44b2ce49e47d5576b5f37f second 0 is before any semester
+tools/student.go CONDITIONALS_BOUNDARY 17 ad87157c1297425f02eba7e0e12c77146a7d753bb47b6364e7f74b0f7685b0c8 with one answer the rest is empty either way
+tools/student.go ARITHMETIC_BASE 36 d8a5c1aea43160c9e3053c06c42186bef9cff4e70b475b92d36cfc2b852acf33 only the map's starting capacity changes
+tools/student.go CONDITIONALS_BOUNDARY 20 5dba2ccb035c7ecb2743e21a20c5899a8141fde034f30230170c9525afba5014 no groups are left out of the JSON, nil or empty
+tools/student.go CONDITIONALS_BOUNDARY 22 463bd439a39389cc3f0ccb9fd872a61b46a42fe84da5738994e2295dc98c0ae4 nothing excluded is left out of the JSON, nil or empty
+tools/student.go CONDITIONALS_BOUNDARY 32 6091fe48acffe4d35860074af6ed34c5df98e1c2ef9f3099ece3af4560d41b9c a maximum of 0 is taken out again below
+tools/student.go INCREMENT_DECREMENT 9 1549b52112fc3577ca341a0b04ad3ece9c6c8b8c6a0c19488b593de508678261 open is only compared with 0, and it only moves one way
+tools/student.go CONDITIONALS_BOUNDARY 49 fd9999dfdfa6913ee23dea9dac7a8117a10045496e07134e8094fb1c1dda135b an equal due date sets the same date
+tools/student.go ARITHMETIC_BASE 38 fea39860044dd5e229e61a8a3d4f3e0bafd518c39df61ce55fd14573aae664d7 only the slice's starting capacity changes
+tools/student.go INVERT_NEGATIVES 38 fea39860044dd5e229e61a8a3d4f3e0bafd518c39df61ce55fd14573aae664d7 only the slice's starting capacity changes
+tools/student.go CONDITIONALS_BOUNDARY 19 ed6ecff868655d022f55ccfa3a1268c19f49426ef431d03ccb1b83532b2de755 closed == 1 is taken by the branch above
+tools/teacher.go CONDITIONALS_NEGATION 13 413dc2f0361d44bf2b244bc6f6b10834e6e1eefabec4c49719c9829554c0f1f4 a case clause, caught by TestGradingQueueNotes
+tools/teacher.go CONDITIONALS_NEGATION 27 413dc2f0361d44bf2b244bc6f6b10834e6e1eefabec4c49719c9829554c0f1f4 a case clause, caught by TestGroupNameNoneOrSeveral
+tools/teacher.go CONDITIONALS_BOUNDARY 18 926ff81233cb494e9038e8458b12ccd6115923b8382424678d2a303c678f23e3 one hit is taken by the case above
+tools/teacher.go CONDITIONALS_NEGATION 21 12212383053bacd3b49a3b8f698347342644da84cae5da985112b62544d2f923 a case clause, caught by TestGroupNameNoneOrSeveral
+tools/usecases.go ARITHMETIC_BASE 26 b3c2dbb0fc2de3900bc54294049fe66829c4bf23477e97a8bdc186641a6d8717 a constant, caught by TestWhatsNew
+tools/usecases.go ARITHMETIC_BASE 19 6e5077c9af329ec27118e04735f975215df53f33a0422d5da82ab553dc556b1c a constant, caught by TestCurrentTermIgnoresTheDefaultEndDate
+tools/usecases.go CONDITIONALS_BOUNDARY 59 ad4f200d17ac798a2226900237682d91824ea0f2db6db7d0174565fbd69cda9d a course that starts this very second is running, unless its end lies before its start (judgment call)
+tools/usecases.go CONDITIONALS_BOUNDARY 38 9dbca2d4f2ad64f0c802cfacd39b4f75f90daa86edbe8bafa76cdb53b050b20e a course that starts this very second is running, unless its end lies before its start (judgment call)
+tools/usecases.go ARITHMETIC_BASE 18 5985896a76bd38c984d92fa2b94699e9602192603250fd36a24971acb7b95a67 a constant, caught by TestSemesterWindowsShareNoInstant
+tools/usecases.go ARITHMETIC_BASE 18 6d815ad755cef4f1d5ad72df18b529f7fa0c750e8ba622f4ea67fd7475d5522e a constant, caught by TestTermFilterEdges
+tools/usecases.go CONDITIONALS_BOUNDARY 13 5bda1c8d3a3686f415ea9fc98a0b9f559e01503aae19b17a8293ca781d92ff33 at exactly maxCourseFanout the cut keeps every course
+tools/usecases.go CONDITIONALS_BOUNDARY 30 ef52b7b5e8f3e6bb5591f2dec84e2ba256325afc1de1df4cc602ee3414512098 keep holds at most maxCourseFanout courses
+tools/write.go ARITHMETIC_BASE 28 ade7c0158274cafa0785ac2e15301bf423e40e6fcbaf33f0e46c66d18584291b a constant, caught by TestDuplicateWindowEdge
+tools/write.go ARITHMETIC_BASE 33 ade7c0158274cafa0785ac2e15301bf423e40e6fcbaf33f0e46c66d18584291b a constant, caught by TestDuplicateWindowEdge
+tools/zone.go CONDITIONALS_BOUNDARY 32 85bc34c36a2653f44c0599d68809b5f905db23c06cba4964aacb9e5d3b8b61ec without zone requests the batch sends nothing
+doctext/pdf.go CONDITIONALS_NEGATION 18 0d9116156298c12ea4cfdbedd046c7051fe2f2488e566297f7c02d5b210bcaaf the deadline is looked at on other rounds of the loop, more often: the result is the same (judgment call)
+doctext/pdf.go CONDITIONALS_NEGATION 19 d7f99d2bb1fe3e53f2ee042a738baa6b9851b601da33213b73431e6ed62eee29 the deadline is looked at on other rounds of the loop, more often: the result is the same (judgment call)
+doctext/text.go CONDITIONALS_NEGATION 13 b55d90dc2abdfc08fab0b6c2164243f19773d9b9ed9cd2892bb78989d7dce894 the deadline is looked at on other rounds of the loop, more often: the result is the same (judgment call)
+doctext/text.go CONDITIONALS_NEGATION 13 4529856764d06f10ff4d656cf58ce36dc0392b1a8a4f518316561b4d298e9243 the deadline is looked at on other rounds of the loop, more often: the result is the same (judgment call)
+doctext/text.go CONDITIONALS_NEGATION 13 b76d6f6a86278052d3cf818dc75f1bd10a711bf3eeece1af5e90aaca7325ad8b the deadline is looked at on other rounds of the loop, more often: the result is the same (judgment call)
+doctext/svgsource.go CONDITIONALS_NEGATION 13 c903d1bc7fe65f3d7195d2bc41bbaea57eb4a4a6f439ba7511d61b0f54aef3da the deadline is looked at on other rounds of the loop, more often: the result is the same (judgment call)
+doctext/pdftext.go CONDITIONALS_NEGATION 17 fae6bd7017762b053a99e5c946d96ba98cb3638c8162b13b8d4e24cd159b9e21 the deadline is looked at on other rounds of the loop, more often: the result is the same (judgment call)
+doctext/pdfpages.go CONDITIONALS_NEGATION 21 29fe449d4baa5bf35b38d3f39849fb284f94a4c495e37fd8a3335f4a57ea55b9 the deadline is looked at on other rounds of the loop, more often: the result is the same (judgment call)
+doctext/pdfpages.go ARITHMETIC_BASE 68 0eeb61b8009fba91b56427e35f508dcd41bf55a48b10f6d21d9c08c6df49bced only the order of the objects in the written file changes; its cross-reference table lists each by its number (judgment call)
+doctext/pdffont.go ARITHMETIC_BASE 88 a98282ab1b82f3d875edc3446dc0845f4c81126fcd4cdc9b913063b0d458efdc the check before it lets only widths over ligOffTol (0.08) off pass, and diff is under ligSumTol (0.06): never true either way
+doctext/pdfpages.go INVERT_NEGATIVES 68 0eeb61b8009fba91b56427e35f508dcd41bf55a48b10f6d21d9c08c6df49bced only the order of the objects in the written file changes; its cross-reference table lists each by its number (judgment call)
+doctext/pdffont.go INVERT_NEGATIVES 88 a98282ab1b82f3d875edc3446dc0845f4c81126fcd4cdc9b913063b0d458efdc the check before it lets only widths over ligOffTol (0.08) off pass, and diff is under ligSumTol (0.06): never true either way
+doctext/pdffont.go CONDITIONALS_NEGATION 35 e42d1ab01e72660d869dd9cd047c89c3c4ff9238542ce9d2096ee0701989ff15 takes the code length from the first code of a code space pair instead of both; both are as long by the CMap format (judgment call)
+doctext/doc.go CONDITIONALS_BOUNDARY 102 f0dbda133a9207c92a21e05fc6a1a643d0465c7cc78f02b8a20507ddd805d08e a function literal, caught by TestRepeatedHeadersAndHyphens
+doctext/doc.go CONDITIONALS_NEGATION 102 f0dbda133a9207c92a21e05fc6a1a643d0465c7cc78f02b8a20507ddd805d08e a function literal, caught by TestRepeatedHeadersAndHyphens
+doctext/pdffont.go CONDITIONALS_NEGATION 51 ca120298dd11ec5e79f9ac52511ceb4820c3fcddfdc75b42082fe676f489d362 a case clause, caught by TestTeXGlyphTableBuiltinEncoding
+doctext/pdffont.go CONDITIONALS_NEGATION 64 ca120298dd11ec5e79f9ac52511ceb4820c3fcddfdc75b42082fe676f489d362 a case clause, caught by TestScriptCapitalsInEveryPlace
+doctext/zip.go CONDITIONALS_NEGATION 10 5381971377dc138c931dda90f2a8e24fbde874741ea00aa38422f2677e45acbd the end of a call with a function literal, caught by TestOfficeInlineBreaksAndNotes and TestXlsxSharedStringsStayWithinTheTextBudget
+doctext/pdflimits.go ARITHMETIC_BASE 44 7e4b9af4415e4ce43ff69fe01f7962acef87e663a1cacd2e23b8ce90a5560e30 a constant, caught by TestPDFOperatorWithoutTextBeside
+doctext/pdflimits.go ARITHMETIC_BASE 21 704ce45e1b0a743685a27009ccc6942f5892d3cdedf19b0c8312ebf60d887427 a run out of reach does not overlap the operator either, and the check after it leaves those out
+doctext/fontprog.go CONDITIONALS_BOUNDARY 36 cfa295fdb42afdc70e63324644920d76a67928cdd297043a63878a031dd558f1 an INDEX counts its items in 16 bits, so there are never more than maxGlyphs (65535)
+doctext/fontprog.go CONDITIONALS_BOUNDARY 9 8b53f2b4f1e2e89f419b23e94441dffeb3bea041abd69d52c73337574c758146 a charset offset of 0 is the ISOAdobe charset, answered above
+doctext/fontprog.go CONDITIONALS_BOUNDARY 12 b4a03e651cb9589332fba639e3534dfb13b713e62176ad046285de07db19f9ec a table of 34 bytes has no room for a glyph: nil either way
+doctext/outline.go CONDITIONALS_BOUNDARY 18 c9e7acee59b1312e0a1aa42509224f0ce7c9c6a346decb973dc255fed6bec39b outside slides withPages has returned when there are no headings, so sorted is not empty
+doctext/outline.go CONDITIONALS_NEGATION 42 4004a5c89ee8e73b94a9210479e35813280df7747749a880e0891702b12983a8 only the size of an entry that holds a kept one changes, and all entries a level below that one are kept: it has none to add
+doctext/pdf.go CONDITIONALS_BOUNDARY 43 d0b202e96259f77e6d01797279410bbe44bd2aa1174d6951ae0e217ab4a67a39 an object that starts where the data ends is empty and never kept
+doctext/pdffont.go CONDITIONALS_BOUNDARY 42 2bb7cdc0f3d538cf760bd72d587cf6987772e07b6b31a13c57dad4ac827930b7 an empty width table answers like none
+doctext/pdfpages.go CONDITIONALS_BOUNDARY 14 a3f6b1d7c59a88b72b64c05cef6e52796b35f24a07676a812810ac9edf9f7e35 the trailer still follows, so the check at the end refuses that file too
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 21 c563c063effa935758fabf993659bdfea496d7735fbd8c6e140e4809416753ae float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 33 c563c063effa935758fabf993659bdfea496d7735fbd8c6e140e4809416753ae float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfbarplace.go CONDITIONALS_BOUNDARY 60 c563c063effa935758fabf993659bdfea496d7735fbd8c6e140e4809416753ae float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+doctext/pdfscripts.go CONDITIONALS_BOUNDARY 21 2256dbb24f96e8208bb3af16fe40816b0d28f5acf627e6fcbc00858255c66138 float tie: < and <= differ only when two measured float values are exactly equal (judgment call)
+cmd/moodlemcp/main.go ARITHMETIC_BASE 25 2dec9e3ffa31878a56bbb62dfbc90d15e75034b51b03a5b8df19f63d2a7f5e53 a constant, caught by TestStdioExitWaitsForTheSitesAnswer
+datadir/datadir.go CONDITIONALS_BOUNDARY 45 23f28ce599a3f639f8f2ee1f6a51eb5661f692752c766214e829dcf604b5b859 a path that starts with "/" is refused before, so the last "/" is never at 0
+datadir/datadir.go CONDITIONALS_BOUNDARY 33 7c7653a0c3b0607fc0deb85959631fa5e1e29a8f18ab621c3f09a3e87e42e870 with nothing after the device name r is RuneError, which is no digit
+datadir/datadir.go CONDITIONALS_NEGATION 11 2eed8d9587a07c2f9968fa22bb38a8a9bc21694b4bf5fa39db936cdeeb2a8d3c gremlins does not run this case clause; TestWriteCreatesParentsAndHashes fails with it
+datadir/folder.go CONDITIONALS_NEGATION 29 2b81096ea253d90813c05fdeb2b7164057c8b816b5e6cb8bc2b00703717f5db3 gremlins does not run a package variable; TestCaseIsIgnoredWhereTheSystemDoes fails with it
+datadir/folder.go CONDITIONALS_NEGATION 58 2b81096ea253d90813c05fdeb2b7164057c8b816b5e6cb8bc2b00703717f5db3 gremlins does not run a package variable; TestCaseIsIgnoredWhereTheSystemDoes fails with it
+doctext/pdffont.go CONDITIONALS_BOUNDARY 64 ca120298dd11ec5e79f9ac52511ceb4820c3fcddfdc75b42082fe676f489d362 gremlins does not run this case clause; TestGlyphNameOverATilde fails with it
