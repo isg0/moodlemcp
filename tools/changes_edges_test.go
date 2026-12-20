@@ -96,3 +96,25 @@ func TestWhatsNewEmptyUpdates(t *testing.T) {
 		t.Error("the unchanged sheet is listed")
 	}
 }
+
+// A change in an area moodlemcp has no label for (a plugin's own) is
+// still listed, under Moodle's area name in words, so no change is
+// dropped for being unknown.
+func TestWhatsNewNamesAnUnknownArea(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.f.Lock(func() {
+		e.f.Updates[testmoodle.CourseAlgo] = append(e.f.Updates[testmoodle.CourseAlgo], map[string]any{"contextlevel": "module",
+			"id": 503, "updates": []map[string]any{{"name": "plugin_custom_area", "timeupdated": testmoodle.Now - 600}}})
+	})
+	v := e.ok(tools.ToolWhatsNew, `{"courseId":12,"detail":"full"}`)
+	for _, a := range items(v, "activities") {
+		if a["cmid"] == float64(503) {
+			if ch := list(a["changes"]); len(ch) != 1 || ch[0] != "plugin custom area" {
+				t.Errorf("changes: %v", ch)
+			}
+			return
+		}
+	}
+	t.Errorf("the change is not listed: %v", v["activities"])
+}

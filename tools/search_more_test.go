@@ -41,6 +41,25 @@ func TestSearchForumsOfTheNewestCourseFirst(t *testing.T) {
 	}
 }
 
+// Over the forum cap inside one course, the note says how many forums
+// were not searched, without the advice to give a courseId: the call
+// already named one, and that advice would send the agent in a circle.
+func TestSearchForumCapInOneCourse(t *testing.T) {
+	t.Parallel()
+	e := searchEnv(t)
+	e.f.Lock(func() {
+		for i := range 22 {
+			e.f.Forums = append(e.f.Forums, map[string]any{"id": 800 + i, "course": testmoodle.CourseAlgo, "type": "general",
+				"name": "Forum " + strconv.Itoa(i), "intro": "", "cmid": 900 + i})
+		}
+	})
+	v := e.ok(tools.ToolSearch, `{"query":"exam","courseId":12,"kinds":["discussion"]}`)
+	note := str(v["note"])
+	if v["discussionsOmitted"] == nil || !strings.Contains(note, "news forums first in each course.") || strings.Contains(note, "give a courseId") {
+		t.Errorf("omitted %v, note %q", v["discussionsOmitted"], note)
+	}
+}
+
 // A word found in part in the name and as a word in the text scores at
 // least what the name alone scores.
 func TestSearchScoreIsTheBestPlace(t *testing.T) {

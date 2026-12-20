@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/isg0/moodlemcp/internal/testmoodle"
+	"github.com/isg0/moodlemcp/moodle"
 	"github.com/isg0/moodlemcp/tools"
 )
 
@@ -39,6 +40,36 @@ func TestGradingQueueAtTheCap(t *testing.T) {
 	})
 	if v := e.ok(tools.ToolGradingQ, `{"courseId":14}`); v["truncated"] != nil || v["omitted"] != nil {
 		t.Errorf("60 assignments: truncated %v, omitted %v", v["truncated"], v["omitted"])
+	}
+}
+
+// One assignment over the cap: the queue keeps the most urgent ones (a
+// past due date first, then the nearest), drops the one due last and says
+// how many it left out, so a teacher never takes a cut list for all.
+func TestGradingQueueOverTheCapKeepsTheUrgent(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.f.SeedTeacher()
+	e.f.Lock(func() {
+		for i := range 58 {
+			id := int64(8100 + i)
+			e.f.Assignments[testmoodle.CourseTeach] = append(e.f.Assignments[testmoodle.CourseTeach], map[string]any{"id": id, "cmid": id,
+				"course": testmoodle.CourseTeach, "name": "Extra " + strconv.Itoa(i), "duedate": testmoodle.Now + 86400, "grade": 1})
+			e.f.Status[id] = e.f.Status[82]
+		}
+	})
+	v := e.ok(tools.ToolGradingQ, `{"courseId":14,"detail":"full"}`)
+	if v["truncated"] != true || v["omitted"] != float64(1) {
+		t.Errorf("61 assignments: truncated %v, omitted %v", v["truncated"], v["omitted"])
+	}
+	if queueAssignment(v, "Exercise 5") == nil {
+		t.Error("the overdue assignment was cut")
+	}
+	if queueAssignment(v, "Exercise 15") != nil {
+		t.Error("the assignment due last was kept over the cap")
+	}
+	if got := e.f.Count(moodle.FnSubmissionStatus); got != 60 {
+		t.Errorf("status reads: %d, want 60", got)
 	}
 }
 

@@ -4,6 +4,7 @@
 package tools_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/isg0/moodlemcp/internal/testmoodle"
@@ -42,4 +43,27 @@ func TestOverviewDashGradeIsNone(t *testing.T) {
 		}
 	}
 	t.Errorf("course missing: %v", v["courses"])
+}
+
+// When every course of the user has ended, the course list says that no
+// course is current and how to see older ones, instead of an empty list
+// that reads like a user enrolled nowhere.
+func TestMyCoursesNoCurrentCourseSaysWhy(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.f.Lock(func() {
+		for _, c := range e.f.Courses {
+			c["startdate"], c["enddate"] = testmoodle.Now-400*86400, testmoodle.Now-200*86400
+		}
+	})
+	v := e.ok(tools.ToolMyCourses, `{}`)
+	note, _ := v["note"].(string)
+	if len(list(v["courses"])) != 0 || !strings.HasPrefix(note, "No course of the user is current") {
+		t.Errorf("courses %v, note %q", v["courses"], note)
+	}
+	// A filter of the user's own narrows on purpose: not this note.
+	v = e.ok(tools.ToolMyCourses, `{"teacher":"Nobody Known"}`)
+	if note, _ := v["note"].(string); strings.Contains(note, "No course of the user is current") {
+		t.Errorf("the term note under a filter: %q", note)
+	}
 }
