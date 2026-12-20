@@ -97,3 +97,47 @@ func TestOpenUnreadableFolder(t *testing.T) {
 		t.Errorf("sub: %v", err)
 	}
 }
+
+// A folder the user cannot read is an error, never "no such file": a
+// download must not treat a locked folder as empty and write past it.
+// A folder that cannot be written refuses Write and leaves nothing, and
+// a file that cannot be read is an error for ReadFile.
+func TestPermissionErrorsAreErrors(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs Unix permissions that bind the user")
+	}
+	base := t.TempDir()
+	d, err := datadir.Open(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = d.Close() }()
+	for _, sub := range []string{"locked", "readonly"} {
+		if err := os.Mkdir(filepath.Join(base, sub), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(base, "secret.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, mode := range map[string]os.FileMode{"locked": 0, "readonly": 0o500, "secret.txt": 0} {
+		p := filepath.Join(base, name)
+		if err := os.Chmod(p, mode); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(p, 0o700) }) //nolint:gosec // the test's own folder: 0700 is the user's alone
+	}
+	if ok, err := d.Exists("locked/a.txt"); err == nil || ok {
+		t.Errorf("exists in a locked folder: %v %v", ok, err)
+	}
+	if _, err := d.Write("readonly/a.txt", strings.NewReader("data"), 100, datadir.Create); err == nil {
+		t.Error("write into a read-only folder")
+	}
+	if ents, _ := os.ReadDir(filepath.Join(base, "readonly")); len(ents) != 0 {
+		t.Errorf("left behind: %v", ents)
+	}
+	if _, err := d.ReadFile("secret.txt", 100); err == nil || errors.Is(err, os.ErrNotExist) {
+		t.Errorf("read an unreadable file: %v", err)
+	}
+}
