@@ -4,13 +4,16 @@
 package tools_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -334,7 +337,7 @@ func TestGraphExport(t *testing.T) {
 	seedGraph(e.f, false)
 	graphCall(t, e, tools.ToolGraphSync, `{"courseId":13}`)
 	v = graphCall(t, e, tools.ToolGraphExport, `{"formats":["obsidian"]}`)
-	if v["removed"].(float64) == 0 {
+	if v["removed"].(float64) < 1 {
 		t.Errorf("no note removed: %v", v)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "obsidian", "activity", "Übungsblatt 1.md")); err == nil {
@@ -376,6 +379,17 @@ func TestGraphSyncGoneAndFailedReads(t *testing.T) {
 		t.Errorf("a deadline went stale when the dates could not be read: %v", n)
 	}
 	e.f.Lock(func() { delete(e.f.Missing, moodle.FnQuizzes) })
+	// Nor do they when the assignments cannot be read.
+	e.f.Lock(func() { e.f.Missing[moodle.FnAssignments] = true })
+	v = graphCall(t, e, tools.ToolGraphSync, `{"courseId":13}`)
+	if !strings.Contains(fmt.Sprint(v["errors"]), "assignments") {
+		t.Errorf("the failed assignments read is not named: %v", v["errors"])
+	}
+	n = graphCall(t, e, tools.ToolGraphQuery, `{"ask":"node","id":"deadline:assign:601"}`)
+	if obj(n["node"])["stale"] == true {
+		t.Errorf("a deadline went stale when the assignments could not be read: %v", n)
+	}
+	e.f.Lock(func() { delete(e.f.Missing, moodle.FnAssignments) })
 	// The user left course DB: a sync of every course marks it gone.
 	e.f.Lock(func() {
 		e.f.Courses = slices.DeleteFunc(e.f.Courses, func(c map[string]any) bool { return c["id"] == testmoodle.CourseDB })
@@ -534,4 +548,151 @@ func TestGraphFolderProblems(t *testing.T) {
 	}
 	e2 := &env{t: t, f: f, reg: reg, sess: &tools.StaticSession{SiteURL: site, TokenValue: testmoodle.Token}, pol: &recPolicy{}}
 	e2.fails(tools.ToolGraphQuery, `{"ask":"stats"}`, "SQLite")
+}
+
+// A quiz the user can open gets its closing time as a deadline linked to
+// its activity, as an assignment's due date does, so "what is due" in
+// the graph covers quizzes; a quiz the user cannot open gets none.
+func TestGraphSyncQuizCloseIsADeadline(t *testing.T) {
+	t.Parallel()
+	e, _ := graphEnv(t, testmoodle.DefaultLine())
+	graphCall(t, e, tools.ToolGraphSync, `{"courseId":12,"outlines":false}`)
+	if a := e.call(tools.ToolGraphQuery, `{"ask":"node","id":"deadline:quiz:505"}`, tools.Confirm{}); a.Err == "" {
+		t.Errorf("a quiz the user cannot open has a deadline: %s", a.Value)
+	}
+	e.f.Lock(func() { e.f.Contents[testmoodle.CourseAlgo][1]["modules"].([]map[string]any)[1]["uservisible"] = true })
+	graphCall(t, e, tools.ToolGraphSync, `{"courseId":12,"outlines":false}`)
+	n := obj(graphCall(t, e, tools.ToolGraphQuery, `{"ask":"node","id":"deadline:quiz:505"}`)["node"])
+	if n["kind"] != "deadline" || n["label"] != "Due: Quiz 1" || n["stale"] == true {
+		t.Errorf("quiz deadline: %v", n)
+	}
+	if want := time.Unix(testmoodle.Now+12*86400, 0).UTC().Format("2006-01-02T15:04Z"); n["due"] != want {
+		t.Errorf("quiz deadline at %v, want its closing time %s", n["due"], want)
+	}
+	// The quiz's own node links to the deadline, with the time too.
+	m := graphCall(t, e, tools.ToolGraphQuery, `{"ask":"node","id":"cm:505"}`)
+	linked := false
+	for _, g := range list(m["links"]) {
+		for _, l := range list(obj(g)["links"]) {
+			if ln := obj(obj(l)["node"]); ln["id"] == "deadline:quiz:505" {
+				linked = ln["due"] == n["due"]
+			}
+		}
+	}
+	if !linked {
+		t.Errorf("the quiz does not link to its deadline with the time: %v", m["links"])
+	}
+}
+
+// A sync reads at most 30 files for their outline: the rest are counted
+// as left for later and the answer says so, and the next sync reads
+// them. One call never fetches an unbounded number of files.
+func TestGraphSyncLeavesOutlinesOverTheCapForLater(t *testing.T) {
+	t.Parallel()
+	e, _ := graphEnv(t, testmoodle.DefaultLine())
+	for i := range 32 {
+		name := fmt.Sprintf("notes-%02d.md", i)
+		e.f.AddFile(testmoodle.CourseDB, int64(7000+i), name, "text/markdown", []byte("# Topic "+strconv.Itoa(i)+"\n\ntext\n"))
+	}
+	v := graphCall(t, e, tools.ToolGraphSync, `{"courseId":13}`)
+	ol := obj(v["outlines"])
+	later, _ := ol["later"].(float64)
+	if ol["read"] != float64(30) || later < 2 || !strings.Contains(fmt.Sprint(v["note"]), "left for the next sync (30 files a call)") {
+		t.Fatalf("first sync: outlines %v, note %v", ol, v["note"])
+	}
+	v = graphCall(t, e, tools.ToolGraphSync, `{"courseId":13}`)
+	if ol := obj(v["outlines"]); ol["later"] != float64(0) || ol["read"] != later || v["note"] != nil {
+		t.Errorf("second sync: outlines %v, note %v (left before: %v)", ol, v["note"], later)
+	}
+}
+
+// An agent can take back a link it made: unlink removes it, the material
+// no longer lists it, and a second unlink removes nothing, so a wrong
+// guess never stays in the graph for good.
+func TestGraphUnlinkTakesBackALink(t *testing.T) {
+	t.Parallel()
+	e, _ := graphEnv(t, testmoodle.DefaultLine())
+	graphCall(t, e, tools.ToolGraphSync, `{"courseId":13}`)
+	link := `"from":"topic:relationenmodell","to":"topic:relationale algebra","kind":"prerequisite_of"`
+	graphCall(t, e, tools.ToolGraphWrite, `{"changes":[{"op":"topic","label":"Relationenmodell"},{"op":"link",`+link+`}]}`)
+	pre := func() int {
+		m := graphCall(t, e, tools.ToolGraphQuery, `{"ask":"material","topic":"topic:relationale algebra"}`)
+		return len(list(obj(m["material"])["prerequisites"]))
+	}
+	if pre() != 1 {
+		t.Fatal("the link was not made")
+	}
+	if r := writeFigure(t, e, map[string]any{"op": "unlink", "from": "topic:relationenmodell", "to": "topic:relationale algebra", "kind": "prerequisite_of"}); r["ok"] != true || r["removed"] != true {
+		t.Errorf("unlink: %v", r)
+	}
+	if pre() != 0 {
+		t.Error("the link is still listed after unlink")
+	}
+	if r := writeFigure(t, e, map[string]any{"op": "unlink", "from": "topic:relationenmodell", "to": "topic:relationale algebra", "kind": "prerequisite_of"}); r["removed"] == true {
+		t.Errorf("a second unlink removed something: %v", r)
+	}
+}
+
+// Topics and practice for a course the graph does not know yet answer
+// empty with the note to sync first, not an error and not silence, so
+// the agent knows what to do next.
+func TestGraphTopicsOfAnUnsyncedCourseSayToSync(t *testing.T) {
+	t.Parallel()
+	e, _ := graphEnv(t, testmoodle.DefaultLine())
+	graphCall(t, e, tools.ToolGraphSync, `{"courseId":13}`)
+	for _, ask := range []string{"topics", "practice"} {
+		v := graphCall(t, e, tools.ToolGraphQuery, `{"ask":"`+ask+`","courseId":12}`)
+		if !strings.Contains(fmt.Sprint(v["note"]), "run moodle_graph_sync first") {
+			t.Errorf("%s: note %v", ask, v["note"])
+		}
+	}
+}
+
+// An export folder that cannot be written (read-only) fails the export
+// with the disk's reason and leaves the earlier files as they were: the
+// answer never claims an export that did not land.
+func TestGraphExportIntoAReadOnlyFolderFails(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("folder permissions do not hold on Windows or for root")
+	}
+	e, root := graphEnv(t, testmoodle.DefaultLine())
+	graphCall(t, e, tools.ToolGraphSync, `{"courseId":13}`)
+	graphCall(t, e, tools.ToolGraphExport, `{"formats":["graphml"]}`)
+	// The graph changes, so the next export has a new graphml to write.
+	graphCall(t, e, tools.ToolGraphWrite, `{"changes":[{"op":"topic","label":"Normalformen"}]}`)
+	dir := filepath.Join(root, "graph", "export")
+	before, err := os.ReadFile(filepath.Join(dir, "moodle.graphml")) //nolint:gosec // the test's own temporary folder
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o500); err != nil { //nolint:gosec // the test's own temporary folder
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // let the temporary folder be removed
+	e.fails(tools.ToolGraphExport, `{"formats":["graphml"]}`, "the export manifest could not be written")
+	if after, err := os.ReadFile(filepath.Join(dir, "moodle.graphml")); err != nil || !bytes.Equal(after, before) { //nolint:gosec // the test's own temporary folder
+		t.Errorf("the earlier export changed: %v", err)
+	}
+}
+
+// A graph folder that cannot be written (read-only, before the first
+// sync) fails the graph tools with the fixed text on the graph file,
+// before anything is read from Moodle.
+func TestGraphInAReadOnlyFolderFails(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("folder permissions do not hold on Windows or for root")
+	}
+	e, root := graphEnv(t, testmoodle.DefaultLine())
+	dir := filepath.Join(root, "graph")
+	if err := os.Mkdir(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // let the temporary folder be removed
+	before := e.f.Count(moodle.FnContents)
+	e.fails(tools.ToolGraphSync, `{"courseId":13}`, "the graph file could not be opened")
+	if e.f.Count(moodle.FnContents) != before {
+		t.Error("the sync read Moodle without a graph file to write")
+	}
 }

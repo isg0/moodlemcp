@@ -51,8 +51,12 @@ func TestGraphTaskTypes(t *testing.T) {
 		len(list(ty["examples"])) != 2 {
 		t.Errorf("task type: %v", ty)
 	}
+	// One sheet and one exam with points: shares, no note.
+	if q["note"] != nil {
+		t.Errorf("note with points recorded: %v", q["note"])
+	}
 	q = graphCall(t, e, tools.ToolGraphQuery, `{"ask":"task_types","courseIds":[`+itoa(testmoodle.CourseAlgo)+`]}`)
-	if len(courseTypes(q, 0)) != 0 || q["note"] == nil {
+	if note, _ := q["note"].(string); len(courseTypes(q, 0)) != 0 || !strings.Contains(note, "No task types") {
 		t.Errorf("a course without tasks: %v", q)
 	}
 	e.fails(tools.ToolGraphQuery, `{"ask":"task_types"}`, "courseId")
@@ -130,8 +134,11 @@ func TestGraphTaskRetypeAndRemove(t *testing.T) {
 	if r := obj(res[1]); r["id"] != task || len(list(r["replaced"])) != 1 || list(r["replaced"])[0] != "task_type:induktionsbeweis" {
 		t.Fatalf("retype: %v", r)
 	}
-	if r := obj(res[2]); r["replaced"] != nil {
-		t.Errorf("the same type again: %v", r)
+	// The first type and the same type again replace nothing.
+	for _, i := range []int{0, 2} {
+		if _, has := obj(res[i])["replaced"]; has {
+			t.Errorf("change %d replaced a type: %v", i+1, res[i])
+		}
 	}
 	q := graphCall(t, e, tools.ToolGraphQuery, `{"ask":"task_types","courseId":13}`)
 	if types := courseTypes(q, 0); len(types) != 1 || obj(types[0])["id"] != "task_type:induction proof" {
