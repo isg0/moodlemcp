@@ -4,8 +4,10 @@
 package tools_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -303,4 +305,55 @@ func TestWriteFunctionMissing(t *testing.T) {
 	e := writeEnv(t)
 	e.f.Offer(moodle.FnCompletionManually, false)
 	e.fails(tools.ToolMarkDone, `{"cmid":502}`, "does not offer")
+}
+
+// StaticPolicy's audit log has one line per call that ties a written
+// write to its preview (course and preview hash) and names the outcome,
+// while the text written, the confirm token and the Moodle token never
+// reach it: the log is kept on disk where a token would outlive the call.
+func TestStaticPolicyAuditLogTiesWriteToPreview(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	var buf bytes.Buffer
+	pol := &tools.StaticPolicy{Write: true, Log: slog.New(slog.NewJSONHandler(&buf, nil))}
+	call := func(args string) *tools.Answer {
+		a, err := e.reg.Call(t.Context(), e.sess, pol, tools.ToolMarkDone, json.RawMessage(args), tools.Confirm{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	a := call(`{"cmid":502}`)
+	if a.Pending == nil {
+		t.Fatalf("no preview: %q", a.Err)
+	}
+	if a = call(withConfirm(`{"cmid":502}`, a.Pending.Token)); a.Err != "" {
+		t.Fatalf("confirmed write: %q", a.Err)
+	}
+	var lines []map[string]any
+	for l := range strings.Lines(buf.String()) {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(l), &m); err != nil {
+			t.Fatalf("log line %q: %v", l, err)
+		}
+		lines = append(lines, m)
+	}
+	if len(lines) != 2 {
+		t.Fatalf("log lines: %s", buf.String())
+	}
+	pending, written := lines[0], lines[1]
+	if pending["outcome"] != string(tools.OutcomePending) || written["outcome"] != string(tools.OutcomeWritten) {
+		t.Errorf("outcomes: %v, %v", pending["outcome"], written["outcome"])
+	}
+	for _, l := range lines {
+		if l["tool"] != tools.ToolMarkDone || l["group"] != string(tools.GroupWrite) || l["course"] != float64(12) {
+			t.Errorf("line: %v", l)
+		}
+	}
+	if pending["preview"] == nil || pending["preview"] != written["preview"] {
+		t.Errorf("the written line is not tied to its preview: %v, %v", pending["preview"], written["preview"])
+	}
+	if strings.Contains(buf.String(), testmoodle.Token) || strings.Contains(buf.String(), "mc_") {
+		t.Errorf("the log carries a token: %s", buf.String())
+	}
 }

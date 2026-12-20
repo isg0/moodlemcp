@@ -56,3 +56,71 @@ func TestDuplicateWindowEdge(t *testing.T) {
 		t.Errorf("a day-old duplicate: %q", p.Preview.Warning)
 	}
 }
+
+// writeSweepCalls are the calls of the write sweep: arguments that make
+// each write tool read every function its preview needs.
+var writeSweepCalls = map[string][]string{
+	tools.ToolMarkDone:       {`{"cmid":502}`},
+	tools.ToolSaveSubmission: {`{"assignmentId":61,"text":"My answer"}`},
+	tools.ToolSubmit:         {`{"assignmentId":61}`},
+	tools.ToolForumPost: {`{"discussionId":101,"message":"Thanks"}`,
+		`{"forumId":32,"courseId":12,"subject":"Study group","message":"Who joins?"}`},
+}
+
+// When Moodle fails a read a write's preview needs, the write tool never
+// sends anything: it fails with a fixed text, or (for an optional read,
+// as the duplicate check) still shows a preview that waits for the
+// user. The page Moodle sent never reaches the answer. The sweep runs
+// every write tool with each function it reads failing in turn.
+func TestEveryWriteSurvivesEachFailedRead(t *testing.T) {
+	t.Parallel()
+	const page = "<html><body>upstream-page-must-not-leak</body></html>"
+	probe := writeEnv(t)
+	outcomes := map[string]int{}
+	for _, tl := range probe.reg.Tools() {
+		if tl.Group != tools.GroupWrite {
+			continue
+		}
+		calls, ok := writeSweepCalls[tl.Name]
+		if !ok {
+			t.Errorf("%s: no sweep call", tl.Name)
+			continue
+		}
+		for _, args := range calls {
+			for _, fn := range tl.Functions {
+				if fn == moodle.SiteInfoFunction {
+					continue
+				}
+				e := writeEnv(t)
+				e.f.Offer(moodle.BatchFunction, false)
+				e.f.Lock(func() {
+					e.f.Outage = &testmoodle.Outage{Status: 502, Body: page, Functions: []string{fn}}
+				})
+				a := e.call(tl.Name, args, tools.Confirm{})
+				if strings.Contains(a.Err+string(a.Value), "upstream-page-must-not-leak") {
+					t.Errorf("%s with %s failing leaked the page: %s %s", tl.Name, fn, a.Err, a.Value)
+				}
+				if writes(e) != 0 {
+					t.Errorf("%s with %s failing wrote without a confirmation", tl.Name, fn)
+				}
+				switch {
+				case e.f.Count(fn) == 0:
+					outcomes["not reached"]++
+				case a.Err != "":
+					outcomes["failed"]++
+					if a.Pending != nil || a.Value != nil {
+						t.Errorf("%s with %s failing: an error and a preview", tl.Name, fn)
+					}
+				case a.Pending != nil:
+					outcomes["preview"]++
+				default:
+					t.Errorf("%s with %s failing: neither an error nor a preview: %s", tl.Name, fn, a.Value)
+				}
+			}
+		}
+	}
+	t.Log(outcomes)
+	if outcomes["failed"] == 0 {
+		t.Errorf("the sweep failed no preview: %v", outcomes)
+	}
+}
