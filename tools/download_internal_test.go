@@ -6,6 +6,7 @@ package tools
 import (
 	"errors"
 	"io/fs"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -76,12 +77,25 @@ func TestDownloadReasons(t *testing.T) {
 
 func TestSizeTextAndPlural(t *testing.T) {
 	t.Parallel()
-	for n, want := range map[int64]string{12: "12 bytes", 2048: "2.0 KB", 3 << 20: "3.0 MB"} {
+	for n, want := range map[int64]string{12: "12 bytes", 1023: "1023 bytes", 1 << 10: "1.0 KB", 2048: "2.0 KB", 1 << 20: "1.0 MB", 3 << 20: "3.0 MB"} {
 		if got := sizeText(n); got != want {
 			t.Errorf("%d: %q", n, got)
 		}
 	}
 	if plural(1, "file") != "1 file" || plural(2, "file") != "2 files" {
 		t.Error("plural")
+	}
+}
+
+// The approved folders a server remembers are capped; one past the cap is
+// asked for again.
+func TestApprovalsAreCapped(t *testing.T) {
+	t.Parallel()
+	r := &Registry{}
+	for i := range maxApprovals + 1 {
+		r.approve(strconv.Itoa(i))
+	}
+	if len(r.approved) != maxApprovals || r.approved[strconv.Itoa(maxApprovals)] {
+		t.Errorf("%d approvals kept, cap %d", len(r.approved), maxApprovals)
 	}
 }

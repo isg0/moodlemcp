@@ -4,12 +4,15 @@
 package tools_test
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -323,6 +326,58 @@ func TestGraphFigurePageBeyondTheFile(t *testing.T) {
 				t.Errorf("page 2: %v", v)
 			}
 		})
+	}
+}
+
+// A PDF changed in the data folder since the download is not the version
+// the manifest names, so its page tree says nothing about Moodle's file:
+// a figure on any page is saved with the note that the page could not be
+// checked, never refused on a count read from the user's copy.
+func TestGraphFigurePagesOfAChangedPDFAreUnknown(t *testing.T) {
+	t.Parallel()
+	e, root, _ := mdEnv(t)
+	download(t, e, `,"sections":["0"],"markdown":false`)
+	graphCall(t, e, tools.ToolGraphSync, `{"courseId":13}`)
+	fileID := ""
+	for _, h := range list(graphCall(t, e, tools.ToolGraphQuery, `{"ask":"search","text":"syllabus"}`)["hits"]) {
+		if m := obj(h); m["kind"] == "file" {
+			fileID, _ = m["id"].(string)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(pSyllabus)), []byte("%PDF-1.4 edited here"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := writeFigure(t, e, map[string]any{"op": "figure", "from": fileID, "page": 99, "kind": "graph", "text": "x"})
+	if r["ok"] != true || !strings.Contains(fmt.Sprint(r["note"]), "page count is unknown") {
+		t.Errorf("figure on a changed PDF: %v", r)
+	}
+}
+
+// A sidecar in a folder the user made read-only cannot take a figure: the
+// figure is still saved in the graph, and the result says the sidecar
+// was not written, so the agent does not tell the user it is in the file.
+func TestGraphFigureSidecarInAReadOnlyFolder(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("folder permissions do not hold on Windows or for root")
+	}
+	e, root, fileID, _ := figureEnv(t)
+	md := filepath.Join(root, filepath.FromSlash(pSyllabusMD))
+	before, err := os.ReadFile(md) //nolint:gosec // the test's own temporary folder
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(md)
+	if err := os.Chmod(dir, 0o500); err != nil { //nolint:gosec // the test's own temporary folder
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // let the temporary folder be removed
+	r := writeFigure(t, e, map[string]any{"op": "figure", "from": fileID, "page": 1, "kind": "graph", "text": "a tree"})
+	if r["ok"] != true || r["sidecar"] != false {
+		t.Errorf("figure with a read-only sidecar folder: %v", r)
+	}
+	if after, err := os.ReadFile(md); err != nil || !bytes.Equal(after, before) { //nolint:gosec // the test's own temporary folder
+		t.Errorf("the sidecar changed: %v", err)
 	}
 }
 

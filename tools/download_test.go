@@ -5,6 +5,7 @@ package tools_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/netip"
 	"net/url"
 	"os"
@@ -565,5 +566,64 @@ func TestDownloadMoreEdges(t *testing.T) {
 	setFile(e, dlFile{ctx: 801, path: "/", name: "syllabus.pdf"}.filePath(), "syllabus v2", testmoodle.Now-3600)
 	if st := statuses(download(t, e, `,"sections":["0"]`)); st[pSyllabus] != "failed" {
 		t.Errorf("an unreadable file: %v", st)
+	}
+}
+
+// A downloads folder the user made read-only: a file still lands in a
+// subfolder that can be written, but the manifest cannot, and the answer
+// says so and that the next download may fetch these files again, so a
+// lost record never passes silently.
+func TestDownloadUnwritableManifestIsNamed(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("folder permissions do not hold on Windows or for root")
+	}
+	e, root := dlEnv(t, tools.Options{})
+	download(t, e, `,"markdown":false`)
+	dl := filepath.Join(root, "downloads")
+	if err := os.Chmod(dl, 0o500); err != nil { //nolint:gosec // the test's own temporary folder
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dl, 0o700) }) //nolint:gosec // let the temporary folder be removed
+	e.f.AddFile(dlCourse, 990, "Blatt 9.txt", "text/plain", []byte("sheet nine"))
+	v := download(t, e, `,"markdown":false`)
+	var added string
+	for p, s := range statuses(v) {
+		if s == "new" {
+			added = p
+		}
+	}
+	if added == "" || readOn(t, root, added) != "sheet nine" {
+		t.Fatalf("the new file did not land: %v", statuses(v))
+	}
+	if !strings.Contains(fmt.Sprint(v["errors"]), "the manifest could not be written") ||
+		!strings.Contains(fmt.Sprint(v["errors"]), "may fetch these files again") || v["incomplete"] != true {
+		t.Errorf("no note on the manifest: %v", v)
+	}
+}
+
+// A sidecar that cannot be written (the user made the folder read-only)
+// is skipped with the disk's reason; the file itself stays as it is and
+// the download does not fail.
+func TestDownloadUnwritableSidecarIsSkipped(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("folder permissions do not hold on Windows or for root")
+	}
+	e, root, _ := mdEnv(t)
+	download(t, e, `,"sections":["0"],"markdown":false`)
+	dir := filepath.Dir(filepath.Join(root, filepath.FromSlash(pSyllabus)))
+	if err := os.Chmod(dir, 0o500); err != nil { //nolint:gosec // the test's own temporary folder
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // let the temporary folder be removed
+	v := download(t, e, `,"sections":["0"],"detail":"full"`)
+	skipped := list(v["markdownSkipped"])
+	if len(skipped) != 1 || obj(skipped[0])["path"] != pSyllabus ||
+		!strings.Contains(fmt.Sprint(obj(skipped[0])["reason"]), "could not be read or written in the data folder") {
+		t.Errorf("skipped sidecars: %v", v["markdownSkipped"])
+	}
+	if st := statuses(v); st[pSyllabus] != "unchanged" {
+		t.Errorf("the file: %v", st)
 	}
 }
