@@ -39,6 +39,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A PDF whose time ran out during the first scan read as "the file is
+  damaged", and one whose time ran out inside a page returned that page
+  empty without marking the text partial. Now the first is a timeout and
+  the second carries the timeout note.
 - `moodle_login` on a site that turned the Moodle app off, or over a
   token file of another site, answered "Moodle could not be reached; try
   again later". It now answers `failed` with the real reason, so the

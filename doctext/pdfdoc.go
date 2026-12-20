@@ -24,8 +24,10 @@ func readPDF(ctx context.Context, data []byte, lim Limits) (*Doc, error) {
 		return nil, ErrBroken
 	}
 	f := &pdfFile{objs: map[int64]any{}, lim: lim, ctx: ctx}
-	if err := f.scanObjects(data); err != nil && len(f.objs) == 0 {
-		return nil, ErrBroken
+	_ = f.scanObjects(data)
+	// A deadline is not damage: say which it was, as pageTree does.
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 	if len(f.objs) == 0 {
 		return nil, ErrBroken
@@ -37,6 +39,9 @@ func readPDF(ctx context.Context, data []byte, lim Limits) (*Doc, error) {
 	}
 	f.loadObjectStreams()
 	pages, refs := f.pages()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if len(pages) == 0 {
 		return nil, ErrBroken
 	}
@@ -81,6 +86,12 @@ func readPDF(ctx context.Context, data []byte, lim Limits) (*Doc, error) {
 		}
 		unknown += p.unkn
 		known += p.known
+	}
+	// A deadline inside a page (its content filters or its operators)
+	// leaves that page short without stopping the loop: the text is
+	// then partial, and the reader must be told.
+	if ctx.Err() != nil {
+		b.d.note(NoteTimeout)
 	}
 	if unknown > 20 && unknown*10 > known {
 		b.d.note(NoteFonts)

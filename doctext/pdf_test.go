@@ -349,11 +349,10 @@ func TestPDFPageTreeLoopsAndDepth(t *testing.T) {
 // context's error or a document, never a panic, a hang or another error:
 // the check is asked once more per run until a run reads every page. The
 // file uses an object stream and compressed streams, so the checks inside
-// those are hit. Two known gaps are tolerated here, not pinned: a deadline
-// during the first scan reads as ErrBroken (readPDF does not ask the
-// context there), and one inside a content stream's filters drops that
-// page's text without marking the document partial (contents skips the
-// stream).
+// those are hit. A deadline is never reported as a damaged file, and a
+// document that comes back whole (not partial) holds every page: a page
+// cut short by the deadline must mark the text partial with the timeout
+// note, or the agent reads a gap as the whole file.
 func TestPDFDeadlineAnywhere(t *testing.T) {
 	t.Parallel()
 	p := &pdfB{packed: map[int]bool{1: true, 3: true}}
@@ -362,13 +361,21 @@ func TestPDFDeadlineAnywhere(t *testing.T) {
 	for n := int64(0); n < 300 && !done; n++ {
 		d, err := Extract(cancelAfter(n), data, "x.pdf", "", DefaultLimits())
 		switch {
-		case errors.Is(err, context.Canceled), errors.Is(err, ErrBroken):
+		case errors.Is(err, context.Canceled):
 		case err != nil:
 			t.Fatalf("after %d checks: %v", n, err)
-		case d.Partial && !strings.Contains(strings.Join(d.Notes, " "), NoteTimeout):
-			t.Errorf("after %d checks: partial without the timeout note: %v", n, d.Notes)
+		case d.Partial:
+			if !strings.Contains(strings.Join(d.Notes, " "), NoteTimeout) {
+				t.Errorf("after %d checks: partial without the timeout note: %v", n, d.Notes)
+			}
 		default:
-			done = !d.Partial && strings.Contains(readAll(t, d), "Deadline three")
+			text := readAll(t, d)
+			for _, want := range []string{"Deadline one", "Deadline two", "Deadline three"} {
+				if !strings.Contains(text, want) {
+					t.Fatalf("after %d checks: whole document lacks %q:\n%s", n, want, text)
+				}
+			}
+			done = true
 		}
 	}
 	if !done {
