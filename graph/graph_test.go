@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode"
 
 	"github.com/isg0/moodlemcp/graph"
@@ -305,6 +306,45 @@ func TestQueries(t *testing.T) {
 	}
 }
 
+// Overlap counts a same_topic_as group as one topic, answered once
+// through its smallest id with the others under Same, ranks the topics
+// shared by more courses first and cuts at the limit: two names for one
+// topic in two courses are one overlap, not two topics of one course.
+func TestOverlapGroupsAndRanks(t *testing.T) {
+	t.Parallel()
+	s, _ := open(t)
+	ctx := t.Context()
+	seed(t, s, 1000, func(y *graph.Sync) {
+		y.Node(graph.Node{ID: "course:3", Kind: graph.KindCourse, Label: "Numerik", CourseID: 3})
+		y.Node(graph.Node{ID: "section:30", Kind: graph.KindSection, Label: "Eigenwerte", CourseID: 3})
+		y.Edge("course:3", "section:30", graph.EdgeContains)
+		y.Edge("section:30", y.Topic("Eigenwerte"), graph.EdgeCovers)
+		y.EndCourse(3)
+	})
+	spec, _, err := s.AddTopic(ctx, "Spektralsatz", 1100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range [][3]string{{"section:20", spec, graph.EdgeCovers}, {"topic:vektorraeume", spec, graph.EdgeSame}} {
+		if _, err := s.Link(ctx, l[0], l[1], l[2], 1, "test", 1100); err != nil {
+			t.Fatal(err)
+		}
+	}
+	over, err := s.Overlap(ctx, nil, 20)
+	if err != nil || len(over) != 2 {
+		t.Fatalf("overlap = %+v, %v", over, err)
+	}
+	if over[0].Topic.ID != "topic:eigenwerte" || !slices.Equal(over[0].Courses, []int64{1, 2, 3}) {
+		t.Errorf("first = %+v", over[0])
+	}
+	if over[1].Topic.ID != spec || !slices.Equal(over[1].Courses, []int64{1, 2}) || !slices.Equal(over[1].Same, []string{"topic:vektorraeume"}) {
+		t.Errorf("group = %+v", over[1])
+	}
+	if over, _ := s.Overlap(ctx, nil, 1); len(over) != 1 || over[0].Topic.ID != "topic:eigenwerte" {
+		t.Errorf("limit 1 = %+v", over)
+	}
+}
+
 func TestAgentWrites(t *testing.T) {
 	t.Parallel()
 	s, _ := open(t)
@@ -431,6 +471,28 @@ func TestExports(t *testing.T) {
 	if !strings.HasPrefix(sec, "---\n") || !strings.Contains(sec, "## Covers") || !strings.Contains(sec, "[[topic/Eigenwerte") &&
 		!strings.Contains(sec, "[[topic/Vektorräume") {
 		t.Fatalf("section note:\n%s", sec)
+	}
+}
+
+// An Obsidian note says when its node is gone from Moodle (stale), so an
+// old week is not taken for current material, and a deadline whose due
+// time a sync hands over as an integer (before it is stored as JSON)
+// still carries its due date.
+func TestObsidianStaleAndIntegerDue(t *testing.T) {
+	t.Parallel()
+	nodes := []graph.Node{
+		{ID: "section:9", Kind: graph.KindSection, Label: "Old week", CourseID: 1, Stale: true},
+		{ID: "deadline:assign:9", Kind: graph.KindDeadline, Label: "Due: Sheet 9", CourseID: 1, Props: map[string]any{"due": int64(86400)}},
+	}
+	notes := graph.AsObsidian(nodes, nil, time.UTC)
+	if len(notes) != 2 {
+		t.Fatalf("%d notes", len(notes))
+	}
+	if got := string(notes[0].Data); !strings.Contains(got, "stale: true") || !strings.Contains(got, "No longer in Moodle (stale).") {
+		t.Errorf("stale note:\n%s", got)
+	}
+	if got := string(notes[1].Data); !strings.Contains(got, `due: "1970-01-02T00:00Z"`) {
+		t.Errorf("deadline note:\n%s", got)
 	}
 }
 

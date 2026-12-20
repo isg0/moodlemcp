@@ -5,6 +5,7 @@ package graph_test
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -128,6 +129,52 @@ func TestTaskTypes(t *testing.T) {
 	st, _ := s.Stats(ctx)
 	if st.Nodes[graph.KindTask] != 2 || st.Nodes[graph.KindTaskType] != 1 || st.Edges[graph.EdgeOfType] != 2 {
 		t.Errorf("stats: %+v", st)
+	}
+}
+
+// Gaps name the task types a course's exams weigh at least twice as much
+// as its sheets, the heaviest in the exam first: the order is what tells
+// a student where practice falls short. A type the sheets carry is none.
+func TestTaskTypeGapsHeaviestFirst(t *testing.T) {
+	t.Parallel()
+	s, _ := open(t)
+	ctx := t.Context()
+	seed(t, s, 1000, func(y *graph.Sync) {
+		y.Node(graph.Node{ID: "cm:200", Kind: graph.KindActivity, Label: "Altklausur 2025", CourseID: 2})
+		y.Edge("section:20", "cm:200", graph.EdgeContains)
+		y.Node(graph.Node{ID: "cm:201", Kind: graph.KindActivity, Label: "Exercise sheet 1", CourseID: 2})
+		y.Edge("section:20", "cm:201", graph.EdgeContains)
+	})
+	for _, tc := range []struct {
+		anchor, task, typ string
+		info              graph.TaskInfo
+	}{
+		{"cm:201", "Sheet 1, task 1", "Matrizen multiplizieren", graph.TaskInfo{Points: 5}},
+		{"cm:200", "Exam, task 1", "Eigenwerte berechnen", graph.TaskInfo{Points: 4, Doc: graph.DocExam}},
+		{"cm:200", "Exam, task 2", "Basis bestimmen", graph.TaskInfo{Points: 6, Doc: graph.DocExam}},
+	} {
+		ty, _, err := s.AddTaskType(ctx, tc.typ, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, err := s.AddTask(ctx, tc.anchor, tc.task, tc.info, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.SetType(ctx, w.ID, ty, "", 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tt, err := s.TaskTypes(ctx, []int64{2}, 10, false)
+	if err != nil || len(tt.Courses) != 1 {
+		t.Fatalf("TaskTypes = %+v %v", tt, err)
+	}
+	var got []string
+	for _, g := range tt.Courses[0].Gaps {
+		got = append(got, fmt.Sprintf("%s %.1f/%.1f", g.Label, g.ExamShare, g.SheetShare))
+	}
+	if want := "Basis bestimmen 0.6/0.0, Eigenwerte berechnen 0.4/0.0"; strings.Join(got, ", ") != want {
+		t.Errorf("gaps %q, want %q", strings.Join(got, ", "), want)
 	}
 }
 
