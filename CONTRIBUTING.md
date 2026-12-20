@@ -103,6 +103,29 @@ scripts/check.sh doctor     # which programs the steps need, and which are missi
 scripts/check.sh mutation   # mutation testing (slow, not a default step); MUTATION_PACKAGES=tools for one package
 ```
 
+Mutation testing keeps a ledger in `.cache/mutation/ledger.json`, so a
+rerun only tests what is still open. Results are kept per package, file
+and mutant type, and a package's results hold while its source files,
+the packages of this module its tests import (the fake Moodle
+included), `go.mod`, `go.sum`, the gremlins module and the Go version
+are unchanged and its test files only gained files. A file and type
+whose mutants were all found is not run again, nor one with survivors
+until a test file is added: so put tests written against survivors in
+a new test file, and the rest of the package keeps its results.
+`MUTATION_FRESH=1` measures the packages from scratch.
+
+A survivor no test can tell from the code (an equivalent mutant) goes
+into `devtools/mutation/equivalent.txt` with its reason; the entry holds
+while its line is unchanged. Each package's open survivors are listed in
+`.cache/mutation/<pkg>.report`.
+
+Each mutant leaves about 11 MB in Go's build cache, which gremlins only
+frees between runs, so a package is split into runs of at most
+`MUTATION_CHUNK` mutants (default 150). Before each run the step clears
+the build cache if needed and stops when the run would still leave less
+than `MUTATION_MIN_FREE_KB` free; starting again goes on where it
+stopped.
+
 It has to pass. CI runs the same script, step by step, on GitHub
 (`.github/workflows/ci.yml`) and on the GitLab mirror (`.gitlab-ci.yml`),
 with the same pinned images; run it yourself before you push. What it needs is in

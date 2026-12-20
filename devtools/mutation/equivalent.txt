@@ -1,0 +1,37 @@
+# Equivalent mutants: survivors of scripts/check.sh mutation that no test
+# can tell from the code. One per line:
+#
+#   PKG/file.go TYPE COLUMN SHA256-OF-THE-LINE reason
+#
+# TYPE and COLUMN are gremlins' (see .cache/mutation/<pkg>.report). The
+# hash is of the line's text without its line ending, so an entry holds
+# only while that line is unchanged. The reason is a claim for review,
+# like a nolint comment: say why every input gives the same result.
+
+admission/tasks.go CONDITIONALS_BOUNDARY 14 0a6171b21f877b33a83945b3b4652bbbbde1555d6651605b03ddffd766ec46b2 x+eps >= y and > (or < and <=) differ only at a gap of exactly 1e-9; points have at most 5 decimals (judgment call)
+admission/tasks.go CONDITIONALS_BOUNDARY 21 ba497d5cfafbe11a2da889973b49879aa9f81a6fa8773d03ecf0d84624259dd9 x+eps >= y and > (or < and <=) differ only at a gap of exactly 1e-9; points have at most 5 decimals (judgment call)
+admission/status.go CONDITIONALS_BOUNDARY 22 645c54ade10d3a82521bfe1bc65e2cae7607ccd58d544c26056c2a30544c16e7 x+eps >= y and > (or < and <=) differ only at a gap of exactly 1e-9; points have at most 5 decimals (judgment call)
+admission/status.go CONDITIONALS_BOUNDARY 23 52dddaf683e7d1b2359d47caddcc64ecff8b280b2210580174e43313dd1e83cc x+eps >= y and > (or < and <=) differ only at a gap of exactly 1e-9; points have at most 5 decimals (judgment call)
+admission/status.go CONDITIONALS_BOUNDARY 22 9c40f97603c781d292c564524a067ad7866a2956fc9dd47360ab893ac6f7ea18 x+eps >= y and > (or < and <=) differ only at a gap of exactly 1e-9; points have at most 5 decimals (judgment call)
+admission/status.go CONDITIONALS_BOUNDARY 29 ac33b2c5721ac9d6e456cfb4121e4247eb2533915eca1b9b42477fc53e70d2b3 x+eps >= y and > (or < and <=) differ only at a gap of exactly 1e-9; points have at most 5 decimals (judgment call)
+graph/figures.go CONDITIONALS_BOUNDARY 16 baac61d7d1108a3feb389512df541118b82f7b78d52808e1a4c0ec2cb56683a5 modified 0 is stored as "modified":0 instead of no key, and every reader treats 0 and no key alike (judgment call)
+graph/figures.go CONDITIONALS_BOUNDARY 43 c8eb0bc3bbaad79fc9bd248302fbeb7e0edab22271cdebbaf2fd884ea2ac467c with modified 0 and an empty sha256 the update writes the same values as before (as at figures.go:109)
+graph/graph.go CONDITIONALS_BOUNDARY 20 23ae5a4a89ba51ab63f08bc154fd1036973366f063a3b16d8c2a70229ec5634b allGeneric of an empty label is never asked: an empty label is refused before (graph.go:526)
+graph/query.go CONDITIONALS_BOUNDARY 87 832f9c13b701476b32c43922de7607cdff65eb76d8cc30f1ef657cbf653b5a78 g.same never holds a itself, so b <= a and b < a agree
+graph/query.go CONDITIONALS_BOUNDARY 14 bd5c2b28306d171a83164c2cefe14027a1f2daac450bcfc5bf2bba93ae0ff74c at len == limit, out[:limit] is out
+graph/rules.go CONDITIONALS_BOUNDARY 49 adac5502b0ece10adb90ca82160d089af1f7903d9292eb0a0adb4a08418c517e cut == 0 means src starts with "#", so the "heading:" prefix check is false either way
+graph/tasks.go ARITHMETIC_BASE 22 157b08efe40d6583ebca3f6735a7483416fa2714bf5faaa7883bb5f8643449eb joins string constants: no other operator compiles
+graph/tasks.go ARITHMETIC_BASE 35 157b08efe40d6583ebca3f6735a7483416fa2714bf5faaa7883bb5f8643449eb joins string constants: no other operator compiles
+graph/tasks.go ARITHMETIC_BASE 45 157b08efe40d6583ebca3f6735a7483416fa2714bf5faaa7883bb5f8643449eb joins string constants: no other operator compiles
+mcpserver/server.go CONDITIONALS_NEGATION 15 b794e153eac630a20f98bce37cb922f2ccbe3e80046ed19c16d6a4063bf43987 the schema cache only saves work: the SDK builds the same schemas without it
+moodle/client.go CONDITIONALS_BOUNDARY 32 7810abeef00e42c8c3d921c860242a0429aaab328815af7a627cbb0e3520978c only the buffer's starting capacity changes; the bytes read are the same
+moodle/client.go CONDITIONALS_NEGATION 32 7810abeef00e42c8c3d921c860242a0429aaab328815af7a627cbb0e3520978c only the buffer's starting capacity changes; the bytes read are the same
+moodle/client.go CONDITIONALS_BOUNDARY 41 7810abeef00e42c8c3d921c860242a0429aaab328815af7a627cbb0e3520978c only the buffer's starting capacity changes; the bytes read are the same
+moodle/client.go ARITHMETIC_BASE 19 94b257b8ee7c33dd2be43aad0f0eb124b18c40b59e83dfca552953d542046c6c only the buffer's starting capacity changes; the bytes read are the same
+moodle/file.go ARITHMETIC_BASE 92 40e72d7ca67adf86c528e7f3e46ad5ffefe33b55a9ede2d568e51b641122d809 only the buffer's starting capacity changes; the bytes read are the same
+moodle/file.go CONDITIONALS_BOUNDARY 32 544b6eb5a1afb4605c39443d9b98ec8e0b387a64dcabd5bb9c83d2b4a878e41b only the buffer's starting capacity changes; the bytes read are the same
+moodle/file.go CONDITIONALS_NEGATION 32 544b6eb5a1afb4605c39443d9b98ec8e0b387a64dcabd5bb9c83d2b4a878e41b only the buffer's starting capacity changes; the bytes read are the same
+moodle/identity.go CONDITIONALS_BOUNDARY 44 27277f81ca6ca6ee010734f7835f2d4e7997a1efc4a2fce67fd42ae64d42e084 cmid 0 reaches idCheck.same, which returns at once for want <= 0
+moodle/search.go CONDITIONALS_BOUNDARY 60 8b090fe2470d89e58a76bb3d00a65f7342b11e44a3dc95032bc080e29ebecce9 an equal creation time sets the same value
+netguard/netguard.go CONDITIONALS_BOUNDARY 19 42794df3866edd04bdef504acf5e202370235a9ae20c33a8e0a46ab416c2c414 at len(p) == left+1, p[:left+1] is p
+templates/names.go CONDITIONALS_BOUNDARY 31 6d76070647ead02d89eda57d33d725704c48b8344c99d99e83cb9a5c70b76bc7 one-letter commands are already allowed by \\[A-Za-z]: the pattern matches the same set

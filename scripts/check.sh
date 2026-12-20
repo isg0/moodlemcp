@@ -184,50 +184,210 @@ run_age() {
 # mutation: gremlins (pinned in devtools/mutation/go.mod) changes the code
 # of each shipped package one mutant at a time and runs that package's
 # tests against it; a mutant the tests miss is LIVED. It only measures:
-# the step fails when gremlins fails, never on the score. It is slow (two
-# to three hours for all packages), so it is not a default step.
+# the step fails when gremlins fails, never on the score. A full run takes
+# hours, so it is not a default step.
 # MUTATION_PACKAGES names the packages (default: all shipped ones),
 # MUTATION_WORKERS the mutants tested at once (default 3: each builds and
 # runs a test binary, up to about 1 GB of memory). A mutant can make a loop
-# allocate without end: a guard kills any test binary (*.test) above
-# MUTATION_MAX_RSS_KB of memory (default 1000000), which counts as killed.
-# Each mutant also leaves about 10 MB in Go's build cache, several GB for
-# all packages: `go clean -cache` frees it. The results, one JSON file and
-# one log per package, go to .cache/mutation/.
+# allocate without end: a guard kills a test binary (*.test) that runs in
+# one of gremlins' module copies (gremlins-*) above MUTATION_MAX_RSS_KB of
+# memory (default 1000000), which counts as killed; other tests are left.
+# Disk: each mutant leaves 10 to 30 MB in Go's build cache (more for a
+# package whose test binary links most of the module), which can only be
+# cleared between gremlins runs, and gremlins copies the module once per
+# worker. The step learns each package's cost per mutant from its runs
+# (.cache/mutation/<pkg>.cost, 30 MB until measured) and splits the
+# package into runs that fit the disk after the build cache is cleared,
+# at most MUTATION_CHUNK mutants each (default 150; a file goes whole
+# when it fits, else one mutant type at a time), keeping
+# MUTATION_MIN_FREE_KB free (default 1000000). Before each run it clears
+# the build cache when needed and stops when the run would still not
+# fit; the ledger keeps what is done, so the next start goes on there. Other builds can still
+# fill the disk during a run, and a mutant that fails to build for want
+# of space would count as found: the guard stops gremlins when less than
+# MUTATION_ABORT_KB (default 300000) is free, and that run's result is
+# thrown away, never recorded. Run the step with nothing else building.
+# The ledger (.cache/mutation/ledger.json, internal/mutledger) holds the
+# results per package, file and mutant type. A package's results hold
+# while its source files, the packages of this module its tests import,
+# go.mod, go.sum, the gremlins module and the Go version are unchanged
+# and its test files only gained files; a pair whose mutants were all
+# found, or whose survivors are listed in devtools/mutation/equivalent.txt,
+# is not run again, nor a pair with survivors until a test file is added.
+# MUTATION_FRESH=1 drops the ledger's results of the packages first. The
+# logs and each package's open survivors (<pkg>.report) go to
+# .cache/mutation/.
+# mutant_cwd prints the working directory of process $1: from /proc on
+# Linux, from lsof elsewhere; nothing when neither tells.
+mutant_cwd() {
+	if [ -d /proc/self ]; then
+		readlink "/proc/$1/cwd" 2>/dev/null || true
+	elif command -v lsof >/dev/null 2>&1; then
+		lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p'
+	fi
+}
+
 run_mutation() {
-	pkgs=${MUTATION_PACKAGES:-"admission cmd/moodlemcp doctext graph mcpserver moodle netguard templates tools"}
+	pkgs=${MUTATION_PACKAGES:-"admission cmd/moodlemcp datadir doctext graph mcpserver moodle netguard templates tools"}
 	workers=${MUTATION_WORKERS:-3}
 	maxrss=${MUTATION_MAX_RSS_KB:-1000000}
+	minfree=${MUTATION_MIN_FREE_KB:-1000000}
+	abortkb=${MUTATION_ABORT_KB:-300000}
+	chunk=${MUTATION_CHUNK:-150}
 	mut="$root/.cache/mutation"
-	step "mutation: gremlins over $pkgs ($workers at once)"
+	step "mutation: gremlins over $pkgs ($workers at once, runs of up to $chunk mutants)"
 	mkdir -p "$mut"
+	ledger="$mut/mutledger"
+	go build -o "$ledger" ./internal/mutledger || return 1
+	gremlins() {
+		# -p=2: each worker's go test compiles two packages at a time, so
+		# the workers do not run out of memory together.
+		GOFLAGS="${GOFLAGS:+$GOFLAGS }-p=2" go tool -modfile="$root/devtools/mutation/go.mod" gremlins unleash "$@" </dev/null
+	}
+	low="$mut/disk-low"
+	: >"$low"
 	(
 		while :; do
 			ps -u "$(id -u)" -o pid=,rss=,comm= |
 				awk -v max="$maxrss" '$3 ~ /\.test$/ && $2 > max { print $1 }' |
-				while read -r pid; do kill -9 "$pid" 2>/dev/null || true; done
+				while read -r pid; do
+					case $(mutant_cwd "$pid") in
+					*/gremlins-*) kill -9 "$pid" 2>/dev/null || true ;;
+					esac
+				done
+			if [ "$(df -Pk "$mut" | awk 'NR == 2 { print $4 }')" -lt "$abortkb" ]; then
+				echo low >"$low"
+				# Only this repository's gremlins, no other run's.
+				pgrep -u "$(id -u)" -f 'gremlins unleash' | while read -r pid; do
+					[ "$(mutant_cwd "$pid")" != "$root" ] || kill "$pid" 2>/dev/null || true
+				done
+			fi
 			sleep 1
 		done
 	) &
 	guard=$!
 	status=0
+	skipped=""
+	tab=$(printf '\t')
+	freekb() { df -Pk "$mut" | awk 'NR == 2 { print $4 }'; }
+	# A stopped gremlins leaves its module copies; the step does not
+	# delete them, it names them.
+	for d in "${TMPDIR:-/tmp}"/gremlins-*; do
+		[ -d "$d" ] && echo "mutation: a stopped run left $(du -sh "$d" | cut -f1) in $d; remove it to free the space: rm -rf '$d'" >&2
+	done
 	for p in $pkgs; do
 		out="$mut/$(printf '%s' "$p" | tr / -)"
-		echo "mutation: $p (log: $out.log)"
-		# -p=2: each worker's go test compiles two packages at a time, so
-		# the workers do not run out of memory together.
-		if ! GOFLAGS="${GOFLAGS:+$GOFLAGS }-p=2" go tool -modfile="$root/devtools/mutation/go.mod" gremlins unleash \
-			--workers "$workers" --test-cpu 2 --timeout-min 30s -o "$out.json" "./$p" >"$out.log" 2>&1; then
-			tail -n 20 "$out.log"
-			echo "gremlins failed on $p" >&2
+		perMutant=$(cat "$out.cost" 2>/dev/null || echo 30000)
+		[ -z "${MUTATION_FRESH:-}" ] || "$ledger" -ledger "$mut/ledger.json" reset "$p" || { status=1; break; }
+		# A dry run lists the mutants (one module copy, no tests run).
+		# gremlins walks into subfolders, which are packages of their own
+		# (tools/confirmtest): only this package's files are measured.
+		if ! gremlins --dry-run --workers 1 --exclude-files / -o "$out.dry.json" "./$p" >"$out.log" 2>&1 || [ -s "$low" ]; then
+			if [ -s "$low" ]; then
+				echo "mutation: $p stopped: less than ${abortkb} KB free; free space and start again" >&2
+			else
+				tail -n 20 "$out.log"
+				echo "gremlins failed on $p (dry run)" >&2
+			fi
 			status=1
 			break
 		fi
-		grep -E '^(Killed|Timed out|Mutator coverage|Test efficacy)' "$out.log" | sed 's/^/  /'
+		# Runs as large as fit once the build cache is cleared. When the
+		# measured cost or the free space changes so that a planned run no
+		# longer fits, what is left of the package is planned again in
+		# smaller runs; the ledger skips what is recorded.
+		replan=1
+		while [ "$replan" = 1 ]; do
+			replan=0
+			go clean -cache
+			fit=$((($(freekb) - minfree) / perMutant))
+			pchunk=$((fit < chunk ? fit : chunk))
+			if [ "$pchunk" -lt 1 ]; then
+				echo "mutation: $p: not enough free space for one mutant (about $((minfree + perMutant)) KB needed); free space and start again" >&2
+				status=1
+				break 2
+			fi
+			"$ledger" -ledger "$mut/ledger.json" plan -chunk "$pchunk" "$p" "$out.dry.json" >"$out.plan" </dev/null || { status=1; break 2; }
+			runs=$(grep -c . "$out.plan" || true)
+			echo "mutation: $p: $runs runs to do, up to $pchunk mutants each (log: $out.log)"
+			i=0
+			while IFS="$tab" read -r types files count; do
+				i=$((i + 1))
+				need=$((minfree + count * perMutant))
+				before=$(freekb)
+				free=$before
+				if [ "$free" -lt "$need" ]; then
+					go clean -cache
+					free=$(freekb)
+					before=$free
+				fi
+				if [ "$free" -lt "$need" ]; then
+					# Only when smaller runs are possible: one file's mutants of
+					# one type are never split, so a plan with the same limit
+					# would give this run again.
+					fit=$(((free - minfree) / perMutant))
+					if [ "$count" -gt 1 ] && [ "$fit" -ge 1 ] && [ "$fit" -lt "$pchunk" ] && [ "$fit" -lt "$count" ]; then
+						echo "  run $i/$runs no longer fits ($count mutants); planning the rest again"
+						replan=1
+						break
+					fi
+					# One piece too large for the disk does not hold up the
+					# rest: it is skipped, and the step fails at the end.
+					echo "  run $i/$runs skipped: $count mutants of $files ($types) need about ${need} KB free, ${free} KB are" >&2
+					# A piece split into several runs is named once.
+					case "$skipped " in
+					*" $p:$files:$types "*) ;;
+					*) skipped="$skipped $p:$files:$types" ;;
+					esac
+					continue
+				fi
+				# Only this run's mutant types, only its files.
+				set --
+				for t in ARITHMETIC_BASE CONDITIONALS_BOUNDARY CONDITIONALS_NEGATION INCREMENT_DECREMENT INVERT_NEGATIVES; do
+					flag=$(printf '%s' "$t" | tr 'A-Z_' 'a-z-')
+					case ",$types," in
+					*",$t,"*) set -- "$@" "--$flag=true" ;;
+					*) set -- "$@" "--$flag=false" ;;
+					esac
+				done
+				for f in "$root/$p"/*.go; do
+					name=${f##*/}
+					case "$name" in *_test.go) continue ;; esac
+					case ",$files," in
+					*",$name,"*) ;;
+					*) set -- "$@" --exclude-files "^$(printf '%s' "$name" | sed 's/[.]/\\./g')\$" ;;
+					esac
+				done
+				echo "  run $i/$runs: $count mutants of $files ($types)"
+				if ! gremlins --workers "$workers" --test-cpu 2 --timeout-min 30s --exclude-files / "$@" -o "$out.json" "./$p" >>"$out.log" 2>&1 || [ -s "$low" ]; then
+					if [ -s "$low" ]; then
+						echo "mutation: $p run $i stopped: less than ${abortkb} KB free during the run; its result is not recorded. Free space and start again" >&2
+					else
+						tail -n 20 "$out.log"
+						echo "gremlins failed on $p" >&2
+					fi
+					status=1
+					break 3
+				fi
+				"$ledger" -ledger "$mut/ledger.json" record -files "$files" -types "$types" "$p" "$out.json" </dev/null || { status=1; break 3; }
+				# What this run used per mutant, with a margin, for the next
+				# runs; a small run's fixed costs would overstate it.
+				used=$((before - $(freekb)))
+				[ "$count" -ge 20 ] && [ "$used" -gt 0 ] && perMutant=$((used * 5 / 4 / count)) && echo "$perMutant" >"$out.cost"
+			done <"$out.plan"
+		done
+		[ "$status" = 0 ] || break
+		"$ledger" -ledger "$mut/ledger.json" report "$p" >"$out.report" </dev/null || { status=1; break; }
+		tail -n 1 "$out.report" | sed 's/^/  /'
 	done
 	kill "$guard" 2>/dev/null || true
+	go clean -cache
 	[ "$status" -eq 0 ] || return 1
-	echo "mutation: every LIVED mutant is in the logs under $mut/"
+	echo "mutation: the open survivors of each package are in $mut/<pkg>.report"
+	if [ -n "$skipped" ]; then
+		echo "mutation: skipped for want of space:$skipped; free space and start again (the ledger keeps what is done)" >&2
+		return 1
+	fi
 }
 
 run_deps() {
