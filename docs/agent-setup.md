@@ -11,6 +11,10 @@ system you run in now. The user gave you their Moodle's address; call it
   sign-in link in the chat, and never read moodlemcp's token file or the
   keyring.
 - Leave write tools off unless the user asks for them.
+- When a step fails, quote the message and look it up in
+  [Troubleshooting](troubleshooting.md#for-agents-find-the-cause-before-you-fix)
+  before you change anything. Don't guess a cause, and if a sandbox or a
+  read-only folder blocks a step, hand the command to the user.
 
 ## 1. Install
 

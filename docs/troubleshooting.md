@@ -3,6 +3,55 @@
 Every message moodlemcp shows, and what to do about it. The
 [README](../README.md#troubleshooting) lists the most common ones.
 
+## For agents: find the cause before you fix
+
+Rules for an AI agent that sets up or repairs moodlemcp for a user:
+
+- **Quote the message, then look it up here.** moodlemcp's messages say
+  what failed and why. Search this page for the message text and do what
+  its row says. Don't invent a cause the message doesn't give.
+- **Check before you change.** First find out which moodlemcp runs and
+  which settings reached it (the checks below). Most "it doesn't work"
+  reports come from an old version, a setting that never arrived, or a
+  second server with the same name.
+- **Never ask for or read secrets.** Don't ask the user for their
+  password, their token or the `moodlemcp://` link. Don't print token
+  files, keyring entries or environment variables with their values.
+  The site's address is no secret; asking for it is fine.
+- **Ask before you delete or rewrite.** Config files, token files, link
+  handlers and other MCP entries belong to the user. Name the file and
+  the change, and wait for a yes.
+- **If the environment blocks a step, hand it to the user.** When a
+  sandbox, a container or a read-only folder stops a step, don't work
+  around it with another tool. Tell the user the command and where to run
+  it (their own terminal).
+
+### Checks
+
+| Question | How to answer it |
+| --- | --- |
+| Does the client start moodlemcp? | The client's MCP list: `/mcp` in Claude Code, `claude mcp list`, `codex mcp list`, `copilot mcp list`, `gemini mcp list` |
+| Is it the plugin or a server added by hand? | The same list: the command column shows `launch.sh` (plugin) or the binary's path (added by hand). `copilot mcp get moodle` also names the source plugin |
+| Which version runs? | The `serverInfo.version` in the MCP handshake; `moodlemcp version`; with a plugin, the binary's folder in the plugin data folder is named `release-<version>`, or `src-…` for a source build |
+| Do the site and token work? | `moodlemcp check` with the same settings (with a plugin: `sh <plugin root>/scripts/launch.sh check`). It reads the same settings as the server and tests both |
+| Which settings reached the server? | The start log on stderr: "no Moodle site yet" means the server has no site. With a plugin, startup errors name the plugin setting a wrong value came from |
+
+### Symptoms
+
+| Symptom | Likely cause | What to do |
+| --- | --- | --- |
+| No Moodle tools at all | The client did not start the server, or the launcher failed | Check the client's MCP list and the launcher's messages under [Plugin launcher](#plugin-launcher) |
+| The tools behave like an older version | Two servers named `moodle` (one added by hand, one from a plugin), and the client shows one; or the plugin was not updated | Compare the command column in the MCP list. Ask the user before removing the hand-added entry (`<client> mcp remove moodle`). Update a plugin through the client's plugin manager (Claude Code: `/plugin marketplace update`, then `/reload-plugins`) |
+| Only `moodle_login` works; the other tools say there is no token | No token stored for this site, or it expired | Call `moodle_login`. The other tools work right after the sign-in; no restart needed |
+| `moodle_login` answers `needs_site` | The server has no site: the user set none, or the client passed no settings (Codex and Copilot plugins have none) | Ask the user for their Moodle's address and call `moodle_login` with it as `site` |
+| The user set the site in the plugin settings, yet the server has none | The setting did not reach the running server, for example because it was saved after the server started | Reload the plugins or restart the client, then check again. If it stays empty, have the user open the plugin settings again and save them. Plugins never pass the user's shell variables such as `MOODLE_URL` |
+| `moodle_login` answers `use_terminal` with "read-only, or not yours" | The server cannot write the `moodlemcp://` link handler into the applications folder (Linux): the agent runs in a sandbox or container, or the folder belongs to another user | Give the user the `command` from the answer to run in their own terminal, outside the sandbox. A handler registered there is used later by every moodlemcp on that computer |
+| `moodle_login` answers `use_terminal` with "macOS, or no graphical session" | No link handler is possible here: macOS, or a server or SSH session without a desktop | The user runs the `command` in a terminal and pastes the link from Moodle's page at its prompt |
+| `moodle_login` stays `waiting` | The user hasn't signed in, or the browser did not open the link | Ask whether they signed in and allowed the browser to open the moodlemcp link. If no browser opened, give them the `address` from the answer |
+| `moodle_login` answers `failed` with "This server is set up for …" | The site named differs from the server's site | Use the server's site, or have the user change the site setting and restart the server |
+| The launcher builds from source | The version isn't released yet, or there is no network | Normal for an unreleased version; it needs Go. Otherwise check the network |
+| A build stops with "no space left on device" | The Go build cache filled the disk | Ask the user to free space; `go clean -cache` removes the build cache |
+
 ## Where the messages are
 
 moodlemcp and its launcher write their messages to stderr (stdout is the
@@ -22,7 +71,8 @@ MCP channel).
 
 | Message | Fix |
 | --- | --- |
-| `no Moodle site: pass --site, set MOODLE_URL or put "site" in the config file` | Set the site URL |
+| `no Moodle site: pass --site, set MOODLE_URL or put "site" in the config file` | Set the site URL. `serve` over stdio starts without one (below) |
+| `no Moodle site yet: moodle_login takes the address and signs in` | Only a note: the server runs, and `moodle_login` asks for the site ([Signing in from the chat](#signing-in-from-the-chat)) |
 | `no Moodle token: run "moodlemcp login" or "moodlemcp token set", or set MOODLE_TOKEN, or MOODLE_TOKEN_FILE / --token-file / "tokenFile" to a file that holds it` | Store a token, or enter the token or a token file ([Signing in](login.md)). When the keyring failed or the default token file was skipped, the reason follows in parentheses (the default token file rows below, the keyring rows under [Login and token commands](#login-and-token-commands)) |
 | `the Moodle token looks wrong (empty, too short, too long or with spaces)` | Copy the key again, without spaces or line breaks inside |
 | `the token file … is readable by other users (mode …); run: chmod 600 …` | Run the `chmod` it names |
@@ -181,6 +231,21 @@ These messages of `moodlemcp login` and `moodlemcp token` start with
 | `the token file … holds the token of another Moodle site; pass --force to replace it, or keep this site's token in a file of its own with --token-file` | `token set` or `login` would overwrite another site's token. Name another file with `--token-file`, or pass `--force` if that token may go |
 | `cannot write the token file …` / `cannot remove the token file …` | Check the folder's permissions |
 | `cannot read the input` / `the input line is too long` / `canceled` | Paste the token (or password) once, on one line; Ctrl-C cancels |
+
+## Signing in from the chat
+
+`moodle_login` answers with a `status` and a `message`.
+
+| Status and message | Fix |
+| --- | --- |
+| `waiting`: `Opened Moodle's sign-in page in the browser: …` | The user signs in and allows the browser to open the moodlemcp link; then call `moodle_login` again for the result |
+| `waiting`: `Could not open a browser: …` | Give the user the `address` from the answer to open |
+| `needs_site`: `No Moodle site is set: …` | Ask the user for their Moodle's address and call again with it as `site` |
+| `failed`: `That is not a Moodle address moodlemcp can use: …` | Ask for the address as the browser shows it on the Moodle home page |
+| `failed`: `This server is set up for …, not …` | One server serves one site; change the site setting (or `MOODLE_URL`) and restart it |
+| `use_terminal`: `… cannot write the link handler into the applications directory (read-only, or not yours) …` | The applications folder can't be written, as in a sandbox. The user runs the `command` in their own terminal |
+| `use_terminal`: `… this system has no moodlemcp:// link handler (macOS, or no graphical session) …` | The user runs the `command` in a terminal and pastes the link at its prompt |
+| `use_terminal`: `… Could not register moodlemcp:// links (…) …` | The reason in parentheses names what was missing (for example `xdg-mime`); see the row of the same message under [Login and token commands](#login-and-token-commands) |
 
 ## HTTP mode
 
