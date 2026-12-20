@@ -6,6 +6,7 @@ package doctext
 import (
 	"bytes"
 	"context"
+	"crypto/md5" //nolint:gosec // test files built with PDF's standard security handler.
 	"errors"
 	"fmt"
 	"math"
@@ -292,5 +293,143 @@ func TestPDFPageCount(t *testing.T) {
 		if n, err := PDFPageCount(ctx, bad, DefaultLimits()); !errors.Is(err, ErrBroken) || n != 0 {
 			t.Errorf("%q: %d %v", bad, n, err)
 		}
+	}
+}
+
+// Resources given by reference keep what the content names: the page's
+// own fonts and their non-resource entries (/ProcSet) stay, a font the
+// content never names is left behind, and so is an embedded file or a
+// stream behind a crypt filter even when the content names it (a hostile
+// file that names its payload as a resource still does not ship it).
+func TestPDFPagesResourcesByReference(t *testing.T) {
+	t.Parallel()
+	p := &pdfB{}
+	cat := p.add("")
+	pagesN := p.add("")
+	font := p.add(helv)
+	unused := p.add("<< /Type /Font /Subtype /Type1 /BaseFont /Courier-Unused >>")
+	payload := p.stream("/Type /EmbeddedFile", []byte("MZ payload one"), false)
+	crypted := p.stream("/Subtype /Image /Filter [/FlateDecode /Crypt]", []byte("MZ payload two"), false)
+	fonts := p.add(fmt.Sprintf("<< /F1 %d 0 R /F2 %d 0 R >>", font, unused))
+	res := p.add(fmt.Sprintf("<< /ProcSet [/PDF /Text] /Font %d 0 R /XObject << /P1 %d 0 R /P2 %d 0 R /P3 %d 0 R >> >>",
+		fonts, payload, crypted, payload))
+	c := p.stream("", []byte(textOps("Referenced resources")+"/P1 Do /P2 Do /P3 Do"), false)
+	pg := p.add(fmt.Sprintf("<< /Type /Page /Parent %d 0 R /Contents %d 0 R /Resources %d 0 R >>", pagesN, c, res))
+	p.set(pagesN, fmt.Sprintf("<< /Type /Pages /Kids [%d 0 R] /Count 1 >>", pg))
+	p.set(cat, fmt.Sprintf("<< /Type /Catalog /Pages %d 0 R >>", pagesN))
+	ps, d := mustSubset(t, p.bytes(cat), PageRange{From: 1, To: 1})
+	if got := readAll(t, d); !strings.Contains(got, "Referenced resources") {
+		t.Errorf("text %q", got)
+	}
+	if !bytes.Contains(ps.Data, []byte("/ProcSet")) || !bytes.Contains(ps.Data, []byte("/Helvetica")) {
+		t.Errorf("used resources lost:\n%s", ps.Data)
+	}
+	for _, bad := range []string{"Courier-Unused", "MZ payload", "EmbeddedFile", "Crypt"} {
+		if bytes.Contains(ps.Data, []byte(bad)) {
+			t.Errorf("subset carries %q:\n%s", bad, ps.Data)
+		}
+	}
+}
+
+// An encrypted file that opens without a password gives a subset with
+// its strings in the clear: the new file has no /Encrypt, so a string
+// copied still encrypted would read as garbage.
+func TestPDFPagesDecryptsStrings(t *testing.T) {
+	t.Parallel()
+	id := []byte("0123456789abcdef")
+	o := bytes.Repeat([]byte{7}, 32)
+	key := fileKey(3, 16, o, -4, id, true)
+	h := md5.New() //nolint:gosec // PDF's standard security handler, as in TestPDFEncryptedEmptyPassword.
+	h.Write(padding)
+	h.Write(id)
+	x := rc4XOR(key, h.Sum(nil))
+	for i := 1; i <= 19; i++ {
+		k := make([]byte, len(key))
+		for j := range key {
+			k[j] = key[j] ^ byte(i)
+		}
+		x = rc4XOR(k, x)
+	}
+	u := append(append([]byte{}, x...), make([]byte, 16)...)
+	// buildPDF makes the font object 3; its extra string is encrypted with
+	// that object's key.
+	secret := rc4XOR(objKey(key, 3), []byte("Plain note"))
+	p := &pdfB{crypt: key}
+	buildPDF(t, p, fmt.Sprintf("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding /Note <%x> >>", secret),
+		true, textOps("Secret but open"))
+	enc := p.add(fmt.Sprintf("<< /Filter /Standard /V 2 /R 3 /Length 128 /P -4 /O <%x> /U <%x> >>", o, u))
+	p.trailer = fmt.Sprintf("/Encrypt %d 0 R /ID [<%x> <%x>]", enc, id, id)
+	ps, d := mustSubset(t, p.bytes(1), PageRange{From: 1, To: 1})
+	if got := readAll(t, d); !strings.Contains(got, "Secret but open") {
+		t.Errorf("text %q", got)
+	}
+	if !bytes.Contains(ps.Data, []byte(fmt.Sprintf("<%x>", "Plain note"))) {
+		t.Errorf("string not decrypted:\n%s", ps.Data)
+	}
+}
+
+// The size cap holds for the whole file, the cross-reference table and
+// trailer included: a cap that the objects fit but the table does not is
+// refused, never a file cut short.
+func TestPDFPagesSizeCapCountsTheTrailer(t *testing.T) {
+	t.Parallel()
+	data := buildPDF(t, nil, helv, true, textOps("Trailer counts"))
+	ps, err := subset(t, data, PageRange{From: 1, To: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	xref := bytes.LastIndex(ps.Data, []byte("xref\n"))
+	if xref < 0 {
+		t.Fatalf("no xref:\n%s", ps.Data)
+	}
+	if _, err := PDFPages(t.Context(), data, []PageRange{{1, 1}}, 10, xref, DefaultLimits()); !errors.Is(err, ErrPagesTooLarge) {
+		t.Errorf("cap at the table: %v", err)
+	}
+	if got, err := PDFPages(t.Context(), data, []PageRange{{1, 1}}, 10, len(ps.Data), DefaultLimits()); err != nil || !bytes.Equal(got.Data, ps.Data) {
+		t.Errorf("cap at the exact size: %v", err)
+	}
+}
+
+// A deadline that passes at any point of the work gives the context's
+// error or a complete subset, never a file cut short: the check is
+// asked once more per run until one run finishes.
+func TestPDFPagesDeadlineAnywhere(t *testing.T) {
+	t.Parallel()
+	p := &pdfB{packed: map[int]bool{1: true, 3: true}}
+	data := buildPDF(t, p, helv, true, textOps("Deadline one"), textOps("Deadline two"))
+	done := false
+	for n := int64(0); n < 200 && !done; n++ {
+		ps, err := PDFPages(cancelAfter(n), data, []PageRange{{1, 2}}, 10, 1<<20, DefaultLimits())
+		switch {
+		case errors.Is(err, context.Canceled):
+		case err != nil:
+			t.Fatalf("after %d checks: %v", n, err)
+		default:
+			done = true
+			if got := readAll(t, extract(t, ps.Data)); !strings.Contains(got, "Deadline one") || !strings.Contains(got, "Deadline two") {
+				t.Errorf("after %d checks: %q", n, got)
+			}
+		}
+	}
+	if !done {
+		t.Error("no run finished")
+	}
+}
+
+// A page without /Parent still gets the resources its page tree gave it
+// on the way down: a broken back link must not cost the page its fonts.
+func TestPDFPagesInheritsWithoutParent(t *testing.T) {
+	t.Parallel()
+	p := &pdfB{}
+	cat := p.add("")
+	pagesN := p.add("")
+	font := p.add(helv)
+	c := p.stream("", []byte(textOps("Orphan page")), false)
+	pg := p.add(fmt.Sprintf("<< /Type /Page /Contents %d 0 R >>", c))
+	p.set(pagesN, fmt.Sprintf("<< /Type /Pages /Kids [%d 0 R] /Count 1 /Resources << /Font << /F1 %d 0 R >> >> >>", pg, font))
+	p.set(cat, fmt.Sprintf("<< /Type /Catalog /Pages %d 0 R >>", pagesN))
+	ps, d := mustSubset(t, p.bytes(cat), PageRange{From: 1, To: 1})
+	if got := readAll(t, d); !strings.Contains(got, "Orphan page") || !bytes.Contains(ps.Data, []byte("/Helvetica")) {
+		t.Errorf("text %q:\n%s", got, ps.Data)
 	}
 }

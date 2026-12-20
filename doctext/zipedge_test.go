@@ -144,6 +144,12 @@ func TestDocxStylesAndParagraphs(t *testing.T) {
 // deck is a pptx of the slides (slide XML) in order.
 func deck(t *testing.T, slides ...string) []byte {
 	t.Helper()
+	return zipOf(t, deckFiles(slides...)...)
+}
+
+// deckFiles are the parts of deck, as names and contents, for a test to
+// add parts of its own.
+func deckFiles(slides ...string) []string {
 	var ids, rels strings.Builder
 	files := []string{}
 	for i, s := range slides {
@@ -153,7 +159,7 @@ func deck(t *testing.T, slides ...string) []byte {
 	}
 	files = append(files, "ppt/presentation.xml", `<p:presentation `+pNS+`><p:sldIdLst>`+ids.String()+`</p:sldIdLst></p:presentation>`,
 		"ppt/_rels/presentation.xml.rels", `<Relationships>`+rels.String()+`</Relationships>`)
-	return zipOf(t, files...)
+	return files
 }
 
 // Slides: MaxUnits caps them (0 is none) with a note; a centered title is
@@ -378,5 +384,145 @@ func TestOdsEdges(t *testing.T) {
 	}
 	if c, _ := d.Cells(1, "A:B", 0); strings.Count(c.Text, "\n") != 10 {
 		t.Errorf("1000 rows keep %d", strings.Count(c.Text, "\n"))
+	}
+}
+
+// Damaged Office parts: a main part that is missing or cut off mid-tag
+// makes the file ErrBroken; one damaged or oversized slide or sheet is
+// noted (NoteBroken, NoteCapped) and the parts after it are still read,
+// so one bad part never hides the rest nor passes for whole text.
+func TestOfficeDamagedParts(t *testing.T) {
+	t.Parallel()
+	cut := `<w:document><w:body><w:p><w:r><w:t>cut</w:t></w:r></w:p><w:p`
+	for _, tc := range []struct {
+		name string
+		data []byte
+	}{
+		{"cut.docx", zipOf(t, "word/document.xml", cut)},
+		{"nopres.pptx", zipOf(t, "ppt/slides/slide1.xml", slide("Lost", "deck", false))},
+		{"cutpres.pptx", zipOf(t, "ppt/presentation.xml", `<p:presentation `+pNS+`><p:sldIdLst><p:sldId`)},
+		{"cutbook.xlsx", zipOf(t, "xl/workbook.xml", `<workbook><sheets><sheet`)},
+		{"nocontent.odt", zipOf(t, "mimetype", "application/vnd.oasis.opendocument.text")},
+		{"cutcontent.odt", zipOf(t, "content.xml", odfDoc(`<office:text><text:p>cut</text:p>`)[:60]+"<text:p")},
+		{"nocontent.ods", zipOf(t, "mimetype", "application/vnd.oasis.opendocument.spreadsheet")},
+		{"cutcontent.ods", zipOf(t, "content.xml", odfDoc(`<office:spreadsheet>`)[:60]+"<table:table")},
+	} {
+		if d, err := Extract(t.Context(), tc.data, tc.name, "", DefaultLimits()); !errors.Is(err, ErrBroken) {
+			t.Errorf("%s: %v %+v", tc.name, err, d)
+		}
+	}
+	// A damaged slide, then a good one.
+	d := get(t, deck(t, `<p:sld `+pNS+`><p:cSld><p:spTree><p:sp`, slide("Second", "still read", false)), "a.pptx")
+	if got := readAll(t, d); !hasNote(d, NoteBroken) || !strings.Contains(got, "still read") {
+		t.Errorf("broken slide: %q notes %q", got, d.Notes)
+	}
+	// A slide past MaxStream stops the deck there, with a note.
+	lim := DefaultLimits()
+	lim.MaxStream = 4000
+	d, err := Extract(t.Context(), deck(t, slide("Small", "fits", false), slide("Big", noise(8000), false), slide("After", "x", false)), "b.pptx", "", lim)
+	if err != nil || !hasNote(d, NoteCapped) || d.Units() != 1 {
+		t.Errorf("big slide: %v units %d notes %q", err, d.Units(), d.Notes)
+	}
+	// A damaged sheet is noted; the next sheet reads.
+	d = get(t, workbook(t, "", [2]string{"Bad", `<row r="1"><c r="A1"><v>1</v></c></row><row`}, [2]string{"Good", `<row r="1"><c r="A1"><v>8</v></c></row>`}), "d.xlsx")
+	if !hasNote(d, NoteBroken) || !strings.Contains(readAll(t, d), "R1: 8") {
+		t.Errorf("broken sheet: units %d notes %q", d.Units(), d.Notes)
+	}
+	// A sheet past MaxStream is skipped with a note; the next sheet reads.
+	big := `<row r="1"><c r="A1" t="inlineStr"><is><t>` + noise(8000) + `</t></is></c></row>`
+	d, err = Extract(t.Context(), workbook(t, "", [2]string{"Big", big}, [2]string{"Small", `<row r="1"><c r="A1"><v>7</v></c></row>`}), "c.xlsx", "", lim)
+	if err != nil || !hasNote(d, NoteCapped) || d.Units() != 1 || !strings.Contains(readAll(t, d), "R1: 7") {
+		t.Errorf("big sheet: %v units %d notes %q", err, d.Units(), d.Notes)
+	}
+}
+
+// Line breaks and tabs inside paragraphs survive (a docx tab and break,
+// an OpenDocument line break, a pptx break between words), a heading style named in another language
+// ("Überschrift 2") gives its level without styles.xml, a table cell of
+// several paragraphs reads as one cell, and speaker notes of several
+// paragraphs follow the slide, reached through an absolute relationship
+// target.
+func TestOfficeInlineBreaksAndNotes(t *testing.T) {
+	t.Parallel()
+	body := `<w:p><w:pPr><w:pStyle w:val="Überschrift 2"/></w:pPr><w:r><w:t>Lokal</w:t></w:r></w:p>` +
+		`<w:p><w:r><w:t>left</w:t><w:tab/><w:t>right</w:t><w:br/><w:t>below</w:t></w:r></w:p>`
+	d := get(t, docxOf(t, body), "a.docx")
+	if got := outlineOf(d); !strings.Contains(got, "2:Lokal") {
+		t.Errorf("docx outline %q", got)
+	}
+	if got := readAll(t, d); !strings.Contains(got, "left\tright\nbelow") {
+		t.Errorf("docx text %q", got)
+	}
+	odt := odfDoc(`<office:text><text:p>upper<text:line-break/>lower</text:p></office:text>`)
+	if got := readAll(t, get(t, zipOf(t, "content.xml", odt), "a.odt")); !strings.Contains(got, "upper\nlower") {
+		t.Errorf("odt text %q", got)
+	}
+	sld := `<p:sld ` + pNS + `><p:cSld><p:spTree>` +
+		`<p:sp><p:txBody><a:p><a:r><a:t>one</a:t></a:r><a:br/><a:r><a:t>two</a:t></a:r></a:p></p:txBody></p:sp>` +
+		`<p:graphicFrame><a:tbl><a:tr><a:tc><a:txBody><a:p><a:r><a:t>top</a:t></a:r></a:p><a:p><a:r><a:t>line</a:t></a:r></a:p></a:txBody></a:tc>` +
+		`<a:tc><a:txBody><a:p><a:r><a:t>b</a:t></a:r></a:p></a:txBody></a:tc></a:tr></a:tbl></p:graphicFrame>` +
+		`</p:spTree></p:cSld></p:sld>`
+	notes := `<p:notes ` + pNS + `><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>First note</a:t></a:r></a:p>` +
+		`<a:p><a:r><a:t>Second note</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>`
+	files := deckFiles(sld)
+	files = append(files, "ppt/slides/_rels/slide1.xml.rels",
+		`<Relationships><Relationship Id="rId1" Target="/ppt/notesSlides/notesSlide1.xml"/></Relationships>`,
+		"ppt/notesSlides/notesSlide1.xml", notes)
+	got := readAll(t, get(t, zipOf(t, files...), "a.pptx"))
+	for _, want := range []string{"one two", "| top line | b |", "Notes: First note\nSecond note"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("pptx lacks %q in %q", want, got)
+		}
+	}
+}
+
+// A cell reference whose column runs past any sheet (a hostile "AAAAAAA1"
+// that would overflow the column number) is no reference.
+func TestParseCellRefusesHugeColumns(t *testing.T) {
+	t.Parallel()
+	if col, row, ok := parseCell("XFD7"); !ok || col != 16384 || row != 7 {
+		t.Errorf("XFD7: %d %d %v", col, row, ok)
+	}
+	if col, row, ok := parseCell(strings.Repeat("Z", 7) + "1"); ok {
+		t.Errorf("huge column read as %d %d", col, row)
+	}
+}
+
+// A deadline that passes at any point while a spreadsheet or a deck is
+// read gives a document marked partial with the timeout note, or the
+// whole text: never an error, and never text cut short without a note.
+func TestOfficeDeadlineAnywhere(t *testing.T) {
+	t.Parallel()
+	var rows strings.Builder
+	for r := 1; r <= 3000; r++ {
+		fmt.Fprintf(&rows, `<row r="%d"><c r="A%d"><v>%d</v></c></row>`, r, r, r)
+	}
+	for _, tc := range []struct {
+		name, last string
+		data       []byte
+	}{
+		{"a.xlsx", "R3000: 3000", workbook(t, "", [2]string{"One", rows.String()}, [2]string{"Two", `<row r="1"><c r="A1"><v>2</v></c></row>`})},
+		{"b.pptx", "Third", deck(t, slide("First", "a", false), slide("Second", "b", false), slide("Third", "c", false))},
+	} {
+		done := false
+		for n := int64(0); n < 100 && !done; n++ {
+			d, err := Extract(cancelAfter(n), tc.data, tc.name, "", DefaultLimits())
+			switch {
+			case err != nil:
+				t.Fatalf("%s after %d checks: %v", tc.name, n, err)
+			case d.Partial:
+				if !hasNote(d, NoteTimeout) {
+					t.Errorf("%s after %d checks: partial without the timeout note: %q", tc.name, n, d.Notes)
+				}
+			default:
+				done = true
+				if got := readAll(t, d); !strings.Contains(got, tc.last) {
+					t.Errorf("%s after %d checks: whole but lacks %q", tc.name, n, tc.last)
+				}
+			}
+		}
+		if !done {
+			t.Errorf("%s: no run finished", tc.name)
+		}
 	}
 }

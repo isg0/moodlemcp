@@ -274,6 +274,108 @@ func TestPDFBookmarks(t *testing.T) {
 	}
 }
 
+// Bookmarks of a hostile or broken outline: entries that point nowhere
+// (a missing object, an empty destination, a destination that names no
+// page, a named destination that names itself, a title that is no
+// string) are left out, a name tree
+// whose kids loop back or are missing is read once, and the good entries
+// around them still give their sections. The reader must end and must not
+// invent a page for a bookmark.
+func TestPDFBookmarksHostile(t *testing.T) {
+	t.Parallel()
+	p := &pdfB{}
+	buildPDF(t, p, helv, false, textOps("Title page"), textOps("1 Basics", "Some text"), textOps("2 Sets", "More"))
+	// Pages are objects 6, 8, 10.
+	o1 := p.add("")
+	good := p.add("")
+	missing := p.add("")
+	empty := p.add("")
+	nameless := p.add("")
+	selfName := p.add("")
+	named := p.add("")
+	p.set(o1, fmt.Sprintf("<< /Type /Outlines /First %d 0 R >>", good))
+	p.set(good, fmt.Sprintf("<< /Title (Basics) /Dest [8 0 R /Fit] /Next %d 0 R /First 999 0 R >>", missing))
+	p.set(missing, fmt.Sprintf("<< /Title (Missing) /Dest [998 0 R /Fit] /Next %d 0 R >>", empty))
+	p.set(empty, fmt.Sprintf("<< /Title (Empty) /Dest [] /Next %d 0 R >>", nameless))
+	p.set(nameless, fmt.Sprintf("<< /Title (Nameless) /Dest [/Fit] /Next %d 0 R >>", selfName))
+	p.set(selfName, fmt.Sprintf("<< /Title (Loop) /Dest (loop) /Next %d 0 R >>", named))
+	p.set(named, fmt.Sprintf("<< /Title (Sets) /Dest (sets) /Next %d 0 R >>", p.add("<< /Title /NoString /Dest [6 0 R /Fit] >>")))
+	// The name tree: a root whose kids are a leaf, a missing object and
+	// the root itself.
+	root := p.add("")
+	leaf := p.add("<< /Names [(sets) [10 0 R /XYZ 0 0 0] (loop) (loop)] >>")
+	p.set(root, fmt.Sprintf("<< /Kids [%d 0 R 997 0 R %d 0 R] >>", leaf, root))
+	p.set(1, fmt.Sprintf("<< /Type /Catalog /Pages 2 0 R /Outlines %d 0 R /Names << /Dests %d 0 R >> >>", o1, root))
+	d := extract(t, p.bytes(1))
+	secs, _ := d.Outline(0)
+	var got []string
+	for _, s := range secs {
+		got = append(got, fmt.Sprintf("%d:%s@%d-%d", s.Level, s.Title, s.From, s.To))
+	}
+	if want := "1:Basics@2-2 1:Sets@3-3"; strings.Join(got, " ") != want {
+		t.Errorf("outline %q, want %q", strings.Join(got, " "), want)
+	}
+}
+
+// A page tree that loops back on itself, or nests deeper than any real
+// file, is walked once and to a bound; the pages are still found by
+// their type, so the text is read and the reader ends.
+func TestPDFPageTreeLoopsAndDepth(t *testing.T) {
+	t.Parallel()
+	// A tree whose root lists itself before its page.
+	p := &pdfB{}
+	buildPDF(t, p, helv, false, textOps("Looped tree"))
+	// Objects: catalog 1, pages 2, font 3, image 4, content 5, page 6.
+	p.set(2, "<< /Type /Pages /Kids [2 0 R 6 0 R] /Count 1 /Resources << /Font << /F1 3 0 R >> >> >>")
+	if got := readAll(t, extract(t, p.bytes(1))); !strings.Contains(got, "Looped tree") {
+		t.Errorf("loop: %q", got)
+	}
+	// A chain of 80 page tree nodes above the page.
+	p = &pdfB{}
+	buildPDF(t, p, helv, false, textOps("Deep tree"))
+	top := 2
+	for range 80 {
+		n := p.add(fmt.Sprintf("<< /Type /Pages /Kids [%d 0 R] /Count 1 >>", top))
+		top = n
+	}
+	p.set(1, fmt.Sprintf("<< /Type /Catalog /Pages %d 0 R >>", top))
+	d := extract(t, p.bytes(1))
+	if got := readAll(t, d); d.Units() != 1 || !strings.Contains(got, "Deep tree") {
+		t.Errorf("deep: %d units, %q", d.Units(), got)
+	}
+}
+
+// A deadline that passes at any point while a PDF is read gives the
+// context's error or a document, never a panic, a hang or another error:
+// the check is asked once more per run until a run reads every page. The
+// file uses an object stream and compressed streams, so the checks inside
+// those are hit. Two known gaps are tolerated here, not pinned: a deadline
+// during the first scan reads as ErrBroken (readPDF does not ask the
+// context there), and one inside a content stream's filters drops that
+// page's text without marking the document partial (contents skips the
+// stream).
+func TestPDFDeadlineAnywhere(t *testing.T) {
+	t.Parallel()
+	p := &pdfB{packed: map[int]bool{1: true, 3: true}}
+	data := buildPDF(t, p, helv, true, textOps("Deadline one"), textOps("Deadline two"), textOps("Deadline three"))
+	done := false
+	for n := int64(0); n < 300 && !done; n++ {
+		d, err := Extract(cancelAfter(n), data, "x.pdf", "", DefaultLimits())
+		switch {
+		case errors.Is(err, context.Canceled), errors.Is(err, ErrBroken):
+		case err != nil:
+			t.Fatalf("after %d checks: %v", n, err)
+		case d.Partial && !strings.Contains(strings.Join(d.Notes, " "), NoteTimeout):
+			t.Errorf("after %d checks: partial without the timeout note: %v", n, d.Notes)
+		default:
+			done = !d.Partial && strings.Contains(readAll(t, d), "Deadline three")
+		}
+	}
+	if !done {
+		t.Error("no run read every page")
+	}
+}
+
 func TestPDFExerciseSheet(t *testing.T) {
 	t.Parallel()
 	data := buildPDF(t, nil, helv, true,

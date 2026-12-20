@@ -313,6 +313,13 @@ func TestPDFFilterLimits(t *testing.T) {
 		{"rl spent", runLength, "\x81a", 0, "", false},
 		{"rl repeat without byte", runLength, "\x81", -1, "", true},
 		{"rl literals", runLength, string(lit), 1024, strings.Repeat("x", 600), true},
+		// The last half byte of an odd hex string, a full ASCII85 group and
+		// a literal run are each refused past the limit; spaces inside
+		// ASCII85 data are skipped.
+		{"hex odd over", asciiHex, "4142 4>", 2, "AB", false},
+		{"a85 group over", ascii85, "<~87cURDZ~>", 3, "", false},
+		{"a85 spaces", ascii85, "<~87c UR\nDZ~>", -1, "Hello", true},
+		{"rl literal over", runLength, "\x02abc", 2, "", false},
 	} {
 		out, fit := tc.fn([]byte(tc.in), tc.limit)
 		if string(out) != tc.out || fit != tc.fit {
@@ -323,6 +330,10 @@ func TestPDFFilterLimits(t *testing.T) {
 	f := &pdfFile{objs: map[int64]any{}, lim: Limits{MaxUncompressed: 10}, ctx: t.Context(), used: 10}
 	if out, err := f.filter("RunLengthDecode", nil, []byte{0x81, 'a', 0x81, 'b'}); !errors.Is(err, errCapped) || out != nil {
 		t.Errorf("spent budget: %q %v", out, err)
+	}
+	// So is a Flate stream: nothing is unpacked once the budget is spent.
+	if out, err := f.filter("FlateDecode", nil, zlibOf([]byte("abc"))); !errors.Is(err, errCapped) || out != nil {
+		t.Errorf("spent budget, flate: %q %v", out, err)
 	}
 }
 
@@ -432,5 +443,86 @@ func TestPDFScanStopsOnLateCancel(t *testing.T) {
 	f.loadObjectStreams()
 	if len(f.objs) < 2 || len(f.objs) > scanCheck+1 {
 		t.Errorf("object stream: %d objects", len(f.objs))
+	}
+}
+
+// Damaged object framing still reads: a file that lost every "endobj"
+// keeps its objects (each read up to where it parses), two objects that
+// share one "endobj" are both read, and "obj" fragments that are no
+// object header (letters glued to the numbers) are skipped.
+func TestPDFDamagedObjectFraming(t *testing.T) {
+	t.Parallel()
+	data := buildPDF(t, nil, helv, false, textOps("Lost keywords"))
+	if got := readAll(t, extract(t, bytes.ReplaceAll(data, []byte("endobj"), nil))); !strings.Contains(got, "Lost keywords") {
+		t.Errorf("no endobj: %q", got)
+	}
+	f := scanned("%PDF-1.4\n3 0 obj 42\n4 0 obj (four) endobj\n5x0 obj (junk) endobj 6 0x obj (junk) endobj\n", DefaultLimits())
+	if f.objs[3] != int64(42) || string(f.objs[4].(pstring)) != "four" {
+		t.Errorf("shared endobj: %#v", f.objs)
+	}
+	if len(f.objs) != 2 {
+		t.Errorf("junk headers read as objects: %#v", f.objs)
+	}
+}
+
+// An object stream whose header lists fewer pairs than its /N claims, or
+// a pair that is no pair of numbers, reads the pairs before the damage
+// and stops there: it never reads offsets out of the object data.
+func TestPDFObjectStreamShortHeader(t *testing.T) {
+	t.Parallel()
+	head := "7 0 (eight) 9 "
+	body := "<< /K (seven) >>\n"
+	data := zlibOf([]byte(head + body))
+	raw := fmt.Sprintf("%%PDF-1.5\n1 0 obj\n<< /Type /ObjStm /N 3 /First %d /Filter /FlateDecode /Length %d >>\nstream\n%s\nendstream\nendobj\n",
+		len(head), len(data), data)
+	f := scanned(raw, DefaultLimits())
+	f.loadObjectStreams()
+	if d, ok := f.objs[7].(pdict); !ok || string(d["K"].(pstring)) != "seven" {
+		t.Errorf("object 7: %#v", f.objs[7])
+	}
+	if len(f.objs) != 2 {
+		t.Errorf("objects after the damage: %#v", f.objs)
+	}
+}
+
+// A reference that points to itself, or a chain of references longer
+// than any real file uses, resolves to nothing and ends: a hostile file
+// cannot make the reader loop.
+func TestPDFReferenceLoops(t *testing.T) {
+	t.Parallel()
+	f := scanned("%PDF-1.4\n1 0 obj 1 0 R endobj\n2 0 obj 3 0 R endobj\n3 0 obj 2 0 R endobj\n4 0 obj 5 0 R endobj\n5 0 obj (end) endobj\n", DefaultLimits())
+	for _, n := range []int64{1, 2} {
+		if v := f.resolve(pref{n: n}); v != nil {
+			t.Errorf("loop %d resolves to %#v", n, v)
+		}
+	}
+	if v, ok := f.resolve(pref{n: 4}).(pstring); !ok || string(v) != "end" {
+		t.Errorf("short chain: %#v", v)
+	}
+	// A catalog whose /Pages is such a loop: the page is still found by
+	// its type.
+	p := &pdfB{}
+	buildPDF(t, p, helv, false, textOps("Found by type"))
+	loop := p.add("")
+	p.set(loop, fmt.Sprintf("%d 0 R", loop))
+	p.set(1, fmt.Sprintf("<< /Type /Catalog /Pages %d 0 R >>", loop))
+	if got := readAll(t, extract(t, p.bytes(1))); !strings.Contains(got, "Found by type") {
+		t.Errorf("pages loop: %q", got)
+	}
+}
+
+// Filter parameters given as an array (one per filter, null for none),
+// and a media box that is no box of numbers, still read the page.
+func TestPDFParmsArrayAndBadMediaBox(t *testing.T) {
+	t.Parallel()
+	p := &pdfB{}
+	buildPDF(t, p, helv, false, textOps("x"))
+	// Objects: catalog 1, pages 2, font 3, image 4, content 5, page 6.
+	z := zlibOf([]byte(textOps("Parms as array")))
+	p.set(5, fmt.Sprintf("<< /Filter [/FlateDecode] /DecodeParms [null] /Length %d >>\nstream\n%s\nendstream", len(z), z))
+	p.set(6, "<< /Type /Page /Parent 2 0 R /Contents 5 0 R /MediaBox [0 0 /Wide (tall)] >>")
+	d := extract(t, p.bytes(1))
+	if got := readAll(t, d); !strings.Contains(got, "Parms as array") {
+		t.Errorf("text %q", got)
 	}
 }
