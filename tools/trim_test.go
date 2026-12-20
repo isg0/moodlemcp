@@ -116,6 +116,9 @@ func TestTrimmingIsDeterministicAndFitsTheSchema(t *testing.T) {
 	}
 }
 
+// The default answer cap is a deliberate choice (about 20 000 tokens of
+// the model's context, under Claude Code's own limit for one tool answer):
+// a change to it must change this test too, on purpose.
 func TestDefaultOutputCapFitsClaudeCode(t *testing.T) {
 	t.Parallel()
 	if tools.DefaultMaxOutputBytes != 80_000 {

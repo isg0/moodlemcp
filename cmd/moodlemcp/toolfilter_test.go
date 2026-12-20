@@ -124,7 +124,7 @@ func TestToolsCommandListsNamesAndGroups(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("tools: %d %s", code, errs)
 	}
-	for _, want := range []string{"read       moodle_due", "write      moodle_submit_assignment", "discovery  moodle_list_functions", "teach      moodle_grading_queue"} {
+	for _, want := range []string{"read       moodle_due", "write      moodle_submit_assignment", "discovery  moodle_list_functions", "teach      moodle_grading_queue", "local      moodle_download"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("tools output lacks %q:\n%s", want, out)
 		}

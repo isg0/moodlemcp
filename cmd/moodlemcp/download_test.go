@@ -145,14 +145,6 @@ func TestDownloadCommand(t *testing.T) {
 	}
 }
 
-func TestToolsListsTheLocalGroup(t *testing.T) {
-	t.Parallel()
-	var b strings.Builder
-	if listTools(&b) != 0 || !strings.Contains(b.String(), "local      moodle_download") {
-		t.Errorf("tools:\n%s", b.String())
-	}
-}
-
 func TestPrintDownload(t *testing.T) {
 	t.Parallel()
 	raw := []byte(`{"folder":"downloads","planOnly":true,"totals":{"kept-local-edit":1,"failed":1},"bytes":{"planned":10,"written":0},
