@@ -49,6 +49,9 @@ follow [Semantic Versioning](https://semver.org/).
   agent does not ask the user to retry what cannot work.
 - A PDF font with an empty glyph name table hid the names its embedded
   CFF font gives, so its letters could read as nothing.
+- A root sign of pdflatex's large sizes (a root over a fraction) read
+  as a ring operator, "∘", in PDFs without a text map. It now reads as
+  "√".
 - LaTeX's capital ß (`\MakeUppercase{Straße}` in the T1 encoding)
   read as nothing in PDFs without a text map, so "STRASSE" read
   "STRAE". It now reads "SS".

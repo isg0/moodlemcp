@@ -68,8 +68,17 @@ const (
 
 // overrides replace what the sources say, for a reason: negationslash
 // is the combining long solidus, which the reader joins with the
-// relation after it (LaTeX's \not; tex4ht: the fraction slash).
-var overrides = map[string]string{"negationslash": "\u0338"}
+// relation after it (LaTeX's \not; tex4ht: the fraction slash); the
+// sized radicals of cmex are the root sign \sqrt sets (LaTeX declares
+// them with \DeclareMathRadical, which names no symbol, and tex4ht
+// gives these codes the placeholder U+2218).
+var overrides = map[string]string{
+	"negationslash": "\u0338",
+	"radicalbig":    "\u221a",
+	"radicalBig":    "\u221a",
+	"radicalbigg":   "\u221a",
+	"radicalBigg":   "\u221a",
+}
 
 // rePiece: the pieces of built-up symbols (cmex delimiters, the hooks
 // of cmmi \hookrightarrow); alone they show nothing, so they get no character (the reader's rePiece, kept equal by
