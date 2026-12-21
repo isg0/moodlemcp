@@ -303,6 +303,21 @@ type app struct {
 	bg sync.WaitGroup
 }
 
+// apiLimits are o with the time and size limits of a web service call.
+func apiLimits(o netguard.Options) netguard.Options {
+	o.Timeout, o.MaxBytes = 20*time.Second, 10<<20
+	return o
+}
+
+// fileLimits are o with the limits of a download to disk: at least the
+// default time, more when download asks for it, and a size cap above the
+// largest file.
+func fileLimits(o netguard.Options, download time.Duration) netguard.Options {
+	o.Timeout = max(download, tools.DefaultDownloadTimeout)
+	o.MaxBytes = tools.DefaultDownloadFileBytes + 1<<20
+	return o
+}
+
 func newApp(ctx context.Context, cfg *config, log *slog.Logger) (*app, error) {
 	var site *url.URL
 	if cfg.Site != "" || !cfg.signIn {
@@ -331,8 +346,7 @@ func newApp(ctx context.Context, cfg *config, log *slog.Logger) (*app, error) {
 	if runtime.GOOS == "windows" && cfg.tokenValue == "" {
 		log.WarnContext(ctx, "on Windows the token file's permissions and owner are not checked: keep it in your own profile folder")
 	}
-	nopts := netOptionsFor(sess.Site, cfg.AllowPrivateSite, nil)
-	nopts.Timeout, nopts.MaxBytes = 20*time.Second, 10<<20
+	nopts := apiLimits(netOptionsFor(sess.Site, cfg.AllowPrivateSite, nil))
 	opts := tools.Options{Log: log, MaxOutputBytes: cfg.MaxOutput}
 	if cfg.signIn {
 		opts.NoTokenHint = noTokenHintFor(cfg.account)
@@ -363,11 +377,8 @@ func newApp(ctx context.Context, cfg *config, log *slog.Logger) (*app, error) {
 				return nil, err
 			}
 		}
-		// Downloads to disk stream through a client of their own: more
-		// time and a size cap above the largest file.
-		fopts := netOptionsFor(sess.Site, cfg.AllowPrivateSite, nil)
-		fopts.Timeout = max(cfg.downloadTimeout, tools.DefaultDownloadTimeout)
-		fopts.MaxBytes = tools.DefaultDownloadFileBytes + 1<<20
+		// Downloads to disk stream through a client of their own.
+		fopts := fileLimits(netOptionsFor(sess.Site, cfg.AllowPrivateSite, nil), cfg.downloadTimeout)
 		mc = moodle.NewWithFiles(netguard.New(nopts), netguard.New(fopts))
 	}
 	reg, err := tools.New(mc, opts)
@@ -473,6 +484,13 @@ func (a *app) serveStdio(ctx context.Context, stdin io.Reader, stdout io.Writer)
 	return 0
 }
 
+// newHTTPServer is a server with every time limit set: net/http has none
+// of its own, and a client that stalls would hold its connection for good.
+func newHTTPServer(addr string, h http.Handler) *http.Server {
+	return &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 2 * time.Minute}
+}
+
 func (a *app) serveHTTP(ctx context.Context, stderr io.Writer) int {
 	bearer := a.cfg.HTTPToken
 	if len(bearer) < minBearer {
@@ -497,8 +515,7 @@ func (a *app) serveHTTP(ctx context.Context, stderr io.Writer) int {
 	opts.FixedCaller = true // one bearer token, one session, a StaticPolicy
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", mcpserver.HTTPHandler(a.reg, mcpserver.BearerResolver(bearer, a.sess, a.pol), opts))
-	srv := &http.Server{Addr: a.cfg.HTTP, Handler: mux, ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 2 * time.Minute}
+	srv := newHTTPServer(a.cfg.HTTP, mux)
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", a.cfg.HTTP)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "moodlemcp: cannot listen on", a.cfg.HTTP)
