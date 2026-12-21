@@ -498,7 +498,9 @@ func (p *pageText) crowded(b bar, is []int) bool {
 		if r.used || r.hang || r.line < 0 || slices.Contains(is, i) || r.x1 <= b.x0-barNear*h || r.x0 >= b.x1+barNear*h {
 			continue
 		}
-		if r.y >= lo-barBaseline*h && r.y <= hi+barBaseline*h {
+		// Text a script step or more larger than the runs is the line
+		// a small fraction stands in (e^{n/m} in running text).
+		if r.h*scriptSize <= h && r.y >= lo-barBaseline*h && r.y <= hi+barBaseline*h {
 			return true
 		}
 	}

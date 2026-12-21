@@ -55,6 +55,9 @@ follow [Semantic Versioning](https://semver.org/).
 - LaTeX's capital ß (`\MakeUppercase{Straße}` in the T1 encoding)
   read as nothing in PDFs without a text map, so "STRASSE" read
   "STRAE". It now reads "SS".
+- A fraction in an exponent in running text (`$e^{\frac{n}{m}}$`) read
+  as a power of a power, "e^{n}^{m}", or with a bar marker,
+  "x^{1}^{⟨bar?⟩2}". It now reads "e^{n/m}".
 
 ## [1.0.5] - 2026-12-19
 
