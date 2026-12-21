@@ -125,11 +125,20 @@ var presentationLigatures = map[rune]string{
 	'ﬀ': "ff", 'ﬁ': "fi", 'ﬂ': "fl", 'ﬃ': "ffi", 'ﬄ': "ffl", 'ﬅ': "st", 'ﬆ': "st",
 }
 
+// letterGroups are glyph names of several letters no table spells:
+// LaTeX's T1 encoding has "SS" at 0xDF, the capital of ß that
+// \MakeUppercase{Straße} sets.
+var letterGroups = map[string]string{"SS": "SS"}
+
 // ligatureName is the text of a glyph name made of several glyph names
-// ("t_i", "f_f_i.alt"), of several characters ("uni00660074"), or of a
-// ligature character ("fi", "uniFB01"); else "".
+// ("t_i", "f_f_i.alt"), of several characters ("uni00660074"), of
+// several letters ("SS"), or of a ligature character ("fi", "uniFB01");
+// else "".
 func ligatureName(name string) string {
 	name, _, _ = strings.Cut(name, ".")
+	if t, ok := letterGroups[name]; ok {
+		return t
+	}
 	if t, ok := presentationLigatures[glyphRune(name)]; ok {
 		return t
 	}

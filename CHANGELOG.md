@@ -49,6 +49,9 @@ follow [Semantic Versioning](https://semver.org/).
   agent does not ask the user to retry what cannot work.
 - A PDF font with an empty glyph name table hid the names its embedded
   CFF font gives, so its letters could read as nothing.
+- LaTeX's capital ß (`\MakeUppercase{Straße}` in the T1 encoding)
+  read as nothing in PDFs without a text map, so "STRASSE" read
+  "STRAE". It now reads "SS".
 
 ## [1.0.5] - 2026-12-19
 

@@ -93,7 +93,6 @@ func TestType1EncodingWithoutReadonly(t *testing.T) {
 // "STRASSE".
 func TestPDFCorkCapitalSharpS(t *testing.T) {
 	t.Parallel()
-	t.Skip("bug: the glyph name SS reads as nothing (glyphnames.go: no entry for TeX's SS), so STRASSE reads STRAE")
 	f := "<< /Type /Font /Subtype /Type1 /BaseFont /ABCDEF+SFRM1000 /Encoding << /Differences [223 /SS] >> >>"
 	if got := readAll(t, extract(t, buildPDF(t, nil, f, true, textOps("STRA\\337E")))); !strings.Contains(got, "STRASSE") {
 		t.Errorf("got %q, want STRASSE", got)
