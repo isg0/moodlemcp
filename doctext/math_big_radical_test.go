@@ -33,10 +33,6 @@ func TestPDFBigRadicalOverFraction(t *testing.T) {
 		} {
 			t.Run(fmt.Sprintf("%s/%g", tc.name, s), func(t *testing.T) {
 				t.Parallel()
-				if !tc.display {
-					t.Skip("bug: in text style the root over a fraction is placed as a subscript of the text before it: " +
-						"\"so y = _{√(a/b)} holds\"")
-				}
 				p := &mpage{}
 				x := p.txt(72, 600, s, "so y = ")
 				f := frac(sized("a"), sized("b"), s, tc.display)

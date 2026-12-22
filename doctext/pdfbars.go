@@ -251,11 +251,12 @@ func (p *pageText) joined(b bar) bool {
 }
 
 // unwrapScript widens [s, e) over the script braces around it when the
-// script has no base (a space or the line's start before it): parts of
-// an inline fraction are set raised and lowered, which reads as a script.
+// script has no base (a space, the line's start or a root sign before
+// it, which takes no scripts: its radicand follows it): parts of an
+// inline fraction are set raised and lowered, which reads as a script.
 func unwrapScript(t string, s, e int) (int, int) {
 	if s >= 2 && (t[s-2:s] == "^{" || t[s-2:s] == "_{") && e < len(t) && t[e] == '}' &&
-		(s == 2 || t[s-3] == ' ') {
+		(s == 2 || t[s-3] == ' ' || strings.HasSuffix(t[:s-2], "√")) {
 		return s - 2, e + 1
 	}
 	return s, e

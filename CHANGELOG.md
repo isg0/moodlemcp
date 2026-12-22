@@ -58,6 +58,9 @@ follow [Semantic Versioning](https://semver.org/).
 - A fraction in an exponent in running text (`$e^{\frac{n}{m}}$`) read
   as a power of a power, "e^{n}^{m}", or with a bar marker,
   "x^{1}^{⟨bar?⟩2}". It now reads "e^{n/m}".
+- A root over a fraction in running text (`$\sqrt{\frac{a}{b}}$`) read
+  as a subscript of the text before it, "y = _{√(a/b)}". It now reads
+  "y = √(a/b)".
 
 ## [1.0.5] - 2026-12-19
 
