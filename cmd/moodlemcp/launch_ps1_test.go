@@ -107,9 +107,14 @@ func psCommand(t *testing.T, root string, env []string, args ...string) *exec.Cm
 	return cmd
 }
 
-// launchPS runs launch.ps1. pwsh that dies by a signal has not refused
-// anything: the run is tried once more, and a second death fails the
-// test with the signal.
+// crashText is what pwsh prints when it crashes itself (it exits with 0
+// then), as it does on a machine short of memory; no script prints it.
+const crashText = "An error has occurred that was not properly handled."
+
+// launchPS runs launch.ps1. pwsh that dies by a signal or crashes
+// (crashText) has not refused anything: the run is tried once more. A
+// second death fails the test with the signal, and a second crash is
+// returned for the test to fail on.
 func launchPS(t *testing.T, root string, env []string, args ...string) (string, string, error) {
 	t.Helper()
 	for try := 1; ; try++ {
@@ -128,6 +133,10 @@ func launchPS(t *testing.T, root string, env []string, args ...string) (string, 
 				// goroutines.
 				t.Errorf("pwsh died by %v twice: a crash, not a refusal (stderr %s)", ws.Signal(), errb.String())
 			}
+		}
+		if try < 2 && strings.Contains(out.String()+errb.String(), crashText) {
+			t.Log("pwsh crashed; running it once more")
+			continue
 		}
 		return out.String(), errb.String(), err
 	}
