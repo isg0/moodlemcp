@@ -741,3 +741,14 @@ func TestPDFTeXMathFontIdentityToUnicode(t *testing.T) {
 		})
 	}
 }
+
+// A glyph name table without glyphs does not hide the names of the CFF
+// table beside it.
+func TestEmptyPostTableLeavesTheCFFNames(t *testing.T) {
+	t.Parallel()
+	tables := map[string][]byte{"post": postTable(nil), "cmap": cmapTable(map[string][]byte{"1,0": cmap4Sub(map[uint32]uint16{0x41: 1}, nil)})}
+	tables["CFF "] = cffProg([]string{".notdef", "lessequal"}, 0, nil, nil)
+	if pn := sfntNames(sfntProg(tables), nil, true); pn == nil || pn.names[0x41] != "lessequal" {
+		t.Errorf("%+v", pn)
+	}
+}

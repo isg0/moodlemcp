@@ -398,8 +398,9 @@ func postNames(p []byte) []string {
 	if len(p) < 34 || binary.BigEndian.Uint32(p) != 0x00020000 {
 		return nil
 	}
+	// A table of no glyphs names none: the CFF table may (sfntNames).
 	n := int(binary.BigEndian.Uint16(p[32:]))
-	if 34+2*n > len(p) {
+	if n == 0 || 34+2*n > len(p) {
 		return nil
 	}
 	var custom []string

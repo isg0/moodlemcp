@@ -47,6 +47,8 @@ follow [Semantic Versioning](https://semver.org/).
   token file of another site, answered "Moodle could not be reached; try
   again later". It now answers `failed` with the real reason, so the
   agent does not ask the user to retry what cannot work.
+- A PDF font with an empty glyph name table hid the names its embedded
+  CFF font gives, so its letters could read as nothing.
 
 ## [1.0.5] - 2026-12-19
 
