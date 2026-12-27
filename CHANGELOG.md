@@ -61,6 +61,11 @@ follow [Semantic Versioning](https://semver.org/).
 - A root over a fraction in running text (`$\sqrt{\frac{a}{b}}$`) read
   as a subscript of the text before it, "y = _{√(a/b)}". It now reads
   "y = √(a/b)".
+- PDFs written by cairo (`pdftocairo`, many plots and Linux programs)
+  with Type 3 fonts read with a space after every letter, "D i j k s t
+  r a", so a search never found their words. They now read "Dijkstra".
+- Markdown files and outlines made before these fixes are made again by
+  the next download or sync.
 
 ## [1.0.5] - 2026-12-19
 

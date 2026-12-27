@@ -92,7 +92,7 @@ func (f *pdfFile) font(v any, cache map[any]*pfont) *pfont {
 		scale := 0.001
 		if sub == "Type3" {
 			if m := f.array(d["FontMatrix"]); len(m) > 0 {
-				if s, ok := asFloat(f.resolve(m[0])); ok && s > 0 && s < 1 {
+				if s, ok := asFloat(f.resolve(m[0])); ok && s > 0 {
 					scale = s
 				}
 			}
