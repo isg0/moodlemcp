@@ -103,7 +103,7 @@ func psCommand(t *testing.T, root string, env []string, args ...string) *exec.Cm
 	pwsh := pwshPath(t)
 	argv := append([]string{"-NoProfile", "-NonInteractive", "-File", filepath.Join(root, "scripts", "launch.ps1")}, args...)
 	cmd := exec.CommandContext(t.Context(), pwsh, argv...) //nolint:gosec // test: runs the launcher under test
-	cmd.Env = env
+	cmd.Env = ownTemp(t, env)
 	return cmd
 }
 

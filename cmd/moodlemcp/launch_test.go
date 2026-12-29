@@ -53,7 +53,8 @@ func repoRoot(t *testing.T) string {
 func cleanEnv(extra ...string) []string {
 	out := githubAt("https://127.0.0.1:9")
 	for _, kv := range os.Environ() {
-		if strings.HasPrefix(kv, "MOODLEMCP_") || strings.HasPrefix(kv, "CLAUDE_PLUGIN_") || strings.HasPrefix(kv, "GITHUB_TOKEN=") {
+		if strings.HasPrefix(kv, "MOODLEMCP_") || strings.HasPrefix(kv, "CLAUDE_PLUGIN_") || strings.HasPrefix(kv, "GITHUB_TOKEN=") ||
+			strings.HasPrefix(kv, "TMPDIR=") {
 			continue
 		}
 		out = append(out, kv)
@@ -61,10 +62,18 @@ func cleanEnv(extra ...string) []string {
 	return append(out, extra...) // a later entry wins (os/exec keeps the last)
 }
 
+// ownTemp is env with a temp directory of the test's own, unless env names
+// one: the launcher removes its download folder itself, but where it
+// cannot (a sandbox that blocks rm), the folder goes with the test.
+func ownTemp(t *testing.T, env []string) []string {
+	t.Helper()
+	return append([]string{"TMPDIR=" + t.TempDir()}, env...)
+}
+
 func launch(t *testing.T, root string, env []string, args ...string) (string, string, error) {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), "sh", append([]string{filepath.Join(root, "scripts", "launch.sh")}, args...)...) //nolint:gosec // test: runs the launcher under test
-	cmd.Env = env
+	cmd.Env = ownTemp(t, env)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	err := cmd.Run()
