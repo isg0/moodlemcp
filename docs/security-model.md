@@ -84,6 +84,12 @@ exactly what would be sent and sends nothing.
 - Write tools are marked `destructiveHint`, so clients ask before each
   call too.
 
+**Files leave only from the data folder.** `moodle_save_submission_files`
+reads files inside `--data-dir` and nowhere else, never hidden files and
+never through a symbolic link. The preview names each file with its size
+and SHA-256; one that changed since is not saved. The files go into a
+draft area only you can see before the submission is saved.
+
 **Write results show Moodle's answer.** A write answers `sent: true` and
 `accepted: false` with Moodle's warning codes (`moodleWarnings`) when
 Moodle answered with warnings or `status: false`. When the request left

@@ -305,6 +305,8 @@ type Tool struct {
 	// a Result.Preview of an unconfirmed call waits for the user as a
 	// write's does.
 	asks bool
+	// slow: a call moves files, and has the time of a download.
+	slow bool
 }
 
 // AsksUser tells whether a call of the tool may wait for the user's
@@ -453,6 +455,7 @@ func New(client *moodle.Client, opts Options) (*Registry, error) {
 		ts = append(ts, k.downloadTool())
 	}
 	if opts.DataDir != "" {
+		ts = append(ts, k.saveFilesTool())
 		ts = append(ts, k.graphTools()...)
 	}
 	for _, t := range ts {
@@ -739,7 +742,7 @@ func (cr *callRun) do(ctx context.Context, args json.RawMessage, c Confirm) (a *
 		}
 	}
 	timeout := cr.r.opts.Timeout
-	if cr.t.Group == GroupLocal || cr.t.Group == GroupGraph {
+	if cr.t.Group == GroupLocal || cr.t.Group == GroupGraph || cr.t.slow {
 		timeout = cr.r.opts.DownloadTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)

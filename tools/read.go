@@ -33,6 +33,7 @@ const (
 	ToolCallReadOnly    = "moodle_call_readonly"
 	ToolMarkDone        = "moodle_mark_activity_done"
 	ToolSaveSubmission  = "moodle_save_submission"
+	ToolSaveFiles       = "moodle_save_submission_files" // with a data folder
 	ToolSubmit          = "moodle_submit_assignment"
 	ToolForumPost       = "moodle_forum_post"
 	maxTextPerItem      = 8_000

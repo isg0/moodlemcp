@@ -28,10 +28,36 @@ import (
 // explain the confirmation flow.
 const writeNote = "Needs the user's confirmation; shows a preview first."
 
+// writePlan is a planned write: its preview and the request to send.
+type writePlan struct {
+	preview *Preview
+	// function is the write function of the request.
+	function string
+	// prepare makes the request once the user confirmed the preview; what
+	// it does first (uploads into a draft area) changes nothing others see.
+	prepare func() (moodle.Req, error)
+	// after, when set, completes the answer of a sent write.
+	after func(answer map[string]any)
+}
+
 // writeTool builds a write tool: plan checks and returns the preview and
 // the request to send.
 func writeTool[In any](k *kit, name, title, desc string, schema map[string]any, fns []string,
 	plan func(c *call, in In) (*Preview, moodle.Req, error),
+) *Tool {
+	return plannedWriteTool(k, name, title, desc, schema, fns, func(c *call, in In) (*writePlan, error) {
+		pv, req, err := plan(c, in)
+		if err != nil {
+			return nil, err
+		}
+		return &writePlan{preview: pv, function: req.Function, prepare: func() (moodle.Req, error) { return req, nil }}, nil
+	})
+}
+
+// plannedWriteTool is writeTool for a write that has steps before or
+// after its request.
+func plannedWriteTool[In any](k *kit, name, title, desc string, schema map[string]any, fns []string,
+	plan func(c *call, in In) (*writePlan, error),
 ) *Tool {
 	t := &Tool{
 		Name: name, Title: title, Description: desc + " " + writeNote, Group: GroupWrite,
@@ -50,11 +76,11 @@ func writeTool[In any](k *kit, name, title, desc string, schema map[string]any, 
 		if t.zoned {
 			c.hostZone()
 		}
-		pv, req, err := plan(c, in)
+		w, err := plan(c, in)
 		if err != nil {
 			return &Result{Requests: c.ws.Requests}, err
 		}
-		if err := c.ws.Need(req.Function); err != nil {
+		if err := c.ws.Need(w.function); err != nil {
 			return &Result{Requests: c.ws.Requests}, err
 		}
 		var zone *time.Location
@@ -62,20 +88,27 @@ func writeTool[In any](k *kit, name, title, desc string, schema map[string]any, 
 			zone = c.zone.loc
 		}
 		if !r.Confirmed {
-			return &Result{Preview: pv, Requests: c.ws.Requests, Zone: zone}, nil
+			return &Result{Preview: w.preview, Requests: c.ws.Requests, Zone: zone}, nil
 		}
 		// A confirmed call hands back its preview too, so the
 		// event names the write's course whatever the outcome.
-		if !r.Matches(pv) {
-			return &Result{Preview: pv, Requests: c.ws.Requests}, errPreviewChanged
+		if !r.Matches(w.preview) {
+			return &Result{Preview: w.preview, Requests: c.ws.Requests}, errPreviewChanged
+		}
+		req, err := w.prepare()
+		if err != nil {
+			return &Result{Preview: w.preview, Requests: c.ws.Requests}, err
 		}
 		raw, err := c.ws.Write(ctx, req)
 		if err != nil {
-			return &Result{Preview: pv, Requests: c.ws.Requests}, afterSend(err)
+			return &Result{Preview: w.preview, Requests: c.ws.Requests}, afterSend(err)
 		}
-		answer := writeAnswer(req.Function, pv.Summary, raw)
+		answer := writeAnswer(req.Function, w.preview.Summary, raw)
+		if w.after != nil {
+			w.after(answer)
+		}
 		res := c.result(answer)
-		res.Preview = pv
+		res.Preview = w.preview
 		if accepted, _ := answer["accepted"].(bool); !accepted {
 			res.Accepted = &accepted
 		}
@@ -256,7 +289,7 @@ func (k *kit) saveSubmissionTool() *Tool {
 	return writeTool(k, ToolSaveSubmission, "Save my assignment submission",
 		"Saves text as the online text of the user's submission of an assignment (it replaces the current online text; "+
 			"on sites with a separate hand-in step it stays a draft until moodle_submit_assignment). Plain text; line breaks are kept. "+
-			"No files. Remember the course's rules on authorship before submitting AI-written work.",
+			"For files use moodle_save_submission_files where it is offered. Remember the course's rules on authorship before submitting AI-written work.",
 		obj(map[string]any{
 			"assignmentId": intProp("assignment id (id of moodle_assignments)", 1, 0),
 			"text":         strProp("the submission's online text, plain text", 1, maxSubmissionChars),
@@ -286,8 +319,8 @@ func (k *kit) saveSubmissionTool() *Tool {
 			}
 			if st != nil {
 				details["currentStatus"] = statusOf(st, c.location())
-				if la := st.LastAttempt; la != nil && (bool(la.Locked) || (st.Own() != nil && st.Own().Status == "submitted" && !bool(la.CanEdit))) {
-					return nil, moodle.Req{}, inputError("this submission is locked or already handed in; Moodle does not allow editing it")
+				if submissionClosed(st) {
+					return nil, moodle.Req{}, errSubmissionClosed
 				}
 			}
 			return &Preview{
@@ -295,6 +328,14 @@ func (k *kit) saveSubmissionTool() *Tool {
 				Details: details, Warning: warn,
 			}, moodle.SaveSubmissionReq(in.AssignmentID, plainToHTML(body)), nil
 		})
+}
+
+var errSubmissionClosed = inputError("this submission is locked or already handed in; Moodle does not allow editing it")
+
+// submissionClosed: Moodle takes no more changes to the submission.
+func submissionClosed(st *moodle.SubmissionStatus) bool {
+	la := st.LastAttempt
+	return la != nil && (bool(la.Locked) || st.Own() != nil && st.Own().Status == "submitted" && !bool(la.CanEdit))
 }
 
 // statementOf is the submission statement a hand-in accepts: its text
@@ -308,8 +349,9 @@ type statementOf struct {
 // assignView is what a write preview knows of an assignment: the user's
 // submission status (nil when the site does not offer it), the
 // submission statement and whether the hand-in is a separate step (nil
-// when unread).
+// when unread). settings is the assignment itself (nil when unread).
 type assignView struct {
+	settings  *moodle.Assignment
 	status    *moodle.SubmissionStatus
 	statement statementOf
 	drafts    *bool
@@ -348,6 +390,7 @@ func (c *call) assignState(assignID, courseID int64) (assignView, error) {
 			if a.ID != assignID {
 				continue
 			}
+			out.settings = &a
 			drafts := bool(a.SubmissionDrafts)
 			out.drafts = &drafts
 			if bool(a.RequireStatement) {

@@ -220,6 +220,22 @@ func (d *Dir) Hash(rel string) (string, int64, error) {
 	return hex.EncodeToString(h.Sum(nil)), n, nil
 }
 
+// OpenFile opens the file at rel for reading and returns its size.
+func (d *Dir) OpenFile(rel string) (io.ReadCloser, int64, error) {
+	fi, err := d.file(rel, false)
+	if err != nil {
+		return nil, 0, err
+	}
+	if fi == nil {
+		return nil, 0, fs.ErrNotExist
+	}
+	f, err := d.root.Open(rel)
+	if err != nil {
+		return nil, 0, err
+	}
+	return f, fi.Size(), nil
+}
+
 // ReadFile reads the file at rel, at most limit bytes (ErrTooLarge
 // beyond).
 func (d *Dir) ReadFile(rel string, limit int64) ([]byte, error) {

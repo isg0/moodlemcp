@@ -101,6 +101,7 @@ func (l Line) Functions() []string {
 
 // Fake is a Moodle site with one user.
 type Fake struct {
+	uploads
 	Server *httptest.Server
 	mu     sync.Mutex
 	// Line is the Moodle line the fake answers as.
@@ -358,6 +359,10 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		f.serveFile(w, r)
 		return
 	}
+	if r.URL.Path == UploadScript {
+		f.serveUpload(w, r)
+		return
+	}
 	if r.URL.Path == "/lib/ajax/service-nologin.php" {
 		f.servePublicConfig(w, r)
 		return
@@ -400,9 +405,13 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"exception": "moodle_exception", "errorcode": "invalidtoken", "message": "Invalid token - token not found"})
 		return
 	}
+	f.rawText = form.Get("moodlewssettingraw") == "1" && form.Get("moodlewssettingfileurl") == "0"
+	defer func() { f.rawText = false }()
 	params := url.Values{}
 	for k, v := range form {
-		if k != "wstoken" && k != "wsfunction" && k != "moodlewsrestformat" {
+		// Moodle takes the settings of an answer (moodlewssettingraw and
+		// others) out of the parameters too.
+		if k != "wstoken" && k != "wsfunction" && k != "moodlewsrestformat" && !strings.HasPrefix(k, "moodlewssetting") {
 			params[k] = v
 		}
 	}
@@ -695,7 +704,7 @@ func (f *Fake) answerBase(fn string, form url.Values) any {
 		if !ok {
 			st = map[string]any{"lastattempt": map[string]any{"submission": map[string]any{"status": "new"}, "gradingstatus": "notgraded"}, "warnings": []any{}}
 		}
-		return withStatusIDs(st, id("assignid"))
+		return f.statusText(withStatusIDs(st, id("assignid")))
 	case "gradereport_user_get_grade_items":
 		cid := id("courseid")
 		if f.NoGrades[cid] {
@@ -849,7 +858,7 @@ func (f *Fake) write(fn string, form url.Values) any {
 	case "core_completion_update_activity_completion_status_manually":
 		return map[string]any{"status": true, "warnings": []any{}}
 	case "mod_assign_save_submission":
-		return []any{}
+		return f.saveSubmission(form)
 	case "mod_assign_submit_for_grading":
 		return []any{}
 	case "mod_forum_add_discussion_post":

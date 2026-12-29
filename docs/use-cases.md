@@ -282,6 +282,7 @@ nothing; the second call with the confirmation sends it.
 | --- | --- | --- |
 | Mark this activity as done | `moodle_mark_activity_done` | |
 | Save my answer to sheet 5 | `moodle_save_submission` | the assignment has no separate hand-in step: saving hands the text in |
+| Put sheet5.pdf into my submission | `moodle_save_submission_files` | saving hands the files in at once; a saved file is replaced or leaves; it is a group submission; the assignment's limits could not be checked |
 | Hand in sheet 5 | `moodle_submit_assignment` | always: handing in is final on most sites |
 | Reply in this discussion, or start one | `moodle_forum_post` | the user posted the same text there in the last 24 hours (a send with an unknown outcome may have gone through); every post is public under the user's name |
 

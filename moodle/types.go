@@ -212,6 +212,24 @@ type Assignment struct {
 	// Statement is the submission statement's HTML, which Moodle sends
 	// only when the assignment requires it (VALUE_OPTIONAL in 4.5 and 5.3).
 	Statement string `json:"submissionstatement"`
+	// Configs are the settings of the submission and feedback types.
+	Configs []struct {
+		Plugin  string `json:"plugin"`
+		Subtype string `json:"subtype"`
+		Name    string `json:"name"`
+		Value   string `json:"value"`
+	} `json:"configs"`
+}
+
+// Config is a setting of a submission type ("file",
+// "maxfilesubmissions"), or "" when Moodle does not send it.
+func (a Assignment) Config(plugin, name string) string {
+	for _, c := range a.Configs {
+		if c.Subtype == "assignsubmission" && c.Plugin == plugin && c.Name == name {
+			return c.Value
+		}
+	}
+	return ""
 }
 
 // AssignmentsReq reads the assignments of courses.
@@ -278,6 +296,8 @@ type SubmissionStatus struct {
 type Submission struct {
 	Status       string `json:"status"` // new, draft, submitted, reopened
 	TimeModified int64  `json:"timemodified"`
+	// Plugins are the parts the assignment takes, with what is saved.
+	Plugins []SubmissionPlugin `json:"plugins"`
 }
 
 // Own is the submission that counts for the user: the group's when the

@@ -514,7 +514,8 @@ function the token may call with `detail: "full"` or a `filter`).
 any allowlisted read-only function.
 
 **Write tools** (only with writes allowed): `moodle_mark_activity_done`,
-`moodle_save_submission` (online text), `moodle_submit_assignment` and
+`moodle_save_submission` (online text), `moodle_save_submission_files`
+(files from your data folder), `moodle_submit_assignment` and
 `moodle_forum_post` (never in the announcements forum). Each shows a
 preview and waits for your confirmation.
 

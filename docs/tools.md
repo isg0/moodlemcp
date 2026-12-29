@@ -471,6 +471,8 @@ Only with writes allowed:
 
 - `moodle_mark_activity_done`
 - `moodle_save_submission` (online text)
+- `moodle_save_submission_files` (files from the data folder; see
+  [Hand in files](#hand-in-files))
 - `moodle_submit_assignment`
 - `moodle_forum_post` (a reply or a new discussion; never in the
   announcements forum)
@@ -481,6 +483,40 @@ also warns when saving a submission hands it in at once (an assignment
 without a separate hand-in step). A sent write answers Moodle's ids and
 status only. How confirmation works:
 [security-model.md](security-model.md#writes).
+
+### Hand in files
+
+`moodle_save_submission_files` needs writes allowed and a data folder
+(`--data-dir`). It takes only files inside that folder, by their path in
+it (`algo/sheet5.pdf`), never a hidden file or a symbolic link; at most 20
+files of up to 250 MB each.
+
+The preview lists every file the submission will hold after saving
+(`filesAfterSaving`), each marked `new`, `replaces` (a saved file of that
+name) or `kept`. Moodle replaces the whole set on every save, so
+moodlemcp sends the files that stay again. What leaves the submission is
+named in the warning:
+
+- the files you name in `remove`;
+- the one saved file, where the assignment takes only one.
+
+With more files than the assignment takes, nothing is chosen for you: the
+answer lists the saved files, and you name those to remove.
+
+Number, size and file types are checked against the assignment's
+settings before anything is sent, because Moodle drops files over its
+limits without saying so. Type groups (such as `document`) are only named
+in the warning. After saving, the submission is read again; `savedFiles`
+lists what Moodle holds, with a `note` when that is not what was sent.
+
+Online text stays as it is. A submission whose text has images inside is
+refused, since saving from an app would lose them. A file that changed
+after the preview is refused too. If an upload fails, the submission is
+not changed.
+
+Saving is not always handing in: with a separate hand-in step the files
+stay a draft until `moodle_submit_assignment`; without one, the preview
+warns that saving hands them in.
 
 ## Removed tools
 
@@ -525,6 +561,7 @@ required unless marked; `detail` is `concise` or `full`.
 | `moodle_call_readonly` | `function`, `arguments` |
 | `moodle_mark_activity_done` | `cmid`, `done`, `confirm` |
 | `moodle_save_submission` | `assignmentId`, `text`, `confirm` |
+| `moodle_save_submission_files` | `assignmentId`, `files`, `remove`, `confirm` |
 | `moodle_submit_assignment` | `assignmentId`, `confirm` |
 | `moodle_forum_post` | `message`; a reply: `discussionId`, optionally `replyToPostId` (default the first post) and `subject`; a new discussion: `forumId`, `courseId` and `subject`; `confirm` |
 | `moodle_download` | See [Download course files](#download-course-files) |
@@ -544,8 +581,8 @@ It saves into one of two places.
 the config file; the folder must exist), without asking. Downloads go into
 its `downloads` folder. The data folder is meant for everything moodlemcp
 keeps on your disk: the course graph goes into its `graph` folder
-([Course graph](#course-graph)), and later the files a hand-in uploads
-will live there too.
+([Course graph](#course-graph)), and files to hand in are read from
+anywhere in it ([Hand in files](#hand-in-files)).
 
 **A folder you approve.** `to` names an absolute folder. Without `to` and
 without a data folder, the first root folder your client offers over MCP

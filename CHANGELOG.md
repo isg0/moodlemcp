@@ -4,6 +4,17 @@ All notable changes to moodlemcp are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `moodle_save_submission_files` puts files from the data folder into
+  your submission of an assignment. The preview shows the files the
+  submission will hold and names any that are replaced or leave; saved
+  files and online text stay. It checks the assignment's limits first,
+  because Moodle drops files over them without saying so. It needs writes
+  allowed and a data folder.
+
 ## [1.0.7] - 2026-12-29
 
 ### Security

@@ -233,7 +233,13 @@ func (c *Client) post(ctx context.Context, target string, form url.Values) ([]by
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
-	resp, err := c.api.Do(req)
+	return answerOf(ctx, c.api, req)
+}
+
+// answerOf sends a request through d and reads its answer: the body of a
+// 200, else an error that says what is in the way.
+func answerOf(ctx context.Context, d Doer, req *http.Request) ([]byte, error) {
+	resp, err := d.Do(req)
 	if err != nil {
 		return nil, netFailure(ctx, err)
 	}
