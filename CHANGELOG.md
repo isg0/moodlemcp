@@ -17,6 +17,9 @@ follow [Semantic Versioning](https://semver.org/).
 - `moodle_choices` lists choices and group choices (tutorial groups) with
   their free places and your answer, and `moodle_choose` picks an option
   or joins a group after a preview.
+- `moodle_entries` reads the entries of a glossary and the pages of a
+  wiki, and `moodle_search` finds them too (kind `entry`). Until now only
+  their names and descriptions were found.
 - `moodle_quiz_review` goes through a finished quiz attempt question by
   question: your answer, whether it was right, the marks, and the feedback
   and right answer, as far as the quiz shows them.

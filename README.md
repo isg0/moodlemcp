@@ -488,6 +488,7 @@ name only, live, never stored:
 | `moodle_course_participants` | Names and roles only |
 | `moodle_quizzes` | Quizzes with your best grade |
 | `moodle_choices` | Choices and group choices (tutorial groups): options, taken and free places, your answer, whether they are open |
+| `moodle_entries` | Read a glossary or a wiki, whole or by words |
 | `moodle_quiz_review` | A finished quiz attempt, question by question: your answer, right or wrong, marks and feedback, as far as the quiz shows them |
 | `moodle_course_resources` | Pages, files, links and folders as activities |
 | `moodle_my_groups` | Your groups per course of the term |

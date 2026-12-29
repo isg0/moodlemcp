@@ -26,6 +26,7 @@ var failedReadCalls = map[string]string{
 	tools.ToolCalendar: `{"detail":"full"}`, tools.ToolForums: `{"courseId":12,"forumId":32,"detail":"full"}`,
 	tools.ToolForumPosts: `{"discussionId":101,"detail":"full"}`, tools.ToolParticipants: `{"courseId":12,"detail":"full"}`,
 	tools.ToolChoices:    `{"detail":"full"}`,
+	tools.ToolEntries:    `{"cmid":531,"detail":"full"}`,
 	tools.ToolQuizReview: `{"quizId":71,"detail":"full"}`,
 	tools.ToolQuizzes:    `{"detail":"full"}`, tools.ToolResources: `{"detail":"full"}`, tools.ToolGroups: `{"detail":"full"}`,
 	tools.ToolRecordings: `{"detail":"full"}`, tools.ToolGradingQ: `{"detail":"full"}`, tools.ToolNotifications: `{"detail":"full"}`,
@@ -68,6 +69,7 @@ func TestEveryToolSurvivesEachFailedRead(t *testing.T) {
 			e.f.SeedTeacher()
 			e.f.SeedNotes()
 			e.f.SeedChoices()
+			e.f.SeedBooks()
 			e.f.Offer(moodle.BatchFunction, false)
 			e.f.Lock(func() {
 				e.f.Outage = &testmoodle.Outage{Status: 502, Body: page, Functions: []string{fn}}
@@ -131,6 +133,7 @@ func TestEveryToolFailsOnATokenRefusedMidCall(t *testing.T) {
 			e.f.SeedTeacher()
 			e.f.SeedNotes()
 			e.f.SeedChoices()
+			e.f.SeedBooks()
 			return e
 		})
 	}

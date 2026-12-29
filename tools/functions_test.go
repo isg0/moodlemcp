@@ -31,6 +31,7 @@ var toolRuns = map[string][]string{
 	tools.ToolParticipants:   {`{"courseId":12}`, `{"course":"ALGO"}`},
 	tools.ToolQuizzes:        {`{}`, `{"courseId":12}`},
 	tools.ToolChoices:        {`{}`},
+	tools.ToolEntries:        {`{"cmid":530}`, `{"cmid":531}`},
 	tools.ToolQuizReview:     {`{"quizId":71}`},
 	tools.ToolResources:      {`{}`, `{"courseId":12}`},
 	tools.ToolGroups:         {`{}`, `{"courseId":12}`},
@@ -81,6 +82,7 @@ func TestToolsCallOnlyTheirFunctions(t *testing.T) {
 	e.f.SeedTeacher()
 	e.f.SeedNotes()
 	e.f.SeedChoices()
+	e.f.SeedBooks()
 	always := map[string]bool{moodle.SiteInfoFunction: true, moodle.BatchFunction: true, moodle.FnActionEvents: true}
 	for _, tl := range e.reg.Tools() {
 		runs, ok := toolRuns[tl.Name]

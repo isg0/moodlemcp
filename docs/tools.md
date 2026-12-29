@@ -151,6 +151,7 @@ These are always on.
 | `moodle_course_participants` | Names and roles; e-mail addresses only with `includeContacts`. See below |
 | `moodle_quizzes` | Quizzes with your best grade; `unlimitedAttempts` where the quiz sets no limit |
 | `moodle_choices` | Choices and group choices with their options, places and your answer. See below |
+| `moodle_entries` | The entries of a glossary or the pages of a wiki. See below |
 | `moodle_quiz_review` | One finished attempt, question by question. See below |
 | `moodle_course_resources` | Pages, files, links and folders as activities (one course, or this semester's courses by default), without the files' links (`moodle_course_contents` answers those); a kind the site does not offer says so in `pageError`, `resourceError`, `urlError` or `folderError`; `includePasscode: true` keeps meeting passcodes in links and descriptions |
 | `moodle_my_groups` | Your groups per course of the term (default current) |
@@ -201,6 +202,19 @@ is visible to you. Moodle lists no options of a choice that is closed.
 
 `moodle_choose` picks one; see [Choose an option or
 group](#choose-an-option-or-group).
+
+### `moodle_entries`
+
+The text of a glossary's entries (sorted by term) or a wiki's pages (the
+start page first). `query` keeps those that hold any of the words, best
+first; `from` and `limit` page through a long list, and `total` counts all.
+A long text is cut and says `truncated`; `detail: "full"` gives up to
+12,000 characters of each.
+
+A glossary shows approved entries and your own that still wait for
+approval (`notApproved`). Of a wiki with groups you get the pages of every
+group you may see, each with its `groupId`. Where each person has a wiki
+of their own you get only yours, and a `note` counts the others.
 
 ### `moodle_quiz_review`
 
@@ -301,6 +315,9 @@ What it searches:
 - the newest discussions of up to 20 forums, 25 each. The newest course's
   forums come first, and in each course its announcements first. A `note`
   counts the forums left out;
+- the entries of glossaries and the pages of wikis (`entry`), of up to 20
+  of these activities, the newest course's first; of a wiki with groups
+  the pages of your own group (`moodle_entries` reads the others);
 - file names.
 
 Ranking: a hit matches any of the words. A hit with more of them, or with
@@ -603,13 +620,14 @@ required unless marked; `detail` is `concise` or `full`.
 | `moodle_forum_posts` | `discussionId`, `detail` |
 | `moodle_course_participants` | `courseId` or `course`, `roles`, `detail`, `includeContacts` |
 | `moodle_quizzes`, `moodle_recordings`, `moodle_choices` | `courseId` or `course`, `detail` |
+| `moodle_entries` | `cmid` (required), `query`, `from`, `limit`, `detail` |
 | `moodle_quiz_review` | `quizId` (required), `attempt`, `only` (`mistakes`), `detail` |
 | `moodle_course_resources` | `courseId` or `course`, `kinds`, `includePasscode`, `term`, `termFrom`, `termTo`, `detail` |
 | `moodle_notifications` | `unread`, `since`, `limit`, `detail` |
 | `moodle_grading_queue` | `courseId` or `course`, `groupId` or `group`, `term`, `termFrom`, `termTo`, `detail` |
 | `moodle_assignment_submissions` | `courseId` or `course`, `assignmentId` or `assignment`, `groupId` or `group`, `only`, `detail` |
 | `moodle_read_file` | `courseId` and `fileUrl` (required), `mode` (`outline`, `find`, `read`), `query`, `section`, `pages`, `cells`, `entry`, `continue`, `as` (`original`, `image`, `source`; `original` with `pages` sends only those PDF pages), `detail` |
-| `moodle_search` | `query` (required), `courseId`, `term`, `semester`, `teacher`, `kinds` (`course`, `section`, `activity`, `label`, `page`, `discussion`, `file`), `sort` (`relevance`, `newest`), `includeFiles`, `limit`, `detail` |
+| `moodle_search` | `query` (required), `courseId`, `term`, `semester`, `teacher`, `kinds` (`course`, `section`, `activity`, `label`, `page`, `discussion`, `entry`, `file`), `sort` (`relevance`, `newest`), `includeFiles`, `limit`, `detail` |
 | `moodle_list_functions` | `filter`, `access` (`all`, `read`, `write`, `curated`, `denied`), `detail` |
 | `moodle_describe_function` | `function` |
 | `moodle_call_readonly` | `function`, `arguments` |

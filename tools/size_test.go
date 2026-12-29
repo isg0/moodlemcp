@@ -40,12 +40,12 @@ func modelBytes(t *testing.T, r *tools.Registry, p tools.Policy) int {
 // texts and descriptions (2026-12-18) back to 28 940 and 32 485, under
 // the baseline of 29 039 and 32 584 again; moodle_quiz_review
 // (2026-12-29) to 29 867 and 33 466, moodle_choices and moodle_choose
-// to 30 428 and 34 804; the caps are 2% above.
+// to 30 428 and 34 804, moodle_entries to 31 121 and 35 497; the caps are 2% above.
 // Raise them on purpose when a tool or argument is added.
 func TestToolListSizeGuard(t *testing.T) {
 	t.Parallel()
 	r := newEnv(t).reg
-	const readCap, writeCap = 30_428 * 102 / 100, 34_804 * 102 / 100
+	const readCap, writeCap = 31_121 * 102 / 100, 35_497 * 102 / 100
 	if n := modelBytes(t, r, &tools.StaticPolicy{}); n > readCap {
 		t.Errorf("read-only tool list: %d bytes, cap %d", n, readCap)
 	}

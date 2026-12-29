@@ -136,6 +136,7 @@ call fails. The other tools fail as a whole.
 | Which quizzes are open, and did I attempt them? | `moodle_due` (kind `quiz`, status `not_attempted`, `in_progress` or `attempted`) | same (`mod_quiz_get_user_quiz_attempts`, or `mod_quiz_get_user_attempts` on older sites) | 4 |
 | What did I get wrong in a quiz? | `moodle_quiz_review` (`quizId`, `only: "mistakes"`) | site info, course module, users_courses, batch [attempts, quizzes], `mod_quiz_get_attempt_review` | 5 |
 | Which tutorial groups still have places? | `moodle_choices` | site info, users_courses, batch [choices, contents per course], batch [options per choice] | 4 |
+| What does the course's glossary say about X? | `moodle_search`, or `moodle_entries` (`cmid`, `query`) | site info, course module, users_courses, glossary entries (a wiki: subwikis, batch [pages per group]) | 4; 5 |
 | When is my next deadline? | `moodle_overview` (`next[0]`) or `moodle_due` | same | 4 |
 | When is my next exam? | `moodle_calendar_events` (course events such as "Exam ...") | site info, users_courses, calendar events | 3 |
 | How many points do I have, per course? | `moodle_grade_summary` | site info, users_courses, batch [grade items ×courses] (and batch [assignments, quizzes] when the course hides the range column) | 3 (4) |

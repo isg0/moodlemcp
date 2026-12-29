@@ -40,12 +40,14 @@ const (
 	kindPage       = "page"
 	kindDiscussion = "discussion"
 	kindFile       = "file"
+	// kindEntry: an entry of a glossary or a page of a wiki.
+	kindEntry = "entry"
 	// kindCourse: the course's summary, its text blocks and its custom
 	// fields (where exam rules and rooms are often written).
 	kindCourse = "course"
 )
 
-var searchKinds = []string{kindCourse, kindSection, kindActivity, kindLabel, kindPage, kindDiscussion, kindFile}
+var searchKinds = []string{kindCourse, kindSection, kindActivity, kindLabel, kindPage, kindDiscussion, kindEntry, kindFile}
 
 // Limits of moodle_search.
 const (
@@ -59,6 +61,8 @@ const (
 	// searchDiscussions the discussions of each (the newest).
 	maxSearchForums   = 20
 	searchDiscussions = 25
+	// maxSearchBooks caps the glossaries and wikis that are read.
+	maxSearchBooks = 20
 	// maxSearchFiles and maxSearchBytes are the budget of includeFiles;
 	// maxFileHits caps the hits of one file.
 	maxSearchFiles = 8
@@ -167,8 +171,10 @@ type searchOut struct {
 	Note  string       `json:"note,omitempty"`
 	// DiscussionsOmitted counts the forums whose discussions were not
 	// read (more than maxSearchForums).
-	DiscussionsOmitted int  `json:"discussionsOmitted,omitempty"`
-	Stored             bool `json:"stored"`
+	DiscussionsOmitted int `json:"discussionsOmitted,omitempty"`
+	// EntriesOmitted counts the glossaries and wikis not read.
+	EntriesOmitted int  `json:"entriesOmitted,omitempty"`
+	Stored         bool `json:"stored"`
 }
 
 func (k *kit) searchTool() *Tool {
@@ -187,11 +193,12 @@ func (k *kit) searchTool() *Tool {
 	}
 	t := readTool(k, ToolSearch, "Search the courses",
 		"Search the user's courses for words: course summary, text blocks and fields, sections, activities, pages, labels, "+
-			"recent forum discussions, file names. "+
+			"recent forum discussions, glossaries, wikis, file names. "+
 			"Hits link their source, with dates; sort newest for the latest.",
 		obj(filterProps(props), "query"),
 		[]string{moodle.FnUsersCourses, moodle.FnContents, moodle.FnPages, moodle.FnResources, moodle.FnFolders, moodle.FnURLs,
-			moodle.FnQuizzes, moodle.FnAssignments, moodle.FnForums, moodle.FnDiscussions, moodle.FnCoursesByField, moodle.FnCourseBlocks},
+			moodle.FnQuizzes, moodle.FnAssignments, moodle.FnForums, moodle.FnDiscussions, moodle.FnCoursesByField, moodle.FnCourseBlocks,
+			moodle.FnGlossaryEntries, moodle.FnWikiPages},
 		func(c *call, in searchIn) (any, error) { return c.search(k, in) })
 	t.OutputSchema = outSchema[searchOut]()
 	return t
@@ -591,6 +598,18 @@ func (c *call) search(k *kit, in searchIn) (any, error) {
 			out.Note = joinNote(out.Note, forumsNote(omitted, in.CourseID > 0))
 		}
 	}
+	if q.want(kindEntry) {
+		more, omitted, err := c.searchEntries(idx, q, &probs)
+		if err != nil {
+			return nil, err
+		}
+		hits = append(hits, more...)
+		if out.EntriesOmitted = omitted; omitted > 0 {
+			out.Truncated = true
+			out.Note = joinNote(out.Note, "The entries of "+strconv.Itoa(omitted)+" glossaries and wikis were not searched: at most "+
+				strconv.Itoa(maxSearchBooks)+" are read, the newest courses' first.")
+		}
+	}
 	if withFiles {
 		more, files := c.searchInFiles(k, idx, q, &probs)
 		hits = append(hits, more...)
@@ -689,6 +708,7 @@ type searchIndex struct {
 	hits   []searchHit
 	forums []searchForum
 	files  []searchFile
+	books  []searchBook
 }
 
 // searchForum is a forum whose discussions may be searched.
@@ -715,7 +735,7 @@ type searchFile struct {
 func (c *call) searchIndex(cs []moodle.Course, q searchQuery, files bool, probs *problems) (*searchIndex, error) {
 	ids := courseIDs(cs)
 	var reqs []moodle.Req
-	if q.want(kindSection, kindActivity, kindLabel, kindPage, kindFile) || files {
+	if q.want(kindSection, kindActivity, kindLabel, kindPage, kindEntry, kindFile) || files {
 		for _, co := range cs {
 			reqs = append(reqs, moodle.ContentsReq(co.ID, 0))
 		}
@@ -901,6 +921,9 @@ func (c *call) indexContents(idx *searchIndex, co moodle.Course, r moodle.Res, i
 				mod.URL = secLink
 			}
 			c.indexModule(idx, co, secName, mod, t, intros[mod.ID], q)
+			if (mod.ModName == moodle.ModGlossary || mod.ModName == moodle.ModWiki) && (mod.UserVisible == nil || bool(*mod.UserVisible)) {
+				idx.books = append(idx.books, searchBook{course: co, mod: mod.ModName, name: mod.Name, cmid: mod.ID, instance: mod.Instance})
+			}
 			if mod.ModName == "page" {
 				// A page's own files (its content as index.html) are
 				// the page, searched above from mod_page's content.

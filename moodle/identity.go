@@ -73,6 +73,9 @@ var signature = map[string]string{
 	FnFolders:            "folders",
 	FnQuizzes:            "quizzes",
 	FnBBB:                "bigbluebuttonbns",
+	FnGlossaryEntries:    "entries",
+	FnSubwikis:           "subwikis",
+	FnWikiPages:          "pages",
 	FnMobileConfig:       "settings",
 	FnChoices:            "choices",
 	FnChoiceOptions:      "options",
@@ -202,6 +205,14 @@ func checkAnswer(r Req, raw json.RawMessage, userID int64) verdict {
 		for _, post := range obj.Posts {
 			c.same(param(p, "discussionid"), post.DiscussionID)
 		}
+	case FnGlossaryEntries:
+		for _, e := range obj.Entries {
+			c.either(param(p, "id"), e.SourceID, e.GlossaryID)
+		}
+	case FnSubwikis:
+		for _, s := range obj.Subwikis {
+			c.same(param(p, "wikiid"), s.WikiID)
+		}
 	case FnUserGroups:
 		for _, g := range obj.Groups {
 			c.same(param(p, "courseid"), g.CourseID)
@@ -243,6 +254,13 @@ type idView struct {
 	Groups []struct {
 		CourseID jsonID `json:"courseid"`
 	} `json:"groups"`
+	Entries []struct {
+		GlossaryID jsonID `json:"glossaryid"`
+		SourceID   jsonID `json:"sourceglossaryid"`
+	} `json:"entries"`
+	Subwikis []struct {
+		WikiID jsonID `json:"wikiid"`
+	} `json:"subwikis"`
 	Pages     []idItem `json:"pages"`
 	Resources []idItem `json:"resources"`
 	URLs      []idItem `json:"urls"`
@@ -324,7 +342,7 @@ func comparesIDs(r Req) bool {
 	switch r.Function {
 	case FnSubmissionStatus, FnGradeItems, FnCourseModule, FnModuleByInstance, FnAssignments, FnForums,
 		FnPages, FnResources, FnURLs, FnFolders, FnQuizzes, FnBBB, FnChoices, FnQuizAttempts, FnQuizAttemptsOld, FnPosts,
-		FnUserGroups, FnCourseProfiles, FnUserByField:
+		FnUserGroups, FnCourseProfiles, FnUserByField, FnGlossaryEntries, FnSubwikis:
 		return true
 	case FnContents:
 		return optionValue(r.Params, "cmid") > 0
@@ -380,6 +398,16 @@ func (c *idCheck) same(want int64, got jsonID) {
 		return
 	}
 	c.note(got.n == want)
+}
+
+// either is same for an entity with two owners: a glossary entry exported
+// to the course's main glossary moved there, and is listed in its source
+// too.
+func (c *idCheck) either(want int64, source, owner jsonID) {
+	if source.ok && source.n == want {
+		owner = source
+	}
+	c.same(want, owner)
 }
 
 func (c *idCheck) text(want, got string) {

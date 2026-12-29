@@ -27,6 +27,7 @@ const (
 	ToolQuizzes         = "moodle_quizzes"
 	ToolQuizReview      = "moodle_quiz_review"
 	ToolChoices         = "moodle_choices"
+	ToolEntries         = "moodle_entries"
 	ToolChoose          = "moodle_choose"
 	ToolResources       = "moodle_course_resources"
 	ToolGroups          = "moodle_my_groups"
@@ -57,7 +58,7 @@ func builtins(k *kit) []*Tool {
 		k.overviewTool(), k.dueTool(), k.gradeSummaryTool(), k.admissionTool(), k.whatsNewTool(),
 		k.myCoursesTool(), k.contentsTool(), k.assignmentsTool(),
 		k.calendarTool(), k.forumsTool(), k.postsTool(),
-		k.participantsTool(), k.quizzesTool(), k.quizReviewTool(), k.choicesTool(), k.resourcesTool(), k.groupsTool(), k.recordingsTool(), k.notificationsTool(),
+		k.participantsTool(), k.quizzesTool(), k.quizReviewTool(), k.choicesTool(), k.entriesTool(), k.resourcesTool(), k.groupsTool(), k.recordingsTool(), k.notificationsTool(),
 		k.gradingQueueTool(), k.submissionsTool(), k.readFileTool(), k.searchTool(),
 		k.listFunctionsTool(), k.describeTool(), k.callReadOnlyTool(),
 		k.markDoneTool(), k.chooseTool(), k.saveSubmissionTool(), k.submitTool(), k.forumPostTool(),

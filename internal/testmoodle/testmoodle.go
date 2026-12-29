@@ -152,6 +152,9 @@ type Fake struct {
 	// Choices are the choices and group choices by course module; the
 	// instance id is the course module's plus 1000 (SeedChoices).
 	Choices map[int64]*ChoiceData
+	// Glossaries and Wikis are contents by instance id (SeedBooks).
+	Glossaries map[int64][]map[string]any
+	Wikis      map[int64][]WikiSet
 	// QuizReviews are the reviews per attempt id (grade, additionaldata,
 	// questions); a finished attempt without one is not shown (noreview).
 	QuizReviews map[int64]map[string]any
