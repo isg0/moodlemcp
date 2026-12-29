@@ -40,6 +40,7 @@ import (
 
 	"github.com/google/jsonschema-go/jsonschema"
 
+	"github.com/isg0/moodlemcp/drift"
 	"github.com/isg0/moodlemcp/moodle"
 )
 
@@ -370,6 +371,10 @@ type Options struct {
 	// Timeout (default DefaultDownloadTimeout): files take longer than
 	// answers.
 	DownloadTimeout time.Duration
+	// Drift notices when a Moodle update changes what the site answers
+	// (package drift); nil: off. A tool whose answers an update changed
+	// then says so in the answer's field "drift".
+	Drift *drift.Watch
 	// Now is the clock (tests).
 	Now func() time.Time
 	// Log receives operational messages, never tokens or content.
@@ -459,6 +464,9 @@ func New(client *moodle.Client, opts Options) (*Registry, error) {
 		ts = append(ts, k.graphTools()...)
 	}
 	for _, t := range ts {
+		if opts.Drift != nil {
+			withDriftField(t)
+		}
 		if err := r.Add(t); err != nil {
 			return nil, err
 		}
@@ -843,7 +851,7 @@ func (cr *callRun) answer(ctx context.Context, res *Result, err error, req Reque
 	if !req.Confirmed && (cr.t.Group == GroupWrite || cr.t.asks && res.Preview != nil) {
 		return cr.pending(ctx, res, bind, token, c)
 	}
-	clean, err := cr.r.answer(res.Value, token, partial)
+	clean, err := cr.r.answer(res.Value, token, partial, cr.r.driftNote(cr.s, cr.t))
 	if err != nil {
 		return cr.fail(err, requests)
 	}
@@ -925,8 +933,9 @@ type passcodeKeeper interface{ keepsPasscodes() bool }
 // value far above the cap is trimmed to about 1.2 times the cap first, so
 // redaction never walks megabytes only to drop them; after redaction it
 // is trimmed to the cap (truncated: true) or fails as too large. It is
-// marshaled without HTML escaping.
-func (r *Registry) answer(value any, token string, partial bool) (json.RawMessage, error) {
+// marshaled without HTML escaping. drifted is the answer's field "drift"
+// ("" for none).
+func (r *Registry) answer(value any, token string, partial bool, drifted string) (json.RawMessage, error) {
 	raw, err := marshalPlain(value)
 	if err != nil {
 		return nil, errInternal
@@ -955,6 +964,9 @@ func (r *Registry) answer(value any, token string, partial bool) (json.RawMessag
 		errs, _ := top["errors"].([]any)
 		top["errors"] = append(errs, lateText+"; the answer is incomplete")
 		top["incomplete"] = true
+	}
+	if top, ok := v.(map[string]any); ok && drifted != "" && top["drift"] == nil {
+		top["drift"] = drifted
 	}
 	out, ok := fitAnswer(v, limit)
 	if !ok {

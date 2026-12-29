@@ -144,6 +144,7 @@ func downloadCommand(ctx context.Context, args []string, getenv env, stdout, std
 		_, _ = fmt.Fprintln(stderr, "moodlemcp:", err)
 		return 2
 	}
+	defer a.drift.Flush()
 	ans, err := a.reg.Call(ctx, a.sess, a.pol, tools.ToolDownload, d.args(), tools.Confirm{})
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "moodlemcp: moodle_download is not offered (check --tools and --deny-tools)")

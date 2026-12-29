@@ -53,6 +53,7 @@ import (
 	// leaves this to its host.
 	_ "time/tzdata"
 
+	"github.com/isg0/moodlemcp/drift"
 	"github.com/isg0/moodlemcp/mcpserver"
 	"github.com/isg0/moodlemcp/moodle"
 	"github.com/isg0/moodlemcp/netguard"
@@ -107,7 +108,12 @@ func run(ctx context.Context, args []string, getenv env, stdin io.Reader, stdout
 		_, _ = fmt.Fprintf(stderr, "moodlemcp: unknown command %q (run \"moodlemcp help\")\n", cmd)
 		return 2
 	}
-	cfg, err := loadConfig(ctx, args, getenv, stderr)
+	releases := false
+	var extra func(*flag.FlagSet)
+	if cmd == "check" {
+		extra = func(fs *flag.FlagSet) { fs.BoolVar(&releases, "releases", false, "") }
+	}
+	cfg, err := loadConfigWith(ctx, args, getenv, extra)
 	if errors.Is(err, errNoSite) && cmd == "serve" && cfg.HTTP == "" {
 		// moodle_login names the site (signin.go).
 		err = nil
@@ -139,7 +145,9 @@ func run(ctx context.Context, args []string, getenv env, stdin io.Reader, stdout
 		return 2
 	}
 	if cmd == "check" {
-		return app.check(ctx, stdout, stderr)
+		code := app.check(ctx, stdout, stderr, releases)
+		app.drift.Flush()
+		return code
 	}
 	if cfg.HTTP != "" {
 		return app.serveHTTP(ctx, stderr)
@@ -154,7 +162,8 @@ func usage(w io.Writer) {
 Commands:
   serve     serve MCP over stdio (the default) or, with --http, Streamable HTTP
   check     check the Moodle site and the token; prints the site, the user, the functions
-            and where the token came from
+            and where the token came from; after an update of the site, what it changed;
+            --releases asks GitHub for Moodle's releases and compares them with the site's
   download  save course files into a folder: --to DIR (else the data folder's downloads
             folder), --dry-run, and the selection --course ID, --term, --term-from,
             --term-to, --semester, --teacher, --subject, --kinds sheet,solution,script,slides,other,
@@ -300,6 +309,8 @@ type app struct {
 	tokenSource string
 	// dataDir is the data folder in use as an absolute path ("" none).
 	dataDir string
+	// drift notices what updates of the site change (drift.go).
+	drift *drift.Watch
 	// bg is the background work of rememberStart.
 	bg sync.WaitGroup
 }
@@ -355,7 +366,8 @@ func newApp(ctx context.Context, cfg *config, log *slog.Logger) (*app, error) {
 		log.WarnContext(ctx, "on Windows the token file's permissions and owner are not checked: keep it in your own profile folder")
 	}
 	nopts := apiLimits(netOptionsFor(sess.Site, cfg.AllowPrivateSite, nil))
-	opts := tools.Options{Log: log, MaxOutputBytes: cfg.MaxOutput}
+	watch := cfg.driftWatch()
+	opts := tools.Options{Log: log, MaxOutputBytes: cfg.MaxOutput, Drift: watch}
 	if cfg.signIn {
 		opts.NoTokenHint = noTokenHintFor(cfg.account)
 	}
@@ -408,7 +420,7 @@ func newApp(ctx context.Context, cfg *config, log *slog.Logger) (*app, error) {
 		static.Limit = tools.NewLimiter(cfg.RatePerMinute, time.Minute)
 	}
 	pol := &filteredPolicy{StaticPolicy: static, filter: cfg.Tools}
-	return &app{cfg: cfg, log: log, reg: reg, mc: mc, pol: pol, tokenSource: source, sess: sess, dataDir: dataDir}, nil
+	return &app{cfg: cfg, log: log, reg: reg, mc: mc, pol: pol, tokenSource: source, sess: sess, dataDir: dataDir, drift: watch}, nil
 }
 
 // rememberStart saves the data folder the server started with in the
@@ -484,6 +496,7 @@ func (a *app) serveStdio(ctx context.Context, stdin io.Reader, stdout io.Writer)
 	defer func() {
 		grace := time.AfterFunc(rememberGrace, cancel)
 		a.bg.Wait()
+		a.drift.Flush()
 		grace.Stop()
 		cancel()
 	}()
@@ -504,6 +517,7 @@ func newHTTPServer(addr string, h http.Handler) *http.Server {
 }
 
 func (a *app) serveHTTP(ctx context.Context, stderr io.Writer) int {
+	defer a.drift.Flush()
 	bearer := a.cfg.HTTPToken
 	if len(bearer) < minBearer {
 		_, _ = fmt.Fprintf(stderr, "moodlemcp: HTTP mode needs MOODLEMCP_HTTP_TOKEN, a bearer token of at least %d characters (for example: openssl rand -hex 32)\n", minBearer)
@@ -630,7 +644,7 @@ func allowedHosts(addr string) []string {
 	return out
 }
 
-func (a *app) check(ctx context.Context, stdout, stderr io.Writer) int {
+func (a *app) check(ctx context.Context, stdout, stderr io.Writer, releases bool) int {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	info, err := a.mc.SiteInfo(ctx, a.sess.Site(), a.sess.token())
@@ -660,6 +674,10 @@ func (a *app) check(ctx context.Context, stdout, stderr io.Writer) int {
 		clean(info.FullName), clean(info.Username), info.UserID,
 		len(info.Functions), counts[moodle.AccessRead], counts[moodle.AccessWrite], counts[moodle.AccessDenied],
 		batching, write, data, a.tokenSource)
+	a.printDrift(stdout, info)
+	if releases {
+		printReleases(ctx, stdout, netguard.New(netguard.Options{Timeout: 10 * time.Second, MaxBytes: 4 << 20}), moodle.ReleasesURL, info.Release)
+	}
 	missing := map[string][]string{}
 	for _, t := range a.reg.AllowedContext(ctx, a.pol) {
 		for _, f := range t.Functions {

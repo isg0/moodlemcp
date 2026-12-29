@@ -23,6 +23,15 @@ follow [Semantic Versioning](https://semver.org/).
 - `moodle_quiz_review` goes through a finished quiz attempt question by
   question: your answer, whether it was right, the marks, and the feedback
   and right answer, as far as the quiz shows them.
+- moodlemcp notices when an update of the site changes its web service.
+  When a function is gone, or a field moodlemcp reads is no longer sent or
+  has another type, the tools that need it say so in `drift`, and
+  `moodlemcp check` and `moodle_list_functions` name the update and all it
+  changed. For this moodlemcp now keeps a small file next to the config
+  file, `config.drift.json`, with the site's address and versions and the
+  names and types of fields, never their contents.
+- `moodlemcp check --releases` compares the site's Moodle with the newest
+  releases. Only this flag asks GitHub.
 
 ## [1.0.7] - 2026-12-29
 

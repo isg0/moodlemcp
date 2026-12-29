@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"strings"
 
@@ -41,18 +40,9 @@ func (c *config) lastSitePath() string {
 // lastSite reads the last site, "" when there is none or the file holds
 // no address moodlemcp can use.
 func (c *config) lastSite() string {
-	path := c.lastSitePath()
-	if st, err := os.Lstat(path); err != nil || !st.Mode().IsRegular() { //nolint:gosec // next to the user's own config file
-		return ""
-	}
-	f, err := os.Open(path) //nolint:gosec // next to the user's own config file
-	if err != nil {
-		return ""
-	}
-	defer func() { _ = f.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(f, maxLastSite+1))
+	raw, err := readSmallFile(c.lastSitePath(), maxLastSite)
 	site := strings.TrimSpace(string(raw))
-	if err != nil || len(raw) > maxLastSite || site == "" {
+	if err != nil || site == "" {
 		return ""
 	}
 	if _, err := moodle.ParseSite(site, c.AllowPrivateSite); err != nil {

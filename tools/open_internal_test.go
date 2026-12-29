@@ -24,7 +24,7 @@ func TestOpenWithoutFunctionsReachesNone(t *testing.T) {
 		t.Fatal(err)
 	}
 	mc := moodle.New(netguard.New(netguard.Options{AllowHTTP: true, AllowAddr: func(netip.Addr) bool { return true }}))
-	k := &kit{client: mc, now: time.Now}
+	k := &kit{client: mc, now: time.Now, reg: &Registry{}}
 	sess := &StaticSession{SiteURL: site, TokenValue: testmoodle.Token}
 	pol := &StaticPolicy{}
 	req := moodle.UserGroupsReq(testmoodle.CourseAlgo, testmoodle.UserID)

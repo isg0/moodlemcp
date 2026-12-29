@@ -272,7 +272,7 @@ moodlemcp check
 Site:      Example University (moodle.example.org), Moodle 4.5.17 (Build: 20261207)
 Support:   Moodle 4.5.17: supported (LTS 4.5)
 User:      Alex Example (alex, id 1234)
-Functions: 412 available: 160 readable by the generic call, 5 writable by the write tools, 247 denied
+Functions: 412 available: 160 readable by the generic call, 7 writable by the write tools, 247 denied
 Batching:  on
 Writes:    off (turn on with --allow-write, MOODLEMCP_ALLOW_WRITE=true or the plugin's Allow writes setting)
 Data:      none: moodle_download asks the user to approve each folder (stdio only); --data-dir DIR or MOODLEMCP_DATA_DIR saves into DIR/downloads without asking
@@ -281,6 +281,11 @@ Token:     the keyring
 
 - `Support:` says whether moodlemcp supports the site's Moodle release
   ([Supported Moodle versions](#supported-moodle-versions)).
+- `Update:` and `Changed:` lines appear once the site's Moodle was
+  updated, and say what that changed for moodlemcp
+  ([moodle-versions.md](docs/moodle-versions.md#when-the-site-is-updated)).
+  `check --releases` also compares the site with Moodle's newest releases;
+  it asks GitHub for them.
 - `Batching: off (slower)` means the site lacks
   `tool_mobile_call_external_functions`, so each tool sends single
   requests.
@@ -653,7 +658,7 @@ The full version, with every limit:
   no proxy, and limits on size and time (SSRF protection). HTTP mode
   needs a bearer token and binds to loopback unless `--allow-remote` is
   given.
-- **Nothing is stored unless you choose a folder.** Every answer is read
+- **No answer is stored unless you choose a folder.** Every answer is read
   live. Only `moodle_download` and the graph tools write, and only into
   the data folder or a folder you approved.
 - **People's e-mail addresses stay out.** Address fields are removed;

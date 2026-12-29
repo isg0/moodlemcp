@@ -108,6 +108,7 @@ func graphCommand(ctx context.Context, args []string, getenv env, stdout, stderr
 		_, _ = fmt.Fprintln(stderr, "moodlemcp:", err)
 		return 2
 	}
+	defer a.drift.Flush()
 	name, raw := g.args(sub)
 	ans, err := a.reg.Call(ctx, a.sess, a.pol, name, raw, tools.Confirm{})
 	if err != nil {

@@ -226,6 +226,7 @@ An account keeps everything that belongs to a login apart:
 | --- | --- | --- |
 | Config file (data folder, other settings) | `~/.config/moodlemcp/config.json` | `~/.config/moodlemcp/accounts/tutor/config.json` |
 | Saved site | `~/.config/moodlemcp/config.last-site` | `~/.config/moodlemcp/accounts/tutor/config.last-site` |
+| Moodle versions seen | `~/.config/moodlemcp/config.drift.json` | `~/.config/moodlemcp/accounts/tutor/config.drift.json` |
 | Default token file | `~/.config/moodlemcp/token` | `~/.config/moodlemcp/accounts/tutor/token` |
 | Keyring entries | service `moodlemcp` | service `moodlemcp/tutor` |
 

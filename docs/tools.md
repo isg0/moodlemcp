@@ -494,6 +494,12 @@ reports how it ended, and a call after that starts a new sign-in. Details:
   (when there is one), and where the token came from as `credentialSource`
   (never the token).
 
+After an update of the site it also has `update` (`from`, the release
+before it, and `firstSeen`), and `drift` when the update took away a
+function or field the tools read. Any other tool that needs one of these
+has a `drift` note too; tell the user that the answer may be incomplete
+([moodle-versions.md](moodle-versions.md#when-the-site-is-updated)).
+
 Every answer has `byAccess`: the functions counted by their access
 (`read`, `write`, `curated`, `denied`, the values each function shows
 with `detail: "full"`). By default it then answers small: `counts` of

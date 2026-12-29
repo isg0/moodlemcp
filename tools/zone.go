@@ -232,9 +232,12 @@ func (c *call) takeZone(res []moodle.Res) {
 func (c *call) send(reqs []moodle.Req) ([]moodle.Res, error) {
 	z := c.zoneReqs()
 	if len(z) == 0 {
-		return c.ws.Run(c.ctx, reqs)
+		res, err := c.ws.Run(c.ctx, reqs)
+		c.saw(res)
+		return res, err
 	}
 	res, err := c.ws.Run(c.ctx, append(slices.Clip(reqs), z...))
+	c.saw(res)
 	if len(res) != len(reqs)+len(z) {
 		c.zone = resolveZone(moodle.SiteZones{}, false, "", false)
 		return res, err

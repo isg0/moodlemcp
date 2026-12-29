@@ -27,6 +27,36 @@ from its site info, with no network lookup:
 | a `dev`, `alpha`, `beta` or `rc` build | `Moodle 5.4dev: not supported (development version)` |
 | any other line | `Moodle 4.4.9: not tested` |
 
+## When the site is updated
+
+An update rarely breaks a tool loudly: a field that was renamed is just
+missing, and the answer is thin without an error. So moodlemcp notes which
+of the fields it reads each Moodle version of your site sent, and of which
+type, and compares a version with the one before it. It tells you when
+
+- a function a tool uses is gone and moodlemcp knows no other for it,
+- a field Moodle always sends is never there any more,
+- a field has another type.
+
+The tools that need such a function or field then carry a `drift` note in
+their answers. `moodlemcp check` prints an `Update:` and a `Changed:`
+line, and `moodle_list_functions` has `update` and `drift`. A note means
+that an answer may be incomplete; look for a newer moodlemcp.
+
+A field needs evidence on both sides, at least 3 answers with 5 entries
+before and after the update, so a note can take a few calls to appear. An
+update from before moodlemcp first saw the site is not noticed. New
+fields, and differences within one version, are not reported.
+
+The notes are in `config.drift.json` next to the config file: the site's
+address, its releases with the days they were seen, the functions offered,
+and names, types and counts of fields. They hold no contents of answers.
+Remove the file to start again.
+
+`moodlemcp check --releases` also compares the site with Moodle's newest
+releases. It asks GitHub for the list of release tags, and says nothing
+about you or your site there. Without the flag no such request is made.
+
 ## Tested lines
 
 | Line | Why | Tested release | Source read |

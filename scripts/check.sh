@@ -58,7 +58,7 @@ run_test() {
 	# The one coverpkg list (CI runs this step too).
 	[ -z "$race" ] || export CGO_ENABLED=1
 	go test $race -count=1 \
-		-coverpkg=./admission/...,./cmd/...,./datadir/...,./doctext/...,./graph/...,./mcpserver/...,./moodle/...,./netguard/...,./tools/... \
+		-coverpkg=./admission/...,./cmd/...,./datadir/...,./doctext/...,./drift/...,./graph/...,./mcpserver/...,./moodle/...,./netguard/...,./tools/... \
 		-coverprofile="$cov/go.out" ./...
 	total=$(go tool cover -func="$cov/go.out" | awk '/^total:/ {sub("%", "", $3); print $3}')
 	echo "Go coverage: ${total}%"
@@ -228,7 +228,7 @@ mutant_cwd() {
 }
 
 run_mutation() {
-	pkgs=${MUTATION_PACKAGES:-"admission cmd/moodlemcp datadir doctext graph mcpserver moodle netguard templates tools"}
+	pkgs=${MUTATION_PACKAGES:-"admission cmd/moodlemcp datadir doctext drift graph mcpserver moodle netguard templates tools"}
 	workers=${MUTATION_WORKERS:-3}
 	maxrss=${MUTATION_MAX_RSS_KB:-1000000}
 	minfree=${MUTATION_MIN_FREE_KB:-1000000}

@@ -281,6 +281,12 @@ func (k *kit) listFunctionsTool() *Tool {
 				"byAccess": counts, "stored": false,
 				"setup": k.setup(c),
 			}
+			if rep, _ := k.reg.DriftReport(c.ws.Base.String()); rep.Before != "" {
+				out["update"] = map[string]any{"from": rep.Before, "firstSeen": rep.Since}
+				if text := DriftText(rep, nil); text != "" {
+					out["drift"] = text
+				}
+			}
 			if wantsFull(in.Detail) || filter != "" || in.Access != "" && in.Access != "all" {
 				out["functions"], out["count"] = list, len(list)
 				return c.result(out), nil

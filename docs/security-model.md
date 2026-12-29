@@ -204,13 +204,20 @@ checks the `Host` header against DNS rebinding.
 
 ## What is stored on your disk
 
-Nothing is stored unless you name a data folder or approve a folder. Every
-answer is read live from Moodle. Only these write:
+No answer is stored unless you name a data folder or approve a folder: every
+answer is read live from Moodle. Only these write answers or files:
 
 - `moodle_download`: the files you asked for and their manifest, into the
   data folder or a folder you approved;
 - the graph tools: `graph/moodle.db` and its exports, into the data
   folder.
+
+Next to the config file moodlemcp keeps your settings, the last site
+([login.md](login.md#the-site-and-the-data-folder-are-saved-too)) and
+`config.drift.json`: the site's address, its Moodle versions, and names,
+types and counts of the fields it sent, to notice what an update changes
+([moodle-versions.md](moodle-versions.md#when-the-site-is-updated)). It
+holds nothing an answer said.
 
 What the assistant receives does reach your AI provider and your client's
 chat history; see [responsible-use.md](responsible-use.md).

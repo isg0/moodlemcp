@@ -60,7 +60,7 @@ func TestContactListsUnreadable(t *testing.T) {
 		t.Fatal(err)
 	}
 	mc := moodle.New(netguard.New(netguard.Options{AllowHTTP: true, AllowAddr: func(netip.Addr) bool { return true }}))
-	k := &kit{client: mc}
+	k := &kit{client: mc, reg: &Registry{}}
 	c, err := k.openUnrestricted(t.Context(), &StaticSession{SiteURL: site, TokenValue: testmoodle.Token}, &StaticPolicy{})
 	if err != nil {
 		t.Fatal(err)

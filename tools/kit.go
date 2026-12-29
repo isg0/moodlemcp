@@ -12,6 +12,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/isg0/moodlemcp/drift"
 	"github.com/isg0/moodlemcp/moodle"
 )
 
@@ -39,6 +40,7 @@ type call struct {
 	// (zone.go); zone is that zone once read.
 	wantZone bool
 	zone     zoneState
+	drift    *drift.Watch
 	// req is the call's request (confirmation and roots).
 	req Request
 	// full is the session without the tool's function limit: only the
@@ -79,7 +81,8 @@ func (k *kit) openUnrestricted(ctx context.Context, s Session, p Policy) (*call,
 	if err != nil {
 		return nil, err
 	}
-	return &call{ctx: ctx, ws: ws, p: p, s: s, full: ws, book: &k.contacts}, nil
+	k.reg.SawSite(ws.Base.String(), ws.Info)
+	return &call{ctx: ctx, ws: ws, p: p, s: s, full: ws, book: &k.contacts, drift: k.reg.opts.Drift}, nil
 }
 
 // result wraps a value with the request count.
