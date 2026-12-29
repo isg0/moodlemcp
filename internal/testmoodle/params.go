@@ -66,6 +66,7 @@ var signatures = map[string][]string{
 	"mod_forum_add_discussion":        {"forumid:int!", "subject!", "message!", "groupid:int", "options[][name]:alphanum!", "options[][value]!"},
 	"core_course_get_updates_since":   {"courseid:int!", "since:int!", "filter[]"},
 	"mod_quiz_get_user_quiz_attempts": {"quizid:int!", "userid:int", "status:alpha", "includepreviews:bool"},
+	"mod_quiz_get_attempt_review":     {"attemptid:int!", "page:int"},
 	"mod_quiz_get_user_attempts":      {"quizid:int!", "userid:int", "status:alpha", "includepreviews:bool"},
 	"mod_assign_list_participants": {"assignid:int!", "groupid:int!", "filter!", "skip:int", "limit:int", "onlyids:bool",
 		"includeenrolments:bool", "tablesort:bool"},

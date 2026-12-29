@@ -14,6 +14,9 @@ follow [Semantic Versioning](https://semver.org/).
   files and online text stay. It checks the assignment's limits first,
   because Moodle drops files over them without saying so. It needs writes
   allowed and a data folder.
+- `moodle_quiz_review` goes through a finished quiz attempt question by
+  question: your answer, whether it was right, the marks, and the feedback
+  and right answer, as far as the quiz shows them.
 
 ## [1.0.7] - 2026-12-29
 

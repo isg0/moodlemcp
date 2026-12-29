@@ -58,6 +58,7 @@ var signature = map[string]string{
 	FnActivityGroups:   "groups",
 	FnQuizAttempts:     "attempts",
 	FnQuizAttemptsOld:  "attempts",
+	FnQuizReview:       "questions",
 	FnUpdatesSince:     "instances",
 	FnDiscussions:      "discussions",
 	FnPosts:            "posts",

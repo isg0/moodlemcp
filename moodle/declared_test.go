@@ -88,7 +88,13 @@ var declared = map[string][]string{
 	FnBBBRecordings:  {"status", "tabledata", "tabledata.data"},
 	FnUpdatesSince: {"instances", "instances.contextlevel", "instances.id", "instances.updates", "instances.updates.name",
 		"instances.updates.timeupdated", "instances.updates.itemids"},
-	FnQuizAttempts:     {"attempts", "attempts.quiz", "attempts.userid", "attempts.state", "attempts.timestart"},
+	FnQuizAttempts: {"attempts", "attempts.quiz", "attempts.userid", "attempts.state", "attempts.timestart",
+		"attempts.id", "attempts.attempt", "attempts.timefinish", "attempts.sumgrades"},
+	// get_attempt_review_returns with attempt_structure and question_structure
+	FnQuizReview: {"grade", "attempt", "attempt.id", "attempt.quiz", "attempt.attempt", "attempt.state", "attempt.timestart",
+		"attempt.timefinish", "attempt.sumgrades", "additionaldata", "additionaldata.id", "additionaldata.content", "questions", "questions.slot",
+		"questions.type", "questions.questionnumber", "questions.html", "questions.state", "questions.status", "questions.mark",
+		"questions.maxmark", "questions.responsefileareas", "questions.responsefileareas.files", "questions.responsefileareas.files.filename"},
 	FnListParticipants: {"fullname", "submitted", "requiregrading", "grantedextension", "submissionstatus", "groupname"},
 	FnCourseProfiles:   {"id", "roles", "roles.shortname"},
 	// The *_by_courses functions share the standard course module fields.
@@ -188,6 +194,7 @@ func TestDecodedFieldsAreDeclared(t *testing.T) {
 		{FnUpdatesSince, "instances.", UpdatedInstance{}},
 		{FnQuizAttempts, "attempts.", QuizAttempt{}},
 		{FnQuizAttemptsOld, "attempts.", QuizAttempt{}},
+		{FnQuizReview, "", QuizReview{}},
 		{FnListParticipants, "", AssignParticipant{}},
 		{FnCourseProfiles, "", profileRoles{}},
 	}

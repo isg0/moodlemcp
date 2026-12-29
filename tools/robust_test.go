@@ -424,7 +424,7 @@ func TestEveryReadToolHasAnOutputSchemaAndDetail(t *testing.T) {
 		tools.ToolWhatsNew: `{}`, tools.ToolMyCourses: `{}`, tools.ToolCourseContents: `{"courseId":12}`,
 		tools.ToolAssignments: `{}`, tools.ToolCalendar: `{}`, tools.ToolForums: `{"courseId":12,"forumId":32}`,
 		tools.ToolForumPosts: `{"discussionId":101}`, tools.ToolParticipants: `{"courseId":12}`, tools.ToolQuizzes: `{}`,
-		tools.ToolResources: `{}`, tools.ToolGroups: `{}`, tools.ToolRecordings: `{}`, tools.ToolGradingQ: `{}`, tools.ToolNotifications: `{}`,
+		tools.ToolQuizReview: `{"quizId":71}`, tools.ToolResources: `{}`, tools.ToolGroups: `{}`, tools.ToolRecordings: `{}`, tools.ToolGradingQ: `{}`, tools.ToolNotifications: `{}`,
 		tools.ToolSubmissions: `{"courseId":14,"assignmentId":81}`,
 		tools.ToolReadFile:    `{"courseId":12,"fileUrl":"/webservice/pluginfile.php/77/mod_resource/content/1/notes.md"}`,
 		tools.ToolSearch:      `{"query":"exam","includeFiles":true}`,

@@ -149,6 +149,9 @@ type Fake struct {
 	Updates map[int64][]map[string]any
 	// QuizAttempts are the user's attempts per quiz id.
 	QuizAttempts map[int64][]map[string]any
+	// QuizReviews are the reviews per attempt id (grade, additionaldata,
+	// questions); a finished attempt without one is not shown (noreview).
+	QuizReviews map[int64]map[string]any
 	// Gradable are the courses where the user holds mod/assign:grade
 	// (the capabilities filter of mod_assign_get_assignments).
 	Gradable map[int64]bool

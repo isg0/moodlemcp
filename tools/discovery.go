@@ -55,6 +55,7 @@ var catalog = map[string]struct{ summary, args string }{
 	moodle.FnUpdatesSince:          {"what changed in a course since a time", "courseid, since, filter[]"},
 	moodle.FnQuizAttempts:          {"the user's attempts of a quiz", "quizid, status (finished, unfinished, all)"},
 	moodle.FnQuizAttemptsOld:       {"the user's attempts of a quiz (deprecated name)", "quizid, status"},
+	moodle.FnQuizReview:            {"the review of the user's finished quiz attempt (only through moodle_quiz_review)", "attemptid, page"},
 	moodle.FnListParticipants:      {"an assignment's participants with submission state (teachers; only through moodle_assignment_submissions)", "assignid, groupid, filter"},
 	"core_course_get_categories":   {"course categories", "criteria[][key|value]"},
 	"core_block_get_course_blocks": {"a course's blocks", "courseid, returncontents"},

@@ -150,6 +150,7 @@ These are always on.
 | `moodle_forum_posts` | The posts of one discussion |
 | `moodle_course_participants` | Names and roles; e-mail addresses only with `includeContacts`. See below |
 | `moodle_quizzes` | Quizzes with your best grade; `unlimitedAttempts` where the quiz sets no limit |
+| `moodle_quiz_review` | One finished attempt, question by question. See below |
 | `moodle_course_resources` | Pages, files, links and folders as activities (one course, or this semester's courses by default), without the files' links (`moodle_course_contents` answers those); a kind the site does not offer says so in `pageError`, `resourceError`, `urlError` or `folderError`; `includePasscode: true` keeps meeting passcodes in links and descriptions |
 | `moodle_my_groups` | Your groups per course of the term (default current) |
 | `moodle_recordings` | BigBlueButton recordings; `includePasscode: true` keeps meeting passcodes in the links (see [Meeting passcodes](#meeting-passcodes)) |
@@ -183,6 +184,24 @@ With `moduleId` it answers only the section that holds that activity.
   lists them. A `note` says so, and `since` finds them.
 - A full page of discussions names `nextPage`. With `since`, it does so
   only while the page's last discussion is not older than `since`.
+
+### `moodle_quiz_review`
+
+Your latest finished attempt at a quiz (`attempt` picks another one): the
+grade, the overall feedback, and per question its text with your answer,
+the `result` (`right`, `partial`, `wrong`, `not_answered` or `ungraded`),
+the marks, and the feedback and right answer. `only: "mistakes"` leaves out
+what was right or is not graded yet, and `omitted` counts those.
+
+In a question's text `(x)` and `[x]` mark what you picked, `( )` and `[ ]`
+what you did not, and `[answer: ...]` is what you typed. Pictures appear
+as `[image: name]`; questions that live in a picture or a script
+(drag and drop) are not readable this way.
+
+The teacher decides what a review shows and when, often only once the quiz
+is closed. What is hidden is missing from the answer: without a result the
+`note` says so, and a review that is not open at all is an error that says
+that. Reading a review does not count as viewing it in Moodle.
 
 ### `moodle_course_participants`
 
@@ -550,6 +569,7 @@ required unless marked; `detail` is `concise` or `full`.
 | `moodle_forum_posts` | `discussionId`, `detail` |
 | `moodle_course_participants` | `courseId` or `course`, `roles`, `detail`, `includeContacts` |
 | `moodle_quizzes`, `moodle_recordings` | `courseId` or `course`, `detail` |
+| `moodle_quiz_review` | `quizId`*, `attempt`, `only` (`mistakes`), `detail` |
 | `moodle_course_resources` | `courseId` or `course`, `kinds`, `includePasscode`, `term`, `termFrom`, `termTo`, `detail` |
 | `moodle_notifications` | `unread`, `since`, `limit`, `detail` |
 | `moodle_grading_queue` | `courseId` or `course`, `groupId` or `group`, `term`, `termFrom`, `termTo`, `detail` |

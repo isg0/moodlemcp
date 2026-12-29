@@ -130,7 +130,7 @@ var deniedFunctions = map[string]string{
 	"tool_mobile_get_autologin_key":                 "a sign-in key",
 	"mod_lti_get_tool_launch_data":                  "signed launch parameters",
 	"mod_quiz_get_attempt_data":                     "may record the attempt as viewed",
-	"mod_quiz_get_attempt_review":                   "may record the attempt as viewed",
+	FnQuizReview:                                    "each question as raw HTML; moodle_quiz_review gives it as text",
 	"mod_lesson_get_page_data":                      "may record progress",
 	"mod_assign_get_user_flags":                     "teacher data",
 	"mod_assign_get_grades":                         "every student's grades (teacher data)",

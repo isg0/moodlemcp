@@ -30,6 +30,7 @@ var toolRuns = map[string][]string{
 	tools.ToolForumPosts:     {`{"discussionId":101}`},
 	tools.ToolParticipants:   {`{"courseId":12}`, `{"course":"ALGO"}`},
 	tools.ToolQuizzes:        {`{}`, `{"courseId":12}`},
+	tools.ToolQuizReview:     {`{"quizId":71}`},
 	tools.ToolResources:      {`{}`, `{"courseId":12}`},
 	tools.ToolGroups:         {`{}`, `{"courseId":12}`},
 	tools.ToolRecordings:     {`{}`, `{"courseId":12}`},

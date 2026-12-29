@@ -53,6 +53,7 @@ func (f *Fake) seed() {
 		502: {"id": 502, "course": CourseAlgo, "module": 17, "name": "Slides week 1", "modname": "resource", "instance": 41, "completion": 1},
 		503: {"id": 503, "course": CourseAlgo, "module": 18, "name": "Reading list", "modname": "page", "instance": 42, "completion": 2},
 		504: {"id": 504, "course": CourseAlgo, "module": 1, "name": "Sheet 1", "modname": "assign", "instance": 61, "completion": 0},
+		505: {"id": 505, "course": CourseAlgo, "module": 16, "name": "Quiz 1", "modname": "quiz", "instance": 71, "completion": 0},
 		506: {"id": 506, "course": CourseAlgo, "module": 1, "name": "Sheet 2", "modname": "assign", "instance": 62, "completion": 0},
 		601: {"id": 601, "course": CourseDB, "module": 1, "name": "DB sheet", "modname": "assign", "instance": 63, "completion": 1},
 	}
@@ -172,7 +173,7 @@ func (f *Fake) seed() {
 		{"id": 1112, "discussion": 112, "name": "Old news", "subject": "Old news", "userfullname": "Dr. Tutor",
 			"created": LastWeek, "timemodified": LastWeek, "numreplies": 3},
 	}
-	f.QuizAttempts = map[int64][]map[string]any{71: {{"state": "finished", "timestart": LastWeek, "timefinish": LastWeek + 600, "sumgrades": 7.5}}}
+	f.QuizAttempts = map[int64][]map[string]any{71: {{"id": 5001, "attempt": 1, "state": "finished", "timestart": LastWeek, "timefinish": LastWeek + 600, "sumgrades": 7.5}}}
 	f.Gradable = map[int64]bool{}
 	f.AssignParticipants = map[int64][]map[string]any{}
 	f.ActivityGroups = map[int64][]map[string]any{}

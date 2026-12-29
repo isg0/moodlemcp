@@ -123,8 +123,14 @@ func QuizAttemptsReq(function string, quizID int64) Req {
 // abandoned, since Moodle 5.0 (FnQuizAttempts only) also submitted
 // (waiting for grading) or notstarted (created in advance).
 type QuizAttempt struct {
-	State     string `json:"state"`
-	TimeStart int64  `json:"timestart"`
+	ID         int64  `json:"id"`
+	Quiz       int64  `json:"quiz"`
+	Number     int    `json:"attempt"`
+	State      string `json:"state"`
+	TimeStart  int64  `json:"timestart"`
+	TimeFinish int64  `json:"timefinish"`
+	// Marks is the sum of the marks, nil when the quiz hides them.
+	Marks *float64 `json:"sumgrades"`
 }
 
 // QuizAttempts decodes the attempts.
