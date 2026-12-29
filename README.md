@@ -302,7 +302,7 @@ the first one that sets a value wins.
 
 | Flag | Environment | Config file key | Meaning |
 | --- | --- | --- | --- |
-| `--site` | `MOODLE_URL` | `site` | Moodle base URL (required; the server and the sign-ins save it in the config file, [Signing in](docs/login.md#the-site-and-the-data-folder-are-saved-too)). `https://` only; a bare host gets it. The address of a Moodle page (`/my`, `/login/index.php`, `/course/view.php?id=5`, `/index.php`) is cut back to the base address |
+| `--site` | `MOODLE_URL` | `site` | Moodle base URL (required; the server and the sign-ins keep the last one for later runs, [Signing in](docs/login.md#the-site-and-the-data-folder-are-saved-too)). `https://` only; a bare host gets it. The address of a Moodle page (`/my`, `/login/index.php`, `/course/view.php?id=5`, `/index.php`) is cut back to the base address |
 | `--token-file` | `MOODLE_TOKEN_FILE` | `tokenFile` | File with the token; refused if group or others can read it or another user owns it (Unix) |
 | | `MOODLE_TOKEN` | | The token itself (wins over a token file from the environment or config file; `--token-file` wins over it) |
 | `--allow-write` | `MOODLEMCP_ALLOW_WRITE` | `allowWrite` | Offer the write tools (default off). The variable takes `true`, `false`, `1` or `0`; anything else is an error |
@@ -380,11 +380,12 @@ claude mcp add moodle --scope user --env MOODLE_URL=https://moodle.example.org -
 code --add-mcp '{"name":"moodle","command":"/path/to/moodlemcp","env":{"MOODLE_URL":"https://moodle.example.org"}}'
 ```
 
-`MOODLE_URL` names the site; after a sign-in it is saved in moodlemcp's
-config file, so it may be left out from then on. Then ask "log me in to
+`MOODLE_URL` names the site; after a sign-in moodlemcp keeps it, so it
+may be left out from then on. Then ask "log me in to
 Moodle" ([docs/login.md](docs/login.md#from-the-chat-moodle_login)), or
 sign in once in a terminal with `moodlemcp login --browser`. A token from
-`MOODLE_TOKEN_FILE` or `MOODLE_TOKEN` in `env` works too.
+`MOODLE_TOKEN_FILE` or `MOODLE_TOKEN` in `env` works too; keep
+`MOODLE_URL` next to it, since such a token does not say its site.
 
 ### Claude Desktop
 

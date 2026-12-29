@@ -122,7 +122,8 @@ func (c *config) token() (string, error) {
 // was swapped in between; the opened file must be the one checked.
 // A token file may name the site its token is for on a second line
 // ("site " and the site's base URL); a token file that names another
-// site is refused.
+// site is refused. The config file's own token file that names none is
+// for the config file's site: a run for another site does not get it.
 func (c *config) tokenFromFile() (string, error) {
 	path := expandHome(c.TokenFile)
 	tok, site, err := readTokenFile(path)
@@ -131,6 +132,9 @@ func (c *config) tokenFromFile() (string, error) {
 	}
 	if site != "" && !sameSite(site, c.siteKey()) {
 		return "", fmt.Errorf("the token file %s names another Moodle site; its token is never sent to this one", path)
+	}
+	if site == "" && c.tokenFileFrom == srcConfigFile && c.fileSite != "" && c.keyOf(c.fileSite) != c.siteKey() {
+		return "", fmt.Errorf("the token file %s is for the config file's site; its token is never sent to another one", path)
 	}
 	return tok, nil
 }
@@ -229,12 +233,6 @@ var rememberMu sync.Mutex
 // setting is one config file key and the value to remember for it.
 type setting struct{ key, value string }
 
-// rememberSite saves the site in the config file at path (rememberSettings).
-func rememberSite(path, site string) (bool, error) {
-	saved, err := rememberSettings(path, setting{"site", site})
-	return len(saved) > 0, err
-}
-
 // rememberSettings saves settings in the config file at path, so that a
 // later run whose settings arrive empty (a plugin without settings, a
 // client that drops them) finds them: a key the file lacks is added, a
@@ -285,21 +283,30 @@ func rememberSettings(path string, settings ...setting) ([]string, error) {
 	if len(saved) == 0 {
 		return nil, nil
 	}
+	if !replaceFile(path, raw, mode) {
+		return nil, fail
+	}
+	return saved, nil
+}
+
+// replaceFile writes raw to the file at path in the user's config folder,
+// which is made (mode 700) when there is none, and tells whether it could.
+func replaceFile(path string, raw []byte, mode os.FileMode) bool {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil { //nolint:gosec // the user's own config folder
-		return nil, fail
+		return false
 	}
 	f, err := os.CreateTemp(dir, ".config-*")
 	if err != nil {
-		return nil, fail
+		return false
 	}
 	_, werr := f.Write(raw)
 	// The new file takes the old one's place only when it is whole.
 	if errors.Join(werr, f.Chmod(mode), f.Sync(), f.Close()) != nil || os.Rename(f.Name(), path) != nil { //nolint:gosec // the user's own config path
 		_ = os.Remove(f.Name()) //nolint:gosec // the temp file this call made
-		return nil, fail
+		return false
 	}
-	return saved, nil
+	return true
 }
 
 // setKey sets the top-level key (matched without case) of the JSON object

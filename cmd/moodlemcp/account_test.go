@@ -29,10 +29,10 @@ func TestAccountHasItsOwnFiles(t *testing.T) {
 	own := filepath.Join(dir, "moodlemcp", "accounts", "tutor")
 	e := map[string]string{"MOODLE_URL": f.URL(), "MOODLEMCP_ACCOUNT": "tutor", "PATH": t.TempDir()}
 	code, out, errs := runCmd(t, []string{"token", "set", "--store", "file", "--allow-private-site"}, e, testmoodle.Token)
-	if code != 0 || !strings.Contains(out, filepath.Join(own, "token")) || !strings.Contains(out, "Saved the site in "+filepath.Join(own, "config.json")) {
+	if code != 0 || !strings.Contains(out, filepath.Join(own, "token")) || !strings.Contains(out, "Saved the site in "+filepath.Join(own, "config.last-site")) {
 		t.Fatalf("token set of an account: %d %s %s", code, out, errs)
 	}
-	for _, p := range []string{filepath.Join(dir, "moodlemcp", "token"), filepath.Join(dir, "moodlemcp", "config.json")} {
+	for _, p := range []string{filepath.Join(dir, "moodlemcp", "token"), filepath.Join(dir, "moodlemcp", "config.last-site")} {
 		if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("the default login's %s was touched: %v", p, err)
 		}

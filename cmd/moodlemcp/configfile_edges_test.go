@@ -64,10 +64,10 @@ func TestUnreadableConfigFileStopsTheRun(t *testing.T) {
 	}
 }
 
-// rememberSite fails with its fixed error, and leaves the config file as
+// rememberSettings fails with its fixed error, and leaves the config file as
 // it was, when the file cannot be read, looked at or written next to; a
 // failed write leaves no temporary file behind.
-func TestRememberSiteRefusals(t *testing.T) {
+func TestRememberSettingsRefusals(t *testing.T) {
 	t.Parallel()
 	skipNoPermissions(t)
 	const site = "https://moodle.example.org"
@@ -79,7 +79,7 @@ func TestRememberSiteRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	lockDir(t, unread, 0)
-	if ok, err := rememberSite(unread, site); ok || err == nil || err.Error() != want(unread) {
+	if ok, err := rememberOne(unread, site); ok || err == nil || err.Error() != want(unread) {
 		t.Errorf("an unreadable file: %v %v", ok, err)
 	}
 	_ = os.Chmod(unread, 0o600)
@@ -91,7 +91,7 @@ func TestRememberSiteRefusals(t *testing.T) {
 	closed := t.TempDir()
 	lockDir(t, closed, 0)
 	p := filepath.Join(closed, "config.json")
-	if ok, err := rememberSite(p, site); ok || err == nil || err.Error() != want(p) {
+	if ok, err := rememberOne(p, site); ok || err == nil || err.Error() != want(p) {
 		t.Errorf("a closed folder: %v %v", ok, err)
 	}
 
@@ -99,7 +99,7 @@ func TestRememberSiteRefusals(t *testing.T) {
 	ro := t.TempDir()
 	lockDir(t, ro, 0o500)
 	p = filepath.Join(ro, "config.json")
-	if ok, err := rememberSite(p, site); ok || err == nil || err.Error() != want(p) {
+	if ok, err := rememberOne(p, site); ok || err == nil || err.Error() != want(p) {
 		t.Errorf("a read-only folder: %v %v", ok, err)
 	}
 
@@ -107,7 +107,7 @@ func TestRememberSiteRefusals(t *testing.T) {
 	// file is removed again.
 	base := t.TempDir()
 	p = filepath.Join(base, "config.json") + "/"
-	if ok, err := rememberSite(p, site); ok || err == nil || err.Error() != want(p) {
+	if ok, err := rememberOne(p, site); ok || err == nil || err.Error() != want(p) {
 		t.Errorf("a failed rename: %v %v", ok, err)
 	}
 	if left, _ := os.ReadDir(filepath.Join(base, "config.json")); len(left) != 0 {
@@ -189,8 +189,8 @@ echo 'attribute.site = %zz' >&2
 }
 
 // The note for a site that was found says whether it was saved: it says
-// why not when the config file cannot be written, and claims nothing when
-// the file was left alone (it is not a JSON object).
+// why not when the file cannot be written, and claims nothing when there
+// is no place for it.
 func TestSaveDetectedSiteNotes(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -202,16 +202,11 @@ func TestSaveDetectedSiteNotes(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := &config{Site: "https://moodle.example.org", siteFrom: "the keyring", cfgPath: filepath.Join(block, "config.json")}
-	if got := c.saveDetectedSite(); !strings.Contains(got, "It is not saved (cannot write the config file") || strings.Contains(got, "Saved it") {
-		t.Errorf("an unwritable config file: %q", got)
+	if got := c.saveDetectedSite(); !strings.Contains(got, "It is not saved (cannot write ") || strings.Contains(got, "Saved it") {
+		t.Errorf("an unwritable folder: %q", got)
 	}
-	notObject := filepath.Join(dir, "config.json")
-	if err := os.WriteFile(notObject, []byte("[]"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	c.cfgPath = notObject
-	got := c.saveDetectedSite()
-	if got != "moodlemcp: no Moodle site is set; using https://moodle.example.org, the site of the keyring." {
-		t.Errorf("a config file left alone: %q", got)
+	c.cfgPath = ""
+	if got := c.saveDetectedSite(); got != "moodlemcp: no Moodle site is set; using https://moodle.example.org, the site of the keyring." {
+		t.Errorf("no config folder: %q", got)
 	}
 }

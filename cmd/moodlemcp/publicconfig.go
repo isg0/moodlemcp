@@ -14,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/isg0/moodlemcp/moodle"
 	"github.com/isg0/moodlemcp/netguard"
 )
 
@@ -137,56 +136,4 @@ func isMoodle(ctx context.Context, cfg *config, site *url.URL) bool {
 		}
 	}
 	return false
-}
-
-// errNotMoodle is a site that did not answer like a Moodle (isMoodle):
-// it is not saved.
-var errNotMoodle = errors.New("the address did not answer like a Moodle site")
-
-// errSiteOtherToken is a site that is not saved because the config file's
-// token file is not known to be for it (siteFitsTokenFile).
-var errSiteOtherToken = errors.New("the config file's \"tokenFile\" is not known to hold this site's token")
-
-// siteSaved tells whether the config file names the run's site already.
-func (c *config) siteSaved() bool {
-	key := c.siteKey()
-	return key != "" && sameSite(c.fileSite, key)
-}
-
-// siteFitsTokenFile tells whether the run's site may go into the config
-// file next to the file's own "tokenFile": a later start with empty
-// settings sends that file's token to the saved site. It may when the
-// token file names this site. When it names none, "site" is all that
-// tells whose token it is: it is never replaced, and added only when this
-// run used that token for the site.
-func (c *config) siteFitsTokenFile() bool {
-	if c.fileTokenFile == "" {
-		return true
-	}
-	_, site, err := readTokenFile(expandHome(c.fileTokenFile))
-	switch {
-	case err != nil:
-		return false
-	case site != "":
-		return sameSite(site, c.siteKey())
-	}
-	return c.fileSite == "" && c.tokenValue == "" && c.TokenFile == c.fileTokenFile
-}
-
-// rememberTokenSite saves the run's site in the config file
-// (rememberSite) after its token was stored. signedIn: the token came from
-// a sign-in at the site, which proves the address; otherwise the site must
-// answer like a Moodle, so that a typing error is never saved.
-func rememberTokenSite(ctx context.Context, cfg *config, signedIn bool) (bool, error) {
-	if cfg.siteSaved() {
-		return false, nil
-	}
-	u, err := moodle.ParseSite(cfg.Site, cfg.AllowPrivateSite)
-	if err != nil || (!signedIn && !isMoodle(ctx, cfg, u)) {
-		return false, errNotMoodle
-	}
-	if !cfg.siteFitsTokenFile() {
-		return false, errSiteOtherToken
-	}
-	return rememberSite(cfg.cfgPath, cfg.Site)
 }

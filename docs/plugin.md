@@ -23,8 +23,7 @@ and Copilot give it a data folder of their own (`PLUGIN_DATA`).
 Codex and Copilot plugins cannot ask for settings and do not pass your
 shell's variables to the server. So the server starts without a site
 there, and `moodle_login` takes it: ask "log me in to Moodle at
-https://moodle.example.org". The site is saved in moodlemcp's config file,
-like the token, and later runs need nothing. Writes stay off; to allow
+https://moodle.example.org". The site is saved like the token, and later runs need nothing. Writes stay off; to allow
 them, or to set a data folder, use moodlemcp's config file
 ([Configuration](../README.md#configuration)). A `moodlemcp login` or
 config file from before works in every agent at once.

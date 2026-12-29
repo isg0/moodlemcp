@@ -13,26 +13,26 @@ import (
 	"github.com/isg0/moodlemcp/internal/testmoodle"
 )
 
-// token set saves the site in the config file when the file names none,
-// so a later run without any site setting (the plugin with its fields
-// left empty) finds the site and the token stored for it.
+// token set saves the site next to the config file, so a later run
+// without any site setting (the plugin with its fields left empty) finds
+// the site and the token stored for it.
 //
 //nolint:paralleltest // isolate sets environment variables (t.Setenv)
 func TestTokenSetRemembersTheSite(t *testing.T) {
 	dir := isolate(t)
 	f := testmoodle.New(t)
-	cfg := filepath.Join(dir, "moodlemcp", "config.json")
+	cfg := filepath.Join(dir, "moodlemcp", "config.last-site")
 	e := map[string]string{"MOODLE_URL": f.URL(), "PATH": t.TempDir()}
 	code, out, errs := runCmd(t, []string{"token", "set", "--store", "file", "--allow-private-site"}, e, testmoodle.Token)
 	if code != 0 || !strings.Contains(out, "Saved the site in "+cfg) {
 		t.Fatalf("token set: %d %s %s", code, out, errs)
 	}
 	raw, err := os.ReadFile(cfg) //nolint:gosec // test: a path in the test's own temp dir
-	if err != nil || string(raw) != "{\n  \"site\": \""+f.URL()+"\"\n}\n" {
-		t.Fatalf("config file: %q %v", raw, err)
+	if err != nil || string(raw) != f.URL()+"\n" {
+		t.Fatalf("the last site: %q %v", raw, err)
 	}
 	if st, _ := os.Stat(cfg); runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
-		t.Errorf("config file mode %v", st.Mode().Perm())
+		t.Errorf("the file's mode %v", st.Mode().Perm())
 	}
 	// No site anywhere but the file now: the run finds site and token.
 	c, err := loadConfig(t.Context(), []string{"--allow-private-site"}, envOf(map[string]string{}), nil)
@@ -58,18 +58,24 @@ func TestTokenSetRemembersTheSite(t *testing.T) {
 	e["MOODLE_URL"] = other.URL()
 	code, out, _ = runCmd(t, []string{"token", "set", "--store", "file", "--force", "--allow-private-site"}, e, testmoodle.Token)
 	after, _ := os.ReadFile(cfg) //nolint:gosec // test: a path in the test's own temp dir
-	if code != 0 || !strings.Contains(out, "Saved the site") || string(after) != "{\n  \"site\": \""+other.URL()+"\"\n}\n" {
+	if code != 0 || !strings.Contains(out, "Saved the site") || string(after) != other.URL()+"\n" {
 		t.Errorf("another Moodle: %d %s %q", code, out, after)
 	}
 }
 
-// rememberSite adds the site to a config file without it, replaces
-// another site in place (the key in any spelling), and keeps the rest of
+// rememberOne saves one text in the config file.
+func rememberOne(path, site string) (bool, error) {
+	saved, err := rememberSettings(path, setting{"site", site})
+	return len(saved) > 0, err
+}
+
+// rememberSettings adds a key to a config file without it, replaces
+// another value in place (the key in any spelling), and keeps the rest of
 // the file, its layout and its mode; it leaves a file alone that is not a
 // JSON object or holds no text under the key.
 //
 //nolint:paralleltest // isolate sets environment variables (t.Setenv)
-func TestRememberSite(t *testing.T) {
+func TestRememberOneSetting(t *testing.T) {
 	isolate(t)
 	dir := t.TempDir()
 	p := filepath.Join(dir, "config.json")
@@ -93,7 +99,7 @@ func TestRememberSite(t *testing.T) {
 	const site = "https://moodle.example.org"
 
 	write(p, "{\n  \"dataDir\": \"/data\",\n  \"tools\": [\"read\"]\n}\n", 0o640)
-	if ok, err := rememberSite(p, " "+site+" "); !ok || err != nil {
+	if ok, err := rememberOne(p, " "+site+" "); !ok || err != nil {
 		t.Fatalf("a file without site: %v %v", ok, err)
 	}
 	want := "{\n  \"site\": \"" + site + "\",\n  \"dataDir\": \"/data\",\n  \"tools\": [\"read\"]\n}\n"
@@ -102,14 +108,14 @@ func TestRememberSite(t *testing.T) {
 	}
 	var c config
 	if err := readConfigFile(p, &c); err != nil || c.Site != site || c.DataDir != "/data" {
-		t.Errorf("the file after rememberSite: %v %+v", err, c)
+		t.Errorf("the file after: %v %+v", err, c)
 	}
 	if st, _ := os.Stat(p); runtime.GOOS != "windows" && st.Mode().Perm() != 0o640 {
 		t.Errorf("the file's mode changed to %v", st.Mode().Perm())
 	}
 
 	write(p, "{}", 0o600)
-	if ok, err := rememberSite(p, site); !ok || err != nil || read() != "{\n  \"site\": \""+site+"\"\n}" {
+	if ok, err := rememberOne(p, site); !ok || err != nil || read() != "{\n  \"site\": \""+site+"\"\n}" {
 		t.Errorf("an empty object: %v %v %q", ok, err, read())
 	}
 	for in, want := range map[string]string{
@@ -118,29 +124,29 @@ func TestRememberSite(t *testing.T) {
 		"{\"a\": 1, \"site\" : \"x\" ,\n \"b\": [2]}": "{\"a\": 1, \"site\" : \"" + site + "\" ,\n \"b\": [2]}",
 	} {
 		write(p, in, 0o600)
-		if ok, err := rememberSite(p, site); !ok || err != nil || read() != want {
+		if ok, err := rememberOne(p, site); !ok || err != nil || read() != want {
 			t.Errorf("%s: %v %v %q", in, ok, err, read())
 		}
 	}
 	for _, s := range []string{"{\"site\": \"" + site + "\"}", "{\"site\": 7}", "{\"site\": \"x\"", "[]", "null", "not json"} {
 		write(p, s, 0o600)
-		if ok, err := rememberSite(p, site); ok || err != nil || read() != s {
+		if ok, err := rememberOne(p, site); ok || err != nil || read() != s {
 			t.Errorf("%s: %v %v %q", s, ok, err, read())
 		}
 	}
-	if ok, err := rememberSite("", site); ok || err != nil {
+	if ok, err := rememberOne("", site); ok || err != nil {
 		t.Errorf("no config path: %v %v", ok, err)
 	}
-	if ok, err := rememberSite(p, " "); ok || err != nil {
+	if ok, err := rememberOne(p, " "); ok || err != nil {
 		t.Errorf("no site: %v %v", ok, err)
 	}
-	if ok, err := rememberSite(dir, site); ok || err == nil || !strings.Contains(err.Error(), "not a regular file") {
+	if ok, err := rememberOne(dir, site); ok || err == nil || !strings.Contains(err.Error(), "not a regular file") {
 		t.Errorf("a folder: %v %v", ok, err)
 	}
 	// A config folder that cannot be made, because a file is in its way.
 	block := filepath.Join(t.TempDir(), "file")
 	write(block, "", 0o600)
-	if ok, err := rememberSite(filepath.Join(block, "moodlemcp", "config.json"), site); ok || err == nil || !strings.Contains(err.Error(), "cannot write the config file") {
+	if ok, err := rememberOne(filepath.Join(block, "moodlemcp", "config.json"), site); ok || err == nil || !strings.Contains(err.Error(), "cannot write the config file") {
 		t.Errorf("a config folder under a file: %v %v", ok, err)
 	}
 }

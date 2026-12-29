@@ -35,7 +35,7 @@ func TestStdioExitWaitsForTheSitesAnswer(t *testing.T) {
 	if code := run(t.Context(), args, env, strings.NewReader(""), io.Discard, io.Discard); code != 0 {
 		t.Fatalf("exit code %d", code)
 	}
-	if raw, err := os.ReadFile(cfgPath); err != nil || !strings.Contains(string(raw), srv.URL) { //nolint:gosec // test: a path in the test's own temp dir
-		t.Errorf("the config file: %q %v, want the site %s", raw, err, srv.URL)
+	if raw, err := os.ReadFile(filepath.Join(dir, "config.last-site")); err != nil || !strings.Contains(string(raw), srv.URL) { //nolint:gosec // test: a path in the test's own temp dir
+		t.Errorf("the last site: %q %v, want the site %s", raw, err, srv.URL)
 	}
 }

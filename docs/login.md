@@ -158,11 +158,12 @@ from `/usr/bin` first, then from the `PATH`.
 
 ## The site and the data folder are saved too
 
-moodlemcp writes the site and the data folder into its config file
-(`config.json` in the `moodlemcp` folder of your user config directory,
-or the one `--config` names), so that a later run whose settings arrive
-empty still has them. That happens with a plugin left without settings,
-in Codex and Copilot, which have none, or where a client drops them.
+moodlemcp keeps the site and the data folder for a later run whose
+settings arrive empty. That happens with a plugin left without settings,
+in Codex and Copilot, which have none, or where a client drops them. The
+data folder goes into the config file (`config.json` in the `moodlemcp`
+folder of your user config directory, or the one `--config` names), the
+site into a file next to it, `config.last-site`.
 
 - `login` and `token set` save the site they stored the token for.
 - `moodle_login` saves the site once you signed in there, also one the
@@ -182,19 +183,31 @@ site is not saved (the address did not answer like a Moodle site)". At
 the start the server asks in the background, so a slow site never holds
 up the start.
 
-A config file with a `"tokenFile"` keeps the site that token is for:
-another site is saved only when the token file names it (its `site`
-line), so one site's token never goes to another.
+A `"site"` in the config file is yours: it wins over the saved one, and
+moodlemcp never changes it. When you store a token for another site,
+`token set` and `login` say so; edit the file to switch.
+
+The saved site is used only for a token that was stored for a site (by
+`login`, `token set` or `moodle_login`). A token from `MOODLE_TOKEN`, or
+from a token file you named that has no `site` line, does not say whose
+it is, and the saved site may be another client's. So it is never sent
+there: moodlemcp says "no Moodle site" until you set `MOODLE_URL` next to
+the token, or `"site"` in the config file. In the same way a `"tokenFile"`
+without a `site` line belongs to the config file's `"site"` and is not
+used for another one.
+
+(Version 1.0.6 did write the site into the config file, over one that was
+there. If you use more than one Moodle, check `"site"` in the file.)
 
 The data folder is saved as an absolute path once it passed its check.
 When a saved folder is gone later, such as on a drive that is not
 mounted, the server warns and starts without it.
 
-A key the file lacks is added; a key that holds another value is
-replaced, so the file always holds the value set last. The file is made
-(mode 600) if there is none, and every other key and the file's layout
+The saved site and the config file's `dataDir` are replaced when another
+one is set, so they hold the value set last. The files are made (mode
+600) if there are none, and every other key and the config file's layout
 stay as they are. Settings still come first: `--site`, `MOODLE_URL` or the
-plugin's setting win over the file, which only fills in when they are
+plugin's setting win over the files, which only fill in when they are
 empty. One-off commands (`check`, `download`, `graph`) save nothing.
 
 ## Several logins: other sites and other accounts
@@ -211,7 +224,8 @@ An account keeps everything that belongs to a login apart:
 
 | | Default login | Account `tutor` |
 | --- | --- | --- |
-| Config file (site, data folder, other settings) | `~/.config/moodlemcp/config.json` | `~/.config/moodlemcp/accounts/tutor/config.json` |
+| Config file (data folder, other settings) | `~/.config/moodlemcp/config.json` | `~/.config/moodlemcp/accounts/tutor/config.json` |
+| Saved site | `~/.config/moodlemcp/config.last-site` | `~/.config/moodlemcp/accounts/tutor/config.last-site` |
 | Default token file | `~/.config/moodlemcp/token` | `~/.config/moodlemcp/accounts/tutor/token` |
 | Keyring entries | service `moodlemcp` | service `moodlemcp/tutor` |
 
@@ -250,9 +264,8 @@ to it:
 The same steps with the other site's address and an account name for it,
 such as `--account fu` and `MOODLE_URL=https://moodle.other.example`.
 Tokens of different sites never mix even without an account, but the
-config file would be shared: each server would save its own site and
-data folder into it, and a start with empty settings would take
-whichever was saved last. With an account each site has its own.
+saved site and data folder would be shared, and a start with empty
+settings would take whichever was saved last. With an account each site has its own.
 
 ### What the agent sees
 
@@ -275,8 +288,8 @@ which one you mean.
 
 ## Finding the site
 
-With no site setting at all (no `--site`, `MOODLE_URL`, plugin setting
-or `"site"` in the config file), moodlemcp takes the site a stored login
+With no site at all (no `--site`, `MOODLE_URL`, plugin setting, `"site"`
+in the config file or saved site), moodlemcp takes the site a stored login
 is for, when there is exactly one:
 
 - A token file you named (`--token-file`, `MOODLE_TOKEN_FILE`, the config
@@ -286,8 +299,8 @@ is for, when there is exactly one:
   moodlemcp` and reads only the site of each entry; the tokens that
   command prints go unread. It never asks to unlock the keyring for this.
 
-When it finds the site, it says so on stderr and saves it in the config
-file as `login` does. Tokens for several sites are an error that lists
+When it finds the site, it says so on stderr and saves it as `login`
+does. Tokens for several sites are an error that lists
 them; pick one with `--site`, `MOODLE_URL` or the plugin's site setting.
 moodlemcp never guesses where a token goes, so nothing is looked up while
 `MOODLE_TOKEN` or a token file without a site line gives the token. The
@@ -313,7 +326,7 @@ With no site set anywhere (the Codex and Copilot plugins have no
 settings), the server starts all the same: `moodle_login` answers
 `needs_site`, and the agent asks for your Moodle's address and passes it
 as `site` ("log me in to Moodle at https://moodle.example.org"). The site
-is saved in the config file once the sign-in worked. A server that has a
+is saved once the sign-in worked. A server that has a
 site refuses another one; change the setting for that, or run a second
 server ([Several logins](#several-logins-other-sites-and-other-accounts)).
 

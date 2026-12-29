@@ -67,8 +67,11 @@ func (c *config) defaultTokenPath() string {
 // The host is lowercased and the scheme's default port dropped, so
 // https://Moodle.Example.org:443 and https://moodle.example.org are one
 // site with one key.
-func (c *config) siteKey() string {
-	u, err := moodle.ParseSite(c.Site, c.AllowPrivateSite)
+func (c *config) siteKey() string { return c.keyOf(c.Site) }
+
+// keyOf is siteKey for any site as a user may have typed it.
+func (c *config) keyOf(site string) string {
+	u, err := moodle.ParseSite(site, c.AllowPrivateSite)
 	if err != nil {
 		return ""
 	}

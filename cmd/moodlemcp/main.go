@@ -59,7 +59,8 @@ import (
 	"github.com/isg0/moodlemcp/tools"
 )
 
-// errNoSite is a run with no site setting and none detectSite found.
+// errNoSite is a run with no site setting, no last site it may use
+// (lastsite.go) and none detectSite found.
 var errNoSite = errors.New("no Moodle site: pass --site, set MOODLE_URL or put \"site\" in the config file")
 
 // version is set at build time (-ldflags "-X main.version=...").
@@ -330,6 +331,9 @@ func newApp(ctx context.Context, cfg *config, log *slog.Logger) (*app, error) {
 	sess := &hostSession{site: site}
 	if site == nil {
 		log.WarnContext(ctx, "no Moodle site yet: moodle_login takes the address and signs in")
+		if why := cfg.noSiteWhy(); why != "" {
+			log.WarnContext(ctx, "the last site is not used", "why", why)
+		}
 	}
 	tctx, cancel := context.WithTimeout(ctx, keyringStartTimeout)
 	token, source, err := cfg.tokenWithSource(tctx)
@@ -341,6 +345,10 @@ func newApp(ctx context.Context, cfg *config, log *slog.Logger) (*app, error) {
 		// No token yet (or none that can be read): the tools say to sign
 		// in, and moodle_login does it.
 		log.WarnContext(ctx, "no Moodle token yet: moodle_login signs in", "why", err.Error())
+		token, source = "", ""
+	}
+	if site == nil {
+		// A token without a site goes nowhere: the tools say to sign in.
 		token, source = "", ""
 	}
 	if runtime.GOOS == "windows" && cfg.tokenValue == "" {
@@ -403,9 +411,11 @@ func newApp(ctx context.Context, cfg *config, log *slog.Logger) (*app, error) {
 	return &app{cfg: cfg, log: log, reg: reg, mc: mc, pol: pol, tokenSource: source, sess: sess, dataDir: dataDir}, nil
 }
 
-// rememberStart saves the data folder and the site the server started
-// with in the account's config file (rememberSettings), so that a later
-// start whose settings arrive empty still has them. Both passed their
+// rememberStart saves the data folder the server started with in the
+// account's config file (rememberSettings) and its site next to it as the
+// last site (lastsite.go), so that a later start whose settings arrive
+// empty still has them. A config file that names a site keeps it, and
+// then no last site is needed. Both passed their
 // checks in newApp. The data folder is saved at once; the site only once
 // it answered like a Moodle (isMoodle), in the background, so a slow or
 // unreachable site never holds up the start. a.bg waits for it. What the
@@ -417,18 +427,20 @@ func (a *app) rememberStart(ctx context.Context) {
 		a.remember(ctx, setting{"dataDir", a.dataDir})
 	}
 	site := a.sess.Site()
-	if site == nil || a.cfg.siteSaved() {
-		return
-	}
-	if !a.cfg.siteFitsTokenFile() {
-		a.log.InfoContext(ctx, "the site is not saved in the config file", "why", errSiteOtherToken.Error())
+	if site == nil || a.cfg.fileSite != "" || a.cfg.siteSaved() {
 		return
 	}
 	// A copy: a sign-in may set the site in a.cfg meanwhile.
 	cfg := *a.cfg
 	a.bg.Go(func() {
-		if isMoodle(ctx, &cfg, site) {
-			a.remember(ctx, setting{"site", cfg.Site})
+		if !isMoodle(ctx, &cfg, site) {
+			return
+		}
+		switch saved, err := cfg.saveLastSite(cfg.Site); {
+		case err != nil:
+			a.log.WarnContext(ctx, "the site is not saved for later starts", "err", err.Error())
+		case saved:
+			a.log.InfoContext(ctx, "saved the site for starts whose settings arrive empty", "file", cfg.lastSitePath())
 		}
 	})
 }
@@ -726,10 +738,10 @@ type config struct {
 	force bool
 	// cfgPath is the config file this run reads (it may not exist yet).
 	cfgPath string
-	// fileSite and fileTokenFile are "site" and "tokenFile" as the config
-	// file has them; dataDirFromFile: DataDir is the file's, no setting's.
-	fileSite, fileTokenFile string
-	dataDirFromFile         bool
+	// fileSite is "site" as the config file has it; dataDirFromFile:
+	// DataDir is the file's, no setting's.
+	fileSite        string
+	dataDirFromFile bool
 	// account names the login this run uses when there are several
 	// (--account, MOODLEMCP_ACCOUNT; "" is the default one): it picks the
 	// config file, the default token file and the keyring entries
@@ -1025,7 +1037,7 @@ func loadConfigWith(ctx context.Context, args []string, getenv env, extra func(*
 			return nil, err
 		}
 	}
-	c.fileSite, c.fileTokenFile, c.dataDirFromFile = c.Site, c.TokenFile, c.DataDir != ""
+	c.fileSite, c.dataDirFromFile = c.Site, c.DataDir != ""
 	// The environment overrides the file; flags override both.
 	c.searchPath = getenv("PATH")
 	c.busAddr, c.runtimeDir = getenv("DBUS_SESSION_BUS_ADDRESS"), getenv("XDG_RUNTIME_DIR")
@@ -1109,6 +1121,9 @@ func loadConfigWith(ctx context.Context, args []string, getenv env, extra func(*
 	if c.RatePerMinute == 0 {
 		c.RatePerMinute = 60
 	}
+	if c.Site == "" && c.tokenValue == "" && c.TokenFile == "" {
+		c.Site = c.lastSite()
+	}
 	if c.Site == "" {
 		// The site of a stored login (sitedetect.go).
 		ctx, cancel := context.WithTimeout(ctx, keyringStartTimeout)
@@ -1122,7 +1137,11 @@ func loadConfigWith(ctx context.Context, args []string, getenv env, extra func(*
 	if c.Site == "" {
 		// The config comes with the error: serving over stdio starts
 		// without a site, and moodle_login takes one (signin.go).
-		return c, withHint(errNoSite, c.hint(true, pluginNoSite))
+		err := errNoSite
+		if why := c.noSiteWhy(); why != "" {
+			err = fmt.Errorf("%w (%s)", err, why)
+		}
+		return c, withHint(err, c.hint(true, pluginNoSite))
 	}
 	return c, nil
 }

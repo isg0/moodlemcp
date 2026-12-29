@@ -15,8 +15,9 @@ import (
 	"strings"
 )
 
-// With no site setting (no --site, MOODLE_URL or config "site"), the site
-// a login stored a token for is the site, when there is exactly one:
+// With no site setting (no --site, MOODLE_URL or config "site") and no
+// last site (lastsite.go), the site a login stored a token for is the
+// site, when there is exactly one:
 //
 //   - a configured token file (--token-file, MOODLE_TOKEN_FILE, config
 //     tokenFile) that names its site: that site alone, since the setting
@@ -123,19 +124,19 @@ func (k *keyring) sites(ctx context.Context) ([]string, error) {
 	return out, nil
 }
 
-// saveDetectedSite saves a site detectSite found in the config file and
+// saveDetectedSite saves a site detectSite found as the last site and
 // says so, or "" when the site was set.
 func (c *config) saveDetectedSite() string {
 	if c.siteFrom == "" {
 		return ""
 	}
 	msg := fmt.Sprintf("moodlemcp: no Moodle site is set; using %s, the site of %s.", c.Site, c.siteFrom)
-	saved, err := rememberSite(c.cfgPath, c.Site)
+	saved, err := c.saveLastSite(c.Site)
 	switch {
 	case err != nil:
 		return msg + fmt.Sprintf(" It is not saved (%v).", err)
 	case saved:
-		return msg + fmt.Sprintf(" Saved it in %s, so later runs need no site setting.", c.cfgPath)
+		return msg + fmt.Sprintf(" Saved it in %s, so later runs need no site setting.", c.lastSitePath())
 	}
 	return msg
 }

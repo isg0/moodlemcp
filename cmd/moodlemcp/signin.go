@@ -219,8 +219,11 @@ func (si *signIn) siteFor(arg string) (*url.URL, *signInAnswer) {
 	cur := si.sess.Site()
 	if arg == "" {
 		if cur == nil {
-			return nil, &signInAnswer{Status: "needs_site",
-				Message: "No Moodle site is set: ask the user for their Moodle's address (such as https://moodle.example.org) and call moodle_login with it as site."}
+			msg := "No Moodle site is set: ask the user for their Moodle's address (such as https://moodle.example.org) and call moodle_login with it as site."
+			if why := si.cfg.noSiteWhy(); why != "" {
+				msg += " Tell them why, too: " + why + "."
+			}
+			return nil, &signInAnswer{Status: "needs_site", Message: msg}
 		}
 		return cur, nil
 	}

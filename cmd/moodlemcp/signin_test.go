@@ -133,7 +133,7 @@ func TestMoodleLoginSignsInWhileServing(t *testing.T) {
 	if err != nil || !strings.HasPrefix(string(raw), browserToken+"\n") || strings.Contains(string(raw), browserPrivate) {
 		t.Errorf("token file: %v", err)
 	}
-	cfg, err := os.ReadFile(filepath.Join(dir, "moodlemcp", "config.json")) //nolint:gosec // the test's own temp dir
+	cfg, err := os.ReadFile(filepath.Join(dir, "moodlemcp", "config.last-site")) //nolint:gosec // the test's own temp dir
 	if err != nil || !strings.Contains(string(cfg), f.URL()) {
 		t.Errorf("config file after the sign-in: %q %v", cfg, err)
 	}
@@ -257,7 +257,7 @@ func TestMoodleLoginTakesTheSite(t *testing.T) {
 	if out := s.call("moodle_list_functions"); strings.Contains(out, `"isError":true`) || !strings.Contains(out, "Fake Moodle") {
 		t.Errorf("a tool after the sign-in: %s", out)
 	}
-	cfg, err := os.ReadFile(filepath.Join(dir, "moodlemcp", "config.json")) //nolint:gosec // the test's own temp dir
+	cfg, err := os.ReadFile(filepath.Join(dir, "moodlemcp", "config.last-site")) //nolint:gosec // the test's own temp dir
 	if err != nil || !strings.Contains(string(cfg), f.URL()) {
 		t.Errorf("config file: %q %v", cfg, err)
 	}

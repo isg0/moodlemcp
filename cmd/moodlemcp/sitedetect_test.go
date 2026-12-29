@@ -31,15 +31,15 @@ func TestSiteFromTheKeyring(t *testing.T) {
 	if code != 0 || !strings.Contains(errs, "using "+f.URL()+", the site of the Secret Service keyring") || !strings.Contains(errs, "Saved it in") {
 		t.Fatalf("check with the keyring's site: %d %s %s", code, out, errs)
 	}
-	cfg, err := os.ReadFile(filepath.Join(dir, "moodlemcp", "config.json")) //nolint:gosec // the test's own temp dir
-	if err != nil || !strings.Contains(string(cfg), `"site": "`+f.URL()+`"`) {
-		t.Errorf("config file: %q %v", cfg, err)
+	cfg, err := os.ReadFile(filepath.Join(dir, "moodlemcp", "config.last-site")) //nolint:gosec // the test's own temp dir
+	if err != nil || string(cfg) != f.URL()+"\n" {
+		t.Errorf("the last site: %q %v", cfg, err)
 	}
 	// The saved site is a setting now: no note on the next run.
 	if code, _, errs := runCmd(t, []string{"check", "--allow-private-site"}, e, ""); code != 0 || strings.Contains(errs, "no Moodle site is set") {
 		t.Errorf("the next run: %d %s", code, errs)
 	}
-	if err := os.Remove(filepath.Join(dir, "moodlemcp", "config.json")); err != nil {
+	if err := os.Remove(filepath.Join(dir, "moodlemcp", "config.last-site")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -77,7 +77,7 @@ func TestSiteFromATokenFile(t *testing.T) {
 	if code, out, errs := runCmd(t, []string{"check", "--allow-private-site"}, e, ""); code != 0 || !strings.Contains(errs, "the site of the token file") {
 		t.Fatalf("the default token file's site: %d %s %s", code, out, errs)
 	}
-	if err := os.Remove(filepath.Join(dir, "moodlemcp", "config.json")); err != nil {
+	if err := os.Remove(filepath.Join(dir, "moodlemcp", "config.last-site")); err != nil {
 		t.Fatal(err)
 	}
 	// A configured token file without a site line: nothing is detected,

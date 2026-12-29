@@ -4,6 +4,34 @@ All notable changes to moodlemcp are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [1.0.7] - 2026-12-29
+
+### Security
+
+- A token could be sent to another Moodle site. 1.0.6 saved the site of
+  every start in the config file, over a `site` that was there. With two
+  sites under one account, a client that passes only `MOODLE_TOKEN`, or a
+  token file without a site line, then sent its token to the site another
+  client had used last. Now moodlemcp never changes `site` in the config
+  file: it keeps the last site in a file of its own (`config.last-site`),
+  and sends only tokens stored for a site there. A client that brings a
+  token without a site gets "no Moodle site" until `MOODLE_URL` or `site`
+  in the config file names it. `login` and `token set` follow the same
+  rule; in 1.0.5 they added a missing `site` to the config file, which
+  such a client then used.
+- The config file's `tokenFile`, when it names no site, is used only for
+  the config file's `site`. Before, a run with another `MOODLE_URL` and no
+  token of its own sent it there. This was so in 1.0.5 too.
+
+If you use more than one Moodle site and ran 1.0.6, check `site` in the
+config file. If a client passed a token without a site, reset that token
+in Moodle (Preferences, Security keys).
+
+### Changed
+
+- `login` and `token set` for another site than the config file's `site`
+  no longer replace it; they say that it stays.
+
 ## [1.0.6] - 2026-12-29
 
 ### Added

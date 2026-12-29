@@ -37,7 +37,7 @@ func TestStartSavesTheSiteWithoutSharingTheConfig(t *testing.T) {
 	a.rememberStart(t.Context())
 	a.cfg.Site = "https://changed.example.org"
 	a.bg.Wait()
-	raw, err := os.ReadFile(cfgPath) //nolint:gosec // the test's own file
+	raw, err := os.ReadFile(c.lastSitePath())
 	if err != nil || !strings.Contains(string(raw), f.URL()) {
 		t.Errorf("the site the start had is not saved: %v %s", err, raw)
 	}
