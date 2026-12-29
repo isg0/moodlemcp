@@ -22,6 +22,7 @@ var readCalls = map[string]string{
 	tools.ToolCourseContents: `{"courseId":12,"detail":"full"}`, tools.ToolAssignments: `{"detail":"full"}`,
 	tools.ToolCalendar: `{"detail":"full"}`, tools.ToolForums: `{"courseId":12,"forumId":32,"detail":"full"}`,
 	tools.ToolForumPosts: `{"discussionId":101,"detail":"full"}`, tools.ToolParticipants: `{"courseId":12,"detail":"full"}`,
+	tools.ToolChoices:    `{"detail":"full"}`,
 	tools.ToolQuizReview: `{"quizId":71,"detail":"full"}`,
 	tools.ToolQuizzes:    `{"detail":"full"}`, tools.ToolResources: `{"detail":"full"}`, tools.ToolGroups: `{"detail":"full"}`,
 	tools.ToolRecordings: `{"detail":"full"}`, tools.ToolGradingQ: `{"detail":"full"}`, tools.ToolNotifications: `{"detail":"full"}`,
@@ -52,6 +53,7 @@ func TestTrimmedAnswersMatchTheirSchemas(t *testing.T) {
 	seedSecondCourse(e.f)
 	e.f.SeedTeacher()
 	e.f.SeedNotes()
+	e.f.SeedChoices()
 	for _, tl := range e.reg.Tools() {
 		if tl.Group != tools.GroupRead && tl.Group != tools.GroupTeach {
 			continue

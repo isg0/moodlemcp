@@ -30,6 +30,7 @@ var toolRuns = map[string][]string{
 	tools.ToolForumPosts:     {`{"discussionId":101}`},
 	tools.ToolParticipants:   {`{"courseId":12}`, `{"course":"ALGO"}`},
 	tools.ToolQuizzes:        {`{}`, `{"courseId":12}`},
+	tools.ToolChoices:        {`{}`},
 	tools.ToolQuizReview:     {`{"quizId":71}`},
 	tools.ToolResources:      {`{}`, `{"courseId":12}`},
 	tools.ToolGroups:         {`{}`, `{"courseId":12}`},
@@ -43,6 +44,7 @@ var toolRuns = map[string][]string{
 	tools.ToolDescribe:       {`{"function":"mod_assign_get_assignments"}`},
 	tools.ToolCallReadOnly:   {`{"function":"mod_assign_get_assignments","arguments":{"courseids":[12]}}`},
 	tools.ToolMarkDone:       {`{"cmid":502}`},
+	tools.ToolChoose:         {`{"cmid":520,"optionIds":[2]}`, `{"cmid":521,"optionIds":[12]}`},
 	tools.ToolSaveSubmission: {`{"assignmentId":61,"text":"My answer"}`},
 	tools.ToolSubmit:         {`{"assignmentId":61}`},
 	tools.ToolForumPost:      {`{"discussionId":101,"message":"Thanks"}`, `{"forumId":32,"courseId":12,"subject":"Group","message":"Who joins?"}`},
@@ -78,6 +80,7 @@ func TestToolsCallOnlyTheirFunctions(t *testing.T) {
 	})
 	e.f.SeedTeacher()
 	e.f.SeedNotes()
+	e.f.SeedChoices()
 	always := map[string]bool{moodle.SiteInfoFunction: true, moodle.BatchFunction: true, moodle.FnActionEvents: true}
 	for _, tl := range e.reg.Tools() {
 		runs, ok := toolRuns[tl.Name]

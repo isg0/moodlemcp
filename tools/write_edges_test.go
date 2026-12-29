@@ -61,6 +61,7 @@ func TestDuplicateWindowEdge(t *testing.T) {
 // each write tool read every function its preview needs.
 var writeSweepCalls = map[string][]string{
 	tools.ToolMarkDone:       {`{"cmid":502}`},
+	tools.ToolChoose:         {`{"cmid":520,"optionIds":[2]}`, `{"cmid":521,"optionIds":[12]}`},
 	tools.ToolSaveSubmission: {`{"assignmentId":61,"text":"My answer"}`},
 	tools.ToolSubmit:         {`{"assignmentId":61}`},
 	tools.ToolForumPost: {`{"discussionId":101,"message":"Thanks"}`,
@@ -92,6 +93,7 @@ func TestEveryWriteSurvivesEachFailedRead(t *testing.T) {
 					continue
 				}
 				e := writeEnv(t)
+				e.f.SeedChoices()
 				e.f.Offer(moodle.BatchFunction, false)
 				e.f.Lock(func() {
 					e.f.Outage = &testmoodle.Outage{Status: 502, Body: page, Functions: []string{fn}}

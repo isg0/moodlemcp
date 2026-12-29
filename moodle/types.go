@@ -525,12 +525,16 @@ type Activity struct {
 	// none): after it the quiz is overdue, though it may stay open
 	// until TimeClose.
 	DueDate int64 `json:"duedate"`
+	// A choice's rules (absent for a user who may not answer it).
+	AllowUpdate   *Bool `json:"allowupdate"`
+	AllowMultiple Bool  `json:"allowmultiple"`
+	LimitAnswers  Bool  `json:"limitanswers"`
 }
 
 // listOf names the list of each *_by_courses function's answer.
 var listOf = map[string]string{
 	FnPages: "pages", FnResources: "resources", FnURLs: "urls", FnFolders: "folders",
-	FnQuizzes: "quizzes", FnBBB: "bigbluebuttonbns",
+	FnQuizzes: "quizzes", FnBBB: "bigbluebuttonbns", FnChoices: "choices",
 }
 
 // Activities decodes a *_by_courses answer.

@@ -14,6 +14,9 @@ follow [Semantic Versioning](https://semver.org/).
   files and online text stay. It checks the assignment's limits first,
   because Moodle drops files over them without saying so. It needs writes
   allowed and a data folder.
+- `moodle_choices` lists choices and group choices (tutorial groups) with
+  their free places and your answer, and `moodle_choose` picks an option
+  or joins a group after a preview.
 - `moodle_quiz_review` goes through a finished quiz attempt question by
   question: your answer, whether it was right, the marks, and the feedback
   and right answer, as far as the quiz shows them.

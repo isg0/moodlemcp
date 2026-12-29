@@ -150,6 +150,7 @@ These are always on.
 | `moodle_forum_posts` | The posts of one discussion |
 | `moodle_course_participants` | Names and roles; e-mail addresses only with `includeContacts`. See below |
 | `moodle_quizzes` | Quizzes with your best grade; `unlimitedAttempts` where the quiz sets no limit |
+| `moodle_choices` | Choices and group choices with their options, places and your answer. See below |
 | `moodle_quiz_review` | One finished attempt, question by question. See below |
 | `moodle_course_resources` | Pages, files, links and folders as activities (one course, or this semester's courses by default), without the files' links (`moodle_course_contents` answers those); a kind the site does not offer says so in `pageError`, `resourceError`, `urlError` or `folderError`; `includePasscode: true` keeps meeting passcodes in links and descriptions |
 | `moodle_my_groups` | Your groups per course of the term (default current) |
@@ -184,6 +185,22 @@ With `moduleId` it answers only the section that holds that activity.
   lists them. A `note` says so, and `since` finds them.
 - A full page of discussions names `nextPage`. With `since`, it does so
   only while the page's last discussion is not older than `since`.
+
+### `moodle_choices`
+
+The choice activities of a course (or of this semester's courses), and the
+group choices of the plugin many sites use for tutorial groups
+(`mod_choicegroup`). Each one names its `state` (`open`, `not_yet_open`,
+`closed` or `restricted`), whether you have `answered`, and its options with
+`taken`, `places`, `free` and `mine`. Without `places` there is no limit.
+
+For a choice, `canChange` and `severalAllowed` give its rules. The group
+choice plugin tells neither these nor its opening times, so for a
+`group_choice` they are missing, and `open` means only that the activity
+is visible to you. Moodle lists no options of a choice that is closed.
+
+`moodle_choose` picks one; see [Choose an option or
+group](#choose-an-option-or-group).
 
 ### `moodle_quiz_review`
 
@@ -489,6 +506,8 @@ cut, with the bytes left out in `omittedBytes` and a `note`.
 Only with writes allowed:
 
 - `moodle_mark_activity_done`
+- `moodle_choose` (an option or a group; see [Choose an option or
+  group](#choose-an-option-or-group))
 - `moodle_save_submission` (online text)
 - `moodle_save_submission_files` (files from the data folder; see
   [Hand in files](#hand-in-files))
@@ -537,6 +556,21 @@ Saving is not always handing in: with a separate hand-in step the files
 stay a draft until `moodle_submit_assignment`; without one, the preview
 warns that saving hands them in.
 
+### Choose an option or group
+
+`moodle_choose` takes the `cmid` of an activity from `moodle_choices` and
+the `optionIds` you want. They are your whole answer: an option you had and
+do not name is given up, and the preview says so, because someone else may
+take that place at once. It refuses a full option, a closed choice and a
+second answer where the choice takes none. Places are first come, first
+served, so an option can fill up between the preview and your yes; then
+nothing changes and you are told.
+
+In a group choice this changes your group in the course. Whether you can
+switch again later is up to the course, and Moodle does not tell
+beforehand. Afterwards the tool reads the options again and reports
+`yourAnswer`.
+
 ## Removed tools
 
 | Removed | Use instead |
@@ -568,8 +602,8 @@ required unless marked; `detail` is `concise` or `full`.
 | `moodle_forum_discussions` | `courseId` or `course` (its forums), or `forumId` or `forum: "announcements"` (with the course) for discussions; `page`, `perPage` (default 20, at most 50), `unread`, `since`, `detail` |
 | `moodle_forum_posts` | `discussionId`, `detail` |
 | `moodle_course_participants` | `courseId` or `course`, `roles`, `detail`, `includeContacts` |
-| `moodle_quizzes`, `moodle_recordings` | `courseId` or `course`, `detail` |
-| `moodle_quiz_review` | `quizId`*, `attempt`, `only` (`mistakes`), `detail` |
+| `moodle_quizzes`, `moodle_recordings`, `moodle_choices` | `courseId` or `course`, `detail` |
+| `moodle_quiz_review` | `quizId` (required), `attempt`, `only` (`mistakes`), `detail` |
 | `moodle_course_resources` | `courseId` or `course`, `kinds`, `includePasscode`, `term`, `termFrom`, `termTo`, `detail` |
 | `moodle_notifications` | `unread`, `since`, `limit`, `detail` |
 | `moodle_grading_queue` | `courseId` or `course`, `groupId` or `group`, `term`, `termFrom`, `termTo`, `detail` |
@@ -580,6 +614,7 @@ required unless marked; `detail` is `concise` or `full`.
 | `moodle_describe_function` | `function` |
 | `moodle_call_readonly` | `function`, `arguments` |
 | `moodle_mark_activity_done` | `cmid`, `done`, `confirm` |
+| `moodle_choose` | `cmid` and `optionIds` (required), `confirm` |
 | `moodle_save_submission` | `assignmentId`, `text`, `confirm` |
 | `moodle_save_submission_files` | `assignmentId`, `files`, `remove`, `confirm` |
 | `moodle_submit_assignment` | `assignmentId`, `confirm` |

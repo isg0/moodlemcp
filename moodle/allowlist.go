@@ -99,7 +99,8 @@ var readOnlyFunctions = map[string]bool{
 	"mod_quiz_get_user_quiz_attempts":                             true,
 	"mod_quiz_get_quiz_access_information":                        true,
 	"mod_quiz_get_quiz_feedback_for_grade":                        true,
-	"mod_choice_get_choices_by_courses":                           true,
+	FnChoices:                                                     true,
+	FnChoiceOptions:                                               true,
 	"mod_feedback_get_feedbacks_by_courses":                       true,
 	"mod_lesson_get_lessons_by_courses":                           true,
 	"mod_glossary_get_glossaries_by_courses":                      true,
@@ -131,6 +132,7 @@ var deniedFunctions = map[string]string{
 	"mod_lti_get_tool_launch_data":                  "signed launch parameters",
 	"mod_quiz_get_attempt_data":                     "may record the attempt as viewed",
 	FnQuizReview:                                    "each question as raw HTML; moodle_quiz_review gives it as text",
+	FnGroupChoiceOptions:                            "takes any user's id; moodle_choices asks for the user's own answer only",
 	"mod_lesson_get_page_data":                      "may record progress",
 	"mod_assign_get_user_flags":                     "teacher data",
 	"mod_assign_get_grades":                         "every student's grades (teacher data)",
@@ -223,6 +225,8 @@ var writeFunctions = map[string]string{
 	FnSubmitForGrading:   "hands the user's assignment submission in for grading (final on most sites)",
 	FnAddPost:            "replies to a forum post under the user's name",
 	FnAddDiscussion:      "starts a forum discussion under the user's name",
+	FnSubmitChoice:       "answers a choice activity for the user, in place of an earlier answer",
+	FnSubmitGroupChoice:  "puts the user into a group of a group choice, in place of an earlier one",
 }
 
 // ErrNotWritable refuses a function outside the write allowlist.

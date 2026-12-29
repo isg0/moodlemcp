@@ -487,6 +487,7 @@ name only, live, never stored:
 | `moodle_forum_posts` | The posts of one discussion |
 | `moodle_course_participants` | Names and roles only |
 | `moodle_quizzes` | Quizzes with your best grade |
+| `moodle_choices` | Choices and group choices (tutorial groups): options, taken and free places, your answer, whether they are open |
 | `moodle_quiz_review` | A finished quiz attempt, question by question: your answer, right or wrong, marks and feedback, as far as the quiz shows them |
 | `moodle_course_resources` | Pages, files, links and folders as activities |
 | `moodle_my_groups` | Your groups per course of the term |
@@ -515,6 +516,7 @@ function the token may call with `detail: "full"` or a `filter`).
 any allowlisted read-only function.
 
 **Write tools** (only with writes allowed): `moodle_mark_activity_done`,
+`moodle_choose` (an option or a tutorial group),
 `moodle_save_submission` (online text), `moodle_save_submission_files`
 (files from your data folder), `moodle_submit_assignment` and
 `moodle_forum_post` (never in the announcements forum). Each shows a

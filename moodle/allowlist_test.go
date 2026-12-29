@@ -29,7 +29,7 @@ func TestAllowlistAccessorsHandOutCopies(t *testing.T) {
 	}
 
 	writes := moodle.WriteNames()
-	if !slices.IsSorted(writes) || len(writes) != 5 {
+	if !slices.IsSorted(writes) || len(writes) != 7 {
 		t.Fatalf("WriteNames = %v", writes)
 	}
 	for _, fn := range writes {

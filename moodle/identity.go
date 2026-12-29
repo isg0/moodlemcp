@@ -50,31 +50,34 @@ func mismatchError(function string) error {
 // it in the function's return structure); listAnswer marks a function
 // that answers with a JSON list.
 var signature = map[string]string{
-	FnGradeItems:       "usergrades",
-	FnCourseGrades:     "grades",
-	FnQuizBestGrade:    "hasgrade",
-	FnBBBRecordings:    "status",
-	FnUserGroups:       "groups",
-	FnActivityGroups:   "groups",
-	FnQuizAttempts:     "attempts",
-	FnQuizAttemptsOld:  "attempts",
-	FnQuizReview:       "questions",
-	FnUpdatesSince:     "instances",
-	FnDiscussions:      "discussions",
-	FnPosts:            "posts",
-	FnCalendarEvents:   "events",
-	FnActionEvents:     "events",
-	FnAssignments:      "courses",
-	FnCourseModule:     "cm",
-	FnModuleByInstance: "cm",
-	FnPages:            "pages",
-	FnResources:        "resources",
-	FnURLs:             "urls",
-	FnFolders:          "folders",
-	FnQuizzes:          "quizzes",
-	FnBBB:              "bigbluebuttonbns",
-	FnMobileConfig:     "settings",
-	FnNotifications:    "notifications",
+	FnGradeItems:         "usergrades",
+	FnCourseGrades:       "grades",
+	FnQuizBestGrade:      "hasgrade",
+	FnBBBRecordings:      "status",
+	FnUserGroups:         "groups",
+	FnActivityGroups:     "groups",
+	FnQuizAttempts:       "attempts",
+	FnQuizAttemptsOld:    "attempts",
+	FnQuizReview:         "questions",
+	FnUpdatesSince:       "instances",
+	FnDiscussions:        "discussions",
+	FnPosts:              "posts",
+	FnCalendarEvents:     "events",
+	FnActionEvents:       "events",
+	FnAssignments:        "courses",
+	FnCourseModule:       "cm",
+	FnModuleByInstance:   "cm",
+	FnPages:              "pages",
+	FnResources:          "resources",
+	FnURLs:               "urls",
+	FnFolders:            "folders",
+	FnQuizzes:            "quizzes",
+	FnBBB:                "bigbluebuttonbns",
+	FnMobileConfig:       "settings",
+	FnChoices:            "choices",
+	FnChoiceOptions:      "options",
+	FnGroupChoiceOptions: "options",
+	FnNotifications:      "notifications",
 }
 
 var listAnswer = map[string]bool{
@@ -184,7 +187,7 @@ func checkAnswer(r Req, raw json.RawMessage, userID int64) verdict {
 				c.same(id, a.Course)
 			}
 		}
-	case FnPages, FnResources, FnURLs, FnFolders, FnQuizzes, FnBBB:
+	case FnPages, FnResources, FnURLs, FnFolders, FnQuizzes, FnBBB, FnChoices:
 		in := idSet(p, "courseids")
 		for _, a := range obj.activities(r.Function) {
 			c.member(in, a.Course)
@@ -246,6 +249,7 @@ type idView struct {
 	Folders   []idItem `json:"folders"`
 	Quizzes   []idItem `json:"quizzes"`
 	BBB       []idItem `json:"bigbluebuttonbns"`
+	Choices   []idItem `json:"choices"`
 }
 
 // activities is the list of a *_by_courses answer.
@@ -261,6 +265,8 @@ func (v *idView) activities(function string) []idItem {
 		return v.Folders
 	case FnQuizzes:
 		return v.Quizzes
+	case FnChoices:
+		return v.Choices
 	}
 	return v.BBB
 }
@@ -317,7 +323,7 @@ func decodeIDs(t []byte, out any) bool {
 func comparesIDs(r Req) bool {
 	switch r.Function {
 	case FnSubmissionStatus, FnGradeItems, FnCourseModule, FnModuleByInstance, FnAssignments, FnForums,
-		FnPages, FnResources, FnURLs, FnFolders, FnQuizzes, FnBBB, FnQuizAttempts, FnQuizAttemptsOld, FnPosts,
+		FnPages, FnResources, FnURLs, FnFolders, FnQuizzes, FnBBB, FnChoices, FnQuizAttempts, FnQuizAttemptsOld, FnPosts,
 		FnUserGroups, FnCourseProfiles, FnUserByField:
 		return true
 	case FnContents:

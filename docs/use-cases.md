@@ -135,6 +135,7 @@ call fails. The other tools fail as a whole.
 | What is overdue? | `moodle_due` (`overdue`; looks back `overdueDays`, default 14) | same | 4 |
 | Which quizzes are open, and did I attempt them? | `moodle_due` (kind `quiz`, status `not_attempted`, `in_progress` or `attempted`) | same (`mod_quiz_get_user_quiz_attempts`, or `mod_quiz_get_user_attempts` on older sites) | 4 |
 | What did I get wrong in a quiz? | `moodle_quiz_review` (`quizId`, `only: "mistakes"`) | site info, course module, users_courses, batch [attempts, quizzes], `mod_quiz_get_attempt_review` | 5 |
+| Which tutorial groups still have places? | `moodle_choices` | site info, users_courses, batch [choices, contents per course], batch [options per choice] | 4 |
 | When is my next deadline? | `moodle_overview` (`next[0]`) or `moodle_due` | same | 4 |
 | When is my next exam? | `moodle_calendar_events` (course events such as "Exam ...") | site info, users_courses, calendar events | 3 |
 | How many points do I have, per course? | `moodle_grade_summary` | site info, users_courses, batch [grade items ×courses] (and batch [assignments, quizzes] when the course hides the range column) | 3 (4) |
@@ -282,6 +283,7 @@ nothing; the second call with the confirmation sends it.
 | Question | Tool | Preview warns when |
 | --- | --- | --- |
 | Mark this activity as done | `moodle_mark_activity_done` | |
+| Put me into the Tuesday tutorial | `moodle_choose` | a place you give up; the group changes in the course; the answer is final |
 | Save my answer to sheet 5 | `moodle_save_submission` | the assignment has no separate hand-in step: saving hands the text in |
 | Put sheet5.pdf into my submission | `moodle_save_submission_files` | saving hands the files in at once; a saved file is replaced or leaves; it is a group submission; the assignment's limits could not be checked |
 | Hand in sheet 5 | `moodle_submit_assignment` | always: handing in is final on most sites |

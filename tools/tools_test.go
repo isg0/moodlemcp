@@ -377,7 +377,7 @@ func TestDiscovery(t *testing.T) {
 	e := newEnv(t)
 	v := e.ok(tools.ToolListFunctions, `{}`)
 	tot := obj(v["byAccess"])
-	if tot["write"] != float64(5) || tot["denied"] == nil || tot["read"] == nil {
+	if tot["write"] != float64(7) || tot["denied"] == nil || tot["read"] == nil {
 		t.Errorf("byAccess: %v", tot)
 	}
 	v = e.ok(tools.ToolListFunctions, `{"filter":"forum","access":"write"}`)

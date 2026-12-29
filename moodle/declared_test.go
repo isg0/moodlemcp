@@ -95,8 +95,16 @@ var declared = map[string][]string{
 		"attempt.timefinish", "attempt.sumgrades", "additionaldata", "additionaldata.id", "additionaldata.content", "questions", "questions.slot",
 		"questions.type", "questions.questionnumber", "questions.html", "questions.state", "questions.status", "questions.mark",
 		"questions.maxmark", "questions.responsefileareas", "questions.responsefileareas.files", "questions.responsefileareas.files.filename"},
-	FnListParticipants: {"fullname", "submitted", "requiregrading", "grantedextension", "submissionstatus", "groupname"},
-	FnCourseProfiles:   {"id", "roles", "roles.shortname"},
+	FnChoices: {"choices", "choices.id", "choices.coursemodule", "choices.course", "choices.name", "choices.intro", "choices.timeopen",
+		"choices.timeclose", "choices.allowupdate", "choices.allowmultiple", "choices.limitanswers"},
+	FnChoiceOptions: {"options", "options.id", "options.text", "options.maxanswers", "options.countanswers", "options.checked", "options.disabled"},
+	// The plugin mod_choicegroup, classes/external.php of its main branch.
+	FnGroupChoiceOptions: {"options", "options.id", "options.groupid", "options.name", "options.maxanswers", "options.countanswers",
+		"options.checked", "options.disabled"},
+	FnSubmitChoice:      {"answers", "warnings"},
+	FnSubmitGroupChoice: {"status", "warnings"},
+	FnListParticipants:  {"fullname", "submitted", "requiregrading", "grantedextension", "submissionstatus", "groupname"},
+	FnCourseProfiles:    {"id", "roles", "roles.shortname"},
 	// The *_by_courses functions share the standard course module fields.
 	FnPages:     {"pages", "pages.id", "pages.coursemodule", "pages.course", "pages.name", "pages.intro", "pages.content", "pages.timemodified"},
 	FnResources: {"resources", "resources.id", "resources.coursemodule", "resources.course", "resources.name", "resources.intro", "resources.timemodified"},
@@ -211,6 +219,12 @@ func TestDecodedFieldsAreDeclared(t *testing.T) {
 			if !slices.Contains(declared[fn], field) {
 				t.Errorf("%s: the code decodes %q, which Moodle does not declare", fn, field)
 			}
+		}
+	}
+	// ChoiceOption serves both kinds of choice.
+	for _, field := range decodedFields(reflect.TypeFor[ChoiceOption](), "options.") {
+		if !slices.Contains(declared[FnChoiceOptions], field) && !slices.Contains(declared[FnGroupChoiceOptions], field) {
+			t.Errorf("ChoiceOption decodes %q, which neither function declares", field)
 		}
 	}
 	// Activity serves every *_by_courses function: each of its fields

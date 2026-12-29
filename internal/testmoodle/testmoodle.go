@@ -149,6 +149,9 @@ type Fake struct {
 	Updates map[int64][]map[string]any
 	// QuizAttempts are the user's attempts per quiz id.
 	QuizAttempts map[int64][]map[string]any
+	// Choices are the choices and group choices by course module; the
+	// instance id is the course module's plus 1000 (SeedChoices).
+	Choices map[int64]*ChoiceData
 	// QuizReviews are the reviews per attempt id (grade, additionaldata,
 	// questions); a finished attempt without one is not shown (noreview).
 	QuizReviews map[int64]map[string]any
