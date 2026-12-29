@@ -1,6 +1,6 @@
 {
   "name": "moodlemcp",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "Live access to your own Moodle through the Moodle web service; read-only unless you allow writes. Sign in by asking \"log me in to Moodle\".",
   "mcpServers": {
     "moodle": {
