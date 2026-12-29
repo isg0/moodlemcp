@@ -78,7 +78,10 @@ func TestSaveFiles(t *testing.T) {
 		t.Error("a preview uploaded a file")
 	}
 	raw, _ := json.Marshal(p.Preview)
-	for _, want := range []string{"Sheet 1", "Replaces the saved sheet1.pdf.", `"name":"main.go"`, `"action":"kept"`, `"from":"code.zip"`, `"action":"new"`} {
+	if strings.Contains(string(raw), "filesRemoved") {
+		t.Errorf("the preview names removed files, but none go: %s", raw)
+	}
+	for _, want := range []string{"Sheet 1", `"onlineText":"stays as it is"`, "Replaces the saved sheet1.pdf.", `"name":"main.go"`, `"action":"kept"`, `"from":"code.zip"`, `"action":"new"`} {
 		if !strings.Contains(string(raw), want) {
 			t.Errorf("the preview does not say %s: %s", want, raw)
 		}
@@ -122,7 +125,12 @@ func TestSaveFilesRemove(t *testing.T) {
 	e, _ := handInEnv(t, map[string]string{"maxfilesubmissions": "2"}, "", draft("a.pdf", "a"), draft("b.pdf", "b"))
 	e.fails(tools.ToolSaveFiles, `{"assignmentId":61,"files":["code.zip"]}`, "saved now: a.pdf, b.pdf")
 	e.fails(tools.ToolSaveFiles, `{"assignmentId":61,"files":["code.zip"],"remove":["c.pdf"]}`, `"c.pdf" is not among`)
-	if a := e.confirmed(tools.ToolSaveFiles, `{"assignmentId":61,"files":["code.zip"],"remove":["a.pdf"]}`); a.Err != "" {
+	args := `{"assignmentId":61,"files":["code.zip"],"remove":["a.pdf"]}`
+	raw, _ := json.Marshal(e.preview(tools.ToolSaveFiles, args, tools.Confirm{}).Preview.Details)
+	if s := string(raw); !strings.Contains(s, `"filesRemoved":["a.pdf"]`) || strings.Contains(s, "onlineText") {
+		t.Errorf("the preview's details: %s", s)
+	}
+	if a := e.confirmed(tools.ToolSaveFiles, args); a.Err != "" {
 		t.Fatal(a.Err)
 	}
 	if files, _ := e.saved(); !slices.Equal(files, []string{"/b.pdf=b", "/code.zip=PK code"}) {
@@ -161,6 +169,8 @@ func TestSaveFilesRefusals(t *testing.T) {
 	}
 	e.fails(tools.ToolSaveFiles, `{"assignmentId":62,"files":["code.zip"]}`, "already handed in")
 	e.fails(tools.ToolSaveFiles, `{"assignmentId":4711,"files":["code.zip"]}`, "invalidrecord")
+	e.fails(tools.ToolSaveFiles, `{"assignmentId":0,"files":["code.zip"]}`, "positive")
+	e.fails(tools.ToolSaveFiles, `{"assignmentId":1,"files":["code.zip"]}`, "invalidrecord")
 	e.pol.Courses = []int64{testmoodle.CourseDB}
 	e.fails(tools.ToolSaveFiles, `{"assignmentId":61,"files":["code.zip"]}`, "not part")
 	if writes(e) != 0 || e.f.Uploads != 0 {
@@ -179,6 +189,13 @@ func TestSaveFilesKeepsTextWithImages(t *testing.T) {
 func TestSaveFilesWithoutFilePart(t *testing.T) {
 	t.Parallel()
 	e, _ := handInEnv(t, nil, "")
+	e.fails(tools.ToolSaveFiles, handInArgs, "takes no files")
+	// Without readable settings the submission's own parts tell.
+	e.f.Lock(func() {
+		delete(e.f.Assignments[testmoodle.CourseAlgo][0], "configs")
+		sub := e.f.Status[61]["lastattempt"].(map[string]any)["submission"].(map[string]any)
+		sub["plugins"] = sub["plugins"].([]map[string]any)[:1] // the online text
+	})
 	e.fails(tools.ToolSaveFiles, handInArgs, "takes no files")
 }
 
@@ -322,6 +339,11 @@ func TestSaveFilesChangedMeanwhile(t *testing.T) {
 	for name, change := range map[string]func(e *env){
 		"another file": func(e *env) { e.f.SeedSubmission(61, twenty, "text", draft("a.txt", "a"), draft("b.txt", "b")) },
 		"other text":   func(e *env) { e.f.SeedSubmission(61, twenty, "new text", draft("a.txt", "a")) },
+		"saved again": func(e *env) {
+			e.f.Lock(func() {
+				e.f.Status[61]["lastattempt"].(map[string]any)["submission"].(map[string]any)["timemodified"] = testmoodle.Now
+			})
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -335,6 +357,14 @@ func TestSaveFilesChangedMeanwhile(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Files of just the most bytes the assignment takes are fine, saved ones
+// and new ones.
+func TestSaveFilesAtTheLimit(t *testing.T) {
+	t.Parallel()
+	e, _ := handInEnv(t, map[string]string{"maxfilesubmissions": "20", "maxsubmissionsizebytes": "7"}, "", draft("kept.txt", "7 bytes"))
+	e.preview(tools.ToolSaveFiles, `{"assignmentId":61,"files":["code.zip"]}`, tools.Confirm{})
 }
 
 // A saved file over a limit lowered since would be dropped by Moodle.

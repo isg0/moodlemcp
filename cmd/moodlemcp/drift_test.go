@@ -52,6 +52,9 @@ func TestCheckReportsAnUpdate(t *testing.T) {
 	if !strings.Contains(out, "before it: "+testmoodle.Line45.Release+"\n") || !strings.Contains(out, "the function "+moodle.FnBBB+" is gone") {
 		t.Errorf("check after the update:\n%s", out)
 	}
+	if raw, err := os.ReadFile(record); err != nil || !bytes.Contains(raw, []byte(testmoodle.Line53.Release)) { //nolint:gosec // the test's own file
+		t.Errorf("the record does not hold the new version (%v)", err)
+	}
 	if err := os.WriteFile(record, bytes.Repeat([]byte("x"), maxDriftFile+1), 0o600); err != nil {
 		t.Fatal(err)
 	}

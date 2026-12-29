@@ -526,3 +526,15 @@ datadir/datadir.go CONDITIONALS_NEGATION 11 2eed8d9587a07c2f9968fa22bb38a8a9bc21
 datadir/folder.go CONDITIONALS_NEGATION 29 2b81096ea253d90813c05fdeb2b7164057c8b816b5e6cb8bc2b00703717f5db3 gremlins does not run a package variable; TestCaseIsIgnoredWhereTheSystemDoes fails with it
 datadir/folder.go CONDITIONALS_NEGATION 58 2b81096ea253d90813c05fdeb2b7164057c8b816b5e6cb8bc2b00703717f5db3 gremlins does not run a package variable; TestCaseIsIgnoredWhereTheSystemDoes fails with it
 doctext/pdffont.go CONDITIONALS_BOUNDARY 64 ca120298dd11ec5e79f9ac52511ceb4820c3fcddfdc75b42082fe676f489d362 gremlins does not run this case clause; TestGlyphNameOverATilde fails with it
+drift/drift.go CONDITIONALS_BOUNDARY 56 59cb796b25d553d634354238f767164235ef4d96fcef69bc54400c1bcdc79a09 site is a map key, so it never equals oldest
+drift/drift.go CONDITIONALS_BOUNDARY 66 410df4a205fb9d49fd53dcfbe3494164e6f1ce27346684bf28e37d8632888107 with as many answers on both sides either evidence is as good (judgment call)
+tools/drift.go CONDITIONALS_BOUNDARY 33 5535547fcd634aae1902fa376c466178812903d2dcf5f5cc5f47bf8c26bec5a3 an empty answer is no JSON, so the watch would leave it out too
+tools/drift.go CONDITIONALS_BOUNDARY 19 2e2a8f4e4188e1ac2ca80c953c02b005f781a32203f94f268c3842727267bb01 without lost functions there is nothing to leave out
+tools/handin.go CONDITIONALS_NEGATION 15 b9531e475d5a925123729d1749e3018a3d11a1f01f0975646339c419a3cd6f4c gremlins does not run this condition; TestSaveFilesFirstTimeSettings fails with it
+tools/handin.go CONDITIONALS_BOUNDARY 50 b9531e475d5a925123729d1749e3018a3d11a1f01f0975646339c419a3cd6f4c gremlins does not run this condition; TestSaveFilesFirstTimeSettings fails with it
+tools/handin.go CONDITIONALS_NEGATION 50 b9531e475d5a925123729d1749e3018a3d11a1f01f0975646339c419a3cd6f4c gremlins does not run this condition; TestSaveFilesFirstTimeSettings fails with it
+tools/handin.go CONDITIONALS_NEGATION 106 b9531e475d5a925123729d1749e3018a3d11a1f01f0975646339c419a3cd6f4c gremlins does not run this condition; TestSaveFiles fails with it
+tools/handin.go CONDITIONALS_BOUNDARY 10 50effbaca610e08ec34c9d736ef39598582face7caa6f1f850cd575f28ec06fd gremlins does not run this case clause; TestSaveFilesLargest fails with it
+tools/handin.go CONDITIONALS_NEGATION 10 50effbaca610e08ec34c9d736ef39598582face7caa6f1f850cd575f28ec06fd gremlins does not run this case clause; TestSaveFiles fails with it
+cmd/moodlemcp/main.go ARITHMETIC_BASE 72 8b6ef63f69b4f37647758744ef9bc74c315cc308b6035a2b4d4f3626b692066d 0 is netguard's default timeout, 15 s instead of 10; the line asks GitHub, which no test does (judgment call)
+tools/quizreview.go CONDITIONALS_BOUNDARY 15 8c4b41a395edf20e385d3ad6b3000bafa2f659139c7f19a04705865a403e7fe4 a quiz numbers a user's attempts from 1, each once: never equal

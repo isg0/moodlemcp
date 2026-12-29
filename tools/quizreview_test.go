@@ -18,7 +18,7 @@ func TestQuizReview(t *testing.T) {
 	e := newEnv(t)
 	e.conforms(tools.ToolQuizReview, `{"quizId":71}`)
 	v := e.ok(tools.ToolQuizReview, `{"quizId":71}`)
-	if v["grade"] != 7.5 || v["feedback"] != "Well done" || v["attempt"] != 1.0 || v["maxGrade"] == nil || v["finished"] == nil || v["note"] != nil {
+	if v["grade"] != 7.5 || v["feedback"] != "Well done" || v["attempt"] != 1.0 || v["maxGrade"] != 10.0 || v["finished"] == nil || v["note"] != nil {
 		t.Errorf("review: %v", v)
 	}
 	qs := items(v, "questions")
@@ -53,6 +53,8 @@ func TestQuizReviewAttempts(t *testing.T) {
 	e.fails(tools.ToolQuizReview, `{"quizId":71}`, "does not show this attempt's review now") // the latest finished: 2
 	e.fails(tools.ToolQuizReview, `{"quizId":71,"attempt":3}`, "attempt 3 is not finished")
 	e.fails(tools.ToolQuizReview, `{"quizId":71,"attempt":4}`, "no attempt 4")
+	e.fails(tools.ToolQuizReview, `{"quizId":0}`, "positive")
+	e.fails(tools.ToolQuizReview, `{"quizId":1}`, "invalidrecord") // a valid id, of no quiz
 	e.f.Lock(func() { e.f.QuizAttempts[71] = nil })
 	e.fails(tools.ToolQuizReview, `{"quizId":71}`, "no finished attempt")
 	e.f.Offer(moodle.FnQuizReview, false)
@@ -77,6 +79,7 @@ func TestQuizReviewHiddenResults(t *testing.T) {
 			testmoodle.ReviewQuestion(4, "numerical", "x", "", map[string]any{"mark": "0,50", "maxmark": 1}),
 			testmoodle.ReviewQuestion(5, "numerical", "x", "", map[string]any{"mark": "1,00", "maxmark": 1}),
 			testmoodle.ReviewQuestion(6, "essay", "x", "", map[string]any{"state": "needsgrading", "mark": nil, "maxmark": 1}),
+			testmoodle.ReviewQuestion(7, "numerical", "x", "", map[string]any{"mark": "0,00", "maxmark": 0}), // counts for nothing
 		}}
 	})
 	v := e.ok(tools.ToolQuizReview, `{"quizId":71}`)
@@ -85,7 +88,7 @@ func TestQuizReviewHiddenResults(t *testing.T) {
 	for _, q := range qs {
 		got = append(got, q["result"])
 	}
-	if want := []any{nil, nil, "wrong", "partial", "right", "ungraded"}; len(got) != 6 || strings.TrimSpace(sprint(got)) != sprint(want) {
+	if want := []any{nil, nil, "wrong", "partial", "right", "ungraded", nil}; len(got) != 7 || strings.TrimSpace(sprint(got)) != sprint(want) {
 		t.Errorf("results %v, want %v", got, want)
 	}
 	if v["grade"] != nil || !strings.Contains(v["note"].(string), "does not show for every question") {
@@ -97,7 +100,7 @@ func TestQuizReviewHiddenResults(t *testing.T) {
 	if q := items(e.ok(tools.ToolQuizReview, `{"quizId":71,"detail":"full"}`), "questions")[1]; q["truncated"] != nil {
 		t.Error("detail full cut the essay")
 	}
-	if v := e.ok(tools.ToolQuizReview, `{"quizId":71,"only":"mistakes"}`); len(items(v, "questions")) != 3 || v["omitted"] != 3.0 {
+	if v := e.ok(tools.ToolQuizReview, `{"quizId":71,"only":"mistakes"}`); len(items(v, "questions")) != 4 || v["omitted"] != 3.0 {
 		t.Errorf("mistakes keep the questions with an unknown result: %v", v)
 	}
 }

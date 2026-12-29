@@ -92,6 +92,21 @@ func TestDriftNote(t *testing.T) {
 	}
 }
 
+// TestDriftField: a tool's schema names the field only where a watch may
+// fill it.
+func TestDriftField(t *testing.T) {
+	t.Parallel()
+	for want, e := range map[bool]*env{true: driftEnv(t), false: newEnv(t)} {
+		tool, ok := e.reg.Lookup(tools.ToolMyCourses)
+		if !ok {
+			t.Fatal("no tool")
+		}
+		if _, got := obj(tool.OutputSchema["properties"])["drift"]; got != want {
+			t.Errorf("with a watch %t: the schema has the field: %t", want, got)
+		}
+	}
+}
+
 func TestDriftText(t *testing.T) {
 	t.Parallel()
 	rep := drift.Report{Release: "5.3 (Build: 1)", Since: "2026-12-04", Before: "4.5", Changes: []drift.Change{{Function: "f", Field: "a.b", Was: "a number", Now: "text"}}}

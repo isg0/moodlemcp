@@ -117,6 +117,9 @@ func TestOneHelpScreen(t *testing.T) {
 	if code != 2 || !strings.Contains(errs, "moodlemcp help") {
 		t.Errorf("unknown flag: %d %q", code, errs)
 	}
+	if code, _, errs := runCmd(t, []string{"serve", "--releases"}, nil, ""); code != 2 || !strings.Contains(errs, "releases") {
+		t.Errorf("a flag of check given to serve: %d %q", code, errs)
+	}
 	if code, out, _ := runCmd(t, []string{"version"}, nil, ""); code != 0 || !strings.HasPrefix(out, "moodlemcp ") {
 		t.Errorf("version: %d %q", code, out)
 	}

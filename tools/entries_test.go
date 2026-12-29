@@ -58,6 +58,14 @@ func TestGlossaryEntries(t *testing.T) {
 	e.fails(tools.ToolEntries, `{"cmid":502}`, "neither a glossary nor a wiki")
 	e.fails(tools.ToolEntries, `{"cmid":530,"query":"a b"}`, "query")
 	e.fails(tools.ToolEntries, `{"cmid":0}`, "positive")
+	e.fails(tools.ToolEntries, `{"cmid":1}`, "invalidrecord") // a valid id, of no activity
+	// Entries Moodle counts but does not send: no page to go on from.
+	e.f.Lock(func() {
+		e.f.Override[moodle.FnGlossaryEntries] = map[string]any{"count": 3, "entries": []any{}, "ratinginfo": map[string]any{}, "warnings": []any{}}
+	})
+	if v = e.ok(tools.ToolEntries, `{"cmid":530}`); v["note"] != nil || v["truncated"] != nil {
+		t.Errorf("an empty page: %v", v)
+	}
 	e.pol.Courses = []int64{testmoodle.CourseDB}
 	e.fails(tools.ToolEntries, `{"cmid":530}`, "not part")
 }
@@ -116,13 +124,13 @@ func TestWikiPages(t *testing.T) {
 		t.Errorf("by words: %v", v)
 	}
 	e.f.Lock(func() {
-		sets := e.f.Wikis[831]
+		sets := e.f.Wikis[831][:3] // without the other person's own wiki
 		for i := range 25 {
 			sets = append(sets, testmoodle.WikiSet{ID: int64(100 + i), Group: int64(300 + i), Pages: []map[string]any{testmoodle.WikiPage(int64(500+i), "P", "x", true)}})
 		}
 		e.f.Wikis[831] = sets
 	})
-	if v := e.ok(tools.ToolEntries, `{"cmid":531}`); v["truncated"] != true || !strings.Contains(v["note"].(string), "7 more group wikis were not read") {
+	if v := e.ok(tools.ToolEntries, `{"cmid":531}`); v["truncated"] != true || v["note"] != "7 more group wikis were not read. More: from 20." {
 		t.Errorf("many groups: %v", v["note"])
 	}
 }
@@ -157,7 +165,8 @@ func TestSearchFindsEntries(t *testing.T) {
 		mods = append(mods, map[string]any{"id": 950, "name": "Hidden", "instance": 830, "modname": "glossary", "uservisible": false})
 		secs[len(secs)-1]["modules"] = mods
 	})
-	if v := e.ok(tools.ToolSearch, `{"query":"heap","kinds":["entry"]}`); v["entriesOmitted"] != 2.0 || !strings.Contains(v["note"].(string), "2 glossaries and wikis were not searched") {
-		t.Errorf("many glossaries: %v %v", v["entriesOmitted"], v["note"])
+	// Two of the 22 are left out; the 19 glossaries read have two matches each, the wiki none.
+	if v := e.ok(tools.ToolSearch, `{"query":"heap","kinds":["entry"]}`); v["entriesOmitted"] != 2.0 || v["found"] != 38.0 || !strings.Contains(v["note"].(string), "2 glossaries and wikis were not searched") {
+		t.Errorf("many glossaries: %v omitted, %v found, %v", v["entriesOmitted"], v["found"], v["note"])
 	}
 }
