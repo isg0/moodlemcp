@@ -214,8 +214,11 @@ run_age() {
 # and its test files only gained files; a pair whose mutants were all
 # found, or whose survivors are listed in devtools/mutation/equivalent.txt,
 # is not run again, nor a pair with survivors until a test file is added.
-# MUTATION_FRESH=1 drops the ledger's results of the packages first. The
-# logs and each package's open survivors (<pkg>.report) go to
+# MUTATION_FRESH=1 drops the ledger's results of the packages first.
+# MUTATION_SINCE names a commit or branch: only mutants on lines changed
+# since then are tested. That misses old lines a change left untested, so
+# its results go to a ledger and reports of their own (since-<commit>-*).
+# The logs and each package's open survivors (<pkg>.report) go to
 # .cache/mutation/.
 # mutant_cwd prints the working directory of process $1: from /proc on
 # Linux, from lsof elsewhere; nothing when neither tells.
@@ -238,11 +241,21 @@ run_mutation() {
 	step "mutation: gremlins over $pkgs ($workers at once, runs of up to $chunk mutants)"
 	mkdir -p "$mut"
 	ledger="$mut/mutledger"
+	since=""
+	if [ -n "${MUTATION_SINCE:-}" ]; then
+		base=$(git rev-parse --verify --quiet "$MUTATION_SINCE^{commit}") || {
+			echo "mutation: MUTATION_SINCE=$MUTATION_SINCE names no commit" >&2
+			return 1
+		}
+		since="since-$(printf '%.12s' "$base")-"
+		echo "mutation: only lines changed since $MUTATION_SINCE"
+	fi
+	results="$mut/${since}ledger.json"
 	go build -o "$ledger" ./internal/mutledger || return 1
 	gremlins() {
 		# -p=2: each worker's go test compiles two packages at a time, so
 		# the workers do not run out of memory together.
-		GOFLAGS="${GOFLAGS:+$GOFLAGS }-p=2" go tool -modfile="$root/devtools/mutation/go.mod" gremlins unleash "$@" </dev/null
+		GOFLAGS="${GOFLAGS:+$GOFLAGS }-p=2" go tool -modfile="$root/devtools/mutation/go.mod" gremlins unleash ${since:+--diff "$base"} "$@" </dev/null
 	}
 	low="$mut/disk-low"
 	: >"$low"
@@ -276,9 +289,11 @@ run_mutation() {
 		[ -d "$d" ] && echo "mutation: a stopped run left $(du -sh "$d" | cut -f1) in $d; remove it to free the space: rm -rf '$d'" >&2
 	done
 	for p in $pkgs; do
-		out="$mut/$(printf '%s' "$p" | tr / -)"
-		perMutant=$(cat "$out.cost" 2>/dev/null || echo 30000)
-		[ -z "${MUTATION_FRESH:-}" ] || "$ledger" -ledger "$mut/ledger.json" reset "$p" || { status=1; break; }
+		name=$(printf '%s' "$p" | tr / -)
+		cost="$mut/$name.cost"
+		out="$mut/$since$name"
+		perMutant=$(cat "$cost" 2>/dev/null || echo 30000)
+		[ -z "${MUTATION_FRESH:-}" ] || "$ledger" -ledger "$results" reset "$p" || { status=1; break; }
 		# A dry run lists the mutants (one module copy, no tests run).
 		# gremlins walks into subfolders, which are packages of their own
 		# (tools/confirmtest): only this package's files are measured.
@@ -307,7 +322,7 @@ run_mutation() {
 				status=1
 				break 2
 			fi
-			"$ledger" -ledger "$mut/ledger.json" plan -chunk "$pchunk" "$p" "$out.dry.json" >"$out.plan" </dev/null || { status=1; break 2; }
+			"$ledger" -ledger "$results" plan -chunk "$pchunk" "$p" "$out.dry.json" >"$out.plan" </dev/null || { status=1; break 2; }
 			runs=$(grep -c . "$out.plan" || true)
 			echo "mutation: $p: $runs runs to do, up to $pchunk mutants each (log: $out.log)"
 			i=0
@@ -369,21 +384,21 @@ run_mutation() {
 					status=1
 					break 3
 				fi
-				"$ledger" -ledger "$mut/ledger.json" record -files "$files" -types "$types" "$p" "$out.json" </dev/null || { status=1; break 3; }
+				"$ledger" -ledger "$results" record -files "$files" -types "$types" "$p" "$out.json" </dev/null || { status=1; break 3; }
 				# What this run used per mutant, with a margin, for the next
 				# runs; a small run's fixed costs would overstate it.
 				used=$((before - $(freekb)))
-				[ "$count" -ge 20 ] && [ "$used" -gt 0 ] && perMutant=$((used * 5 / 4 / count)) && echo "$perMutant" >"$out.cost"
+				[ "$count" -ge 20 ] && [ "$used" -gt 0 ] && perMutant=$((used * 5 / 4 / count)) && echo "$perMutant" >"$cost"
 			done <"$out.plan"
 		done
 		[ "$status" = 0 ] || break
-		"$ledger" -ledger "$mut/ledger.json" report "$p" >"$out.report" </dev/null || { status=1; break; }
+		"$ledger" -ledger "$results" report "$p" >"$out.report" </dev/null || { status=1; break; }
 		tail -n 1 "$out.report" | sed 's/^/  /'
 	done
 	kill "$guard" 2>/dev/null || true
 	go clean -cache
 	[ "$status" -eq 0 ] || return 1
-	echo "mutation: the open survivors of each package are in $mut/<pkg>.report"
+	echo "mutation: the open survivors of each package are in $mut/$since<pkg>.report"
 	if [ -n "$skipped" ]; then
 		echo "mutation: skipped for want of space:$skipped; free space and start again (the ledger keeps what is done)" >&2
 		return 1

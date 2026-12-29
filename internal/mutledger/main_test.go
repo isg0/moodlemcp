@@ -425,3 +425,18 @@ func TestStringJoinsAreNotOpen(t *testing.T) {
 		t.Errorf("report: %d\n%s\nwant\n%s", code, out, want)
 	}
 }
+
+// Mutants outside the changed lines (gremlins --diff) are neither planned
+// nor counted.
+func TestSkippedMutantsCountNowhere(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	d := map[string][]string{"a.go": {cb + " RUNNABLE 3 31", cb + " SKIPPED 3 33", ab + " SKIPPED 3 20"}, "b.go": {cn + " SKIPPED 2 1"}}
+	if got := f.plan(10, d); got != cb+"\ta.go\t1" {
+		t.Errorf("plan: %q", got)
+	}
+	f.record("a.go", cb, map[string][]string{"a.go": {cb + " KILLED 3 31", cb + " SKIPPED 3 33"}})
+	if _, got, _ := f.run("report", "pkg"); got != "pkg: 1 found, 0 string joins, 0 equivalent, 0 open" {
+		t.Errorf("report: %q", got)
+	}
+}

@@ -114,6 +114,11 @@ until a test file is added: so put tests written against survivors in
 a new test file, and the rest of the package keeps its results.
 `MUTATION_FRESH=1` measures the packages from scratch.
 
+A change in `moodle` or the fake Moodle makes the results of every package
+that uses them out of date. Before a release, `MUTATION_SINCE=main` tests
+only the lines changed since `main` (or another commit), which takes a
+fraction of the time; its results are kept apart from the full ones.
+
 A survivor no test can tell from the code (an equivalent mutant) goes
 into `devtools/mutation/equivalent.txt` with its reason; the entry holds
 while its line is unchanged. Each package's open survivors are listed in

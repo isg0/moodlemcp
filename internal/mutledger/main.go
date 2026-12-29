@@ -29,7 +29,8 @@
 // comma-separated), each with at most
 // -chunk mutants where a file and type allow it: a file goes whole when
 // it fits, else one type at a time. record stores one run's result for
-// exactly the files and types it ran.
+// exactly the files and types it ran. Mutants that gremlins skipped
+// (--diff) count nowhere: such runs need a ledger of their own.
 //
 // The equivalent file (-equivalent, default
 // devtools/mutation/equivalent.txt) lists mutants no test can tell from
@@ -383,6 +384,8 @@ func (e env) record(pkg, resultPath string, files, types []string) error {
 					r.Survivors = append(r.Survivors, m)
 				case "NOT VIABLE":
 					r.NotViable++
+				case "SKIPPED":
+					// Outside the lines gremlins was asked for (--diff).
 				default:
 					// RUNNABLE (a dry run) or a status of a newer gremlins:
 					// nothing was proved.
