@@ -51,11 +51,11 @@ binary for your system and checks it):
 
    **Manual fallback.** When `moodle_login` cannot sign in (it answers
    `use_terminal` and says why), run the plugin's own binary in a
-   terminal; `release-1.0.7` is the plugin's version, and on macOS the file
+   terminal; `release-1.1.0` is the plugin's version, and on macOS the file
    is `moodlemcp-darwin-arm64` or `moodlemcp-darwin-amd64`:
 
    ```sh
-   ~/.claude/plugins/data/moodlemcp-moodlemcp/bin/release-1.0.7/moodlemcp-linux-amd64 login --browser --site https://moodle.example.de
+   ~/.claude/plugins/data/moodlemcp-moodlemcp/bin/release-1.1.0/moodlemcp-linux-amd64 login --browser --site https://moodle.example.de
    ```
 
    It stores the token where the plugin finds it; the plugin's tools work
@@ -747,7 +747,7 @@ moodlemcp does not use MCP sampling
 ```sh
 scripts/check.sh          # all checks: fmt, lint, tests, script linters, vulnerabilities, secrets, licenses, release age
 scripts/check.sh doctor   # which programs the steps need, and which are missing
-scripts/release.sh v1.0.7 # all release binaries into dist/
+scripts/release.sh v1.1.0 # all release binaries into dist/
 ```
 
 `scripts/check.sh` formats (shell syntax too), lints, runs the tests with
