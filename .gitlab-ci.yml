@@ -1,16 +1,18 @@
-# CI for moodlemcp (work in progress). The images of this file's own jobs
-# are pinned by digest; the included GitLab templates (SAST, Secret
-# Detection) bring their own images,
-# which float with GitLab. Main pipelines also build the release binaries
-# as job artifacts; tag pipelines vX.Y.Z publish them to the project's
-# Generic Package Registry (no release page, no announcements). Other tags
-# (a pre-release such as v1.2.0-rc1) publish nothing.
+# CI for moodlemcp on the GitLab mirror. It starts only by hand (Build,
+# Pipelines, "New pipeline", on main or on a tag): GitHub runs the same
+# checks on every push, and a pipeline for each push to the mirror used up
+# its compute minutes, after which every job failed without being run.
+#
+# The images of this file's own jobs are pinned by digest; the included
+# GitLab templates (SAST, Secret Detection) bring their own images, which
+# float with GitLab. A pipeline on main also builds the release binaries as
+# job artifacts; one on a tag vX.Y.Z publishes them to the project's Generic
+# Package Registry (no release page, no announcements). Other tags (a
+# pre-release such as v1.2.0-rc1) publish nothing.
 
 workflow:
   rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    - if: $CI_COMMIT_BRANCH
-    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "web"
 
 stages: [check, security, build, publish]
 
@@ -132,7 +134,7 @@ release:build:
     expire_in: 30 days
     paths: [dist/]
 
-# On a tag vX.Y.Z: upload dist/ to the Generic Package Registry as package
+# Started on a tag vX.Y.Z: upload dist/ to the Generic Package Registry as package
 # moodlemcp, version X.Y.Z. The plugin launcher downloads its own version
 # from there (or MOODLEMCP_VERSION); the project is public, so no token is
 # needed. Before anything is uploaded: the tag must match the plugin's

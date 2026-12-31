@@ -1274,3 +1274,12 @@ page. So `moodle_read_file` sends chosen pages:
   objects; a stream past the size cap; encrypted files from qpdf) and a
   fuzz target whose every output must read back. Checked by hand on three
   real lecture decks with qpdf `--check` and a rendered page.
+
+## Addendum 2026-12-31: the mirror's pipeline starts by hand
+
+The GitLab mirror ran every check again on each push. That used up its free
+compute minutes, and from then on every job failed without being run, on tags
+too. GitHub runs the same steps on every push to `main` and every pull request,
+and no launcher reads the mirror's packages, so `.gitlab-ci.yml` now starts only
+by hand (`$CI_PIPELINE_SOURCE == "web"`), on `main` or on a tag. Its jobs, the
+signing and the package upload are unchanged.

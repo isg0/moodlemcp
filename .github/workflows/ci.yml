@@ -1,6 +1,7 @@
-# CI for moodlemcp on GitHub, run in parallel with .gitlab-ci.yml: the same
-# jobs, the same digest-pinned images and the same scripts/check.sh steps,
-# so both hosts check one list of steps, one coverpkg list, one coverage
+# CI for moodlemcp on GitHub, on every push to main and every pull request.
+# .gitlab-ci.yml, started by hand on the mirror, has the same jobs, the same
+# digest-pinned images and the same scripts/check.sh steps, so both hosts
+# check one list of steps, one coverpkg list, one coverage
 # floor, one license allowlist and one list of lockfiles.
 #
 # Every job runs its image with `docker run` on the runner instead of as a

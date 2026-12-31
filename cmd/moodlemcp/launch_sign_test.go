@@ -323,6 +323,13 @@ func TestReleaseJobChecksAndSigns(t *testing.T) {
 		t.Fatal(err)
 	}
 	job := string(ci)
+	// The mirror starts by hand: a pipeline for every push used up its
+	// compute minutes, and then every job failed without being run.
+	_, rules, _ := strings.Cut(job, "\nworkflow:\n  rules:\n")
+	rules, _, _ = strings.Cut(rules, "\n\n")
+	if want := `    - if: $CI_PIPELINE_SOURCE == "web"`; rules != want {
+		t.Errorf(".gitlab-ci.yml must start by hand only: workflow rules %q, want %q", rules, want)
+	}
 	i := strings.Index(job, "\nrelease:publish:")
 	if i < 0 {
 		t.Fatal("no release:publish job")

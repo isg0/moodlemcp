@@ -132,8 +132,8 @@ than `MUTATION_MIN_FREE_KB` free; starting again goes on where it
 stopped.
 
 It has to pass. CI runs the same script, step by step, on GitHub
-(`.github/workflows/ci.yml`) and on the GitLab mirror (`.gitlab-ci.yml`),
-with the same pinned images; run it yourself before you push. What it needs is in
+(`.github/workflows/ci.yml`) and, when started by hand, on the GitLab mirror
+(`.gitlab-ci.yml`), with the same pinned images; run it yourself before you push. What it needs is in
 [Development setup](#development-setup); a step whose tool is missing fails
 and says so, so leave such a step out by naming the others, for example
 `scripts/check.sh fmt lint test vuln licenses age`. New
@@ -171,9 +171,10 @@ Then, under Actions, ci, "Run workflow" on `main` with the version
 being only when the release is published, on the commit that was built,
 so a failed run leaves neither tag nor release and can simply be run
 again. Once it has passed, `git fetch github --tags` and push the tag to
-the GitLab mirror, whose tag pipeline (`release:build`,
-`release:publish`) puts a copy into its Package Registry with the same
-checks and signing.
+the GitLab mirror. Pushing starts nothing there. For a copy in its Package
+Registry, start a pipeline on the tag (Build, Pipelines, "New pipeline"):
+`release:build` and `release:publish` go through the same checks and
+signing. No launcher reads that copy.
 
 Both publish jobs go through these steps:
 
